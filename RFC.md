@@ -1,6 +1,7 @@
-# Agora – 42 Transcendence project
+# RFC — Agora [42 Transcendence Project]
 
-Living design document. Settled decisions, invariants, contracts, and open questions live here.
+Living design document. Settled decisions, invariants, schema contracts,
+risks, and growth opportunities live here. Open questions are in **Q**.
 
 ---
 
@@ -35,61 +36,655 @@ A condo/homeowners association management platform with cryptographically verifi
 - Commit history must show meaningful contributions from all team members.
 - Privacy Policy and Terms of Service pages must exist and contain real content.
 
+
+## I — Invariants
+
+Contracts that must not break. A PR that violates an invariant must be
+revised before merge, not worked around.
+
 ---
 
-## I – Invariants
-
-Contracts that must not break. A PR that violates an invariant must be revised before merge, not worked around.
+**I1 — Append-only audit trail**
+No row in the governance layer (motions, decisions, clauses, proposals)
+is ever deleted or updated in place. Corrections and supersessions are
+new rows referencing what they replace. This invariant exists so that
+the state of the system at any past point in time is always
+reconstructable from the DB alone, without relying on logs or backups.
+Future features (formal notices, financial records) must follow the same
+pattern.
 
 ---
 
-## D – Decisions
+**I2 — Unit is the atomic voting identity**
+Votes belong to units, not to person accounts. No vote row may carry a
+foreign key to an account. Eligibility and weight are properties of the
+unit's current roster entry, not of the person who clicks the button.
+This ensures that when a tenant moves out or an owner sells, historical
+vote records require no modification and contain no personal data
+requiring GDPR erasure.
 
-Settled choices. The reasoning is here so the decision is not re-argued next session.
+---
+
+**I3 — Motion immutability after publication**
+Once a motion moves from `DRAFT` to `PUBLISHED`, its content (title,
+description, clause references, proposed wording, quorum threshold,
+scheduled open/close times) is frozen. No field may be updated. If a
+correction is needed, the motion must be cancelled and recreated. This
+invariant protects voters who read the motion during the reading window
+from seeing a different version than those who read it later.
+
+---
+
+**I4 — Roster frozen before voting opens**
+The eligible voter set and unit weights for a motion are computed and
+committed (as a Merkle root anchored on-chain) at the moment the motion
+transitions to `OPEN`, before any ballot is accepted. No eligibility
+change after that point affects the current motion's tally.
+
+---
+
+**I5 — Clause supersession, never deletion**
+A clause row is never deleted. A passing motion that amends a clause
+creates a new clause row with `amends_clause_id` pointing to the
+previous version and marks the previous row `superseded`. A passing
+motion that repeals a clause marks it `repealed`. Revival of a repealed
+clause creates a new row with a new clause number and a
+`revived_from_clause_id` soft reference.
+
+---
+
+**I6 — No direct user-to-user messaging**
+The system has no private messaging, chat, or direct communication
+channel between accounts. All communication flows through the
+notification system (system-generated) or through the public proposal
+board. This is a deliberate MVP scope decision, not a technical
+limitation.
+
+---
+
+**I7 — Results hidden until seal**
+Vote tallies are never exposed via any API endpoint while a motion is in
+`OPEN` state. The tally is computed once, at seal time, and stored on
+the decision row. No partial counts, no live percentages.
+
+---
+
+## D — Decisions
+
+Settled choices. The reasoning is recorded so decisions are not
+re-argued in future sessions.
+
+---
+
+**D1 — Motion lifecycle**
+```
+DRAFT → PUBLISHED → OPEN → [sealed] → CLOSED_YES | CLOSED_NO | CANCELLED_NO_QUORUM
+									↘ CANCELLED_BY_ADMIN (available from PUBLISHED or OPEN)
+```
+
+| State | Description |
+|---|---|
+| `DRAFT` | Editable, admin-visible only |
+| `PUBLISHED` | Immutable (I3), visible to all eligible residents for reading. No voting yet. Notification sent to all eligible units on transition. |
+| `OPEN` | Voting window active. Scheduler triggers this transition at the configured open timestamp. |
+| `SEALED` | Scheduler triggers at close timestamp. Runs quorum check, builds Merkle tree, anchors on-chain, applies clause amendment if applicable, sets final status, sends result notification. |
+| `CANCELLED_BY_ADMIN` | Available from `PUBLISHED` or `OPEN`. Produces no result, no Merkle commitment. Notification sent with cancellation reason. |
+
+---
+
+**D2 — Motion eligibility types**
+
+Every motion is explicitly typed as `TENANT_VOTING` or `OWNER_VOTING`.
+Mixed eligibility does not exist.
+
+- `TENANT_VOTING`: if the unit has an active occupancy record, the
+  tenant account votes. If no active occupancy exists, the owner account
+  votes as fallback.
+- `OWNER_VOTING`: only the owner account votes, always. Every active
+  unit has an owner by definition.
+
+---
+
+**D3 — Vote weight**
+
+One unit, one vote. An account that owns multiple units holds one vote
+per unit. Weight is recorded on the roster entry at freeze time (I4),
+not recomputed at tally time.
+
+---
+
+**D4 — Quorum definition**
+
+Quorum is defined per motion as a required participation percentage of
+all eligible units in the frozen roster. A unit that casts no ballot by
+close time is counted as non-participating. If the ratio of
+participating units to total eligible units is below the threshold, the
+motion resolves as `CANCELLED_NO_QUORUM` regardless of the YES/NO
+split. Quorum threshold is set by the admin at motion creation and is
+immutable after publication (I3).
+
+---
+
+**D5 — Ballot choices**
+
+Three valid choices: `YES`, `NO`, `ABSTAIN`.
+
+- `ABSTAIN` counts toward participation for quorum purposes but not
+  toward the YES/NO result.
+- A unit that casts no ballot at all does not count toward quorum.
+- Withdrawal is represented as `choice = WITHDRAWN` in `ballot_event`.
+  A withdrawn vote does not count toward quorum or tally.
+
+---
+
+**D6 — Merkle commitment strategy**
+
+At seal time, one Merkle tree is built. Each leaf is derived from one
+final ballot event:
+
+```leaf = hash(motion_id + unit_id + choice + salt)```
+
+`salt` is 32 random bytes generated server-side at ballot submission
+time and stored alongside the vote. Its purpose is to prevent
+brute-forcing the vote choice from the public leaf hash (since the
+choice space is only three values).
+
+The tally result (`yes_weight`, `no_weight`, `abstain_weight`,
+`quorum_met`, `final_status`) is included as an additional leaf so that
+a tally manipulation is detectable independently of the individual
+ballot leaves.
+
+The Merkle root is signed by the server (ECDSA) and anchored to the
+Avalanche Fuji smart contract. A receipt (leaf preimage + inclusion path
++ signed root) is stored per ballot event for future voter-side
+verification.
+
+**Documented limitation:** the server constructs the tree from data it
+controls. The commitment proves post-seal tamper-evidence, not pre-seal
+operator honesty. Commit-reveal with voter-held keys would close this
+gap but requires external wallet infrastructure (e.g. MetaMask)
+disproportionate to this use case. This limitation is acknowledged in
+the README.
+
+---
+
+**D7 — Clause structure**
+
+Bylaws are stored as individual numbered clauses, not as a monolithic
+document. Sub-clauses (4.a, 4.b) are part of the parent clause's text
+field, not separate rows. A motion that amends clause 4 replaces the
+entire clause 4 row (including all sub-clauses) with a new version. This
+matches how legal amendments are typically drafted (whole-clause
+replacement) and keeps the schema simple.
+
+---
+
+**D8 — Initial bylaw ingestion**
+
+Two paths, both ending in structured clause rows:
+
+- **PDF upload:** stored as a file attachment; the admin extracts clause
+  text into individual rows during an admin-verified parsing step.
+- **Manual entry:** admin adds clauses one by one.
+
+Both paths produce identical storage. The PDF is retained as a reference
+artifact. Automated PDF parsing (OCR + AI extraction) is a growth
+opportunity (see Growth Opportunities).
+
+---
+
+**D9 — Proposal board**
+
+Any resident (owner or tenant) can submit a proposal — a free-text
+suggestion for something they want the building to address. Proposals
+have no formal voting mechanism.
+
+- Residents can react with thumbs-up or thumbs-down (one reaction per
+  unit, changeable).
+- Admins see proposals ranked by net reaction score.
+- Admins archive proposals with a mandatory reason field.
+- Archiving sends a notification to all residents with the reason
+  visible.
+- Archived proposals remain visible in proposal history (I1).
+- There is no technical link between a proposal and a motion. A proposal
+  can inspire a motion but the admin creates the motion independently.
+
+---
+
+**D10 — Organization onboarding**
+
+A platform operator (super-admin) creates organization records manually
+and assigns the first admin account. The building admin then creates
+units and assigns owner and tenant accounts.
+
+- Units without an owner account are inactive and excluded from rosters.
+- Tenant assignment is optional.
+- Admin changes to the unit list (additions or removals) trigger a
+  notification to all current active units.
+- Ownership and occupancy changes do not trigger building-wide
+  notifications.
+
+---
+
+**D11 — GDPR / account deletion**
+
+Deleting or anonymizing an account nulls the personal identifiers on
+the account row. Vote records reference `unit_id` only (I2) and are not
+modified. What is erased: account email, name, OAuth identifiers, TOTP
+secret. What is retained: the unit's voting history, anonymized to the
+unit identifier.
+
+---
+
+**D12 — No delegation in MVP**
+
+Per-motion vote delegation is out of scope for v1. The `delegation`
+table should be created empty in a migration so the feature can be built
+without a schema change. See Growth Opportunities.
+
+---
+
+**D13 — No direct messaging in MVP**
+
+No private messaging, chat, or admin-to-unit formal notice system in v1.
+See Growth Opportunities.
+
+---
+
+**D14 — Notification delivery**
+
+In-app only. Notifications are stored in the `notification` table and
+surfaced in the UI. No email, SMS, or push in v1. Future delivery
+channels require only a new delivery adapter reading from the existing
+table — no schema change needed.
+
+---
+
+**D15 — Search**
+
+A single global search endpoint across bylaws (clause text), motions
+(title + description), and residents (name + unit identifier). Results
+are typed and returned in a single ranked list. The frontend lands on a
+dedicated search results page. Postgres full-text search
+(`tsvector`/`tsquery`) is sufficient — no Elasticsearch for this
+feature.
+
+---
+
+**D16 — RAG context**
+
+Two retrieval contexts fed to the local LLM (Ollama):
+
+1. Current bylaws: latest active clause rows.
+2. Building history: closed motion records (title, description, result,
+   clause before/after if applicable).
+
+The LLM answers resident questions in a chat UX. All residents can
+access it. RAG retrieval is read-only — the LLM cannot trigger any
+write operation.
+
+---
+
+**D17 — Scheduler failure handling**
+
+If the seal job fails (on-chain anchor timeout, container crash), the
+motion remains in `OPEN` state and the job is retried automatically via
+SAQ's retry mechanism. After N failed retries the motion moves to
+`SEAL_FAILED` and an admin alert notification is generated. The tally is
+recomputable from DB state regardless of on-chain anchor status; the
+admin can manually trigger a re-seal from the dashboard. See R1.
 
 ---
 
 ## API
 
-Voting engine end CRUD endpoints.
-Request and response bodies are JSON. All endpoints require authentication unless noted. Errors follow `{ "detail": "..." }` FastAPI convention.
+Voting engine and CRUD endpoints.
+Request and response bodies are JSON.
+All endpoints require authentication unless noted. Errors follow `{ "detail": "..." }` FastAPI convention.
+
+_Endpoint list to be completed as implementation progresses._
 
 ---
 
-## S – Schema notes
-
-Non-obvious schema decisions. Full schema is in the Alembic migrations.
+## S — Schema notes
 
 ---
 
-## Q – Open questions
+**Units and temporal relationships**
 
-Unresolved. Each has a trigger condition for when it becomes worth deciding.
+Ownership and occupancy are temporal:
+```
+ownership(unit_id, account_id, valid_from, valid_to)
+occupancy(unit_id, account_id, valid_from, valid_to)
+```
+
+`valid_to IS NULL` means currently active. A unit may have at most one
+active ownership row and at most one active occupancy row at any time,
+enforced by a partial unique index on `valid_to IS NULL`. When an owner
+sells or a tenant moves out, the departing row gets `valid_to = now()`
+and a new row is inserted — no update to the original row (I1).
 
 ---
 
-## R – Risks
+**Clauses**
+```
+clause(
+id,
+organization_id,
+clause_number          -- string, e.g. "4.2" or "Annex A"
+text,
+status,                -- active | superseded | repealed
+amends_clause_id,      -- nullable FK → clause.id
+revived_from_clause_id,-- nullable FK → clause.id
+created_by_motion_id,  -- nullable FK → motion.id
+created_at
+)
+```
 
-Known failure modes. Each names the catch mechanism.
+`clause_number` is a string (not integer) to accommodate formats like
+`4.2` or `Annex A`. Current bylaws view: `WHERE status = 'active' ORDER
+BY clause_number`.
 
 ---
 
-## G – Glossary
+**Motions and roster**
+
+`motion` carries the quorum threshold, motion type, scheduled
+open/close timestamps, status, and all content fields (immutable after
+`PUBLISHED`).
+
+```
+roster_entry(
+motion_id,
+unit_id,
+eligible_account_id,
+weight,
+roster_commitment_id
+)
+```
+
+Written at `OPEN` transition. `roster_commitment` carries the Merkle
+root over roster entries and its `anchored_tx`.
+
+---
+
+**Ballot events**
+
+```
+ballot_event(
+id,
+motion_id,
+unit_id,
+choice,      -- YES | NO | ABSTAIN | WITHDRAWN
+salt,
+leaf_hash,
+created_at
+)
+```
+
+Append-only. To change a vote, a new row is inserted. The final vote for
+a unit is the most recent `ballot_event` row for `(motion_id, unit_id)`
+at seal time. `WITHDRAWN` does not count toward quorum or tally.
+
+---
+
+**Decisions**
+
+```
+decision(
+id,
+motion_id,
+yes_weight,
+no_weight,
+abstain_weight,
+total_eligible_weight,
+quorum_met,
+final_status,
+merkle_root,
+signed_root,
+anchored_tx,
+sealed_at
+)
+```
+
+One row per sealed motion.
+
+---
+
+**Proposals**
+
+```
+proposal(
+id,
+organization_id,
+submitted_by_unit_id,
+title,
+body,
+status,          -- open | archived
+archive_reason,  -- nullable, required on archive
+created_at,
+archived_at
+)
+```
+```
+proposal_reaction(
+proposal_id,
+unit_id,
+reaction,        -- up | down
+created_at
+)
+
+```
+
+One active reaction per unit per proposal — upsert on change.
+
+---
+
+**Notifications**
+
+```
+notification(
+id,
+organization_id,
+recipient_unit_id, -- nullable; NULL = broadcast to all units in org
+type,
+payload,           -- jsonb
+read_at,           -- nullable
+created_at
+)
+```
+
+Broadcast notifications have `recipient_unit_id = NULL` and are fanned
+out to individual unit feeds at read time, not write time, to avoid N
+inserts per event.
+
+---
+
+**Future-proofing: delegation**
+
+```
+delegation(
+id,
+motion_id,
+from_unit_id,
+to_unit_id,
+created_at,
+revoked_at  -- nullable
+)
+```
+
+Table created empty in v1 migration. No application logic reads it in
+v1. When delegation is built, the seal job reads this table before
+computing the final ballot per unit. Delegation depth is limited to 1
+(no transitive chains).
+
+---
+
+**Future-proofing: formal notices**
+
+```
+formal_notice(
+id,
+organization_id,
+from_admin_account_id,
+to_unit_id,
+subject,
+body,
+attachment_id,       -- nullable
+supersedes_notice_id,-- nullable FK → formal_notice.id
+created_at
+)
+```
+
+Not created in v1 migrations. Documented here so the table fits
+naturally into the existing schema when built.
+
+---
+
+## Q — Open questions
+
+_To be added as implementation surfaces new decisions._
+
+---
+
+## R — Risks
+
+---
+
+**R1 — Seal job failure**
+Trigger: scheduler crashes or on-chain anchor times out at motion close.
+Catch: SAQ automatic retry with exponential backoff. After N retries,
+motion moves to `SEAL_FAILED`, admin alert fires. Tally is always
+recomputable from `ballot_event` rows. Admin can manually trigger
+re-seal from the dashboard. Smart contract rejects duplicate anchors for
+the same `motion_id` (idempotent).
+
+---
+
+**R2 — Operator trust limitation**
+The Merkle commitment proves post-seal tamper-evidence only. It does not
+prove that the roster or ballots were honest before the tree was built.
+Documented in README. Partially mitigated by: audit trail visible to all
+residents; roster published to all residents before voting opens so
+eligibility is verifiable before any ballot is cast.
+
+---
+
+**R3 — Clock skew on scheduled transitions**
+If server time drifts, motions may open or close slightly off schedule.
+Catch: all timestamps stored in UTC; scheduler compares against
+DB-stored timestamps, not wall clock. Acceptable tolerance: seconds, not
+minutes.
+
+---
+
+**R4 — PDF parsing accuracy**
+Automated clause extraction from uploaded PDFs may produce incorrect
+clause boundaries. Catch: admin verification step is mandatory before
+clauses are committed to active bylaws. No clause row is created without
+explicit admin confirmation.
+
+---
+
+## G — Glossary
 
 | Term | Definition |
 |---|---|
 | **motion** | A formal proposal put to a vote. Equivalent to "poll" in the codebase. |
 | **unit** | A single property (flat, lot) within an organization. The atomic voting unit. |
 | **roster** | The frozen set of eligible voters and their weights for a specific motion. |
-| **roster_commitment** | A Merkle root over the roster entries, signed by the server and anchored on-chain before voting opens. Proves eligibility was fixed before any ballot was cast. |
+| **roster_commitment** | A Merkle root over the roster entries, anchored on-chain before voting opens. Proves eligibility was fixed before any ballot was cast. |
 | **ballot_event** | An append-only record of a single vote action (cast, change, withdrawal) by a unit on a motion. |
 | **leaf** | A single node at the bottom of the Merkle tree, derived from one ballot_event. |
-| **salt** | 32 random bytes generated server-side at ballot submission. Included in the leaf formula to prevent brute-forcing the vote choice from the public leaf. |
+| **salt** | 32 random bytes generated server-side at ballot submission. Included in the leaf formula to prevent brute-forcing the vote choice from the public leaf hash. |
 | **receipt** | The data package given to a voter after sealing: their ballot preimage, Merkle inclusion path, and the server's signed root. Allows client-side verification. |
 | **seal** | The process of building the Merkle tree, signing the root, and anchoring it on-chain at poll close. |
-| **signed_root** | The Merkle root plus the server's ECDSA signature over it. Proves the root was produced by the server and has not been altered. |
-| **anchored_tx** | The blockchain transaction hash of an on-chain anchor call. Present on both `roster_commitment` and `decision`. |
-| **tally** | The sum of weights per choice (`yes`, `no`, `abstain`) computed at seal time from the final ballot events. |
+| **signed_root** | The Merkle root plus the server's ECDSA signature over it. |
+| **anchored_tx** | The blockchain transaction hash of an on-chain anchor call. |
+| **tally** | The sum of weights per choice (yes, no, abstain) computed at seal time from the final ballot events. |
 | **valid_from / valid_to** | Temporal bounds on a relationship row. `valid_to IS NULL` means currently active. |
-| **CRUD layer** | The set of tables owned by the backend team: accounts, parties, units, ownership, occupancy, standing, etc. |
-| **governance layer** | The set of tables owned by the voting engine: motions, roster entries, ballots, decisions. |
+| **CRUD layer** | Tables owned by the backend team: accounts, parties, units, ownership, occupancy, etc. |
+| **governance layer** | Tables owned by the voting engine: motions, roster entries, ballots, decisions. |
+| **proposal** | A resident-submitted idea or request, subject to community reaction but not formal voting. |
+| **SEAL_FAILED** | Motion state indicating the seal job exhausted all retries without successfully anchoring on-chain. Requires admin intervention. |
+
+---
+
+## Growth Opportunities
+
+Features designed, discussed, and deliberately deferred. The schema and
+invariants above are written to accommodate them without breaking
+changes.
+
+---
+
+**Vote delegation** _(D12)_
+Per-motion delegation where a unit assigns its vote to another unit for
+a specific motion. Table pre-created empty. When built: seal job reads
+`delegation` table, applies delegated weight. Delegation depth limited
+to 1 — if the delegate also delegates, the original vote is void.
+
+---
+
+**Formal notices** _(D13)_
+Admin-to-unit formal communication with full audit trail (I1). Table
+structure documented in schema notes. When built: slots into existing
+notification system as a new notification type backed by a
+`formal_notice` row.
+
+---
+
+**Email / push notification delivery** _(D14)_
+Notification rows already exist. Adding email or push requires only a
+new delivery adapter reading from the `notification` table — no schema
+change.
+
+---
+
+**Commit-reveal voting**
+Voter-side cryptographic commitment before the operator sees any vote.
+Requires external wallet infrastructure (e.g. MetaMask) and a two-phase
+voting window (commit period + reveal period). Closes the operator trust
+gap described in R2. High UX cost for residents; appropriate for
+higher-stakes governance contexts.
+
+---
+
+**Finance tracking**
+Manually-entered income/expense ledger, public to all residents.
+Append-only (I1). Connects naturally to motions (a passed budget motion
+can reference resulting ledger entries).
+
+---
+
+**Automated PDF clause extraction**
+OCR + LLM-assisted clause boundary detection on uploaded bylaws PDFs,
+reducing manual admin verification effort. Builds on the existing PDF
+upload flow (D8).
+
+---
+
+**Motion draft save and copy**
+`DRAFT` state already exists. Copy creates a new `DRAFT` pre-filled
+from an existing motion. Low-complexity addition once the motion
+creation form exists.
+
+---
+
+**Proposal-to-motion soft link**
+A non-enforced reference from a motion back to the proposal that
+inspired it, visible on the motion detail page. Adds traceability
+without coupling the two systems.
+
+---
+
+**Multi-condo account**
+An account holding ownership or occupancy across multiple organizations.
+Requires replacing the implicit single-org assumption in the auth layer
+with an explicit org-selection step after login.
+
+---
+
+**CSV unit import**
+Bulk unit creation from a spreadsheet. No schema change required.
+Reduces onboarding friction for large buildings.

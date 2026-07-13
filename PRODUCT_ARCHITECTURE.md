@@ -1,0 +1,370 @@
+# Agora — Product Shape
+
+What the product is, who uses it, and what every page does.
+Written for a new team member who was not part of the design discussions.
+
+---
+
+## What Agora is
+
+Agora is a governance and communication platform for residential
+buildings. It gives residents a permanent, trustworthy record of every
+decision their building has made, and gives them a structured way to
+influence future decisions.
+
+The core promise: no rule exists without a vote, no vote disappears, and
+every resident can see exactly what was decided and why.
+
+---
+
+## What Agora is not
+
+- **Not a communication platform.** No private messages, no
+  admin-to-resident direct notices in v1.
+- **Not a financial management tool.** No bank integration, no
+  contribution tracking in v1.
+- **Not a legal document generator.** Bylaw amendment drafts are
+  informational aids for a notary, not legally binding outputs.
+- **Not a public platform.** All content is private to authenticated
+  members of a specific organization.
+
+---
+
+## Who uses it
+
+| Role | Description |
+|---|---|
+| **Platform operator** | Creates organizations and assigns the first admin. Not visible to residents. |
+| **Building admin** | Manages units, assigns owners and tenants, publishes motions, moderates proposals, manages bylaws. One or more per building. |
+| **Owner** | Holds at least one unit. Votes on `OWNER_VOTING` motions. Falls back to tenant-eligible voting on `TENANT_VOTING` motions if their unit has no active tenant. |
+| **Tenant** | Occupies a unit. Votes on `TENANT_VOTING` motions. |
+
+All resident roles share the same page structure with permissions
+surfaced contextually. Admins see everything residents see, plus their
+management dashboard.
+
+---
+
+## Global navigation
+
+Persistent header, visible on all authenticated pages:
+
+- **Logo / home link** — returns to Dashboard
+- **Global search bar** — lands on the Search Results page
+- **Notification bell** — shows unread count, opens notification drawer
+- **Account menu** — profile, settings, logout
+
+---
+
+## Pages
+
+---
+
+### Login / Register
+
+Entry point for all users. No public-facing page exists — everything
+is behind authentication.
+
+**Contents:**
+- Email + password login form
+- Google OAuth button
+- TOTP 2FA prompt (second step if MFA is enabled on the account)
+- Register link — self-registration creates an account; unit assignment
+  is completed by the admin afterward
+
+---
+
+### Dashboard (Home)
+
+Personal overview and entry point to everything relevant today.
+
+**Contents:**
+- Identity card: role and unit ("Tenant in unit 3B" / "Owner of
+  unit 101") with building name
+- Active motions the unit is eligible to vote on, with voting status
+  (voted / not yet voted) and time remaining
+- Recent notifications (last 3–5, with link to full notification feed)
+- Open proposals with the highest net reaction score (top 3, with link
+  to Proposals page)
+- Quick links to all main sections
+
+---
+
+### Motions
+
+The primary governance surface.
+
+#### Motion list
+
+Two tabs: **Active** (status `PUBLISHED` or `OPEN`) and **Past** (all
+sealed or cancelled motions).
+
+Each card shows:
+- Title
+- Motion type badge (`TENANT VOTE` / `OWNER VOTE`)
+- Status badge
+- Quorum threshold
+- Scheduled open and close times
+- Voting status for this unit (voted / not yet voted) — active motions
+  only
+
+Past motion cards additionally show the final status (`CLOSED YES` /
+`CLOSED NO` / `CANCELLED`) and a result summary.
+
+#### Motion detail
+
+- Full description and explanation of what YES / NO / ABSTAIN mean for
+  this specific motion
+- Quorum threshold and participation requirement
+- Voting window (open → close timestamps)
+- If the motion affects a clause: original clause text and proposed new
+  wording shown side by side
+- Attached file (if any), downloadable
+- **Voting panel** (visible only during `OPEN` state, only to eligible
+  units):
+  - YES / NO / ABSTAIN buttons
+  - Current selection highlighted if the unit has already voted
+  - "Change vote" available until close
+  - Countdown to close time
+- **After seal:** result summary — total eligible units, units
+  participated, yes/no/abstain weights, quorum met or not, final status
+
+**Admin extras:**
+- Cancel motion button (available in `PUBLISHED` or `OPEN`; requires
+  confirmation and a mandatory cancellation reason)
+- Current lifecycle state visible in the status badge
+
+#### Create motion (admin only)
+
+Form fields:
+- Title
+- Description (what this motion is about; what YES / NO / ABSTAIN each
+  mean for this vote)
+- Motion type (`TENANT_VOTING` / `OWNER_VOTING`)
+- Quorum threshold (percentage)
+- Scheduled publish date/time
+- Scheduled open date/time
+- Scheduled close date/time
+- Clause reference (optional): select an existing clause, paste
+  proposed new wording
+- File attachment (optional)
+
+Actions:
+- **Save as draft** — motion saved in `DRAFT`, not visible to residents
+- **Publish** — irreversible; confirmation dialog required. Motion moves
+  to `PUBLISHED` and a notification is sent to all eligible units.
+
+Once published, no field can be edited. If a correction is needed, the
+motion must be cancelled and a new one created.
+
+---
+
+### Bylaws
+
+The living rulebook of the building.
+
+#### Current bylaws view
+
+- All active clauses in clause-number order
+- Each clause shows: clause number, current text, date last amended,
+  and a link to the motion that produced the current version
+- Repealed clauses hidden by default; a toggle shows them with
+  strikethrough styling
+
+#### Clause history
+
+- Full amendment chain for a clause: original text → each superseding
+  version → current version
+- Each version linked to the motion that produced it and its seal date
+- For repealed clauses: the repeal motion is shown, with a note if the
+  clause was later revived under a new number
+
+#### Bylaw ingestion (admin only)
+
+Two paths, both ending in structured clause rows:
+
+- **PDF upload:** admin uploads the existing bylaws PDF (retained as a
+  reference artifact), then confirms or corrects clause boundaries in a
+  verification step before any clause row is committed.
+- **Manual entry:** admin adds clauses one by one (clause number +
+  text).
+
+No clause becomes active without explicit admin confirmation.
+
+---
+
+### Proposals
+
+Democratic pressure and idea submission before things become formal
+motions.
+
+#### Proposal list
+
+Two tabs: **Open** and **Archived**.
+
+Open proposals are sorted by net reaction score (thumbs up minus thumbs
+down). Each card shows:
+- Title
+- Submitter unit
+- Thumbs up / thumbs down counts
+- Submission date
+- Thumbs up / thumbs down buttons (one reaction per unit, togglable)
+
+#### Proposal detail
+
+- Full proposal text
+- Reaction summary
+- Submission date and submitter unit
+- If archived: archive reason and date, visible to all residents
+
+#### Submit a proposal (all residents)
+
+- Title field
+- Body field (free text)
+- Submit button
+
+#### Admin moderation
+
+- Archive button on each open proposal
+- Archive reason is a mandatory field
+- On archive: a building-wide notification is sent to all residents
+  with the reason visible
+- Archived proposals remain visible in the Archived tab (I1)
+
+There is no technical link between a proposal and a motion. A proposal
+can inspire a motion but the admin creates the motion independently.
+
+---
+
+### Residents
+
+Building directory, transparent to all residents.
+
+#### Resident list
+
+- All active units in the building
+- Each row: unit identifier, current owner name, current tenant name
+  (or "no tenant"), unit status
+- Inactive units (no owner assigned) visible to admin only
+
+#### Unit detail
+
+- Current owner and tenant
+- Voting participation history for this unit (list of motions and
+  whether the unit participated)
+- A unit can only see its own vote choice; other units see only
+  "participated / did not participate"
+
+#### Admin extras
+
+- Add unit button
+- Edit unit: assign or change owner account, assign or change tenant
+  account, deactivate unit
+- All changes to the unit list (additions, removals) trigger a
+  building-wide notification
+
+---
+
+### Ask Agora (RAG chat)
+
+Residents can ask natural language questions about the bylaws and
+building history.
+
+**Contents:**
+- Chat interface (message input + scrolling response history)
+- Example prompts shown on first load:
+  - "Can I drill at midnight?"
+  - "What was the last decision about the kids playground?"
+  - "Is there a rule against wrong parking?"
+  - "Who lives in apartment 4B?"
+- Each response cites its source (clause number and version, or motion
+  title and seal date)
+- Session-based history — not persisted across logins in v1
+
+**Context available to the LLM:**
+1. Current active bylaws (latest active clause rows)
+2. Building history (all sealed motions: title, description, result,
+   clause before/after where applicable)
+
+The LLM cannot trigger any write operation. All residents can access
+this page.
+
+---
+
+### Search Results
+
+Unified results for the global header search.
+
+**Contents:**
+- Search bar pre-filled with the current query
+- Results in a single ranked list; each item clearly labelled with a
+  type badge: `Bylaw` / `Motion` / `Resident`
+- Clicking a result navigates to the relevant detail page
+- Empty state with suggestions if no results found
+
+Searches across: clause text, motion titles and descriptions, resident
+names and unit identifiers.
+
+---
+
+### Notifications
+
+Full notification history for this unit.
+
+**Contents:**
+- Chronological list of all notifications
+- Read / unread state; unread count shown on the bell icon in the header
+- Each notification links to the relevant page
+
+**Notification types:**
+
+| Type | Trigger | Recipients |
+|---|---|---|
+| Motion published | Admin publishes a motion | All eligible units |
+| Voting opens | Motion transitions to `OPEN` | All eligible units |
+| Voting closing soon | 1 day / 1 hour / 30 min before close | All eligible units that have not yet voted |
+| Motion result | Motion sealed | All units in the building |
+| Proposal archived | Admin archives a proposal | All units in the building |
+| Unit list changed | Admin adds or removes a unit | All currently active units |
+
+---
+
+### Account / Settings
+
+Personal account management.
+
+**Contents:**
+- Display name and email (email read-only if account uses OAuth)
+- Change password
+- TOTP 2FA setup / disable
+- **GDPR — Request account deletion:** triggers the anonymization flow.
+  A confirmation screen explains exactly what will and will not be
+  deleted:
+  - **Erased:** email, display name, OAuth identifiers, TOTP secret
+  - **Retained:** the unit's voting history, anonymized to the unit
+    identifier (no personal data is attached to vote records — see I2)
+
+---
+
+## Admin dashboard
+
+Admins see all resident pages with additional controls surfaced inline
+(documented per page above). Additionally:
+
+### Building overview (admin home)
+
+- Active unit count (active / inactive)
+- Open motions count
+- Recent admin action log (unit added, motion published, proposal
+  archived)
+- `SEAL_FAILED` alert banner if any motion is in that state, with a
+  retry seal button
+
+### Seal failure recovery
+
+If a motion enters `SEAL_FAILED` state:
+- Alert banner appears on the admin home page and on the motion detail
+  page
+- "Retry seal" button triggers a manual re-seal attempt
+- The tally is always recomputable from `ballot_event` rows regardless
+  of on-chain anchor status
