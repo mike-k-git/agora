@@ -1,0 +1,46 @@
+[project]
+name = "wireframe_plan"
+version = "0.1.0"
+description = "a throwaway spike to prove hash + blockchain story"
+requires-python = ">=3.14"
+dependencies = [
+  "fastapi>=0.137",
+  "uvicorn[standard]>=0.49",
+  "sqlalchemy[asyncio]>=2.0.50",
+  "asyncpg>=0.31",
+  "pydantic>=2.13",
+  "pydantic-settings>=2.14",
+  "alembic>=1.18",
+  "saq[redis]>=0.26",
+  "httpx>=0.28",
+  "web3>=7.16",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=9.1",
+  "pytest-asyncio>=1.4",
+  "respx>=0.23",
+  "ruff==0.15.17",
+  "basedpyright==1.39.8",
+]
+
+[build-system]
+requires = ["setuptools>=82"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests", "verifier_test.py"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 88
+extend-exclude = ["alembic"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "Q", "FAST", "ASYNC", "C4", "SIM", "RUF"]

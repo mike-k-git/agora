@@ -1,0 +1,78 @@
+import json
+import os
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from web3 import AsyncWeb3, Web3
+
+from app import main as app_main
+from app.config import settings
+from app.db import Base
+from app.deps import get_session
+from app.main import app
+
+TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
+
+
+@pytest_asyncio.fixture
+async def db_engine():
+    engine = create_async_engine(TEST_DATABASE_URL)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    try:
+        yield engine
+    finally:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def db_session(db_engine):
+    maker = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with maker() as session:
+        yield session
+
+
+@pytest_asyncio.fixture
+async def sessionmaker_factory(db_engine):
+    return async_sessionmaker(db_engine, expire_on_commit=False)
+
+
+@pytest_asyncio.fixture
+async def client(db_engine, chain):
+    maker = async_sessionmaker(db_engine, expire_on_commit=False)
+
+    async def override_get_session():
+        async with maker() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override_get_session
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        yield ac
+    app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture
+async def chain():  # assumes Anvil up + Anchors deployed (CI/D-B8.1)
+    w3 = AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(settings.rpc_url))
+    if not await w3.is_connected():
+        pytest.skip("Anvil not reachable at RPC_URL — bring the stack up (D-B8.1)")
+
+    abi = json.loads((Path(app_main.__file__).parent / "Anchors.abi.json").read_text())[
+        "abi"
+    ]
+
+    contract = w3.eth.contract(
+        address=Web3.to_checksum_address(settings.anchor_contract_address), abi=abi
+    )
+    app.state.w3 = w3
+    app.state.contract = contract
+    try:
+        yield w3
+    finally:
+        await w3.provider.disconnect()

@@ -1,0 +1,45 @@
+import enum
+import uuid
+
+from web3 import Account, AsyncWeb3
+from web3.contract import AsyncContract
+from web3.types import TxReceipt
+
+
+class Kind(enum.IntEnum):
+    ROSTER_ROOT = 0
+    SEALED_ROOT = 1
+
+
+def to_subject_id(motion_id: uuid.UUID) -> bytes:
+    return motion_id.bytes.ljust(32, b"\x00")
+
+
+async def commit(
+    w3: AsyncWeb3,
+    contract: AsyncContract,
+    motion_id: uuid.UUID,
+    kind: Kind,
+    root: bytes,
+    private_key: str,
+) -> TxReceipt:
+    account = Account.from_key(private_key)
+    subject_id = to_subject_id(motion_id)
+    tx = await contract.functions.commit(subject_id, kind, root).build_transaction(
+        {
+            "from": account.address,
+            "nonce": await w3.eth.get_transaction_count(account.address),
+            "chainId": await w3.eth.chain_id,
+        }
+    )
+    signed = Account.sign_transaction(tx, private_key)
+    tx_hash = await w3.eth.send_raw_transaction(signed.raw_transaction)
+    receipt = await w3.eth.wait_for_transaction_receipt(tx_hash)
+    if receipt["status"] != 1:
+        raise RuntimeError(f"anchor tx reverted: {receipt['transactionHash'].hex()}")
+    on_chain_commitment = await contract.functions.commitments(subject_id, kind).call()
+    if on_chain_commitment != root:
+        raise RuntimeError(
+            f"could not verify anchoring, root: {root.hex()}, on-chain: {on_chain_commitment.hex()}"
+        )
+    return receipt
