@@ -1,8 +1,8 @@
-"""init
+"""init schema
 
-Revision ID: 45e418fac497
+Revision ID: 06c6b8e15f5b
 Revises: 
-Create Date: 2026-07-16 14:13:39.872598
+Create Date: 2026-07-21 17:39:16.702858
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = '45e418fac497'
+revision: str = '06c6b8e15f5b'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -33,7 +33,8 @@ def upgrade() -> None:
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('motion_id', sa.Uuid(), nullable=False),
     sa.Column('unit_id', sa.Uuid(), nullable=False),
-    sa.Column('choice', sa.Enum('yes', 'no', 'abstain', 'withdrawn', name='choice'), nullable=False),
+    sa.Column('user_id', sa.Uuid(), nullable=False),
+    sa.Column('choice', sa.Enum('yes', 'no', 'withdrawn', name='choice'), nullable=False),
     sa.Column('weight', sa.Numeric(precision=10, scale=4), nullable=False),
     sa.Column('salt', sa.String(length=255), nullable=False),
     sa.Column('leaf_hash', sa.String(length=255), nullable=False),
@@ -49,17 +50,18 @@ def upgrade() -> None:
     sa.Column('anchored_tx', sa.String(length=255), nullable=False),
     sa.Column('frozen_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.ForeignKeyConstraint(['motion_id'], ['motion.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('motion_id')
     )
     op.create_table('roster_entry',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('motion_id', sa.Uuid(), nullable=False),
     sa.Column('unit_id', sa.Uuid(), nullable=False),
+    sa.Column('user_id', sa.Uuid(), nullable=False),
     sa.Column('weight', sa.Numeric(precision=10, scale=4), nullable=False),
-    sa.Column('eligible', sa.Boolean(), server_default=sa.text('true'), nullable=False),
-    sa.Column('reason', sa.String(length=255), nullable=True),
     sa.ForeignKeyConstraint(['motion_id'], ['motion.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('motion_id', 'user_id', name='uc_roster_user_idempotency')
     )
     op.create_table('decision',
     sa.Column('id', sa.Uuid(), nullable=False),
@@ -68,7 +70,6 @@ def upgrade() -> None:
     sa.Column('outcome', sa.Enum('passed', 'failed', 'no_quorum', name='outcome'), nullable=False),
     sa.Column('tally_yes', sa.Numeric(precision=10, scale=4), nullable=False),
     sa.Column('tally_no', sa.Numeric(precision=10, scale=4), nullable=False),
-    sa.Column('tally_abstain', sa.Numeric(precision=10, scale=4), nullable=False),
     sa.Column('quorum_met', sa.Boolean(), nullable=False),
     sa.Column('sealed_root', sa.String(length=255), nullable=False),
     sa.Column('anchored_tx', sa.String(length=255), nullable=False),
@@ -76,7 +77,8 @@ def upgrade() -> None:
     sa.Column('signature', sa.String(length=255), nullable=False),
     sa.ForeignKeyConstraint(['motion_id'], ['motion.id'], ),
     sa.ForeignKeyConstraint(['roster_commitment_id'], ['roster_commitment.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('motion_id')
     )
     # ### end Alembic commands ###
 
