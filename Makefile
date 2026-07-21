@@ -1,0 +1,310 @@
+############## DECLARATIONS ##############
+COMPOSE_BASE    = docker-compose.base.yml
+COMPOSE_DEV     = docker-compose.dev.yml
+COMPOSE_PROD    = docker-compose.prod.yml
+ENV_DEV         = .env.dev
+ENV_PROD        = .env.prod
+DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file $(ENV_DEV)
+DC_PROD         = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
+############## DECLARATIONS ##############
+
+############## HELPER FUNCTIONS ##############
+check_env = \
+	@echo "\033[33m\n-- CHECKING ENV FILE --\033[0m"; \
+	if [ ! -f "$(1)" ]; then \
+		echo "\033[31m >> Missing env file: $(1)\033[0m"; \
+		echo "\033[31m >> Copy .env.example to $(1) and fill in the values\033[0m"; \
+		exit 1; \
+	fi; \
+	echo "\033[32m ----- Env file found: $(1) -----\033[0m"
+############## HELPER FUNCTIONS ##############
+
+############## DEV TARGETS ##############
+dev:
+	$(call check_env,$(ENV_DEV))
+	@echo "\033[33m\n-- BUILDING AND STARTING DEV ENVIRONMENT --\033[0m"
+	@$(DC_DEV) up --build
+	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
+
+dev-detach:
+	$(call check_env,$(ENV_DEV))
+	@echo "\033[33m\n-- STARTING DEV ENVIRONMENT (detached) --\033[0m"
+	@$(DC_DEV) up --build -d
+	@echo "\033[32m\n ----- Dev environment running in background -----\033[0m"
+############## DEV TARGETS ##############
+
+############## PROD TARGETS ##############
+prod:
+	$(call check_env,$(ENV_PROD))
+	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
+	@$(DC_PROD) up --build -d
+	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
+############## PROD TARGETS ##############
+
+############## STOP TARGETS ##############
+stop:
+	@echo "\033[33m\n-- STOPPING CONTAINERS --\033[0m"
+	@$(DC_DEV) stop 2>/dev/null || true
+	@$(DC_PROD) stop 2>/dev/null || true
+	@echo "\033[32m\n ----- Containers stopped! -----\033[0m"
+
+clean:
+	@echo "\033[33m\n-- STOPPING AND REMOVING CONTAINERS --\033[0m"
+	@$(DC_DEV) down 2>/dev/null || true
+	@$(DC_PROD) down 2>/dev/null || true
+	@echo "\033[32m\n ----- Containers removed! -----\033[0m"
+
+clean-volumes:
+	@echo "\033[41m\n-- WARNING: REMOVING ALL VOLUMES (data will be lost) --\033[0m"
+	@$(DC_DEV) down -v 2>/dev/null || true
+	@$(DC_PROD) down -v 2>/dev/null || true
+	@echo "\033[32m\n ----- Volumes removed! -----\033[0m"
+
+fclean:
+	@$(MAKE) --no-print-directory clean-volumes
+	@echo "\033[41m\n-- REMOVING AGORA IMAGES AND CACHE --\033[0m"
+	@docker images --filter "reference=agora*" -q | xargs docker rmi -f 2>/dev/null || true
+	@docker builder prune -f --filter "label=project=agora"
+	@echo "\033[32m\n ----- Full clean complete! -----\033[0m"
+
+prune-all:
+	@echo "\033[41m\n-- WARNING: PRUNING ENTIRE DOCKER SYSTEM --\033[0m"
+	@echo "\033[41m-- This affects ALL projects, not just Agora --\033[0m"
+	@docker system prune -af --volumes
+	@echo "\033[32m\n ----- System prune complete! -----\033[0m"
+
+############## STOP TARGETS ##############
+
+############## REBUILD TARGETS ##############
+re:
+	@$(MAKE) --no-print-directory clean
+	@$(MAKE) --no-print-directory dev
+
+re-hard:
+	@$(MAKE) --no-print-directory clean-volumes
+	@$(MAKE) --no-print-directory dev
+############## REBUILD TARGETS ##############
+
+############## MIGRATION TARGETS ##############
+migrate-core:
+	@echo "\033[33m\n-- RUNNING CORE MIGRATIONS --\033[0m"
+	@$(DC_DEV) exec core-backend npm run migrate
+	@echo "\033[32m\n ----- Core migrations complete! -----\033[0m"
+
+migrate-vms:
+	@echo "\033[33m\n-- RUNNING VMS MIGRATIONS --\033[0m"
+	@$(DC_DEV) exec vms alembic upgrade head
+	@echo "\033[32m\n ----- VMS migrations complete! -----\033[0m"
+
+migrate: migrate-core migrate-vms
+############## MIGRATION TARGETS ##############
+
+############## LOG TARGETS ##############
+logs:
+	@$(DC_DEV) logs -f
+
+logs-core:
+	@$(DC_DEV) logs -f core-backend
+
+logs-frontend:
+	@$(DC_DEV) logs -f core-frontend
+
+logs-vms:
+	@$(DC_DEV) logs -f vms
+
+logs-core-db:
+	@$(DC_DEV) logs -f core-db
+
+logs-vms-db:
+	@$(DC_DEV) logs -f vms-db
+
+logs-nginx:
+	@$(DC_DEV) logs -f nginx
+
+logs-elk:
+	@$(DC_DEV) logs -f elasticsearch logstash kibana
+
+logs-blockchain:
+	@$(DC_DEV) logs -f local-blockchain
+############## LOG TARGETS ##############
+
+############## SHELL TARGETS ##############
+shell-core:
+	@echo "\033[33m\n-- OPENING SHELL IN CORE BACKEND --\033[0m"
+	@$(DC_DEV) exec core-backend sh
+
+shell-frontend:
+	@echo "\033[33m\n-- OPENING SHELL IN CORE FRONTEND --\033[0m"
+	@$(DC_DEV) exec core-frontend sh
+
+shell-vms:
+	@echo "\033[33m\n-- OPENING SHELL IN VMS --\033[0m"
+	@$(DC_DEV) exec vms bash
+
+psql-core:
+	@echo "\033[33m\n-- OPENING PSQL ON CORE DB --\033[0m"
+	@$(DC_DEV) exec core-db psql -U $${CORE_DB_USER} -d $${CORE_DB_NAME}
+
+psql-vms:
+	@echo "\033[33m\n-- OPENING PSQL ON VMS DB --\033[0m"
+	@$(DC_DEV) exec vms-db psql -U $${VMS_DB_USER} -d $${VMS_DB_NAME}
+############## SHELL TARGETS ##############
+
+############## STATUS TARGETS ##############
+status:
+	@echo "\033[33m\n-- CONTAINERS --\033[0m"
+	@$(DC_DEV) ps
+	@echo "\033[33m\n-- VOLUMES --\033[0m"
+	@docker volume ls | grep agora
+	@echo "\033[33m\n-- NETWORKS --\033[0m"
+	@docker network ls | grep agora
+
+health:
+	@echo "\033[33m\n-- CHECKING SERVICE HEALTH --\033[0m"
+	@echo "\n\033[33mCore backend:\033[0m"
+	@curl -sf http://localhost/api/core/health | python3 -m json.tool 2>/dev/null \
+		|| echo "\033[31m  UNREACHABLE\033[0m"
+	@echo "\n\033[33mVMS:\033[0m"
+	@curl -sf http://localhost/api/vms/health | python3 -m json.tool 2>/dev/null \
+		|| echo "\033[31m  UNREACHABLE\033[0m"
+	@echo "\n\033[33mElasticsearch:\033[0m"
+	@curl -sf http://localhost:9200/_cluster/health | python3 -m json.tool 2>/dev/null \
+		|| echo "\033[31m  UNREACHABLE\033[0m"
+	@echo ""
+############## STATUS TARGETS ##############
+
+############## TEST TARGETS ##############
+test-smoke:
+	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
+
+	@echo "\n\033[33m[1/6] Core backend health...\033[0m"
+	@curl -sf http://localhost:81/api/core/health > /dev/null \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
+
+	@echo "\n\033[33m[2/6] VMS health...\033[0m"
+	@curl -sf http://localhost:81/api/vms/health > /dev/null \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — vms unreachable\033[0m" && exit 1)
+
+	@echo "\n\033[33m[3/6] Elasticsearch cluster health...\033[0m"
+	@curl -sf http://localhost:9200/_cluster/health > /dev/null \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — elasticsearch unreachable\033[0m" && exit 1)
+
+	@echo "\n\033[33m[4/6] Kibana status...\033[0m"
+	@curl -sf http://localhost:5601/api/status > /dev/null \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — kibana unreachable\033[0m" && exit 1)
+
+	@echo "\n\033[33m[5/6] Core DB connection...\033[0m"
+	@docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — core DB unreachable\033[0m" && exit 1)
+
+	@echo "\n\033[33m[6/6] VMS DB connection...\033[0m"
+	@docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
+
+	@echo "\033[32m\n ----- All smoke tests passed! -----\033[0m"
+
+# Separate target if you want to see the actual responses
+test-smoke-verbose:
+	@echo "\033[33m\n-- SMOKE TEST RESPONSES --\033[0m"
+	@echo "\n\033[33mCore backend:\033[0m"
+	@curl -s http://localhost:81/api/core/health | python3 -m json.tool
+	@echo "\n\033[33mVMS:\033[0m"
+	@curl -s http://localhost:81/api/vms/health | python3 -m json.tool
+	@echo "\n\033[33mElasticsearch:\033[0m"
+	@curl -s http://localhost:9200/_cluster/health | python3 -m json.tool
+
+test-core:
+	@echo "\033[33m\n-- RUNNING CORE BACKEND TESTS --\033[0m"
+	@$(DC_DEV) exec core-backend npm test
+	@echo "\033[32m\n ----- Core tests complete! -----\033[0m"
+
+test-vms:
+	@echo "\033[33m\n-- RUNNING VMS TESTS --\033[0m"
+	@$(DC_DEV) exec vms pytest tests/ -v
+	@echo "\033[32m\n ----- VMS tests complete! -----\033[0m"
+
+test-ci:
+	@echo "\033[33m\n-- RUNNING ALL TESTS (CI MODE) --\033[0m"
+	@$(MAKE) --no-print-directory test-smoke
+	@$(MAKE) --no-print-directory test-core
+	@$(MAKE) --no-print-directory test-vms
+	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
+
+test: test-smoke test-core test-vms
+
+############## TEST TARGETS ##############
+
+############## HELP TARGET ##############
+help:
+	@echo ""
+	@echo "\033[1mAgora — Available targets\033[0m"
+	@echo ""
+	@echo "\033[33mDev:\033[0m"
+	@echo "  \033[32mdev\033[0m               Build and start dev environment (attached)"
+	@echo "  \033[32mdev-detach\033[0m        Build and start dev environment (background)"
+	@echo ""
+	@echo "\033[33mProd:\033[0m"
+	@echo "  \033[32mprod\033[0m              Build and start prod environment (background)"
+	@echo ""
+	@echo "\033[33mRebuild:\033[0m"
+	@echo "  \033[32mre\033[0m                Stop, remove containers, restart dev (data preserved)"
+	@echo "  \033[32mre-hard\033[0m           Stop, remove containers + volumes, restart dev (data wiped)"
+	@echo ""
+	@echo "\033[33mStop / Clean:\033[0m"
+	@echo "  \033[32mstop\033[0m              Stop containers without removing them"
+	@echo "  \033[32mclean\033[0m             Stop and remove containers"
+	@echo "  \033[32mclean-volumes\033[0m     Stop, remove containers and volumes (data lost)"
+	@echo "  \033[32mfclean\033[0m            Full reset: containers, volumes, images, cache"
+	@echo "  \033[32mprune-all\033[0m         Prune entire Docker system"
+	@echo ""
+	@echo "\033[33mMigrations:\033[0m"
+	@echo "  \033[32mmigrate\033[0m           Run all migrations (core + vms)"
+	@echo "  \033[32mmigrate-core\033[0m      Run Core DB migrations only"
+	@echo "  \033[32mmigrate-vms\033[0m       Run VMS DB migrations (alembic)"
+	@echo ""
+	@echo "\033[33mLogs:\033[0m"
+	@echo "  \033[32mlogs\033[0m              Stream all service logs"
+	@echo "  \033[32mlogs-core\033[0m         Stream core backend logs"
+	@echo "  \033[32mlogs-frontend\033[0m     Stream frontend logs"
+	@echo "  \033[32mlogs-vms\033[0m          Stream VMS logs"
+	@echo "  \033[32mlogs-core-db\033[0m      Stream core DB logs"
+	@echo "  \033[32mlogs-vms-db\033[0m       Stream VMS DB logs"
+	@echo "  \033[32mlogs-nginx\033[0m        Stream nginx logs"
+	@echo "  \033[32mlogs-elk\033[0m          Stream ELK stack logs"
+	@echo "  \033[32mlogs-blockchain\033[0m   Stream local blockchain logs"
+	@echo ""
+	@echo "\033[33mShells:\033[0m"
+	@echo "  \033[32mshell-core\033[0m        Open shell in core backend"
+	@echo "  \033[32mshell-frontend\033[0m    Open shell in frontend"
+	@echo "  \033[32mshell-vms\033[0m         Open shell in VMS"
+	@echo "  \033[32mpsql-core\033[0m         Open psql on core DB"
+	@echo "  \033[32mpsql-vms\033[0m          Open psql on VMS DB"
+	@echo ""
+	@echo "\033[33mStatus:\033[0m"
+	@echo "  \033[32mstatus\033[0m            Show containers, volumes, networks"
+	@echo "  \033[32mhealth\033[0m            Ping all service health endpoints"
+	@echo ""
+	@echo "\033[33mInfo:\033[0m"
+	@echo "  \033[32mhelp\033[0m              Show this message"
+	@echo ""
+	@echo "\033[33mTests:\033[0m"
+	@echo "  \033[32mtest-smoke\033[0m        Run infrastructure smoke tests"
+	@echo "  \033[32mtest-smoke-verbose\033[0m  Show full responses from all services"
+	@echo ""
+############## HELP TARGET ##############
+
+.PHONY: dev dev-detach prod \
+				stop clean clean-volumes fclean prune-all\
+				re re-hard \
+				migrate migrate-core migrate-vms \
+				logs logs-core logs-frontend logs-vms logs-core-db \
+				logs-vms-db logs-nginx logs-elk logs-blockchain \
+				shell-core shell-frontend shell-vms psql-core psql-vms \
+				status health help \
+				test-smoke test-smoke-verbose
