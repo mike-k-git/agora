@@ -33,14 +33,6 @@
       "oracle": "{ printf '%s' 00 | xxd -r -p; printf '%s' c360bbf9-7411-45f5-8c2e-3df53ed5bf0a; printf '%s' 10e813044285c8952f389c408833c1bfa5fc5c53b9a23f37d9d9beb97075aad6 | xxd -r -p; printf '%s' no; printf '%s' 2.5000; } | sha256sum | cut -d' ' -f1"
     },
     {
-      "motion_id": "3727c9fe-851d-4519-993e-37376156ab2e",
-      "commitment_hex": "767dc34ccf72b5e08fc2149c5b5ba0b16a91a70f802530ec26e1a5e890869eb9",
-      "choice": "abstain",
-      "weight": "1.5000",
-      "expected_hex": "20e09c149a8533ff50dee6037686b78deb4a66e1ac1ae0d7ff9cdb2d031c8fc1",
-      "oracle": "{ printf '%s' 00 | xxd -r -p; printf '%s' 3727c9fe-851d-4519-993e-37376156ab2e; printf '%s' 767dc34ccf72b5e08fc2149c5b5ba0b16a91a70f802530ec26e1a5e890869eb9 | xxd -r -p; printf '%s' abstain; printf '%s' 1.5000; } | sha256sum | cut -d' ' -f1"
-    },
-    {
       "motion_id": "f3795a21-528f-4c6b-bd64-b2d9848ddfeb",
       "commitment_hex": "7d0fe517aa8782b3437e3d3227e1ca62685aefdc651ec68b716308fd30523d82",
       "choice": "withdrawn",
@@ -62,28 +54,22 @@
       "motion_id": "d223ac65-9b31-4bc5-ab8d-5fcf60ccd56a",
       "unit_id": "47490167-0ba4-49fe-9f03-230df369f78e",
       "weight": "1.0",
-      "eligible": true,
-      "reason": null,
-      "expected_hex": "0db93ee1dc4785d0f348c952c48f67ec9f508d469614334a190db87fdeed800e",
-      "oracle": "{ printf '%s' 02 | xxd -r -p; printf '%s' d223ac65-9b31-4bc5-ab8d-5fcf60ccd56a; printf '%s' 47490167-0ba4-49fe-9f03-230df369f78e; printf '%s' 1.0000; printf '%s' true; printf '%s' ''; } | sha256sum | cut -d' ' -f1"
+      "expected_hex": "1099ad74caa9de46f3307b9b72b8756a9f7ad8f3cea305dd8e67cbc1c95c832b",
+      "oracle": "{ printf '%s' 02 | xxd -r -p; printf '%s' d223ac65-9b31-4bc5-ab8d-5fcf60ccd56a; printf '%s' 47490167-0ba4-49fe-9f03-230df369f78e; printf '%s' 1.0000; } | sha256sum | cut -d' ' -f1"
     },
     {
       "motion_id": "6c0ec0c4-68e8-455f-bb72-e9fd30c1aa99",
       "unit_id": "383f8ac4-7dba-4d8d-80df-eb7cf62fffb2",
       "weight": "1.0000",
-      "eligible": false,
-      "reason": null,
-      "expected_hex": "cb4b94de85ab868afa8af88ae45c8a68ff000cf730f1a4ff147b6bcf16298922",
-      "oracle": "{ printf '%s' 02 | xxd -r -p; printf '%s' 6c0ec0c4-68e8-455f-bb72-e9fd30c1aa99; printf '%s' 383f8ac4-7dba-4d8d-80df-eb7cf62fffb2; printf '%s' 1.0000; printf '%s' false; printf '%s' ''; } | sha256sum | cut -d' ' -f1"
+      "expected_hex": "e0d37f33b90016da352f024b03dd78e4937e65506380f132f33bd3de603fd36d",
+      "oracle": "{ printf '%s' 02 | xxd -r -p; printf '%s' 6c0ec0c4-68e8-455f-bb72-e9fd30c1aa99; printf '%s' 383f8ac4-7dba-4d8d-80df-eb7cf62fffb2; printf '%s' 1.0000; } | sha256sum | cut -d' ' -f1"
     },
     {
       "motion_id": "3a2f71c1-783a-4e93-94a0-138a90c58e1b",
       "unit_id": "a789c09b-bbaa-4f17-a3b2-4eb70747ee5e",
       "weight": "2.5000",
-      "eligible": true,
-      "reason": "good person",
-      "expected_hex": "48a2f2ba4b9d9f852d6f283e23e42c82296029c0aa53d173e0ee69e61d2bc937",
-      "oracle": "{ printf '%s' 02 | xxd -r -p; printf '%s' 3a2f71c1-783a-4e93-94a0-138a90c58e1b; printf '%s' a789c09b-bbaa-4f17-a3b2-4eb70747ee5e; printf '%s' 2.5000; printf '%s' true; printf '%s' 'good person'; } | sha256sum | cut -d' ' -f1"
+      "expected_hex": "479ecf5504c5c3d7b3b9aea665c73929cfdb2c3c396f147b75f904ea3b405e72",
+      "oracle": "{ printf '%s' 02 | xxd -r -p; printf '%s' 3a2f71c1-783a-4e93-94a0-138a90c58e1b; printf '%s' a789c09b-bbaa-4f17-a3b2-4eb70747ee5e; printf '%s' 2.5000; } | sha256sum | cut -d' ' -f1"
     }
   ],
   "merkle_root": [
@@ -153,7 +139,11 @@
       "leaf_index": 0,
       "leaf_count": 5,
       "leaf_hex": "20e09c149a8533ff50dee6037686b78deb4a66e1ac1ae0d7ff9cdb2d031c8fc1",
-      "path": ["4917cd7312200c028c3b67aa351908721db61fa1330a9a553f7fbd30b8315a3d", "aad03b8979c04ba0369105907a8764e6093094454b3c75cc5eaf847061b8972a", "f43eedbce8a4814bb809910660fcb5c4c4e0502dffb5734be14ffcf6c72e75f6"],
+      "path": [
+        "4917cd7312200c028c3b67aa351908721db61fa1330a9a553f7fbd30b8315a3d",
+        "aad03b8979c04ba0369105907a8764e6093094454b3c75cc5eaf847061b8972a",
+        "f43eedbce8a4814bb809910660fcb5c4c4e0502dffb5734be14ffcf6c72e75f6"
+      ],
       "root_hex": "43582969bff1a234094b46c49331e4b09ae12d3241b36e9d020c25b75a895c35"
     }
   ]

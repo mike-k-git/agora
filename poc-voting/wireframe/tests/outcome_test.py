@@ -11,21 +11,12 @@ def test_tally_mixed_weights():
         BallotEvent(choice=Choice.yes, weight=D("1.5")),
         BallotEvent(choice=Choice.yes, weight=D("1.5")),
         BallotEvent(choice=Choice.no, weight=D("1.0")),
-        BallotEvent(choice=Choice.abstain, weight=D("0.5")),
     ]
     assert tally(events) == (D("3.0"), D("1.0"), D("0.5"))
 
 
 def test_tally_empty_live():
     assert tally([]) == (D("0.0"), D("0.0"), D("0.0"))
-
-
-def test_tally_all_abstain():
-    events: list[BallotEvent] = [
-        BallotEvent(choice=Choice.abstain, weight=D("2.0")),
-        BallotEvent(choice=Choice.abstain, weight=D("1.0")),
-    ]
-    assert tally(events) == (D("0.0"), D("0.0"), D("3.0"))
 
 
 def test_tally_withdrawn_guard():
@@ -45,12 +36,6 @@ FIXTURE_LIVE = [
     BallotEvent(choice=Choice.yes, weight=D("1.0")),
     BallotEvent(choice=Choice.yes, weight=D("1.0")),
     BallotEvent(choice=Choice.no, weight=D("10.0")),
-    BallotEvent(choice=Choice.abstain, weight=D("1.0")),
-    BallotEvent(choice=Choice.abstain, weight=D("1.0")),
-    BallotEvent(choice=Choice.abstain, weight=D("1.0")),
-    BallotEvent(choice=Choice.abstain, weight=D("1.0")),
-    BallotEvent(choice=Choice.abstain, weight=D("1.0")),
-    BallotEvent(choice=Choice.abstain, weight=D("1.0")),
 ]
 
 FIXTURE_ELIGIBLE = [
@@ -148,7 +133,7 @@ def test_quorum(live, eligible, basis, threshold, expected):
     ],
     ids=[
         "no_quorum",
-        "all_abstain",
+        "zero_votes",
         "at_threshold",
         "below",
         "unanimous_pass",

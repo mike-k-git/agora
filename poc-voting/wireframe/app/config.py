@@ -1,4 +1,4 @@
-from pydantic import AliasChoices, Field, PostgresDsn, RedisDsn
+from pydantic import AliasChoices, Field, PostgresDsn
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 

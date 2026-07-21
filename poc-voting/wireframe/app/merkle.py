@@ -15,14 +15,6 @@ def canonical_weight(weight: Decimal) -> str:
     return str(weight.quantize(WEIGHT_QUANT))
 
 
-def canonical_eligible(eligible: bool) -> str:
-    return "true" if eligible else "false"
-
-
-def canonical_reason(reason: str | None) -> str:
-    return reason if reason else ""
-
-
 def commitment(unit_id: uuid.UUID, salt: bytes) -> bytes:
     u = str(unit_id).encode()
     msg = b"".join([u, salt])
@@ -44,16 +36,12 @@ def roster_leaf(
     motion_id: uuid.UUID,
     unit_id: uuid.UUID,
     weight: Decimal,
-    eligible: bool,
-    reason: str | None,
 ) -> bytes:
     prefix = bytes([ROSTER_LEAF_PREFIX])
     m = str(motion_id).encode()
     u = str(unit_id).encode()
     w = canonical_weight(weight).encode()
-    e = canonical_eligible(eligible).encode()
-    r = canonical_reason(reason).encode()
-    msg = b"".join([prefix, m, u, w, e, r])
+    msg = b"".join([prefix, m, u, w])
     return sha256(msg).digest()
 
 

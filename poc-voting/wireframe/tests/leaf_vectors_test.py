@@ -54,16 +54,7 @@ def test_ballot_leaf():
     )
     assert got.hex() == no["expected_hex"]
 
-    abstain = rows[2]
-    got = ballot_leaf(
-        uuid.UUID(abstain["motion_id"]),
-        bytes.fromhex(abstain["commitment_hex"]),
-        Choice(abstain["choice"]),
-        Decimal(abstain["weight"]),
-    )
-    assert got.hex() == abstain["expected_hex"]
-
-    withdrawn = rows[3]
+    withdrawn = rows[2]
     got = ballot_leaf(
         uuid.UUID(withdrawn["motion_id"]),
         bytes.fromhex(withdrawn["commitment_hex"]),
@@ -78,38 +69,32 @@ def test_roster_leaf():
         (Path(__file__).parent / "vectors/leaf_vectors.json").read_text()
     )["roster_leaf"]
 
-    eligible_no_reason = rows[0]
+    first = rows[0]
 
     got = roster_leaf(
-        uuid.UUID(eligible_no_reason["motion_id"]),
-        uuid.UUID(eligible_no_reason["unit_id"]),
-        Decimal(eligible_no_reason["weight"]),
-        eligible_no_reason["eligible"],
-        eligible_no_reason["reason"],
+        uuid.UUID(first["motion_id"]),
+        uuid.UUID(first["unit_id"]),
+        Decimal(first["weight"]),
     )
-    assert got.hex() == eligible_no_reason["expected_hex"]
+    assert got.hex() == first["expected_hex"]
 
-    ineligible_no_reason = rows[1]
+    second = rows[1]
 
     got = roster_leaf(
-        uuid.UUID(ineligible_no_reason["motion_id"]),
-        uuid.UUID(ineligible_no_reason["unit_id"]),
-        Decimal(ineligible_no_reason["weight"]),
-        ineligible_no_reason["eligible"],
-        ineligible_no_reason["reason"],
+        uuid.UUID(second["motion_id"]),
+        uuid.UUID(second["unit_id"]),
+        Decimal(second["weight"]),
     )
-    assert got.hex() == ineligible_no_reason["expected_hex"]
+    assert got.hex() == second["expected_hex"]
 
-    eligible_with_reason = rows[2]
+    third = rows[2]
 
     got = roster_leaf(
-        uuid.UUID(eligible_with_reason["motion_id"]),
-        uuid.UUID(eligible_with_reason["unit_id"]),
-        Decimal(eligible_with_reason["weight"]),
-        eligible_with_reason["eligible"],
-        eligible_with_reason["reason"],
+        uuid.UUID(third["motion_id"]),
+        uuid.UUID(third["unit_id"]),
+        Decimal(third["weight"]),
     )
-    assert got.hex() == eligible_with_reason["expected_hex"]
+    assert got.hex() == third["expected_hex"]
 
 
 def test_merkle_root():

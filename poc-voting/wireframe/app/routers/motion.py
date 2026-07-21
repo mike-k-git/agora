@@ -1,7 +1,7 @@
 import logging
 import secrets
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Response, status
 from sqlalchemy import select
@@ -83,10 +83,7 @@ async def open_motion(
             reason=entry["reason"],
         )
         session.add(roster_entry)
-    leaves = [
-        roster_leaf(motion.id, e["unit_id"], e["weight"], e["eligible"], e["reason"])
-        for e in entries
-    ]
+    leaves = [roster_leaf(motion.id, e["unit_id"], e["weight"]) for e in entries]
     root = merkle_root(leaves)
     sig = sign(root, settings.anchor_wallet_private_key)
     try:
@@ -238,7 +235,7 @@ async def seal(
     roster_entries = await session.scalars(
         select(RosterEntry).where(RosterEntry.motion_id == motion.id)
     )
-    eligible = [entry for entry in roster_entries if entry.eligible]
+    eligible = list(roster_entries)
     quorum_met = quorum(
         live_ballots, eligible, motion.quorum_basis, motion.quorum_threshold
     )
@@ -380,7 +377,6 @@ async def published_tally(motion_id: uuid.UUID, session: SessionDep, motion: Mot
         outcome=decision.outcome,
         tally_yes=decision.tally_yes,
         tally_no=decision.tally_no,
-        tally_abstain=decision.tally_abstain,
         quorum_met=decision.quorum_met,
         sealed_root=decision.sealed_root,
         anchored_tx=decision.anchored_tx,
@@ -424,10 +420,7 @@ async def published_roster(
     ).all()
 
     verify_root(
-        [
-            roster_leaf(e.motion_id, e.unit_id, e.weight, e.eligible, e.reason)
-            for e in entries
-        ],
+        [roster_leaf(e.motion_id, e.unit_id, e.weight) for e in entries],
         roster.merkle_root,
     )
 
