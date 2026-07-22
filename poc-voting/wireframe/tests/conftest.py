@@ -1,6 +1,8 @@
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
+import uuid
 
 import pytest
 import pytest_asyncio
@@ -11,8 +13,10 @@ from web3 import AsyncWeb3, Web3
 from app import main as app_main
 from app.config import settings
 from app.db import Base
-from app.deps import get_session
+from app.deps import get_current_user_id, get_session
+from app.fixtures import FIXTURE_ROSTER
 from app.main import app
+from app.models import Motion, MotionStatus, QuorumBasis, RosterEntry
 
 TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
 
@@ -43,7 +47,7 @@ async def sessionmaker_factory(db_engine):
 
 
 @pytest_asyncio.fixture
-async def client(db_engine, chain):
+async def client(db_engine):
     maker = async_sessionmaker(db_engine, expire_on_commit=False)
 
     async def override_get_session():
@@ -76,3 +80,39 @@ async def chain():  # assumes Anvil up + Anchors deployed (CI/D-B8.1)
         yield w3
     finally:
         await w3.provider.disconnect()
+
+
+@pytest_asyncio.fixture
+async def make_motion(db_session):
+    async def _make_motion(
+        *,
+        id: uuid.UUID | None = None,
+        threshold=Decimal("0.5000"),
+        quorum_basis=QuorumBasis.headcount,
+        quorum_threshold=Decimal("0.5000"),
+        motion_status=MotionStatus.open,
+        roster=FIXTURE_ROSTER,
+    ):
+        motion = Motion(
+            id=id if id else uuid.uuid4(),
+            threshold=threshold,
+            quorum_basis=quorum_basis,
+            quorum_threshold=quorum_threshold,
+            motion_status=motion_status,
+        )
+        db_session.add(motion)
+        await db_session.flush()
+
+        for entry in roster:
+            row = RosterEntry(
+                motion_id=motion.id,
+                user_id=entry.user_id,
+                unit_id=entry.unit_id,
+                weight=entry.weight,
+            )
+            db_session.add(row)
+
+        await db_session.commit()
+        return motion
+
+    return _make_motion

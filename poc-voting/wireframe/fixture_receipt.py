@@ -93,7 +93,7 @@ def generate_receipt():
         salt = secrets.token_bytes(32).hex()
         leaves.append(
             {
-                "unit_id": unit_id,
+                unit_idunit_id,
                 "choice": choice,
                 "weight": weight,
                 "salt": salt,
@@ -118,7 +118,7 @@ def generate_receipt():
 
     receipt = {
         "motion_id": str(motion_id),
-        "unit_id": str(leaves[I]["unit_id"]),
+        unit_idstr(leaves[I]["unit_id"]),
         "choice": leaves[I]["choice"],
         "weight": leaves[I]["weight"],
         "salt": leaves[I]["salt"],

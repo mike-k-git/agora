@@ -173,16 +173,16 @@ async def cast_ballot(
     body: BallotCreate,
     session: SessionDep,
     response: Response,
-    motion: MotionDep,
     current_user: CurrentUserDep,
+    motion: MotionDep,
 ) -> BallotReceipt:
+
+    entry = await get_voter_entry(motion.id, current_user, session)
+
     if motion.motion_status != MotionStatus.open:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
 
     choice = Choice(body.choice.value)
-
-    entry = await get_voter_entry(motion.id, current_user, session)
-
     latest = await session.scalar(
         select(BallotEvent)
         .where(BallotEvent.motion_id == motion.id, BallotEvent.unit_id == entry.unit_id)
@@ -221,14 +221,13 @@ async def cast_ballot(
 async def withdraw(
     motion_id: uuid.UUID,
     session: SessionDep,
-    motion: MotionDep,
     current_user: CurrentUserDep,
+    motion: MotionDep,
 ):
-    if motion.motion_status != MotionStatus.open:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
-
     entry = await get_voter_entry(motion.id, current_user, session)
 
+    if motion.motion_status != MotionStatus.open:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
     latest = await session.scalar(
         select(BallotEvent)
         .where(BallotEvent.motion_id == motion.id, BallotEvent.unit_id == entry.unit_id)
