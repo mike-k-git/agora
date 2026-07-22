@@ -8,17 +8,17 @@ from app.merkle import ballot_leaf, commitment
 from app.models import BallotEvent, Choice, RosterEntry
 
 
-async def get_roster_entry(
-    motion_id: uuid.UUID, unit_id: uuid.UUID, session: AsyncSession
+async def get_voter_entry(
+    motion_id: uuid.UUID, user_id: uuid.UUID, session: AsyncSession
 ) -> RosterEntry:
     entry = await session.scalar(
         select(RosterEntry).where(
-            RosterEntry.motion_id == motion_id, RosterEntry.unit_id == unit_id
+            RosterEntry.motion_id == motion_id, RosterEntry.user_id == user_id
         )
     )
 
     if entry is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="unknown roster entry")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="voter is not authorized")
 
     return entry
 

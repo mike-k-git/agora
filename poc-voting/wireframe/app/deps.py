@@ -2,7 +2,7 @@ import uuid
 from collections.abc import AsyncIterable
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from web3 import AsyncWeb3
@@ -44,3 +44,28 @@ async def get_motion(motion_id: uuid.UUID, session: SessionDep) -> Motion:
 
 
 MotionDep = Annotated[Motion, Depends(get_motion)]
+
+CHALLENGE_NO_CREDENTIAL = 'Bearer realm="voting-engine"'
+CHALLENGE_INVALID_TOKEN = 'Bearer realm="voting-engine", error="invalid_token", error_description="token is unreadable"'
+
+
+async def get_current_user_id(
+    x_user_id: Annotated[str | None, Header()] = None,
+) -> uuid.UUID:
+    if not x_user_id:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            headers={"WWW-Authenticate": CHALLENGE_NO_CREDENTIAL},
+        )
+    try:
+        user_id = uuid.UUID(x_user_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            headers={"WWW-Authenticate": CHALLENGE_INVALID_TOKEN},
+        ) from exc
+
+    return user_id
+
+
+CurrentUserDep = Annotated[uuid.UUID, Depends(get_current_user_id)]

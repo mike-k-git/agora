@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import chain
 from app.config import settings
-from app.deps import ContractDep, MotionDep, SessionDep, W3Dep
+from app.deps import ContractDep, CurrentUserDep, MotionDep, SessionDep, W3Dep
 from app.merkle import (
     ballot_leaf,
     canonical_weight,
@@ -28,7 +28,7 @@ from app.models import (
     RosterEntry,
 )
 from app.outcome import collapse, decide, quorum, tally
-from app.queries import get_live_ballots, get_roster_entry, leaf_of
+from app.queries import get_live_ballots, get_voter_entry, leaf_of
 from app.schemas import (
     BallotCreate,
     BallotReceipt,
@@ -174,17 +174,18 @@ async def cast_ballot(
     session: SessionDep,
     response: Response,
     motion: MotionDep,
+    current_user: CurrentUserDep,
 ) -> BallotReceipt:
     if motion.motion_status != MotionStatus.open:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
 
     choice = Choice(body.choice.value)
 
-    entry = await get_roster_entry(motion.id, body.unit_id, session)
+    entry = await get_voter_entry(motion.id, current_user, session)
 
     latest = await session.scalar(
         select(BallotEvent)
-        .where(BallotEvent.motion_id == motion.id, BallotEvent.unit_id == body.unit_id)
+        .where(BallotEvent.motion_id == motion.id, BallotEvent.unit_id == entry.unit_id)
         .order_by(BallotEvent.cast_at.desc())
         .limit(1)
     )
@@ -195,11 +196,12 @@ async def cast_ballot(
 
     salt = secrets.token_bytes(32)
     weight = entry.weight
-    c = commitment(body.unit_id, salt)
+    c = commitment(entry.unit_id, salt)
     leaf = ballot_leaf(motion.id, c, choice, weight)
     ballot_event = BallotEvent(
         motion_id=motion.id,
-        unit_id=body.unit_id,
+        unit_id=entry.unit_id,
+        user_id=current_user,
         choice=choice,
         weight=weight,
         salt=salt.hex(),
@@ -215,18 +217,21 @@ async def cast_ballot(
 # It no longer counts toward quorum or the tally.
 
 
-@router.delete("/{motion_id}/ballots/{unit_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{motion_id}/ballots", status_code=status.HTTP_204_NO_CONTENT)
 async def withdraw(
-    motion_id: uuid.UUID, unit_id: uuid.UUID, session: SessionDep, motion: MotionDep
+    motion_id: uuid.UUID,
+    session: SessionDep,
+    motion: MotionDep,
+    current_user: CurrentUserDep,
 ):
     if motion.motion_status != MotionStatus.open:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
 
-    entry = await get_roster_entry(motion.id, unit_id, session)
+    entry = await get_voter_entry(motion.id, current_user, session)
 
     latest = await session.scalar(
         select(BallotEvent)
-        .where(BallotEvent.motion_id == motion.id, BallotEvent.unit_id == unit_id)
+        .where(BallotEvent.motion_id == motion.id, BallotEvent.unit_id == entry.unit_id)
         .order_by(BallotEvent.cast_at.desc())
         .limit(1)
     )
@@ -236,11 +241,12 @@ async def withdraw(
 
     salt = secrets.token_bytes(32)
     weight = entry.weight
-    c = commitment(unit_id, salt)
+    c = commitment(entry.unit_id, salt)
     leaf = ballot_leaf(motion.id, c, Choice.withdrawn, weight)
     ballot_event = BallotEvent(
         motion_id=motion.id,
-        unit_id=unit_id,
+        unit_id=entry.unit_id,
+        user_id=current_user,
         choice=Choice.withdrawn,
         weight=weight,
         salt=salt.hex(),

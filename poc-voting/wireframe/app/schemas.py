@@ -36,11 +36,9 @@ class MotionRead(BaseModel):
 class CastChoice(enum.StrEnum):
     yes = "yes"
     no = "no"
-    abstain = "abstain"
 
 
 class BallotCreate(BaseModel):
-    unit_id: uuid.UUID
     choice: CastChoice
 
 
