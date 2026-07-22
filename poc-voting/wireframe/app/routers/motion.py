@@ -27,7 +27,7 @@ from app.models import (
     RosterCommitment,
     RosterEntry,
 )
-from app.outcome import collapse, decide, quorum, tally
+from app.outcome import WeightedUnit, collapse, decide, quorum, tally
 from app.queries import get_live_ballots, get_voter_entry, leaf_of
 from app.schemas import (
     BallotCreate,
@@ -278,13 +278,17 @@ async def seal(
 
     leaves = [leaf_of(ballot) for ballot in live_ballots]
     root = merkle_root(leaves)
-    yes, no, abstain = tally(live_ballots)
-    roster_entries = await session.scalars(
-        select(RosterEntry).where(RosterEntry.motion_id == motion.id)
-    )
-    eligible = list(roster_entries)
+    yes, no = tally(live_ballots)
+    roster_entries = (
+        await session.scalars(
+            select(RosterEntry).where(RosterEntry.motion_id == motion.id)
+        )
+    ).all()
+
+    collapsed_units = {entry.unit_id: entry.weight for entry in roster_entries}
+
     quorum_met = quorum(
-        live_ballots, eligible, motion.quorum_basis, motion.quorum_threshold
+        live_ballots, collapsed_units, motion.quorum_basis, motion.quorum_threshold
     )
     outcome = decide(yes, no, quorum_met, motion.threshold)
     sig = sign(root, settings.anchor_wallet_private_key)
@@ -335,7 +339,6 @@ async def seal(
         outcome=outcome,
         tally_yes=yes,
         tally_no=no,
-        tally_abstain=abstain,
         quorum_met=quorum_met,
         sealed_root=root.hex(),
         anchored_tx=tx,

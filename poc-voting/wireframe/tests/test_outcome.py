@@ -1,8 +1,9 @@
+import uuid
 from decimal import Decimal as D
 
 import pytest
 
-from app.models import BallotEvent, Choice, Outcome, QuorumBasis, RosterEntry
+from app.models import BallotEvent, Choice, Outcome, QuorumBasis
 from app.outcome import decide, quorum, tally
 
 
@@ -12,11 +13,11 @@ def test_tally_mixed_weights():
         BallotEvent(choice=Choice.yes, weight=D("1.5")),
         BallotEvent(choice=Choice.no, weight=D("1.0")),
     ]
-    assert tally(events) == (D("3.0"), D("1.0"), D("0.5"))
+    assert tally(events) == (D("3.0"), D("1.0"))
 
 
 def test_tally_empty_live():
-    assert tally([]) == (D("0.0"), D("0.0"), D("0.0"))
+    assert tally([]) == (D("0.0"), D("0.0"))
 
 
 def test_tally_withdrawn_guard():
@@ -29,77 +30,127 @@ def test_tally_decimal_exact():
         BallotEvent(choice=Choice.yes, weight=D("0.3333")),
         BallotEvent(choice=Choice.yes, weight=D("0.3333")),
     ]
-    assert tally(events) == (D("0.6666"), D("0.0"), D("0.0"))
-
-
-FIXTURE_LIVE = [
-    BallotEvent(choice=Choice.yes, weight=D("1.0")),
-    BallotEvent(choice=Choice.yes, weight=D("1.0")),
-    BallotEvent(choice=Choice.no, weight=D("10.0")),
-]
-
-FIXTURE_ELIGIBLE = [
-    RosterEntry(weight=D("1.0")),
-    RosterEntry(weight=D("1.0")),
-    RosterEntry(weight=D("10.0")),
-    RosterEntry(weight=D("1.0")),
-    RosterEntry(weight=D("1.0")),
-    RosterEntry(weight=D("1.0")),
-    RosterEntry(weight=D("1.0")),
-    RosterEntry(weight=D("1.0")),
-    RosterEntry(weight=D("1.0")),
-    RosterEntry(weight=D("1.0")),
-]
+    assert tally(events) == (D("0.6666"), D("0.0"))
 
 
 @pytest.mark.parametrize(
     ("live", "eligible", "basis", "threshold", "expected"),
     [
         (
-            FIXTURE_LIVE[:2],
-            FIXTURE_ELIGIBLE[:3],
+            [
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+            ],
+            {
+                uuid.uuid4(): D("1.0000"),
+                uuid.uuid4(): D("1.0000"),
+                uuid.uuid4(): D("1.0000"),
+            },
             QuorumBasis.headcount,
             D("0.5"),
             True,
         ),
         (
-            FIXTURE_LIVE[:3],
-            FIXTURE_ELIGIBLE[:7],
+            [
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+            ],
+            {
+                uuid.uuid4(): D("1.0000"),
+                uuid.uuid4(): D("1.0000"),
+                uuid.uuid4(): D("1.0000"),
+            },
             QuorumBasis.headcount,
             D("0.5"),
             False,
         ),
         (
-            FIXTURE_LIVE[:3],
-            FIXTURE_ELIGIBLE[:7],
+            [
+                BallotEvent(choice=Choice.yes, weight=D("2.5000")),
+            ],
+            {
+                uuid.uuid4(): D("2.5000"),
+                uuid.uuid4(): D("1.0000"),
+                uuid.uuid4(): D("1.0000"),
+            },
             QuorumBasis.weight,
             D("0.5"),
             True,
         ),
         (
-            FIXTURE_LIVE[:2],
-            FIXTURE_ELIGIBLE[:3],
+            [
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+            ],
+            {
+                uuid.uuid4(): D("2.5000"),
+                uuid.uuid4(): D("1.0000"),
+                uuid.uuid4(): D("1.0000"),
+            },
             QuorumBasis.weight,
             D("0.5"),
             False,
         ),
         (
-            FIXTURE_LIVE,
-            FIXTURE_ELIGIBLE,
-            QuorumBasis.headcount,
-            D("0.9001"),
+            [
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+            ],
+            {
+                uuid.uuid4(): D("2.0000"),
+                uuid.uuid4(): D("1.0000"),
+                uuid.uuid4(): D("1.0000"),
+            },
+            QuorumBasis.weight,
+            D("0.5001"),
             False,
         ),
         (
-            FIXTURE_LIVE,
-            FIXTURE_ELIGIBLE,
+            [
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+            ],
+            {
+                uuid.uuid4(): D("2.0000"),
+                uuid.uuid4(): D("1.0000"),
+                uuid.uuid4(): D("1.0000"),
+                uuid.uuid4(): D("1.0000"),
+            },
             QuorumBasis.headcount,
-            D("0.9000"),
+            D("0.5001"),
+            False,
+        ),
+        (
+            [
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+            ],
+            {
+                uuid.uuid4(): D("2.0000"),
+                uuid.uuid4(): D("1.0000"),
+                uuid.uuid4(): D("1.0000"),
+            },
+            QuorumBasis.weight,
+            D("0.5000"),
             True,
         ),
         (
-            FIXTURE_LIVE,
+            [
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+                BallotEvent(choice=Choice.yes, weight=D("1.0000")),
+            ],
+            {
+                uuid.uuid4(): D("2.0000"),
+                uuid.uuid4(): D("1.0000"),
+                uuid.uuid4(): D("1.0000"),
+                uuid.uuid4(): D("1.0000"),
+            },
+            QuorumBasis.headcount,
+            D("0.5000"),
+            True,
+        ),
+        (
             [],
+            {},
             QuorumBasis.headcount,
             D("0"),
             False,
@@ -110,8 +161,10 @@ FIXTURE_ELIGIBLE = [
         "headcount_not_met",
         "weight_met",
         "weight_not_met",
-        "below_threshold",
-        "at_threshold",
+        "below_threshold_weight",
+        "below_threshold_headcount",
+        "at_threshold_weight",
+        "at_threshold_headcount",
         "zero_eligible",
     ],
 )

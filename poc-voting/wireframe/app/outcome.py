@@ -1,6 +1,6 @@
 import uuid
 from decimal import Decimal
-from typing import Protocol, Sequence
+from typing import Mapping, Protocol, Sequence
 
 from app.merkle import WEIGHT_QUANT, canonical_weight
 from app.models import BallotEvent, Choice, Outcome, QuorumBasis
@@ -11,8 +11,8 @@ class WeightedUnit(Protocol):
     weight: Decimal
 
 
-def tally(live: list[BallotEvent]) -> tuple[Decimal, Decimal, Decimal]:
-    yes = no = abstain = Decimal("0")
+def tally(live: Sequence[BallotEvent]) -> tuple[Decimal, Decimal]:
+    yes = no = Decimal("0")
     for event in live:
         if event.choice == Choice.yes:
             yes += event.weight
@@ -21,23 +21,30 @@ def tally(live: list[BallotEvent]) -> tuple[Decimal, Decimal, Decimal]:
         else:
             raise ValueError(f"unexpected choice in live tally: {event.choice!r}")
 
-    return yes, no, abstain
+    return yes, no
+
+
+# numerator is based on get_live_ballots which DISTINCT ON (unit_id),
+# so it yields at most one ballot per unit
 
 
 def quorum(
-    live: list[BallotEvent],
-    eligible: list[WeightedUnit],
+    live: Sequence[BallotEvent],
+    collapsed_units: Mapping[uuid.UUID, Decimal],
     basis: QuorumBasis,
     threshold: Decimal,
 ) -> bool:
-    if not eligible:
+    if not collapsed_units:
         return False
+
     if basis == QuorumBasis.headcount:
-        denominator = len(eligible)
         numerator = len(live)
+        denominator = len(collapsed_units)
     elif basis == QuorumBasis.weight:
-        denominator = sum(e.weight for e in eligible)
         numerator = sum(e.weight for e in live)
+        denominator = sum(collapsed_units.values())
+    else:
+        raise ValueError(f"unknown quorum basis: {basis!r}")
 
     return numerator >= threshold * denominator
 
