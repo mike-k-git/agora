@@ -20,9 +20,6 @@ async def get_roster_entry(
     if entry is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="unknown roster entry")
 
-    if entry.eligible is False:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="unit is not eligible")
-
     return entry
 
 

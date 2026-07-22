@@ -1,6 +1,14 @@
+import uuid
 from decimal import Decimal
+from typing import Protocol, Sequence
 
-from app.models import BallotEvent, Choice, Outcome, QuorumBasis, RosterEntry
+from app.merkle import WEIGHT_QUANT, canonical_weight
+from app.models import BallotEvent, Choice, Outcome, QuorumBasis
+
+
+class WeightedUnit(Protocol):
+    unit_id: uuid.UUID
+    weight: Decimal
 
 
 def tally(live: list[BallotEvent]) -> tuple[Decimal, Decimal, Decimal]:
@@ -10,8 +18,6 @@ def tally(live: list[BallotEvent]) -> tuple[Decimal, Decimal, Decimal]:
             yes += event.weight
         elif event.choice == Choice.no:
             no += event.weight
-        elif event.choice == Choice.abstain:
-            abstain += event.weight
         else:
             raise ValueError(f"unexpected choice in live tally: {event.choice!r}")
 
@@ -20,7 +26,7 @@ def tally(live: list[BallotEvent]) -> tuple[Decimal, Decimal, Decimal]:
 
 def quorum(
     live: list[BallotEvent],
-    eligible: list[RosterEntry],
+    eligible: list[WeightedUnit],
     basis: QuorumBasis,
     threshold: Decimal,
 ) -> bool:
@@ -44,3 +50,14 @@ def decide(yes: Decimal, no: Decimal, quorum_met: bool, threshold: Decimal) -> O
     if yes >= threshold * (yes + no):
         return Outcome.passed
     return Outcome.failed
+
+
+def collapse(roster: Sequence[WeightedUnit]) -> dict[uuid.UUID, Decimal]:
+    units: dict[uuid.UUID, Decimal] = {}
+    for entry in roster:
+        if entry.unit_id in units and canonical_weight(
+            entry.weight
+        ) != canonical_weight(units[entry.unit_id]):
+            raise ValueError(f"weight mismatch: {entry.unit_id!r}")
+        units[entry.unit_id] = entry.weight.quantize(WEIGHT_QUANT)
+    return units

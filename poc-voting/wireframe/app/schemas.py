@@ -9,6 +9,20 @@ from app.merkle import canonical_weight
 from app.models import Choice, MotionStatus, Outcome, QuorumBasis
 
 
+class RosterRow(BaseModel):
+    user_id: uuid.UUID
+    unit_id: uuid.UUID
+    weight: Decimal
+
+
+class MotionOpen(BaseModel):
+    id: uuid.UUID
+    threshold: Decimal
+    quorum_basis: QuorumBasis
+    quorum_threshold: Decimal
+    roster: list[RosterRow]
+
+
 class MotionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
