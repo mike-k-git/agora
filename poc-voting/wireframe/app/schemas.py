@@ -73,16 +73,6 @@ class Receipt(BaseModel):
         return canonical_weight(v)
 
 
-class TallyLeaf(BaseModel):
-    choice: Choice
-    weight: Decimal
-    commitment: str
-
-    @field_serializer("weight")
-    def serialize_weight(self, v: Decimal) -> str:
-        return canonical_weight(v)
-
-
 class TallyResponce(BaseModel):
     motion_id: uuid.UUID
     outcome: Outcome
@@ -92,8 +82,6 @@ class TallyResponce(BaseModel):
     sealed_root: str
     anchored_tx: str
     sealed_at: datetime
-    leaves: list[TallyLeaf]
-    participants: list[uuid.UUID]
 
 
 class RosterEntryRead(BaseModel):

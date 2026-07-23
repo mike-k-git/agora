@@ -37,7 +37,6 @@ from app.schemas import (
     RosterEntryRead,
     RosterResponce,
     SignedRoot,
-    TallyLeaf,
     TallyResponce,
 )
 from app.signing import sign
@@ -406,8 +405,6 @@ async def published_tally(motion_id: uuid.UUID, session: SessionDep, motion: Mot
     if motion.motion_status != MotionStatus.closed:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not closed")
 
-    live_ballots = await get_live_ballots(motion.id, session)
-
     decision = await session.scalar(
         select(Decision).where(Decision.motion_id == motion.id)
     )
@@ -418,10 +415,6 @@ async def published_tally(motion_id: uuid.UUID, session: SessionDep, motion: Mot
             detail="closed motion does not have a decision",
         )
 
-    verify_root(
-        sorted([leaf_of(ballot) for ballot in live_ballots]), decision.sealed_root
-    )
-
     return TallyResponce(
         motion_id=motion.id,
         outcome=decision.outcome,
@@ -431,15 +424,6 @@ async def published_tally(motion_id: uuid.UUID, session: SessionDep, motion: Mot
         sealed_root=decision.sealed_root,
         anchored_tx=decision.anchored_tx,
         sealed_at=decision.sealed_at,
-        leaves=[
-            TallyLeaf(
-                choice=ballot.choice,
-                weight=ballot.weight,
-                commitment=commitment(ballot.unit_id, bytes.fromhex(ballot.salt)).hex(),
-            )
-            for ballot in live_ballots
-        ],
-        participants=[ballot.unit_id for ballot in live_ballots],
     )
 
 

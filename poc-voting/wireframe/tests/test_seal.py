@@ -132,13 +132,11 @@ async def test_full_flow(client, chain, db_session):
         "sealed_root",
         "anchored_tx",
         "sealed_at",
-        "leaves",
-        "participants",
     }
 
-    assert sorted(tally_data["participants"]) == sorted(
-        [str(shared_unit), str(single_unit_c), str(single_unit_d)]
-    )
+    no_receipt = await client.get(f"/motions/{motion_id!s}/receipt/{silent_unit!s}")
+
+    assert no_receipt.status_code == 404
 
     receipt = await client.get(f"/motions/{motion_id!s}/receipt/{single_unit_d!s}")
 
@@ -146,7 +144,6 @@ async def test_full_flow(client, chain, db_session):
 
     receipt_data = receipt.json()
 
-    assert receipt_data == {}
     leaf = rebuild_leaf(receipt_data)
     built = fold_path(
         leaf,
