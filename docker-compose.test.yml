@@ -1,0 +1,9 @@
+# docker-compose.test.yml
+services:
+  core-backend:
+    command: npm test
+    environment:
+      - NODE_ENV=test
+
+  vms:
+    command: pytest tests/ -v

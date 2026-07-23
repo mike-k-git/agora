@@ -1,0 +1,106 @@
+# docker-compose.base.yml
+
+services:
+  nginx:
+    image: nginx:alpine
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - core-backend
+      - vms
+
+  core-backend:
+    build:
+      context: ./core/backend
+    environment:
+      - DATABASE_URL=${CORE_DATABASE_URL}
+      - VMS_URL=http://vms:8000
+      - VMS_SECRET=${VMS_SECRET}
+      - JWT_SECRET=${JWT_SECRET}
+    depends_on:
+      core-db:
+        condition: service_healthy
+
+  core-frontend:
+    build:
+      context: ./core/frontend
+    depends_on:
+      - core-backend
+
+  core-db:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_DB=${CORE_DB_NAME}
+      - POSTGRES_USER=${CORE_DB_USER}
+      - POSTGRES_PASSWORD=${CORE_DB_PASSWORD}
+    volumes:
+      - core-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${CORE_DB_USER} -d ${CORE_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  vms:
+    build:
+      context: ./vms
+    environment:
+      - DATABASE_URL=${VMS_DATABASE_URL}
+      - VMS_SECRET=${VMS_SECRET}
+      - BLOCKCHAIN_RPC_URL=${BLOCKCHAIN_RPC_URL}
+    depends_on:
+      vms-db:
+        condition: service_healthy
+
+  vms-db:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_DB=${VMS_DB_NAME}
+      - POSTGRES_USER=${VMS_DB_USER}
+      - POSTGRES_PASSWORD=${VMS_DB_PASSWORD}
+    volumes:
+      - vms-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${VMS_DB_USER} -d ${VMS_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  elasticsearch:
+    image: elasticsearch:8.12.0
+    environment:
+      - discovery.type=single-node
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+      - xpack.security.enabled=false
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  logstash:
+    image: logstash:8.12.0
+    volumes:
+      - ./infra/elk/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  kibana:
+    image: kibana:8.12.0
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+volumes:
+  core-db-data:
+  vms-db-data:
+  es-data:
+
+networks:
+  default:
+    name: agora-network
