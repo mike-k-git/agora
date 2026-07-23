@@ -97,8 +97,6 @@ class TallyResponce(BaseModel):
 
 
 class RosterEntryRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
     unit_id: uuid.UUID
     weight: Decimal
 

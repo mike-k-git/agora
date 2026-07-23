@@ -27,7 +27,7 @@ from app.models import (
     RosterCommitment,
     RosterEntry,
 )
-from app.outcome import WeightedUnit, collapse, decide, quorum, tally
+from app.outcome import collapse, decide, quorum, tally
 from app.queries import get_live_ballots, get_voter_entry, leaf_of
 from app.schemas import (
     BallotCreate,
@@ -469,13 +469,21 @@ async def published_roster(
         )
     ).all()
 
+    collapsed_units = {entry.unit_id: entry.weight for entry in entries}
+
     verify_root(
-        [roster_leaf(e.motion_id, e.unit_id, e.weight) for e in entries],
+        [
+            roster_leaf(motion.id, unit_id, weight)
+            for unit_id, weight in collapsed_units.items()
+        ],
         roster.merkle_root,
     )
 
     return RosterResponce(
-        motion_id=roster.motion_id,
+        motion_id=motion.id,
         frozen_at=roster.frozen_at,
-        entries=[RosterEntryRead.model_validate(entry) for entry in entries],
+        entries=[
+            RosterEntryRead(unit_id=unit_id, weight=weight)
+            for unit_id, weight in collapsed_units.items()
+        ],
     )
