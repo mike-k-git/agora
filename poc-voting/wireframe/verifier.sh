@@ -66,9 +66,10 @@ while [[ $leaf_count -gt 1 ]]; do
   leaf_count="$(((leaf_count + 1) / 2))"
 done
 
-if [[ $leaf == $root ]]; then
-  echo "$leaf = $root"
+if [[ $leaf == "$root" ]]; then
+  echo "receipt is verified"
   exit 0
 fi
 
+>&2 echo "receipt is malformed"
 exit 1

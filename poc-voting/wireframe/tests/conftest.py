@@ -1,8 +1,8 @@
-from decimal import Decimal
 import json
 import os
-from pathlib import Path
 import uuid
+from decimal import Decimal
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -13,7 +13,7 @@ from web3 import AsyncWeb3, Web3
 from app import main as app_main
 from app.config import settings
 from app.db import Base
-from app.deps import get_current_user_id, get_session
+from app.deps import get_session
 from app.fixtures import FIXTURE_ROSTER
 from app.main import app
 from app.models import Motion, MotionStatus, QuorumBasis, RosterEntry
