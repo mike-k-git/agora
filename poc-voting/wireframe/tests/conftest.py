@@ -72,7 +72,8 @@ async def chain():  # assumes Anvil up + Anchors deployed (CI/D-B8.1)
     ]
 
     contract = w3.eth.contract(
-        address=Web3.to_checksum_address(settings.anchor_contract_address), abi=abi
+        address=Web3.to_checksum_address(settings.anchor_contract_address),
+        abi=abi,
     )
     app.state.w3 = w3
     app.state.contract = contract

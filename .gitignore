@@ -3,6 +3,9 @@
 .env.prod
 .env
 
+# Keys / secrets - never commit these
+*.pem
+
 # Dependencies
 node_modules/
 .pnpm-store/

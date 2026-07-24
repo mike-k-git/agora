@@ -16,7 +16,8 @@ async def lifespan(app: FastAPI):
     abi = json.loads((Path(__file__).parent / "Anchors.abi.json").read_text())["abi"]
 
     app.state.contract = app.state.w3.eth.contract(
-        address=Web3.to_checksum_address(settings.anchor_contract_address), abi=abi
+        address=Web3.to_checksum_address(settings.anchor_contract_address),
+        abi=abi,
     )
     try:
         yield

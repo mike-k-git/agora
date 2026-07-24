@@ -23,11 +23,19 @@ services:
       ANCHOR_CONTRACT_ADDRESS: ${ANCHOR_CONTRACT_ADDRESS}
       ANCHOR_WALLET_PRIVATE_KEY: ${ANCHOR_WALLET_PRIVATE_KEY}
       RPC_URL: http://anvil-node:8545
-
+      ISSUER: ${ISSUER}
+      USER_TOKEN__PUBLIC_KEY_FILE: /run/keys/user_pub.pem
+      USER_TOKEN__AUDIENCE_KEY: ${USER_TOKEN__AUDIENCE_KEY}
+      USER_TOKEN__TYP: ${USER_TOKEN__TYP}
+      SERVICE_TOKEN__PUBLIC_KEY_FILE: /run/keys/service_pub.pem
+      SERVICE_TOKEN__AUDIENCE_KEY: ${SERVICE_TOKEN__AUDIENCE_KEY}
+      SERVICE_TOKEN__TYP: ${SERVICE_TOKEN__TYP}
     ports:
       - "8000:8000"
     volumes:
       - ./wireframe/app:/app/app
+      - ./secrets/user_pub.pem:/run/keys/user_pub.pem:ro
+      - ./secrets/service_pub.pem:/run/keys/service_pub.pem:ro
     depends_on:
       db:
         condition: service_healthy
