@@ -23,6 +23,10 @@ TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
 
 @pytest_asyncio.fixture
 async def db_engine():
+    assert (
+        "_test" in TEST_DATABASE_URL and str(settings.database_dsn) != TEST_DATABASE_URL
+    ), "refusing to run destructive schema setup against a non-test database"
+
     engine = create_async_engine(TEST_DATABASE_URL)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
