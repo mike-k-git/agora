@@ -1,0 +1,77 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import jwt
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+USER_PRIVATE_KEY = """
+-----BEGIN EC PRIVATE KEY-----
+MHcCAQEEICxuTIMkDFXPVeOuzxx5Tw97t4pTd/1rvGeeWRGMUkHjoAoGCCqGSM49
+AwEHoUQDQgAE1ot9+qb99z1LYqOddnvj7OkSiQ46+dokUKzRaucJIB0cmHIaK60A
+WVWeoLuYda9pHupSMiYAInOJiuIjG3lypg==
+-----END EC PRIVATE KEY-----
+"""
+
+SERVICE_PRIVATE_KEY = """
+-----BEGIN EC PRIVATE KEY-----
+MHcCAQEEIFvvtd3sPjIJwOy6LWLdW5GKsl6cPjFzvAPiTXOCr2gsoAoGCCqGSM49
+AwEHoUQDQgAEHvkHE8ME8eskkxfCoXfVumkhlQSX03i8JJF2eXVRexPv+FYkmSxx
+omUxQ6qcdvxXfmI+tfzfcgSqXSWTw8+ewA==
+-----END EC PRIVATE KEY-----
+"""
+
+
+# sub is a uuid | str union because the service sub is the plain string "core"
+
+
+def mint(
+    private_pem: str,
+    *,
+    iss: str,
+    aud: str,
+    typ: str,
+    sub: uuid.UUID | str,
+    exp_delta=timedelta(minutes=5),
+) -> str:
+    return jwt.encode(
+        {
+            "iss": iss,
+            "aud": aud,
+            "sub": str(sub),
+            "exp": datetime.now(tz=UTC) + exp_delta,
+        },
+        private_pem,
+        algorithm="ES256",
+        headers={"typ": typ},
+    )
+
+
+def public_key(private_pem: str) -> EllipticCurvePublicKey:
+    key = load_pem_private_key(private_pem.encode(), password=None).public_key()
+    assert isinstance(key, EllipticCurvePublicKey)
+    return key
+
+
+def bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def user_token(sub: uuid.UUID | str) -> str:
+    return mint(
+        USER_PRIVATE_KEY,
+        iss="core",
+        aud="cast-withdraw",
+        typ="voting-user+jwt",
+        sub=sub,
+    )
+
+
+def service_token() -> str:
+    return mint(
+        SERVICE_PRIVATE_KEY,
+        iss="core",
+        aud="open-seal",
+        typ="voting-service+jwt",
+        sub="core",
+    )

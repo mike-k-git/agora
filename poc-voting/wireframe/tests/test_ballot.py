@@ -7,9 +7,10 @@ from sqlalchemy import select
 from app.models import BallotEvent, Choice, MotionStatus
 from app.queries import get_live_ballots
 from app.schemas import RosterRow
+from tests.auth_helpers import bearer, user_token
 
 
-async def test_cast_ballot_without_auth_header(client, make_motion):
+async def test_cast_ballot_without_auth_header(client, make_motion, auth_keys):
     motion = await make_motion()
 
     r = await client.post(f"/motions/{motion.id!s}/ballots", json={"choice": "yes"})
@@ -18,25 +19,27 @@ async def test_cast_ballot_without_auth_header(client, make_motion):
     assert r.headers["WWW-Authenticate"] == 'Bearer realm="voting-engine"'
 
 
-async def test_cast_ballot_with_unreadable_token(client, make_motion):
+async def test_cast_ballot_with_unreadable_token(client, make_motion, auth_keys):
     motion = await make_motion()
-    headers = {"X-User-Id": "garbage"}
     r = await client.post(
-        f"/motions/{motion.id!s}/ballots", json={"choice": "yes"}, headers=headers
+        f"/motions/{motion.id!s}/ballots",
+        json={"choice": "yes"},
+        headers=bearer("unreadable"),
     )
 
     assert r.status_code == 401
-    assert (
-        r.headers["WWW-Authenticate"]
-        == 'Bearer realm="voting-engine", error="invalid_token", error_description="token is unreadable"'
+    assert r.headers["WWW-Authenticate"] == (
+        'Bearer realm="voting-engine", error="invalid_token", '
+        'error_description="The access token is invalid"'
     )
 
 
-async def test_cast_ballot_user_not_on_roster(client, make_motion):
+async def test_cast_ballot_user_not_on_roster(client, make_motion, auth_keys):
     motion = await make_motion()
-    headers = {"X-User-Id": "a9ebc986-de7f-4a73-8915-c03ab41c0d46"}
     r = await client.post(
-        f"/motions/{motion.id!s}/ballots", json={"choice": "yes"}, headers=headers
+        f"/motions/{motion.id!s}/ballots",
+        json={"choice": "yes"},
+        headers=bearer(user_token("a9ebc986-de7f-4a73-8915-c03ab41c0d46")),
     )
 
     assert r.status_code == 403
@@ -51,7 +54,7 @@ async def test_cast_ballot_auth_checked_first(client):
     assert r.headers["WWW-Authenticate"] == 'Bearer realm="voting-engine"'
 
 
-async def test_shared_unit_override(client, make_motion, db_session):
+async def test_shared_unit_override(client, make_motion, db_session, auth_keys):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
     user_b = uuid.UUID("bbcc28bc-7370-4410-9b45-576b41a1c3cf")
@@ -68,7 +71,7 @@ async def test_shared_unit_override(client, make_motion, db_session):
     r_a1 = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(user_a)},
+        headers=bearer(user_token(user_a)),
     )
 
     assert r_a1.status_code == 201
@@ -76,7 +79,7 @@ async def test_shared_unit_override(client, make_motion, db_session):
     r_b1 = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "no"},
-        headers={"X-User-Id": str(user_b)},
+        headers=bearer(user_token(user_b)),
     )
 
     assert r_b1.status_code == 201
@@ -110,7 +113,7 @@ async def test_shared_unit_override(client, make_motion, db_session):
     r_a2 = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(user_a)},
+        headers=bearer(user_token(user_a)),
     )
 
     assert r_a2.status_code == 201
@@ -132,7 +135,7 @@ async def test_shared_unit_override(client, make_motion, db_session):
     assert r_a2.json()["leaf_hash"] == live_ballot_events[0].leaf_hash
 
 
-async def test_receipt_does_not_identify_caster(client, make_motion):
+async def test_receipt_does_not_identify_caster(client, make_motion, auth_keys):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
 
@@ -144,7 +147,7 @@ async def test_receipt_does_not_identify_caster(client, make_motion):
     r = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert r.status_code == 201
@@ -158,7 +161,7 @@ async def test_receipt_does_not_identify_caster(client, make_motion):
     assert len(receipt["leaf_hash"]) == 64
 
 
-async def test_concurring_cast_is_noop(client, make_motion, db_session):
+async def test_concurring_cast_is_noop(client, make_motion, db_session, auth_keys):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
     user_b = uuid.UUID("bbcc28bc-7370-4410-9b45-576b41a1c3cf")
@@ -172,7 +175,7 @@ async def test_concurring_cast_is_noop(client, make_motion, db_session):
     r_a = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(user_a)},
+        headers=bearer(user_token(user_a)),
     )
 
     assert r_a.status_code == 201
@@ -182,7 +185,7 @@ async def test_concurring_cast_is_noop(client, make_motion, db_session):
     r_b = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(user_b)},
+        headers=bearer(user_token(user_a)),
     )
 
     assert r_b.status_code == 200
@@ -218,7 +221,7 @@ async def test_coowner_can_override_with_withdrawal(client, make_motion, db_sess
     a_casts_yes = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(user_a)},
+        headers=bearer(user_token(user_a)),
     )
 
     assert a_casts_yes.status_code == 201
@@ -230,7 +233,7 @@ async def test_coowner_can_override_with_withdrawal(client, make_motion, db_sess
 
     b_withdraws = await client.delete(
         f"/motions/{motion.id!s}/ballots",
-        headers={"X-User-Id": str(user_b)},
+        headers=bearer(user_token(user_b)),
     )
 
     assert b_withdraws.status_code == 204
@@ -269,7 +272,7 @@ async def test_withdrawing_without_prior_ballot_is_noop(
 
     withdraws = await client.delete(
         f"/motions/{motion.id!s}/ballots",
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert withdraws.status_code == 204
@@ -301,7 +304,7 @@ async def test_withdrawing_twice(client, make_motion, db_session):
     casts_yes = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert casts_yes.status_code == 201
@@ -313,7 +316,7 @@ async def test_withdrawing_twice(client, make_motion, db_session):
 
     withdraws = await client.delete(
         f"/motions/{motion.id!s}/ballots",
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert withdraws.status_code == 204
@@ -334,7 +337,7 @@ async def test_withdrawing_twice(client, make_motion, db_session):
 
     withdraws_again = await client.delete(
         f"/motions/{motion.id!s}/ballots",
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert withdraws_again.status_code == 204
@@ -366,7 +369,7 @@ async def test_reentry_after_withdrawal(client, make_motion, db_session):
     casts_yes = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert casts_yes.status_code == 201
@@ -378,7 +381,7 @@ async def test_reentry_after_withdrawal(client, make_motion, db_session):
 
     withdraws = await client.delete(
         f"/motions/{motion.id!s}/ballots",
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert withdraws.status_code == 204
@@ -400,7 +403,7 @@ async def test_reentry_after_withdrawal(client, make_motion, db_session):
     casts_no = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "no"},
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert casts_no.status_code == 201
@@ -433,7 +436,7 @@ async def test_withdrawal_without_header(client, make_motion, db_session):
     casts_yes = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert casts_yes.status_code == 201
@@ -478,7 +481,7 @@ async def test_rejected_choices(client, make_motion, choice):
     casts_wrong_choice = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": choice},
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert casts_wrong_choice.status_code == 422
@@ -501,7 +504,7 @@ async def test_unit_id_in_body_is_ignored(client, make_motion, db_session):
     casts_for_unit_a = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "yes", "unit_id": str(unit_b)},
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert casts_for_unit_a.status_code == 201
@@ -555,14 +558,14 @@ async def test_cast_and_withdraw_against_not_open_motion(
     casts_against_not_open_motion = await client.post(
         f"/motions/{motion.id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert casts_against_not_open_motion.status_code == 409
 
     withdraws_against_not_open_motion = await client.delete(
         f"/motions/{motion.id!s}/ballots",
-        headers={"X-User-Id": str(user)},
+        headers=bearer(user_token(user)),
     )
 
     assert withdraws_against_not_open_motion.status_code == 409

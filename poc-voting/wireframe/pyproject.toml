@@ -14,6 +14,7 @@ dependencies = [
   "saq[redis]>=0.26",
   "httpx>=0.28",
   "web3>=7.16",
+  "pyjwt[crypto]>=2.13",
 ]
 
 [project.optional-dependencies]

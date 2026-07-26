@@ -17,6 +17,7 @@ from app.deps import get_session
 from app.fixtures import FIXTURE_ROSTER
 from app.main import app
 from app.models import Motion, MotionStatus, QuorumBasis, RosterEntry
+from tests.auth_helpers import SERVICE_PRIVATE_KEY, USER_PRIVATE_KEY, public_key
 
 TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
 
@@ -66,10 +67,10 @@ async def client(db_engine):
 
 
 @pytest_asyncio.fixture
-async def chain():  # assumes Anvil up + Anchors deployed (CI/D-B8.1)
+async def chain():
     w3 = AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(settings.rpc_url))
     if not await w3.is_connected():
-        pytest.skip("Anvil not reachable at RPC_URL — bring the stack up (D-B8.1)")
+        pytest.skip("Anvil not reachable at RPC_URL")
 
     abi = json.loads((Path(app_main.__file__).parent / "Anchors.abi.json").read_text())[
         "abi"
@@ -85,6 +86,12 @@ async def chain():  # assumes Anvil up + Anchors deployed (CI/D-B8.1)
         yield w3
     finally:
         await w3.provider.disconnect()
+
+
+@pytest_asyncio.fixture
+async def auth_keys():
+    app.state.user_key = public_key(USER_PRIVATE_KEY)
+    app.state.service_key = public_key(SERVICE_PRIVATE_KEY)
 
 
 @pytest_asyncio.fixture

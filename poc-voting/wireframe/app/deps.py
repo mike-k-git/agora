@@ -1,13 +1,18 @@
 import uuid
 from collections.abc import AsyncIterable
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import Depends, Header, HTTPException, Request, status
+import jwt
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from web3 import AsyncWeb3
 from web3.contract import AsyncContract
 
+from app.auth import verify_token
+from app.config import TokenPolicy, settings
 from app.db import AsyncSessionLocal
 from app.models import Motion
 
@@ -46,26 +51,64 @@ async def get_motion(motion_id: uuid.UUID, session: SessionDep) -> Motion:
 MotionDep = Annotated[Motion, Depends(get_motion)]
 
 CHALLENGE_NO_CREDENTIAL = 'Bearer realm="voting-engine"'
-CHALLENGE_INVALID_TOKEN = 'Bearer realm="voting-engine", error="invalid_token", error_description="token is unreadable"'
+CHALLENGE_INVALID_TOKEN = (
+    'Bearer realm="voting-engine", error="invalid_token", '
+    'error_description="The access token is invalid"'
+)
 
 
-async def get_current_user_id(
-    x_user_id: Annotated[str | None, Header()] = None,
-) -> uuid.UUID:
-    if not x_user_id:
+def require_bearer(
+    creds: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
+    ],
+) -> HTTPAuthorizationCredentials:
+    if creds is None:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
             headers={"WWW-Authenticate": CHALLENGE_NO_CREDENTIAL},
         )
+    return creds
+
+
+type Creds = Annotated[HTTPAuthorizationCredentials, Depends(require_bearer)]
+
+
+def _verify_token(
+    creds: Creds, policy: TokenPolicy, key: EllipticCurvePublicKey
+) -> dict[str, Any]:
     try:
-        user_id = uuid.UUID(x_user_id)
+        claims = verify_token(
+            creds.credentials,
+            key,
+            audience=policy.audience_key,
+            issuer=settings.issuer,
+            typ=policy.typ,
+        )
+    except jwt.InvalidTokenError as exc:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            detail="invalid_token",
+            headers={"WWW-Authenticate": CHALLENGE_INVALID_TOKEN},
+        ) from exc
+    return claims
+
+
+async def current_user_id(request: Request, creds: Creds) -> uuid.UUID:
+    claims = _verify_token(creds, settings.user_token, request.app.state.user_key)
+    try:
+        return uuid.UUID(claims["sub"])
     except ValueError as exc:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
+            detail="invalid_token",
             headers={"WWW-Authenticate": CHALLENGE_INVALID_TOKEN},
         ) from exc
 
-    return user_id
+
+async def current_service(request: Request, creds: Creds) -> str:
+    claims = _verify_token(creds, settings.service_token, request.app.state.service_key)
+    return claims["sub"]
 
 
-CurrentUserDep = Annotated[uuid.UUID, Depends(get_current_user_id)]
+CurrentUserDep = Annotated[uuid.UUID, Depends(current_user_id)]
+CurrentServiceDep = Annotated[str, Depends(current_service)]

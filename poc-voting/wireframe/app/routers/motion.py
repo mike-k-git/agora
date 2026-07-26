@@ -9,7 +9,14 @@ from sqlalchemy.exc import IntegrityError
 
 from app import chain
 from app.config import settings
-from app.deps import ContractDep, CurrentUserDep, MotionDep, SessionDep, W3Dep
+from app.deps import (
+    ContractDep,
+    CurrentServiceDep,
+    CurrentUserDep,
+    MotionDep,
+    SessionDep,
+    W3Dep,
+)
 from app.merkle import (
     ballot_leaf,
     canonical_weight,
@@ -53,6 +60,7 @@ async def open_motion(
     session: SessionDep,
     w3: W3Dep,
     contract: ContractDep,
+    service: CurrentServiceDep,
 ):
     if not body.roster:
         raise HTTPException(
@@ -265,6 +273,7 @@ async def seal(
     w3: W3Dep,
     contract: ContractDep,
     motion: MotionDep,
+    service: CurrentServiceDep,
 ):
     if motion.motion_status not in (MotionStatus.open, MotionStatus.sealing):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="already sealed")
@@ -315,7 +324,7 @@ async def seal(
             if not sealed:
                 raise HTTPException(
                     status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    "root matches on-chain but no Committed log found — inconsistent state",
+                    "root matches on-chain but no Committed log found",
                 ) from exc
             tx = sealed[-1]["transactionHash"].hex()
             motion.motion_status = MotionStatus.closed
@@ -354,7 +363,11 @@ async def seal(
 
 @router.get("/{motion_id}/receipt/{unit_id}")
 async def receipt(
-    motion_id: uuid.UUID, unit_id: uuid.UUID, session: SessionDep, motion: MotionDep
+    motion_id: uuid.UUID,
+    unit_id: uuid.UUID,
+    session: SessionDep,
+    motion: MotionDep,
+    service: CurrentServiceDep,
 ):
     if motion.motion_status != MotionStatus.closed:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not closed")
@@ -401,7 +414,12 @@ async def receipt(
 
 
 @router.get("/{motion_id}/tally")
-async def published_tally(motion_id: uuid.UUID, session: SessionDep, motion: MotionDep):
+async def published_tally(
+    motion_id: uuid.UUID,
+    session: SessionDep,
+    motion: MotionDep,
+    service: CurrentServiceDep,
+):
     if motion.motion_status != MotionStatus.closed:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not closed")
 
@@ -429,7 +447,10 @@ async def published_tally(motion_id: uuid.UUID, session: SessionDep, motion: Mot
 
 @router.get("/{motion_id}/roster")
 async def published_roster(
-    motion_id: uuid.UUID, session: SessionDep, motion: MotionDep
+    motion_id: uuid.UUID,
+    session: SessionDep,
+    motion: MotionDep,
+    service: CurrentServiceDep,
 ):
     if motion.motion_status not in (
         MotionStatus.open,

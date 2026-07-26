@@ -3,13 +3,14 @@ import json
 import shutil
 import uuid
 from decimal import Decimal
-from hashlib import sha256
 from pathlib import Path
 
 import pytest
 from sqlalchemy import select
 
 from app.models import Decision, Outcome
+from tests.auth_helpers import bearer, service_token, user_token
+from tests.merkle_helpers import fold_path, rebuild_leaf
 
 _MISSING = [t for t in ("bash", "jq", "xxd", "sha256sum") if shutil.which(t) is None]
 
@@ -17,7 +18,7 @@ SCRIPT = Path(__file__).parent.parent / "verifier.sh"
 
 
 @pytest.mark.skipif(bool(_MISSING), reason=f"verifier.sh needs: {', '.join(_MISSING)}")
-async def test_receipt_verifier_with_shell_oracle(client, chain, db_session):
+async def test_receipt_verifier_with_shell_oracle(client, chain, db_session, auth_keys):
     shared_unit = uuid.UUID("d189490f-4895-4926-8422-16e958ef681c")
     coowner_a = uuid.UUID("8aa0c58e-3f4d-4488-a178-68a855dd17fc")
     coowner_b = uuid.UUID("4c97a9dc-6b29-4e79-9a6e-b4c03adb1045")
@@ -66,41 +67,48 @@ async def test_receipt_verifier_with_shell_oracle(client, chain, db_session):
             },
         ],
     }
-    open_motion = await client.post("/motions/open", json=payload)
+    open_motion = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
     assert open_motion.status_code == 200
 
     casts_coowner_a = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(coowner_a)},
+        headers=bearer(user_token(coowner_a)),
     )
     assert casts_coowner_a.status_code == 201
 
     casts_user_c = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(user_c)},
+        headers=bearer(user_token(user_c)),
     )
     assert casts_user_c.status_code == 201
 
     casts_user_d = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "no"},
-        headers={"X-User-Id": str(user_d)},
+        headers=bearer(user_token(user_d)),
     )
     assert casts_user_d.status_code == 201
 
     casts_coowner_b = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(coowner_b)},
+        headers=bearer(user_token(coowner_b)),
     )
     assert casts_coowner_b.status_code == 200
 
-    seal = await client.post(f"/motions/{motion_id!s}/seal")
+    seal = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
     assert seal.status_code == 200, seal.text
 
-    receipt = await client.get(f"/motions/{motion_id!s}/receipt/{single_unit_d!s}")
+    receipt = await client.get(
+        f"/motions/{motion_id!s}/receipt/{single_unit_d!s}",
+        headers=bearer(service_token()),
+    )
     assert receipt.status_code == 200
 
     proc = await asyncio.create_subprocess_exec(
@@ -182,39 +190,43 @@ async def test_full_flow(client, chain, db_session):
         ],
     }
 
-    open_motion = await client.post("/motions/open", json=payload)
+    open_motion = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
 
     assert open_motion.status_code == 200
 
     casts_coowner_a = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(coowner_a)},
+        headers=bearer(user_token(coowner_a)),
     )
     assert casts_coowner_a.status_code == 201
 
     casts_user_c = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(user_c)},
+        headers=bearer(user_token(user_c)),
     )
     assert casts_user_c.status_code == 201
 
     casts_user_d = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "no"},
-        headers={"X-User-Id": str(user_d)},
+        headers=bearer(user_token(user_d)),
     )
     assert casts_user_d.status_code == 201
 
     casts_coowner_b = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers={"X-User-Id": str(coowner_b)},
+        headers=bearer(user_token(coowner_b)),
     )
     assert casts_coowner_b.status_code == 200
 
-    seal = await client.post(f"/motions/{motion_id!s}/seal")
+    seal = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
 
     assert seal.status_code == 200, seal.text
 
@@ -229,7 +241,9 @@ async def test_full_flow(client, chain, db_session):
     assert decision.quorum_met is True
     assert decision.outcome == Outcome.passed
 
-    published_roster = await client.get(f"/motions/{motion_id!s}/roster")
+    published_roster = await client.get(
+        f"/motions/{motion_id!s}/roster", headers=bearer(service_token())
+    )
 
     assert published_roster.status_code == 200
 
@@ -242,7 +256,9 @@ async def test_full_flow(client, chain, db_session):
     ]
     assert len(published_units) == 1
 
-    tally = await client.get(f"/motions/{motion_id!s}/tally")
+    tally = await client.get(
+        f"/motions/{motion_id!s}/tally", headers=bearer(service_token())
+    )
 
     assert tally.status_code == 200
 
@@ -259,11 +275,17 @@ async def test_full_flow(client, chain, db_session):
         "sealed_at",
     }
 
-    no_receipt = await client.get(f"/motions/{motion_id!s}/receipt/{silent_unit!s}")
+    no_receipt = await client.get(
+        f"/motions/{motion_id!s}/receipt/{silent_unit!s}",
+        headers=bearer(service_token()),
+    )
 
     assert no_receipt.status_code == 404
 
-    receipt = await client.get(f"/motions/{motion_id!s}/receipt/{single_unit_d!s}")
+    receipt = await client.get(
+        f"/motions/{motion_id!s}/receipt/{single_unit_d!s}",
+        headers=bearer(service_token()),
+    )
 
     assert receipt.status_code == 200
 
@@ -278,43 +300,3 @@ async def test_full_flow(client, chain, db_session):
     ).hex()
 
     assert built == receipt_data["signed_root"]["root"]
-
-
-def node(left: bytes, right: bytes) -> bytes:
-    return sha256(b"\x01" + left + right).digest()
-
-
-def fold_path(
-    leaf: bytes, leaf_index: int, leaf_count: int, path: list[bytes]
-) -> bytes:
-    i = 0
-    while leaf_count > 1:
-        sibling = leaf_index ^ 1
-        if sibling == leaf_count:
-            pass
-        elif leaf_index % 2 == 0:
-            leaf = node(leaf, path[i])
-            i += 1
-        else:
-            leaf = node(path[i], leaf)
-            i += 1
-        leaf_index //= 2
-        leaf_count = (leaf_count + 1) // 2
-    return leaf
-
-
-def commitment(receipt) -> bytes:
-    print(receipt)
-    u = receipt["unit_id"].encode()
-    msg = b"".join([u, bytes.fromhex(receipt["salt"])])
-    return sha256(msg).digest()
-
-
-def rebuild_leaf(receipt) -> bytes:
-    return sha256(
-        b"\x00"
-        + receipt["motion_id"].encode()
-        + commitment(receipt)
-        + receipt["choice"].encode()
-        + receipt["weight"].encode()
-    ).digest()
