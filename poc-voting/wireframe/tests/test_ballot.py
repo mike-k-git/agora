@@ -571,19 +571,6 @@ async def test_cast_and_withdraw_against_not_open_motion(
 
     assert withdraws_against_not_open_motion.status_code == 409
 
-    # id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    # motion_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("motion.id"))
-    # unit_id: Mapped[uuid.UUID] = mapped_column()
-    # user_id: Mapped[uuid.UUID] = mapped_column()
-    # choice: Mapped[Choice] = mapped_column(SAEnum(Choice, name="choice"))
-    # weight: Mapped[Decimal] = mapped_column(Numeric(10, 4))
-    # salt: Mapped[str] = mapped_column(String(255))
-    # leaf_hash: Mapped[str] = mapped_column(String(255))
-    # cast_at: Mapped[datetime] = mapped_column(
-    #     DateTime(timezone=True), default=func.clock_timestamp()
-    # )
-    # seq: Mapped[int] = mapped_column(BigInteger, Identity())
-
 
 async def test_seq_breaks_cast_at_tie(make_motion, db_session):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
