@@ -1,5 +1,5 @@
-from datetime import UTC, datetime
 import uuid
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -208,7 +208,9 @@ async def test_concurring_cast_is_noop(client, make_motion, db_session, auth_key
     assert all_ballot_events[0].user_id == user_a
 
 
-async def test_coowner_can_override_with_withdrawal(client, make_motion, db_session):
+async def test_coowner_can_override_with_withdrawal(
+    client, make_motion, db_session, auth_keys
+):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
     user_b = uuid.UUID("bbcc28bc-7370-4410-9b45-576b41a1c3cf")
@@ -261,7 +263,7 @@ async def test_coowner_can_override_with_withdrawal(client, make_motion, db_sess
 
 
 async def test_withdrawing_without_prior_ballot_is_noop(
-    client, make_motion, db_session
+    client, make_motion, db_session, auth_keys
 ):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -293,7 +295,7 @@ async def test_withdrawing_without_prior_ballot_is_noop(
     assert len(all_ballot_events) == 0
 
 
-async def test_withdrawing_twice(client, make_motion, db_session):
+async def test_withdrawing_twice(client, make_motion, db_session, auth_keys):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
 
@@ -358,7 +360,7 @@ async def test_withdrawing_twice(client, make_motion, db_session):
     assert len(all_ballot_events) == 2
 
 
-async def test_reentry_after_withdrawal(client, make_motion, db_session):
+async def test_reentry_after_withdrawal(client, make_motion, db_session, auth_keys):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
 
@@ -425,7 +427,7 @@ async def test_reentry_after_withdrawal(client, make_motion, db_session):
     assert len(all_ballot_events) == 3
 
 
-async def test_withdrawal_without_header(client, make_motion, db_session):
+async def test_withdrawal_without_header(client, make_motion, db_session, auth_keys):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
 
@@ -470,7 +472,7 @@ async def test_withdrawal_without_header(client, make_motion, db_session):
 
 
 @pytest.mark.parametrize(("choice"), [("abstain"), (Choice.withdrawn), ("")])
-async def test_rejected_choices(client, make_motion, choice):
+async def test_rejected_choices(client, make_motion, choice, auth_keys):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
 
@@ -492,7 +494,7 @@ async def test_rejected_choices(client, make_motion, choice):
 # With extra="forbid" such request returns 422.
 
 
-async def test_unit_id_in_body_is_ignored(client, make_motion, db_session):
+async def test_unit_id_in_body_is_ignored(client, make_motion, db_session, auth_keys):
     unit_a = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     unit_b = uuid.UUID("5a7e5bdb-b640-49b0-9570-2a3c3db46fba")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -546,7 +548,7 @@ async def test_unit_id_in_body_is_ignored(client, make_motion, db_session):
     ],
 )
 async def test_cast_and_withdraw_against_not_open_motion(
-    make_motion, motion_status, client
+    make_motion, motion_status, client, auth_keys
 ):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")

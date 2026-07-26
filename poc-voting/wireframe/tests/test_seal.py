@@ -140,7 +140,7 @@ async def test_receipt_verifier_with_shell_oracle(client, chain, db_session, aut
     assert proc.returncode == 1, err.decode()
 
 
-async def test_full_flow(client, chain, db_session):
+async def test_full_flow(client, chain, db_session, auth_keys):
     shared_unit = uuid.UUID("d189490f-4895-4926-8422-16e958ef681c")
     coowner_a = uuid.UUID("8aa0c58e-3f4d-4488-a178-68a855dd17fc")
     coowner_b = uuid.UUID("4c97a9dc-6b29-4e79-9a6e-b4c03adb1045")
