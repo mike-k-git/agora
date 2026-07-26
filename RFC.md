@@ -85,11 +85,11 @@ change after that point affects the current motion's tally.
 
 **I5 — Clause supersession, never deletion**
 A clause row is never deleted. A passing motion that amends a clause
-creates a new clause row with `amends_clause_id` pointing to the
+creates a new clause row with `parent_clause_id` pointing to the
 previous version and marks the previous row `superseded`. A passing
 motion that repeals a clause marks it `repealed`. Revival of a repealed
-clause creates a new row with a new clause number and a
-`revived_from_clause_id` soft reference.
+clause creates a new row whose `parent_clause_id` references the repealed
+clause.
 
 ---
 
@@ -118,17 +118,27 @@ re-argued in future sessions.
 
 **D1 — Motion lifecycle**
 ```
-DRAFT → PUBLISHED → OPEN → [sealed] → CLOSED_YES | CLOSED_NO | CANCELLED_NO_QUORUM
-									↘ CANCELLED_BY_ADMIN (available from PUBLISHED or OPEN)
+DRAFT → IN_PROGRESS → PUBLISHED → OPEN → SEAL_IN_PROGRESS
+                                           ├→ CLOSED_YES
+                                           ├→ CLOSED_NO
+                                           ├→ CANCELLED_NO_QUORUM
+                                           └→ SEAL_FAILED
+
+PUBLISHED | OPEN → CANCELLED_BY_ADMIN
 ```
 
 | State | Description |
 |---|---|
 | `DRAFT` | Editable, admin-visible only |
+| `IN_PROGRESS` | Internal preparation is underway before publication. |
 | `PUBLISHED` | Immutable (I3), visible to all eligible residents for reading. No voting yet. Notification sent to all eligible units on transition. |
 | `OPEN` | Voting window active. Scheduler triggers this transition at the configured open timestamp. |
-| `SEALED` | Scheduler triggers at close timestamp. Runs quorum check, builds Merkle tree, anchors on-chain, applies clause amendment if applicable, sets final status, sends result notification. |
+| `SEAL_IN_PROGRESS` | The close job is checking quorum, tallying, building the Merkle tree, and anchoring the result. |
+| `CLOSED_YES` | Sealing completed and the motion passed. |
+| `CLOSED_NO` | Sealing completed and the motion failed. |
+| `CANCELLED_NO_QUORUM` | The frozen roster did not meet quorum. |
 | `CANCELLED_BY_ADMIN` | Available from `PUBLISHED` or `OPEN`. Produces no result, no Merkle commitment. Notification sent with cancellation reason. |
+| `SEAL_FAILED` | Automated sealing retries were exhausted and admin intervention is required. |
 
 ---
 
@@ -352,17 +362,14 @@ _Endpoint list to be completed as implementation progresses._
 
 **Units and temporal relationships**
 
-Ownership and occupancy are temporal:
+Owner and tenant relationships are temporal membership rows:
 ```
-ownership(unit_id, account_id, valid_from, valid_to)
-occupancy(unit_id, account_id, valid_from, valid_to)
+membership(user_id, organization_id, unit_id, type, valid_from, valid_to)
 ```
 
-`valid_to IS NULL` means currently active. A unit may have at most one
-active ownership row and at most one active occupancy row at any time,
-enforced by a partial unique index on `valid_to IS NULL`. When an owner
-sells or a tenant moves out, the departing row gets `valid_to = now()`
-and a new row is inserted — no update to the original row (I1).
+`valid_to IS NULL` means currently active. When an owner sells or a tenant
+moves out, the departing row gets `valid_to = now()` and a new row is
+inserted.
 
 ---
 
@@ -372,24 +379,28 @@ clause(
 id,
 organization_id,
 clause_number          -- string, e.g. "4.2" or "Annex A"
-text,
-status,                -- active | superseded | repealed
-amends_clause_id,      -- nullable FK → clause.id
-revived_from_clause_id,-- nullable FK → clause.id
+title,
+content,
+version,
+parent_clause_id,      -- nullable FK → clause.id
+status,                -- ACTIVE | SUPERSEDED | REPEALED
+valid_from,
+valid_to,
 created_by_motion_id,  -- nullable FK → motion.id
-created_at
+created_at,
+updated_at
 )
 ```
 
 `clause_number` is a string (not integer) to accommodate formats like
-`4.2` or `Annex A`. Current bylaws view: `WHERE status = 'active' ORDER
+`4.2` or `Annex A`. Current bylaws view: `WHERE status = 'ACTIVE' ORDER
 BY clause_number`.
 
 ---
 
 **Motions and roster**
 
-`motion` carries the quorum threshold, motion type, scheduled
+`motion` carries quorum and passing thresholds, motion type, scheduled
 open/close timestamps, status, and all content fields (immutable after
 `PUBLISHED`).
 
@@ -457,26 +468,27 @@ One row per sealed motion.
 proposal(
 id,
 organization_id,
-submitted_by_unit_id,
+submitted_by_membership_id,
 title,
-body,
-status,          -- open | archived
+description,
+status,          -- DRAFT | OPEN | CLOSED | ARCHIVED
 archive_reason,  -- nullable, required on archive
+archived_by_user_id,
 created_at,
-archived_at
+updated_at
 )
 ```
 ```
 proposal_reaction(
+id,
 proposal_id,
-unit_id,
-reaction,        -- up | down
-created_at
+membership_id,
+reaction,        -- boolean up/down representation
+created_at,
+updated_at
 )
 
 ```
-
-One active reaction per unit per proposal — upsert on change.
 
 ---
 
@@ -485,18 +497,17 @@ One active reaction per unit per proposal — upsert on change.
 ```
 notification(
 id,
-organization_id,
-recipient_unit_id, -- nullable; NULL = broadcast to all units in org
+recipient_membership_id,
 type,
-payload,           -- jsonb
-read_at,           -- nullable
+title,
+message,
+payload,                 -- jsonb
+read_at,                 -- nullable
 created_at
 )
 ```
 
-Broadcast notifications have `recipient_unit_id = NULL` and are fanned
-out to individual unit feeds at read time, not write time, to avoid N
-inserts per event.
+Notifications are stored per recipient membership.
 
 ---
 

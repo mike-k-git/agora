@@ -96,8 +96,9 @@ The primary governance surface.
 
 #### Motion list
 
-Two tabs: **Active** (status `PUBLISHED` or `OPEN`) and **Past** (all
-sealed or cancelled motions).
+Two tabs: **Active** (status `PUBLISHED`, `OPEN`, or `SEAL_IN_PROGRESS`) and
+**Past** (all closed or cancelled motions). `DRAFT` and `IN_PROGRESS` are
+admin-only preparation states.
 
 Each card shows:
 - Title
@@ -108,8 +109,9 @@ Each card shows:
 - Voting status for this unit (voted / not yet voted) — active motions
   only
 
-Past motion cards additionally show the final status (`CLOSED YES` /
-`CLOSED NO` / `CANCELLED`) and a result summary.
+Past motion cards additionally show the final status (`CLOSED YES`,
+`CLOSED NO`, `CANCELLED NO QUORUM`, or `CANCELLED BY ADMIN`) and a result
+summary.
 
 #### Motion detail
 
@@ -142,6 +144,7 @@ Form fields:
   mean for this vote)
 - Motion type (`TENANT_VOTING` / `OWNER_VOTING`)
 - Quorum threshold (percentage)
+- Passing threshold (percentage)
 - Scheduled publish date/time
 - Scheduled open date/time
 - Scheduled close date/time
@@ -152,7 +155,8 @@ Form fields:
 Actions:
 - **Save as draft** — motion saved in `DRAFT`, not visible to residents
 - **Publish** — irreversible; confirmation dialog required. Motion moves
-  to `PUBLISHED` and a notification is sent to all eligible units.
+  through `IN_PROGRESS` while publication preparation runs, then to
+  `PUBLISHED`, and a notification is sent to all eligible units.
 
 Once published, no field can be edited. If a correction is needed, the
 motion must be cancelled and a new one created.
