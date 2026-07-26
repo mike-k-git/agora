@@ -1,10 +1,155 @@
-import { PageShell } from "@/components/page-shell";
+"use client";
 
-export default async function UnitDetailPage({
+import { use } from "react";
+import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, Check, Minus } from "lucide-react";
+
+import { PageContainer, Section } from "@/components/page-header";
+import { ErrorState, LoadingState } from "@/components/states";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { api, queryKeys } from "@/lib/api/client";
+import type { UnitParticipation, VoteChoice } from "@/lib/api/types";
+import { formatDate } from "@/lib/format";
+import { fill, t } from "@/lib/i18n";
+import { routes } from "@/lib/routes";
+
+const VOTE_LABEL: Record<VoteChoice, string> = {
+  YES: t.motions.detail.voteYes,
+  NO: t.motions.detail.voteNo,
+  ABSTAIN: t.motions.detail.voteAbstain,
+};
+
+function ParticipationRow({ entry }: { entry: UnitParticipation }) {
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-4 py-3 last:border-b-0">
+      <span
+        aria-hidden
+        className={
+          entry.participated
+            ? "grid size-5 shrink-0 place-items-center rounded-full bg-primary/15 text-primary"
+            : "grid size-5 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"
+        }
+      >
+        {entry.participated ? (
+          <Check className="size-3" />
+        ) : (
+          <Minus className="size-3" />
+        )}
+      </span>
+
+      <Link
+        href={routes.motion(entry.motionId)}
+        className="min-w-0 flex-1 truncate text-sm hover:text-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+      >
+        {entry.motionTitle}
+      </Link>
+
+      {entry.ownChoice ? (
+        <Badge variant="secondary">
+          {fill(t.residents.detail.yourChoice, { choice: VOTE_LABEL[entry.ownChoice] })}
+        </Badge>
+      ) : (
+        <span className="text-xs text-muted-foreground">
+          {entry.participated
+            ? t.residents.detail.participated
+            : t.residents.detail.didNotParticipate}
+        </span>
+      )}
+
+      {entry.sealedAt ? (
+        <span className="text-xs text-muted-foreground">
+          {formatDate(entry.sealedAt)}
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
+export default function UnitDetailPage({
   params,
 }: {
   params: Promise<{ unitId: string }>;
 }) {
-  const { unitId } = await params;
-  return <PageShell title={`Unit ${unitId}`} />;
+  const { unitId } = use(params);
+
+  const { data, isPending, isError, error, refetch } = useQuery({
+    queryKey: queryKeys.resident(unitId),
+    queryFn: () => api.getUnit(unitId),
+  });
+
+  return (
+    <PageContainer className="max-w-3xl">
+      <Button variant="ghost" size="sm" render={<Link href={routes.residents} />}>
+        <ArrowLeft aria-hidden />
+        {t.residents.title}
+      </Button>
+
+      {isPending ? <LoadingState className="mt-4" rows={2} /> : null}
+      {isError ? (
+        <ErrorState className="mt-4" message={error.message} onRetry={() => refetch()} />
+      ) : null}
+
+      {data ? (
+        <article className="mt-4 flex flex-col gap-8">
+          <header>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">
+                {t.residents.unit} {data.unitNumber}
+              </h1>
+              {data.isOwnUnit ? (
+                <Badge variant="secondary">{t.residents.yourUnit}</Badge>
+              ) : null}
+              {data.status === "inactive" ? (
+                <Badge variant="outline" className="text-muted-foreground">
+                  {t.residents.statusInactive}
+                </Badge>
+              ) : null}
+            </div>
+
+            <dl className="mt-4 grid gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-3">
+              <div>
+                <dt className="text-xs text-muted-foreground">{t.residents.owner}</dt>
+                <dd className="mt-0.5 text-sm">
+                  {data.ownerName ?? t.residents.noOwner}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">{t.residents.tenant}</dt>
+                <dd className="mt-0.5 text-sm">
+                  {data.tenantName ?? t.residents.noTenant}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">{t.residents.weight}</dt>
+                <dd className="mt-0.5 text-sm tabular-nums">{data.votingWeight}</dd>
+              </div>
+            </dl>
+          </header>
+
+          <Section title={t.residents.detail.participation}>
+            {data.participation.length === 0 ? (
+              <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
+                {t.residents.detail.participationEmpty}
+              </p>
+            ) : (
+              <>
+                <ul className="overflow-hidden rounded-xl border border-border bg-card">
+                  {data.participation.map((entry) => (
+                    <ParticipationRow key={entry.motionId} entry={entry} />
+                  ))}
+                </ul>
+                {!data.isOwnUnit ? (
+                  <p className="text-xs text-muted-foreground">
+                    {t.residents.detail.choicePrivate}
+                  </p>
+                ) : null}
+              </>
+            )}
+          </Section>
+        </article>
+      ) : null}
+    </PageContainer>
+  );
 }

@@ -1,0 +1,116 @@
+import { CheckCircle2, XCircle } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import type { MotionDecision } from "@/lib/api/types";
+import { formatDateTime, percentage } from "@/lib/format";
+import { fill, t } from "@/lib/i18n";
+
+const TALLY_BAR_CLASS = {
+  yes: "bg-primary",
+  no: "bg-destructive",
+  abstain: "bg-muted-foreground/40",
+} as const;
+
+function TallyRow({
+  label,
+  weight,
+  total,
+  tone,
+}: {
+  label: string;
+  weight: number;
+  total: number;
+  tone: keyof typeof TALLY_BAR_CLASS;
+}) {
+  const share = percentage(weight, total);
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-3 text-sm">
+        <span className="font-medium">{label}</span>
+        <span className="tabular-nums text-muted-foreground">
+          {weight} · {share}%
+        </span>
+      </div>
+      <div
+        className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted"
+        role="img"
+        aria-label={`${label}: ${weight} (${share}%)`}
+      >
+        <div
+          className={`h-full rounded-full ${TALLY_BAR_CLASS[tone]}`}
+          style={{ width: `${share}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function MotionResult({ decision }: { decision: MotionDecision }) {
+  const { participatedWeight, totalEligibleWeight } = decision;
+
+  return (
+    <div className="rounded-xl border border-border bg-card p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-heading text-sm font-semibold">{t.motions.detail.results}</h2>
+        <Badge
+          variant={decision.quorumMet ? "secondary" : "destructive"}
+          className="gap-1.5"
+        >
+          {decision.quorumMet ? (
+            <CheckCircle2 aria-hidden />
+          ) : (
+            <XCircle aria-hidden />
+          )}
+          {decision.quorumMet
+            ? t.motions.detail.quorumMet
+            : t.motions.detail.quorumNotMet}
+        </Badge>
+      </div>
+
+      <div className="mt-4 flex flex-col gap-3">
+        <TallyRow
+          label={t.motions.detail.yesWeight}
+          weight={decision.yesWeight}
+          total={participatedWeight}
+          tone="yes"
+        />
+        <TallyRow
+          label={t.motions.detail.noWeight}
+          weight={decision.noWeight}
+          total={participatedWeight}
+          tone="no"
+        />
+        <TallyRow
+          label={t.motions.detail.abstainWeight}
+          weight={decision.abstainWeight}
+          total={participatedWeight}
+          tone="abstain"
+        />
+      </div>
+
+      <dl className="mt-5 grid gap-3 border-t border-border pt-4 text-sm sm:grid-cols-3">
+        <div>
+          <dt className="text-xs text-muted-foreground">
+            {t.motions.detail.participation}
+          </dt>
+          <dd className="mt-0.5 tabular-nums">
+            {fill(t.motions.detail.participationValue, {
+              participated: participatedWeight,
+              total: totalEligibleWeight,
+            })}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">{t.motions.detail.sealedAt}</dt>
+          <dd className="mt-0.5">{formatDateTime(decision.sealedAt)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">{t.motions.detail.anchoredTx}</dt>
+          <dd className="mt-0.5 font-mono text-xs">
+            {decision.anchoredTx ?? t.common.notAvailable}
+          </dd>
+        </div>
+      </dl>
+    </div>
+  );
+}

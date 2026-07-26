@@ -44,11 +44,15 @@ function Button({
   className,
   variant = "default",
   size = "default",
+  nativeButton,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
   return (
     <ButtonPrimitive
       data-slot="button"
+      // `render` is how this button becomes a link or a menu trigger. Base UI
+      // warns unless it is told the underlying element is not a <button>.
+      nativeButton={nativeButton ?? (props.render ? false : undefined)}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
     />

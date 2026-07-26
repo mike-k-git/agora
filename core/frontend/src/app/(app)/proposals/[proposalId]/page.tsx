@@ -1,10 +1,205 @@
-import { PageShell } from "@/components/page-shell";
+"use client";
 
-export default async function ProposalDetailPage({
+import { use, useState } from "react";
+import Link from "next/link";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Archive, ArrowLeft, ThumbsDown, ThumbsUp } from "lucide-react";
+
+import { PageContainer } from "@/components/page-header";
+import { RelativeTime } from "@/components/relative-time";
+import { ErrorState, LoadingState } from "@/components/states";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useAuth } from "@/context/auth-context";
+import { api, queryKeys } from "@/lib/api/client";
+import type { Reaction } from "@/lib/api/types";
+import { formatDate } from "@/lib/format";
+import { fill, t } from "@/lib/i18n";
+import { routes } from "@/lib/routes";
+
+const MIN_REASON_LENGTH = 10;
+
+export default function ProposalDetailPage({
   params,
 }: {
   params: Promise<{ proposalId: string }>;
 }) {
-  const { proposalId } = await params;
-  return <PageShell title={`Proposal ${proposalId}`} />;
+  const { proposalId } = use(params);
+  const { session } = useAuth();
+  const queryClient = useQueryClient();
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [reason, setReason] = useState("");
+
+  const { data, isPending, isError, error, refetch } = useQuery({
+    queryKey: queryKeys.proposal(proposalId),
+    queryFn: () => api.getProposal(proposalId),
+  });
+
+  function onMutated(updated: typeof data) {
+    if (!updated) return;
+    queryClient.setQueryData(queryKeys.proposal(proposalId), updated);
+    queryClient.invalidateQueries({ queryKey: ["proposals"] });
+    queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
+  }
+
+  const react = useMutation({
+    mutationFn: (reaction: Reaction | null) => api.react(proposalId, reaction),
+    onSuccess: onMutated,
+  });
+
+  const archive = useMutation({
+    mutationFn: () => api.archiveProposal(proposalId, reason),
+    onSuccess: (updated) => {
+      onMutated(updated);
+      queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
+      setArchiveOpen(false);
+      setReason("");
+    },
+  });
+
+  const isArchived = data?.status === "archived";
+
+  return (
+    <PageContainer className="max-w-3xl">
+      <Button variant="ghost" size="sm" render={<Link href={routes.proposals} />}>
+        <ArrowLeft aria-hidden />
+        {t.proposals.title}
+      </Button>
+
+      {isPending ? <LoadingState className="mt-4" rows={2} /> : null}
+      {isError ? (
+        <ErrorState className="mt-4" message={error.message} onRetry={() => refetch()} />
+      ) : null}
+
+      {data ? (
+        <article className="mt-4 flex flex-col gap-6">
+          <header>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <Badge variant="outline" className="font-normal">
+                {fill(t.proposals.submittedBy, { unit: data.submittedByUnit })}
+              </Badge>
+              <RelativeTime iso={data.createdAt} />
+              {isArchived ? (
+                <Badge variant="secondary">{t.proposals.tabArchived}</Badge>
+              ) : null}
+            </div>
+            <h1 className="mt-3 font-heading text-2xl font-semibold tracking-tight text-balance sm:text-3xl">
+              {data.title}
+            </h1>
+          </header>
+
+          <p className="font-doc text-base leading-relaxed text-pretty">{data.body}</p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant={data.myReaction === "up" ? "default" : "outline"}
+              disabled={isArchived || react.isPending}
+              aria-pressed={data.myReaction === "up"}
+              aria-label={t.proposals.thumbsUp}
+              onClick={() => react.mutate(data.myReaction === "up" ? null : "up")}
+            >
+              <ThumbsUp aria-hidden />
+              {data.upCount}
+            </Button>
+            <Button
+              variant={data.myReaction === "down" ? "default" : "outline"}
+              disabled={isArchived || react.isPending}
+              aria-pressed={data.myReaction === "down"}
+              aria-label={t.proposals.thumbsDown}
+              onClick={() => react.mutate(data.myReaction === "down" ? null : "down")}
+            >
+              <ThumbsDown aria-hidden />
+              {data.downCount}
+            </Button>
+            {isArchived ? (
+              <span className="text-xs text-muted-foreground">
+                {t.proposals.reactionLocked}
+              </span>
+            ) : null}
+          </div>
+
+          {react.isError ? <ErrorState message={react.error.message} /> : null}
+
+          {isArchived && data.archiveReason ? (
+            <div className="rounded-xl border border-border bg-muted/50 p-4">
+              <p className="text-xs font-medium text-muted-foreground">
+                {t.proposals.archiveReason}
+              </p>
+              <p className="mt-1.5 text-sm text-pretty">{data.archiveReason}</p>
+              {data.archivedAt ? (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {fill(t.proposals.archivedOn, { date: formatDate(data.archivedAt) })}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {session.isAdmin && !isArchived ? (
+            <div className="rounded-xl border border-dashed border-border bg-card/60 p-4">
+              <h2 className="font-heading text-sm font-semibold">
+                {t.motions.detail.adminActions}
+              </h2>
+              <Button
+                variant="destructive"
+                className="mt-3"
+                onClick={() => setArchiveOpen(true)}
+              >
+                <Archive aria-hidden />
+                {t.proposals.archive}
+              </Button>
+            </div>
+          ) : null}
+        </article>
+      ) : null}
+
+      <Dialog open={archiveOpen} onOpenChange={setArchiveOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t.proposals.archiveTitle}</DialogTitle>
+            <DialogDescription>{t.proposals.archiveDescription}</DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="archive-reason">{t.proposals.archiveReason}</Label>
+            <Textarea
+              id="archive-reason"
+              rows={4}
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              placeholder={t.proposals.archiveReasonPlaceholder}
+            />
+          </div>
+
+          {archive.isError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {archive.error.message}
+            </p>
+          ) : null}
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setArchiveOpen(false)}>
+              {t.common.cancel}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={reason.trim().length < MIN_REASON_LENGTH || archive.isPending}
+              onClick={() => archive.mutate()}
+            >
+              {t.proposals.archiveConfirm}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </PageContainer>
+  );
 }
