@@ -83,7 +83,7 @@ def inclusion_path(leaves: list[bytes], leaf_index: int) -> list[bytes]:
 
 def generate_receipt():
     N = 500  # leaf_count
-    I = 10  # leaf_index
+    idx = 10  # leaf_index
     motion_id = uuid.uuid4()
     leaves = []
     for _ in range(N):
@@ -111,17 +111,17 @@ def generate_receipt():
     ]
 
     sorted_leaves = sorted(leaves_digest)
-    target = leaves_digest[I]
+    target = leaves_digest[idx]
     idx = sorted_leaves.index(target)
     root = merkle_root(sorted_leaves).hex()
     path = inclusion_path(sorted_leaves, idx)
 
     receipt = {
         "motion_id": str(motion_id),
-        "unit_id": str(leaves[I]["unit_id"]),
-        "choice": leaves[I]["choice"],
-        "weight": leaves[I]["weight"],
-        "salt": leaves[I]["salt"],
+        "unit_id": str(leaves[idx]["unit_id"]),
+        "choice": leaves[idx]["choice"],
+        "weight": leaves[idx]["weight"],
+        "salt": leaves[idx]["salt"],
         "leaf_index": idx,
         "leaf_count": N,
         "merkle_path": [n.hex() for n in path],

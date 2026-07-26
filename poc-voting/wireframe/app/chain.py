@@ -40,6 +40,7 @@ async def commit(
     on_chain_commitment = await contract.functions.commitments(subject_id, kind).call()
     if on_chain_commitment != root:
         raise RuntimeError(
-            f"could not verify anchoring, root: {root.hex()}, on-chain: {on_chain_commitment.hex()}"
+            f"could not verify anchoring, root: {root.hex()}, "
+            f"on-chain: {on_chain_commitment.hex()}"
         )
     return receipt
