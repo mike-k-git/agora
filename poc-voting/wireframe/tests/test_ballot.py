@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 import uuid
 from decimal import Decimal
 
@@ -569,3 +570,63 @@ async def test_cast_and_withdraw_against_not_open_motion(
     )
 
     assert withdraws_against_not_open_motion.status_code == 409
+
+    # id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    # motion_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("motion.id"))
+    # unit_id: Mapped[uuid.UUID] = mapped_column()
+    # user_id: Mapped[uuid.UUID] = mapped_column()
+    # choice: Mapped[Choice] = mapped_column(SAEnum(Choice, name="choice"))
+    # weight: Mapped[Decimal] = mapped_column(Numeric(10, 4))
+    # salt: Mapped[str] = mapped_column(String(255))
+    # leaf_hash: Mapped[str] = mapped_column(String(255))
+    # cast_at: Mapped[datetime] = mapped_column(
+    #     DateTime(timezone=True), default=func.clock_timestamp()
+    # )
+    # seq: Mapped[int] = mapped_column(BigInteger, Identity())
+
+
+async def test_seq_breaks_cast_at_tie(make_motion, db_session):
+    shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
+    user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
+    user_b = uuid.UUID("bbcc28bc-7370-4410-9b45-576b41a1c3cf")
+
+    roster = [
+        RosterRow(user_id=user_a, unit_id=shared_unit, weight=Decimal("2.5000")),
+        RosterRow(user_id=user_b, unit_id=shared_unit, weight=Decimal("2.5000")),
+    ]
+    motion = await make_motion(roster=roster)
+    tie = datetime.now(tz=UTC)
+
+    first = BallotEvent(
+        motion_id=motion.id,
+        unit_id=shared_unit,
+        user_id=user_a,
+        choice=Choice.yes,
+        weight=Decimal("2.5000"),
+        salt="salt",
+        leaf_hash="hash",
+        cast_at=tie,
+    )
+    db_session.add(first)
+    await db_session.flush()
+
+    second = BallotEvent(
+        motion_id=motion.id,
+        unit_id=shared_unit,
+        user_id=user_b,
+        choice=Choice.no,
+        weight=Decimal("2.5000"),
+        salt="salt",
+        leaf_hash="hash",
+        cast_at=tie,
+    )
+    db_session.add(second)
+    await db_session.flush()
+
+    await db_session.commit()
+
+    live = await get_live_ballots(motion.id, db_session)
+    assert len(live) == 1
+    assert live[0].cast_at == tie
+    assert live[0].choice == Choice.no
+    assert live[0].seq > first.seq

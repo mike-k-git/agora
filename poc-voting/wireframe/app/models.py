@@ -4,8 +4,10 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     DateTime,
     ForeignKey,
+    Identity,
     Numeric,
     String,
     UniqueConstraint,
@@ -81,7 +83,7 @@ class RosterCommitment(Base):
     signature: Mapped[str] = mapped_column(String(255))
     anchored_tx: Mapped[str] = mapped_column(String(255))
     frozen_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
+        DateTime(timezone=True), server_default=func.clock_timestamp()
     )
 
 
@@ -97,8 +99,9 @@ class BallotEvent(Base):
     salt: Mapped[str] = mapped_column(String(255))
     leaf_hash: Mapped[str] = mapped_column(String(255))
     cast_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
+        DateTime(timezone=True), default=func.clock_timestamp()
     )
+    seq: Mapped[int] = mapped_column(BigInteger, Identity())
 
 
 class Decision(Base):

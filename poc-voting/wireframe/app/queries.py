@@ -30,7 +30,9 @@ async def get_live_ballots(
         select(BallotEvent)
         .where(BallotEvent.motion_id == motion_id)
         .distinct(BallotEvent.unit_id)
-        .order_by(BallotEvent.unit_id, BallotEvent.cast_at.desc())
+        .order_by(
+            BallotEvent.unit_id, BallotEvent.cast_at.desc(), BallotEvent.seq.desc()
+        )
     )
 
     return [ballot for ballot in live if ballot.choice != Choice.withdrawn]
