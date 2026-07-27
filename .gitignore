@@ -5,6 +5,7 @@
 
 # Dependencies
 node_modules/
+.pnpm-store/
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -12,6 +13,7 @@ __pycache__/
 # Build output
 dist/
 build/
+apps/api/src/generated/prisma/
 
 # Logs
 *.log
