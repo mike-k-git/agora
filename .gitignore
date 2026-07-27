@@ -36,3 +36,8 @@ Thumbs.db
 
 # Docker
 *.tar
+
+# Foundry build artifacts (infra/anvil)
+infra/anvil/out/
+infra/anvil/cache/
+infra/anvil/broadcast/
