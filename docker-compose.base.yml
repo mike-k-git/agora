@@ -11,7 +11,7 @@ services:
 
   core-backend:
     build:
-      context: ./core/backend
+      context: .
     environment:
       - DATABASE_URL=${CORE_DATABASE_URL}
       - VMS_URL=http://vms:8000
@@ -20,6 +20,49 @@ services:
     depends_on:
       core-db:
         condition: service_healthy
+      core-migrate:
+        condition: service_completed_successfully
+
+  core-migrate:
+    build:
+      context: .
+      dockerfile: core/backend/Dockerfile.tools
+    environment:
+      - DATABASE_URL=${CORE_DATABASE_URL}
+    depends_on:
+      core-db:
+        condition: service_healthy
+    restart: "no"
+
+  core-test-db:
+    image: postgres:18-alpine
+    environment:
+      - POSTGRES_DB=agora_core_test
+      - POSTGRES_USER=agora
+      - POSTGRES_PASSWORD=agora_test
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agora -d agora_core_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+    profiles:
+      - test
+
+  core-db-test:
+    build:
+      context: .
+      dockerfile: core/backend/Dockerfile.tools
+    environment:
+      - DATABASE_URL=postgresql://agora:agora_test@core-test-db:5432/agora_core_test
+      - TEST_DATABASE_URL=postgresql://agora:agora_test@core-test-db:5432/agora_core_test
+    depends_on:
+      core-test-db:
+        condition: service_healthy
+    command: ["sh", "-c", "pnpm migrate:deploy && pnpm prisma:check-migration && pnpm test:db"]
+    profiles:
+      - test
 
   core-frontend:
     build:

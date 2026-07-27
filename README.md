@@ -22,7 +22,7 @@ git clone <repo-url> agora
 cd agora
 cp .env.example .env.dev
 # Open .env.dev and fill in the required values
-make dev
+make dev-detach
 ```
 
 When all containers are up, verify the stack:
@@ -40,6 +40,7 @@ All 6 checks should pass. If anything fails, see Troubleshooting below.
 ```bash
 make dev          # start everything (attached, shows logs)
 make dev-detach   # start everything (background)
+make migrate-core # reapply pending Core Prisma migrations
 make down         # stop without removing containers
 make re           # restart without wiping data
 make re-hard      # restart and wipe all data (fresh DB)
@@ -50,6 +51,7 @@ Run all tests:
 ```bash
 make test-smoke   # infrastructure checks (services reachable, DBs connected)
 make test-core    # core backend unit/integration tests
+make test-core-db # isolated Core migration and schema tests
 make test-vms     # VMS unit/integration tests
 ```
 
@@ -81,7 +83,7 @@ make help
 ```
 agora/
 ├── core/
-│ ├── backend/ # Node/TS — auth, orgs, units, motions, bylaws
+│ ├── backend/ # Core pnpm workspace, Prisma, and current Express runtime
 │ └── frontend/ # React/TS — all user-facing pages
 ├── vms/ # Python/FastAPI — voting engine, Merkle, blockchain
 ├── infra/
@@ -90,6 +92,8 @@ agora/
 ├── docker-compose.base.yml
 ├── docker-compose.dev.yml
 ├── docker-compose.prod.yml
+├── package.json # Node 24 / pnpm workspace commands
+├── pnpm-workspace.yaml
 ├── Makefile
 ├── RFC.md # Invariants, decisions, schema notes, risks
 ├── PRODUCT_SHAPE.md # Pages, flows, UX decisions
@@ -118,12 +122,20 @@ make logs-vms       # check VMS logs
 make logs-nginx     # check routing logs
 ```
 
-**DB errors on startup**
+**Core migration reports that the database is not empty (`P3005`)**
+
+This can occur only with a disposable Core volume initialized by the earlier
+raw-SQL preview. Remove that Core volume before starting the Prisma-managed
+baseline. The VMS volume is not removed.
+
 ```bash
-# Wipe volumes and start fresh
-docker volume rm agora_core-db-data agora_vms-db-data
-make dev
+make clean
+docker volume rm agora_core-db-data
+make dev-detach
 ```
+
+Do not remove the volume if its data must be retained; create a reviewed
+baseline migration instead.
 
 **Port conflicts**
 Check what's using a port:

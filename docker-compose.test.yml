@@ -1,7 +1,9 @@
 # docker-compose.test.yml
 services:
   core-backend:
-    command: npm test
+    build:
+      dockerfile: core/backend/Dockerfile.dev
+    command: pnpm test
     environment:
       - NODE_ENV=test
 
