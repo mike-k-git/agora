@@ -16,7 +16,7 @@ A condo/homeowners association management platform with cryptographically verifi
 | Layer | Technology |
 |---|---|
 | Core backend | Node.js 24, TypeScript; Fastify target |
-| Voting engine | Python 3.12, FastAPI, Pydantic v2 |
+| Voting engine | Python 3.14, FastAPI, Pydantic v2 |
 | ORM / DB driver | Prisma 7 (Core); SQLAlchemy 2.0 async and asyncpg (VMS) |
 | Database | PostgreSQL 18 (Core); PostgreSQL 16 (VMS) |
 | Database migrations | Prisma (Core); Alembic (VMS) |
@@ -371,6 +371,7 @@ _Endpoint list to be completed as implementation progresses._
 **Units and temporal relationships**
 
 Owner and tenant relationships are temporal membership rows:
+
 ```
 membership(user_id, organization_id, unit_id, type, valid_from, valid_to)
 ```
