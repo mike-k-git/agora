@@ -13,6 +13,7 @@
 ## Checklist
 
 - [ ] Branch is rebased on current `main`
-- [ ] `docker compose up --build` starts cleanly
+- [ ] `make dev` starts cleanly
+- [ ] `make tests` passes cleanly
 - [ ] No commented-out code or debug statements
 - [ ] No violations of invariants in RFC.md
