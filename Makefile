@@ -88,7 +88,7 @@ re-hard:
 ############## MIGRATION TARGETS ##############
 migrate-core:
 	@echo "\033[33m\n-- RUNNING CORE MIGRATIONS --\033[0m"
-	@$(DC_DEV) exec core-backend npm run migrate
+	@$(DC_DEV) run --build --rm core-migrate
 	@echo "\033[32m\n ----- Core migrations complete! -----\033[0m"
 
 migrate-vms:
@@ -222,7 +222,15 @@ test-smoke-verbose:
 test-core:
 	@echo "\033[33m\n-- RUNNING CORE BACKEND TESTS --\033[0m"
 	@$(DC_DEV) exec core-backend npm test
+	@$(MAKE) --no-print-directory test-core-db
 	@echo "\033[32m\n ----- Core tests complete! -----\033[0m"
+
+test-core-db:
+	@echo "\033[33m\n-- RUNNING CORE DATABASE TESTS --\033[0m"
+	@status=0; \
+		$(DC_DEV) --profile test run --build --rm core-db-test || status=$$?; \
+		$(DC_DEV) --profile test rm -sf core-test-db >/dev/null; \
+		exit $$status
 
 test-vms:
 	@echo "\033[33m\n-- RUNNING VMS TESTS --\033[0m"
@@ -296,6 +304,7 @@ help:
 	@echo "\033[33mTests:\033[0m"
 	@echo "  \033[32mtest-smoke\033[0m        Run infrastructure smoke tests"
 	@echo "  \033[32mtest-smoke-verbose\033[0m  Show full responses from all services"
+	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
 	@echo ""
 ############## HELP TARGET ##############
 
@@ -307,4 +316,5 @@ help:
 				logs-vms-db logs-nginx logs-elk logs-blockchain \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
+				test test-ci test-core test-core-db test-vms \
 				test-smoke test-smoke-verbose

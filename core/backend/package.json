@@ -5,7 +5,6 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "migrate": "echo 'migrations not yet configured'",
     "test": "jest"
   },
   "dependencies": {
