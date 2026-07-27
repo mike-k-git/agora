@@ -34,7 +34,7 @@ docker compose exec anvil-node forge create \
 docker compose exec api alembic upgrade head
 ```
 
-API on <http://localhost:8000> (health check: `/healthz`). Postgres `5432`, Redis `6379`, Anvil `8545`.
+API on <http://localhost:8000> (health check: `/health`). Postgres `5432`, Anvil `8545`.
 
 ## Local
 

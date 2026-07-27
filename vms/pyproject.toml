@@ -1,7 +1,7 @@
 [project]
-name = "wireframe_plan"
+name = "vms"
 version = "0.1.0"
-description = "a throwaway spike to prove hash + blockchain story"
+description = "The voting engine microservice"
 requires-python = ">=3.14"
 dependencies = [
   "fastapi>=0.137",
@@ -11,7 +11,6 @@ dependencies = [
   "pydantic>=2.13",
   "pydantic-settings>=2.14",
   "alembic>=1.18",
-  "saq[redis]>=0.26",
   "httpx>=0.28",
   "web3>=7.16",
   "pyjwt[crypto]>=2.13",

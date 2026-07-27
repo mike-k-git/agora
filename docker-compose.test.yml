@@ -9,3 +9,5 @@ services:
 
   vms:
     command: pytest tests/ -v
+    environment:
+      - TEST_DATABASE_URL=${VMS_TEST_DATABASE_URL}

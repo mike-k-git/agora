@@ -32,7 +32,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore", env_nested_delimiter="__")
 
     database_dsn: PostgresDsn = Field(
-        default=..., validation_alias=AliasChoices("database_url", "database_dsn")
+        default=...,
+        validation_alias=AliasChoices("database_url", "database_dsn"),
     )
 
     anchor_wallet_private_key: str = Field(default=...)

@@ -51,6 +51,6 @@ app = FastAPI(title="wireframe", lifespan=lifespan)
 app.include_router(motion.router)
 
 
-@app.get("/healthz")
-async def healthz() -> dict[str, str]:
+@app.get("/health")
+async def health() -> dict[str, str]:
     return {"status": "ok"}

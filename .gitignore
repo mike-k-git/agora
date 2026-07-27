@@ -2,6 +2,7 @@
 .env.dev
 .env.prod
 .env
+.env.host
 
 # Keys / secrets - never commit these
 *.pem
@@ -12,6 +13,10 @@ node_modules/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Python virtualenvs / build artifacts
+.venv/
+*.egg-info/
 
 # Build output
 dist/
