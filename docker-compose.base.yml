@@ -28,13 +28,13 @@ services:
       - core-backend
 
   core-db:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     environment:
       - POSTGRES_DB=${CORE_DB_NAME}
       - POSTGRES_USER=${CORE_DB_USER}
       - POSTGRES_PASSWORD=${CORE_DB_PASSWORD}
     volumes:
-      - core-db-data:/var/lib/postgresql/data
+      - core-db-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${CORE_DB_USER} -d ${CORE_DB_NAME}"]
       interval: 5s
