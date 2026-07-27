@@ -35,7 +35,6 @@ services:
       - POSTGRES_PASSWORD=${CORE_DB_PASSWORD}
     volumes:
       - core-db-data:/var/lib/postgresql
-      - ./core/backend/db/schema.sql:/docker-entrypoint-initdb.d/001-core-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${CORE_DB_USER} -d ${CORE_DB_NAME}"]
       interval: 5s
