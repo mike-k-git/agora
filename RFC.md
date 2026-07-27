@@ -15,15 +15,16 @@ A condo/homeowners association management platform with cryptographically verifi
 
 | Layer | Technology |
 |---|---|
-| Backend | Python 3.14, FastAPI, Pydantic v2 |
-| ORM / DB driver | SQLAlchemy 2.0 async, asyncpg |
-| Database | PostgreSQL 18 |
-| Database migrations | alembic |
+| Core backend | Node.js 24, TypeScript; Fastify target |
+| Voting engine | Python 3.12, FastAPI, Pydantic v2 |
+| ORM / DB driver | Prisma 7 (Core); SQLAlchemy 2.0 async and asyncpg (VMS) |
+| Database | PostgreSQL 18 (Core); PostgreSQL 16 (VMS) |
+| Database migrations | Prisma (Core); Alembic (VMS) |
 | Task queue | SAQ (async background jobs, retries, dead-letter queue) |
 | Blockchain | Solidity smart contract on Avalanche Fuji; AsyncWeb3 for anchoring Merkle commitments |
 | Frontend | React 19, TypeScript, Vite, Tailwind |
 | Authentication | JWT access/refresh tokens, Google OAuth2, TOTP MFA |
-| Testing | pytest, pytest-asyncio, httpx |
+| Testing | Node test runner (Core); pytest, pytest-asyncio, httpx (VMS) |
 | Logging | ELK Stack |
 | Deployment | Docker Compose – single `docker compose up` |
 
