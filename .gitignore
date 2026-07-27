@@ -13,7 +13,7 @@ __pycache__/
 # Build output
 dist/
 build/
-apps/api/src/generated/prisma/
+core/backend/src/generated/prisma/
 
 # Logs
 *.log

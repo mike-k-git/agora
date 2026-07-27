@@ -7,13 +7,13 @@ services:
 
   core-backend:
     build:
-      dockerfile: Dockerfile.dev
+      dockerfile: core/backend/Dockerfile.dev
     volumes:
-      - ./core/backend:/app        # hot reload
-      - /app/node_modules          # exclude node_modules from mount
+      - ./core/backend:/workspace/core/backend # hot reload
+      - /workspace/core/backend/node_modules
     environment:
       - NODE_ENV=development
-    command: npm run dev
+    command: pnpm dev
 
   core-frontend:
     build:

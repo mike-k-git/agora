@@ -82,10 +82,8 @@ make help
 ## Project structure
 ```
 agora/
-├── apps/
-│ └── api/ # Core pnpm workspace and Prisma migration authority
 ├── core/
-│ ├── backend/ # Current Express runtime; Fastify migration follows
+│ ├── backend/ # Core pnpm workspace, Prisma, and current Express runtime
 │ └── frontend/ # React/TS — all user-facing pages
 ├── vms/ # Python/FastAPI — voting engine, Merkle, blockchain
 ├── infra/

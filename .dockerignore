@@ -1,6 +1,7 @@
 .git
 **/node_modules
 **/dist
+core/backend/src/generated/prisma
 .env
 .env.*
 !.env.example

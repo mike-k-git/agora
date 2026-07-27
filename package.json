@@ -7,12 +7,12 @@
     "node": ">=24.18.0 <25"
   },
   "scripts": {
-    "build": "pnpm --filter @agora/api build",
-    "db:migrate:deploy": "pnpm --filter @agora/api migrate:deploy",
-    "prisma:check-migration": "pnpm --filter @agora/api prisma:check-migration",
-    "prisma:generate": "pnpm --filter @agora/api prisma:generate",
-    "prisma:validate": "pnpm --filter @agora/api prisma:validate",
-    "test:db": "pnpm --filter @agora/api test:db",
-    "typecheck": "pnpm --filter @agora/api typecheck"
+    "build": "pnpm --filter @agora/core-backend build",
+    "db:migrate:deploy": "pnpm --filter @agora/core-backend migrate:deploy",
+    "prisma:check-migration": "pnpm --filter @agora/core-backend prisma:check-migration",
+    "prisma:generate": "pnpm --filter @agora/core-backend prisma:generate",
+    "prisma:validate": "pnpm --filter @agora/core-backend prisma:validate",
+    "test:db": "pnpm --filter @agora/core-backend test:db",
+    "typecheck": "pnpm --filter @agora/core-backend typecheck"
   }
 }

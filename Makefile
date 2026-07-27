@@ -221,7 +221,7 @@ test-smoke-verbose:
 
 test-core:
 	@echo "\033[33m\n-- RUNNING CORE BACKEND TESTS --\033[0m"
-	@$(DC_DEV) exec core-backend npm test
+	@$(DC_DEV) exec core-backend pnpm test
 	@$(MAKE) --no-print-directory test-core-db
 	@echo "\033[32m\n ----- Core tests complete! -----\033[0m"
 

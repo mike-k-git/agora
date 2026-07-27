@@ -1,5 +1,5 @@
 packages:
-  - "apps/*"
+  - "core/backend"
 
 onlyBuiltDependencies:
   - "@prisma/client"

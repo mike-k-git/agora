@@ -1,14 +1,14 @@
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 import { config as loadEnvironment } from "dotenv";
 import { defineConfig } from "prisma/config";
 
 loadEnvironment({
-  path: fileURLToPath(new URL("../../.env", import.meta.url)),
+  path: resolve(process.cwd(), "../../.env"),
   quiet: true,
 });
 loadEnvironment({
-  path: fileURLToPath(new URL("../../.env.dev", import.meta.url)),
+  path: resolve(process.cwd(), "../../.env.dev"),
   quiet: true,
 });
 

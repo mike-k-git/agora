@@ -11,7 +11,7 @@ services:
 
   core-backend:
     build:
-      dockerfile: Dockerfile.prod
+      dockerfile: core/backend/Dockerfile.prod
     restart: unless-stopped
     deploy:
       resources:
