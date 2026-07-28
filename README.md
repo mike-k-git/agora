@@ -11,9 +11,10 @@ Full design decisions and architecture: see `RFC.md` and `PRODUCT_SHAPE.md`.
 
 ## Prerequisites
 
-- Docker and Docker Compose
+- Docker and Docker Compose 2.17+
 - Make
 - Git
+- OpenSSL
 
 ## First-time setup
 
@@ -22,8 +23,14 @@ git clone <repo-url> agora
 cd agora
 cp .env.example .env.dev
 # Open .env.dev and fill in the required values
+openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -out infra/keys/user_pub.pem
+openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -out infra/keys/service_pub.pem
 make dev-detach
 ```
+
+Compose loads tracked development defaults from `.env.example`, then applies
+overrides from `.env.dev`. Explicit shell variables retain their normal highest
+precedence.
 
 When all containers are up, verify the stack:
 

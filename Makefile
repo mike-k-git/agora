@@ -2,9 +2,10 @@
 COMPOSE_BASE    = docker-compose.base.yml
 COMPOSE_DEV     = docker-compose.dev.yml
 COMPOSE_PROD    = docker-compose.prod.yml
+ENV_DEFAULTS    = .env.example
 ENV_DEV         = .env.dev
 ENV_PROD        = .env.prod
-DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file $(ENV_DEV)
+DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file $(ENV_DEFAULTS) --env-file $(ENV_DEV)
 DC_PROD         = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
 ############## DECLARATIONS ##############
 
@@ -17,17 +18,32 @@ check_env = \
 		exit 1; \
 	fi; \
 	echo "\033[32m ----- Env file found: $(1) -----\033[0m"
+
+check_dev_keys = \
+	@if ! command -v openssl >/dev/null 2>&1; then \
+		echo "\033[31m >> OpenSSL is required to validate development verification keys\033[0m"; \
+		exit 1; \
+	fi; \
+	for key in infra/keys/user_pub.pem infra/keys/service_pub.pem; do \
+		if [ ! -s "$$key" ] || ! openssl ec -pubin -in "$$key" -noout -check >/dev/null 2>&1; then \
+			echo "\033[31m >> Missing or invalid development verification key: $$key\033[0m"; \
+			echo "\033[31m >> Generate it using the commands in README.md\033[0m"; \
+			exit 1; \
+		fi; \
+	done
 ############## HELPER FUNCTIONS ##############
 
 ############## DEV TARGETS ##############
 dev:
 	$(call check_env,$(ENV_DEV))
+	$(check_dev_keys)
 	@echo "\033[33m\n-- BUILDING AND STARTING DEV ENVIRONMENT --\033[0m"
 	@$(DC_DEV) up --build
 	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
 
 dev-detach:
 	$(call check_env,$(ENV_DEV))
+	$(check_dev_keys)
 	@echo "\033[33m\n-- STARTING DEV ENVIRONMENT (detached) --\033[0m"
 	@$(DC_DEV) up --build -d
 	@echo "\033[32m\n ----- Dev environment running in background -----\033[0m"
