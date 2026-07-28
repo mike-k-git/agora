@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { parseBody, withSession } from "@/lib/api/handler";
+import { parseBody, withScope } from "@/lib/api/handler";
 import { castVote } from "@/lib/mock/store";
 
 const voteSchema = z.object({
@@ -12,7 +12,7 @@ export async function POST(
   { params }: { params: Promise<{ motionId: string }> },
 ) {
   const { motionId } = await params;
-  return withSession(async (viewer) => {
+  return withScope(async (viewer) => {
     const { choice } = await parseBody(request, voteSchema);
     return castVote(viewer, motionId, choice);
   });

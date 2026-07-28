@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Plus } from "lucide-react";
+import { FilePlus2, Plus } from "lucide-react";
 
+import { BuildingSelect, useTargetOrg } from "@/components/building-select";
 import { PageContainer, PageHeader } from "@/components/page-header";
 import { ProposalCard } from "@/components/proposal-card";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
@@ -22,18 +24,36 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { Reaction } from "@/lib/api/types";
 import {
   createProposalSchema,
   type CreateProposalValues,
 } from "@/lib/schemas/proposal";
+import { routes } from "@/lib/routes";
 import { t } from "@/lib/i18n";
 
 type Status = "open" | "archived";
 
+/** Turns a proposal that has gathered support into a draft motion. */
+function DraftMotionButton({ proposalId }: { proposalId: string }) {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      render={<Link href={`${routes.motionsNew}?fromProposal=${proposalId}`} />}
+    >
+      <FilePlus2 aria-hidden />
+      {t.admin.createMotionFrom}
+    </Button>
+  );
+}
+
 function ProposalList({ status }: { status: Status }) {
   const queryClient = useQueryClient();
+  const canReact = useCan("proposal:react");
+  const canDraftMotion = useCan("motion:create");
 
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.proposals(status),
@@ -72,7 +92,18 @@ function ProposalList({ status }: { status: Status }) {
           key={proposal.id}
           proposal={proposal}
           pending={react.isPending && react.variables?.proposalId === proposal.id}
-          onReact={(reaction) => react.mutate({ proposalId: proposal.id, reaction })}
+          // Reacting is a resident's way of saying "me too". Administration
+          // reads the counts and leaves them alone.
+          onReact={
+            canReact
+              ? (reaction) => react.mutate({ proposalId: proposal.id, reaction })
+              : undefined
+          }
+          action={
+            canDraftMotion && proposal.status === "open" ? (
+              <DraftMotionButton proposalId={proposal.id} />
+            ) : null
+          }
         />
       ))}
       {react.isError ? <ErrorState message={react.error.message} /> : null}
@@ -88,6 +119,7 @@ function SubmitProposalDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
+  const { defaultOrgId, mustChoose } = useTargetOrg();
 
   const {
     register,
@@ -96,7 +128,7 @@ function SubmitProposalDialog({
     formState: { errors },
   } = useForm<CreateProposalValues>({
     resolver: zodResolver(createProposalSchema),
-    defaultValues: { title: "", body: "" },
+    defaultValues: { orgId: defaultOrgId, title: "", body: "" },
   });
 
   const create = useMutation({
@@ -123,6 +155,20 @@ function SubmitProposalDialog({
           noValidate
           className="flex flex-col gap-4"
         >
+          {mustChoose ? (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="proposal-org">{t.organization.field}</Label>
+              <BuildingSelect
+                id="proposal-org"
+                aria-invalid={Boolean(errors.orgId)}
+                {...register("orgId")}
+              />
+              {errors.orgId ? (
+                <p className="text-xs text-destructive">{errors.orgId.message}</p>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="proposal-title">{t.proposals.fieldTitle}</Label>
             <Input
@@ -171,6 +217,7 @@ function SubmitProposalDialog({
 }
 
 export default function ProposalsPage() {
+  const canSubmit = useCan("proposal:create");
   const [status, setStatus] = useState<Status>("open");
   const [submitOpen, setSubmitOpen] = useState(false);
 
@@ -180,10 +227,12 @@ export default function ProposalsPage() {
         title={t.proposals.title}
         description={t.proposals.subtitle}
         actions={
-          <Button onClick={() => setSubmitOpen(true)}>
-            <Plus aria-hidden />
-            {t.proposals.submit}
-          </Button>
+          canSubmit ? (
+            <Button onClick={() => setSubmitOpen(true)}>
+              <Plus aria-hidden />
+              {t.proposals.submit}
+            </Button>
+          ) : null
         }
       />
 

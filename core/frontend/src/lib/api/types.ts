@@ -9,6 +9,39 @@
 export type UnitRole = "OWNER" | "TENANT" | null;
 
 /**
+ * Which set of responsibilities the viewer is currently acting under.
+ *
+ * A panel is not a second account — the same person switches between them. It
+ * decides three things at once: which buildings are selectable, which
+ * navigation is shown, and which capabilities are granted (see
+ * `src/lib/auth/permissions.ts`).
+ *
+ * Casting a ballot belongs to the resident panel alone. An administrator who
+ * also owns a unit votes by switching panels rather than by holding both sets
+ * of rights at the same moment, which keeps "who runs the vote" and "who votes"
+ * separable in the record.
+ */
+export type Panel = "resident" | "admin";
+
+/**
+ * The `activeOrgId` value meaning "every building in the current panel".
+ *
+ * Only the aggregate surfaces — the dashboard and notifications — can render
+ * it. Anything scoped to one building refuses the request (`409`) and the UI
+ * asks for a building first.
+ */
+export const ALL_BUILDINGS = "ALL";
+
+/**
+ * Which building a record belongs to.
+ *
+ * Every summary that can appear in an aggregated list carries one. The lists
+ * span buildings whenever the viewer has selected all of them, and a record
+ * that cannot say where it is from is unreadable in that situation.
+ */
+export type OrgRef = { id: string; name: string };
+
+/**
  * One building the account belongs to. Role and administrator rights are held
  * per building — being an administrator of one says nothing about another.
  */
@@ -24,33 +57,116 @@ export type OrgMembership = {
 };
 
 /**
- * The flat fields describe the **active** building. Everything the app renders
- * is scoped to it, so components read `session.isAdmin` / `session.unit`
- * without caring that other memberships exist.
+ * Who the viewer is, plus which building they are currently looking at.
+ *
+ * There is exactly one copy of every per-building fact, and it lives in
+ * `memberships`. `activeOrgId` only names which entry is in play — it does not
+ * repeat that entry's fields. Call `activeMembership` to resolve it.
+ *
+ * This shape is what a session cookie carries, what `GET /api/session`
+ * returns, and what the client auth context holds. Server-side code works with
+ * `Viewer` (see `src/lib/auth/viewer.ts`), which flattens the active
+ * membership once so selectors can read `viewer.orgId` directly.
  */
 export type AuthIdentity = {
   userId: string;
   name: string;
   email: string;
-  orgId: string;
-  orgName: string;
-  orgAddress: string;
-  isAdmin: boolean;
-  unitRole: UnitRole;
-  unit: string | null;
-  unitId: string | null;
-  /** Every building this account belongs to, including the active one. */
+  /** Which set of responsibilities the viewer is acting under. */
+  panel: Panel;
+  /**
+   * Names the entry in `memberships` the whole app is scoped to, or
+   * `ALL_BUILDINGS` for the aggregate scope.
+   */
+  activeOrgId: string;
+  /** Every building this account belongs to. Never empty. */
   memberships: OrgMembership[];
 };
 
+/**
+ * The buildings selectable in a panel.
+ *
+ * Administering a building and living in one are independent facts, so the two
+ * panels see overlapping — not nested — sets. Someone can administer one
+ * building, own a unit in a second and rent in a third; each panel lists only
+ * the buildings where that panel means anything.
+ */
+export function panelMemberships(
+  memberships: OrgMembership[],
+  panel: Panel,
+): OrgMembership[] {
+  return memberships.filter((m) =>
+    panel === "admin" ? m.isAdmin : m.unitRole !== null,
+  );
+}
+
+/** Whether the account has anything to do in this panel at all. */
+export function canUsePanel(memberships: OrgMembership[], panel: Panel): boolean {
+  return panelMemberships(memberships, panel).length > 0;
+}
+
+/**
+ * Resolves the active building, or null when the viewer selected every
+ * building at once.
+ *
+ * A concrete id that is not among the memberships throws rather than falling
+ * back to the first one: that state is a bug or a forged cookie, and silently
+ * showing a different building's data would be worse than failing.
+ */
+export function activeMembership(identity: AuthIdentity): OrgMembership | null {
+  if (identity.activeOrgId === ALL_BUILDINGS) return null;
+
+  const active = identity.memberships.find((m) => m.orgId === identity.activeOrgId);
+  if (!active) {
+    throw new Error(
+      `Session is scoped to "${identity.activeOrgId}", which is not among its memberships.`,
+    );
+  }
+  return active;
+}
+
 export function isAuthIdentity(payload: unknown): payload is AuthIdentity {
+  if (typeof payload !== "object" || payload === null) return false;
+  const candidate = payload as AuthIdentity;
+
+  if (
+    typeof candidate.userId !== "string" ||
+    typeof candidate.name !== "string" ||
+    typeof candidate.email !== "string" ||
+    typeof candidate.activeOrgId !== "string" ||
+    (candidate.panel !== "resident" && candidate.panel !== "admin") ||
+    !Array.isArray(candidate.memberships) ||
+    candidate.memberships.length === 0 ||
+    !candidate.memberships.every(isOrgMembership)
+  ) {
+    return false;
+  }
+
+  // The panel has to be one the account can actually act in, and the active
+  // building has to be selectable inside it. Checking both here means a
+  // tampered or stale cookie is rejected as `401` rather than producing a
+  // screen whose navigation and rights disagree.
+  const scope = panelMemberships(candidate.memberships, candidate.panel);
+  if (scope.length === 0) return false;
+
   return (
-    typeof payload === "object" &&
-    payload !== null &&
-    typeof (payload as AuthIdentity).userId === "string" &&
-    typeof (payload as AuthIdentity).orgId === "string" &&
-    typeof (payload as AuthIdentity).isAdmin === "boolean" &&
-    Array.isArray((payload as AuthIdentity).memberships)
+    candidate.activeOrgId === ALL_BUILDINGS ||
+    scope.some((m) => m.orgId === candidate.activeOrgId)
+  );
+}
+
+function isOrgMembership(value: unknown): value is OrgMembership {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as OrgMembership;
+
+  return (
+    typeof candidate.orgId === "string" &&
+    typeof candidate.orgName === "string" &&
+    typeof candidate.orgAddress === "string" &&
+    typeof candidate.isAdmin === "boolean" &&
+    (candidate.unitRole === "OWNER" ||
+      candidate.unitRole === "TENANT" ||
+      candidate.unitRole === null)
   );
 }
 
@@ -73,6 +189,7 @@ export type VoteChoice = "YES" | "NO" | "ABSTAIN";
 
 export type MotionSummary = {
   id: string;
+  org: OrgRef;
   title: string;
   motionType: MotionType;
   status: MotionStatus;
@@ -85,11 +202,47 @@ export type MotionSummary = {
   myVote: VoteChoice | null;
 };
 
-export type ClauseDiff = {
-  clauseId: string;
-  clauseNumber: string;
-  currentText: string;
+/**
+ * What a motion would do to the bylaws.
+ *
+ * There is no endpoint that edits a clause. Every change — new wording, a new
+ * rule, or striking one out — is proposed as a motion and takes effect only if
+ * the building votes it through. The rulebook therefore never contains a line
+ * nobody agreed to.
+ */
+export type MotionAmendment =
+  | {
+      kind: "amend";
+      clauseId: string;
+      clauseNumber: string;
+      currentText: string;
+      proposedText: string;
+    }
+  | { kind: "repeal"; clauseId: string; clauseNumber: string; currentText: string }
+  | { kind: "new"; clauseNumber: string; title: string; proposedText: string };
+
+/** The same change as the author states it, before the server fills in context. */
+export type CreateMotionAmendment =
+  | { kind: "amend"; clauseId: string; proposedText: string }
+  | { kind: "repeal"; clauseId: string }
+  | { kind: "new"; clauseNumber: string; title: string; proposedText: string };
+
+/**
+ * A change hanging over a clause: raised, not yet decided.
+ *
+ * It rides on the clause rather than only on the motion so that the rulebook
+ * can show it in place. Reading a rule that is about to change and not being
+ * told so is the failure this prevents.
+ */
+export type PendingAmendment = {
+  motionId: string;
+  motionTitle: string;
+  kind: "amend" | "repeal";
+  /** The wording that would replace the current text. Empty for a repeal. */
   proposedText: string;
+  /** Voting closes then; the change cannot take effect before it. */
+  effectiveAt: string;
+  motionStatus: MotionStatus;
 };
 
 export type MotionDecision = {
@@ -107,21 +260,27 @@ export type MotionDetail = MotionSummary & {
   description: string;
   choiceMeaning: { yes: string; no: string; abstain: string };
   publishedAt: string | null;
-  clauseDiff: ClauseDiff | null;
+  amendment: MotionAmendment | null;
   attachment: { name: string; sizeLabel: string } | null;
   cancellationReason: string | null;
   decision: MotionDecision | null;
 };
 
 export type CreateMotionInput = {
+  /**
+   * Which building the motion belongs to. Explicit rather than taken from the
+   * session, because the session may be scoped to every building at once — and
+   * "whichever one happens to be active" is not a good enough answer for an act
+   * that will be put to a vote.
+   */
+  orgId: string;
   title: string;
   description: string;
   motionType: MotionType;
   quorumThreshold: number;
   opensAt: string;
   closesAt: string;
-  clauseId: string | null;
-  proposedText: string | null;
+  amendment: CreateMotionAmendment | null;
 };
 
 /* ------------------------------------------------------------------ */
@@ -132,6 +291,7 @@ export type ClauseStatus = "active" | "superseded" | "repealed";
 
 export type ClauseSummary = {
   id: string;
+  org: OrgRef;
   clauseNumber: string;
   title: string;
   text: string;
@@ -139,6 +299,8 @@ export type ClauseSummary = {
   lastAmendedAt: string | null;
   /** Motion that produced the current version, if any. */
   sourceMotion: { id: string; title: string } | null;
+  /** A raised, undecided change to this clause. */
+  pendingAmendment: PendingAmendment | null;
 };
 
 export type ClauseVersion = {
@@ -164,6 +326,7 @@ export type Reaction = "up" | "down";
 
 export type Proposal = {
   id: string;
+  org: OrgRef;
   title: string;
   body: string;
   status: ProposalStatus;
@@ -178,6 +341,7 @@ export type Proposal = {
 };
 
 export type CreateProposalInput = {
+  orgId: string;
   title: string;
   body: string;
 };
@@ -188,8 +352,12 @@ export type CreateProposalInput = {
 
 export type UnitStatus = "active" | "inactive";
 
+/** The two seats a unit has. */
+export type ResidentRole = "owner" | "tenant";
+
 export type UnitSummary = {
   id: string;
+  org: OrgRef;
   unitNumber: string;
   ownerName: string | null;
   tenantName: string | null;
@@ -231,24 +399,55 @@ export type AppNotification = {
   href: string | null;
   createdAt: string;
   read: boolean;
+  org: OrgRef;
 };
 
 /* ------------------------------------------------------------------ */
 /* Dashboard                                                           */
 /* ------------------------------------------------------------------ */
 
-export type DashboardSummary = {
-  identity: {
-    name: string;
-    unit: string | null;
-    unitRole: UnitRole;
-    isAdmin: boolean;
-    orgName: string;
-  };
+/**
+ * What a resident is being asked for, across every building in scope.
+ *
+ * Grouped by *meaning* rather than by building: a resident thinks "what do I
+ * have to vote on", not "what does building 2 want". Each record names its own
+ * building, which is what makes one list across three of them readable.
+ */
+export type ResidentDashboard = {
+  panel: "resident";
   activeMotions: MotionSummary[];
-  recentNotifications: AppNotification[];
   topProposals: Proposal[];
+  recentNotifications: AppNotification[];
 };
+
+/**
+ * The administrative state of everything the viewer administers.
+ *
+ * Note what is missing: no turnout, no running tally, no list of who has voted.
+ * An open vote's progress is not published to anyone, and an administrator is
+ * not an exception — knowing that participation is low while a vote runs is
+ * precisely the knowledge that would let someone lean on the people who have
+ * not voted yet. What the administrator gets is the *administrative* state:
+ * what exists, what is running, and what needs an action from them.
+ */
+export type AdminDashboard = {
+  panel: "admin";
+  /** Sealing failed. The tally is recomputable, so this is retryable. */
+  sealFailedMotions: MotionSummary[];
+  /** Past their closing time and still open — waiting to be sealed. */
+  awaitingSeal: MotionSummary[];
+  draftMotions: MotionSummary[];
+  /** Published or open: raised and not yet decided. */
+  inFlightMotions: MotionSummary[];
+  /** What the buildings are pushing for, loudest first. */
+  topProposals: Proposal[];
+  actionLog: AdminActionLogEntry[];
+  activeUnits: number;
+  inactiveUnits: number;
+  openProposals: number;
+};
+
+export type DashboardSummary = ResidentDashboard | AdminDashboard;
 
 /* ------------------------------------------------------------------ */
 /* Search                                                              */
@@ -258,6 +457,7 @@ export type SearchResultType = "bylaw" | "motion" | "resident";
 
 export type SearchResult = {
   id: string;
+  org: OrgRef;
   type: SearchResultType;
   title: string;
   excerpt: string;
@@ -270,19 +470,12 @@ export type SearchResult = {
 
 export type AdminActionLogEntry = {
   id: string;
+  org: OrgRef;
   actor: string;
   action: string;
   createdAt: string;
 };
 
-export type AdminOverview = {
-  activeUnits: number;
-  inactiveUnits: number;
-  openMotions: number;
-  openProposals: number;
-  sealFailedMotions: MotionSummary[];
-  actionLog: AdminActionLogEntry[];
-};
 
 /* ------------------------------------------------------------------ */
 /* Chat (Ask Agora) — RAG lives on the backend, not wired in v1        */

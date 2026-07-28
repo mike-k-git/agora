@@ -1,4 +1,4 @@
-import { withSession } from "@/lib/api/handler";
+import { withScope } from "@/lib/api/handler";
 import { getUnit } from "@/lib/mock/store";
 
 export async function GET(
@@ -6,5 +6,5 @@ export async function GET(
   { params }: { params: Promise<{ unitId: string }> },
 ) {
   const { unitId } = await params;
-  return withSession((viewer) => getUnit(viewer, unitId));
+  return withScope((viewer) => getUnit(viewer, unitId));
 }

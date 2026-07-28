@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { parseBody, withSession } from "@/lib/api/handler";
+import { parseBody, withScope } from "@/lib/api/handler";
 import { archiveProposal } from "@/lib/mock/store";
 
 const archiveSchema = z.object({
@@ -12,7 +12,7 @@ export async function POST(
   { params }: { params: Promise<{ proposalId: string }> },
 ) {
   const { proposalId } = await params;
-  return withSession(async (viewer) => {
+  return withScope(async (viewer) => {
     const { reason } = await parseBody(request, archiveSchema);
     return archiveProposal(viewer, proposalId, reason);
   });

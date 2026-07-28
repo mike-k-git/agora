@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { api, queryKeys } from "@/lib/api/client";
 import type { MotionDetail } from "@/lib/api/types";
+import { isPast } from "@/lib/format";
 import { t } from "@/lib/i18n";
 
 const MIN_REASON_LENGTH = 10;
@@ -29,7 +30,6 @@ export function MotionAdminActions({ motion }: { motion: MotionDetail }) {
   function onMutated(updated: MotionDetail) {
     queryClient.setQueryData(queryKeys.motion(motion.id), updated);
     queryClient.invalidateQueries({ queryKey: ["motions"] });
-    queryClient.invalidateQueries({ queryKey: queryKeys.adminOverview });
     queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
   }
 
@@ -42,14 +42,18 @@ export function MotionAdminActions({ motion }: { motion: MotionDetail }) {
     },
   });
 
-  const retrySeal = useMutation({
-    mutationFn: () => api.retrySeal(motion.id),
+  const seal = useMutation({
+    mutationFn: () => api.sealMotion(motion.id),
     onSuccess: onMutated,
   });
 
+  const votingIsOver = isPast(motion.closesAt);
   const canCancel = motion.status === "PUBLISHED" || motion.status === "OPEN";
-  const canReseal = motion.status === "SEAL_FAILED";
-  if (!canCancel && !canReseal) return null;
+  // A failed seal is always retryable; an open motion only once its window has
+  // run out, because sealing early would silence units that may still vote.
+  const canSeal =
+    motion.status === "SEAL_FAILED" || (motion.status === "OPEN" && votingIsOver);
+  if (!canCancel && !canSeal) return null;
 
   return (
     <div className="rounded-xl border border-dashed border-border bg-card/60 p-4">
@@ -65,22 +69,26 @@ export function MotionAdminActions({ motion }: { motion: MotionDetail }) {
           </Button>
         ) : null}
 
-        {canReseal ? (
-          <Button
-            variant="outline"
-            disabled={retrySeal.isPending}
-            onClick={() => retrySeal.mutate()}
-          >
+        {canSeal ? (
+          <Button variant="outline" disabled={seal.isPending} onClick={() => seal.mutate()}>
             <RefreshCw aria-hidden />
-            {t.motions.detail.retrySeal}
+            {motion.status === "SEAL_FAILED"
+              ? t.motions.detail.retrySeal
+              : t.motions.detail.sealNow}
           </Button>
         ) : null}
       </div>
 
-      {retrySeal.isError ? (
+      {canSeal && motion.status !== "SEAL_FAILED" ? (
+        <p className="mt-2 text-xs text-muted-foreground text-pretty">
+          {t.motions.detail.sealHint}
+        </p>
+      ) : null}
+
+      {seal.isError ? (
         <p role="alert" className="mt-3 flex items-center gap-2 text-sm text-destructive">
           <AlertCircle className="size-4 shrink-0" aria-hidden />
-          {retrySeal.error.message}
+          {seal.error.message}
         </p>
       ) : null}
 

@@ -6,18 +6,19 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 
 import { MotionCard } from "@/components/motion-card";
+import { MotionAdminRow } from "@/components/motions/motion-admin-row";
 import { PageContainer, PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useAuth } from "@/context/auth-context";
+import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import { routes } from "@/lib/routes";
 import { t } from "@/lib/i18n";
 
 type Scope = "active" | "past";
 
-function MotionList({ scope }: { scope: Scope }) {
+function MotionList({ scope, asAdmin }: { scope: Scope; asAdmin: boolean }) {
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.motions(scope),
     queryFn: () => api.getMotions(scope),
@@ -33,6 +34,18 @@ function MotionList({ scope }: { scope: Scope }) {
     );
   }
 
+  // The administrative list is a register: status and timing, no ballot. The
+  // resident list is a ballot paper and says where the viewer's own vote stands.
+  if (asAdmin) {
+    return (
+      <div className="overflow-hidden rounded-xl border border-border bg-card">
+        {data.map((motion) => (
+          <MotionAdminRow key={motion.id} motion={motion} />
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-3">
       {data.map((motion) => (
@@ -43,7 +56,7 @@ function MotionList({ scope }: { scope: Scope }) {
 }
 
 export default function MotionsPage() {
-  const { session } = useAuth();
+  const canCreate = useCan("motion:create");
   const [scope, setScope] = useState<Scope>("active");
 
   return (
@@ -52,7 +65,7 @@ export default function MotionsPage() {
         title={t.motions.title}
         description={t.motions.subtitle}
         actions={
-          session.isAdmin ? (
+          canCreate ? (
             <Button render={<Link href={routes.motionsNew} />}>
               <Plus aria-hidden />
               {t.motions.create}
@@ -72,10 +85,10 @@ export default function MotionsPage() {
         </TabsList>
 
         <TabsContent value="active" className="mt-4">
-          <MotionList scope="active" />
+          <MotionList scope="active" asAdmin={canCreate} />
         </TabsContent>
         <TabsContent value="past" className="mt-4">
-          <MotionList scope="past" />
+          <MotionList scope="past" asAdmin={canCreate} />
         </TabsContent>
       </Tabs>
     </PageContainer>

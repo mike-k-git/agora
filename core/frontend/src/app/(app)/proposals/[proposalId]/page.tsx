@@ -3,7 +3,7 @@
 import { use, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArrowLeft, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Archive, ArrowLeft, FilePlus2, ThumbsDown, ThumbsUp } from "lucide-react";
 
 import { PageContainer } from "@/components/page-header";
 import { RelativeTime } from "@/components/relative-time";
@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { useAuth } from "@/context/auth-context";
+import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { Reaction } from "@/lib/api/types";
 import { formatDate } from "@/lib/format";
@@ -35,7 +35,9 @@ export default function ProposalDetailPage({
   params: Promise<{ proposalId: string }>;
 }) {
   const { proposalId } = use(params);
-  const { session } = useAuth();
+  const canReact = useCan("proposal:react");
+  const canArchive = useCan("proposal:archive");
+  const canDraftMotion = useCan("motion:create");
   const queryClient = useQueryClient();
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -103,7 +105,7 @@ export default function ProposalDetailPage({
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant={data.myReaction === "up" ? "default" : "outline"}
-              disabled={isArchived || react.isPending}
+              disabled={isArchived || react.isPending || !canReact}
               aria-pressed={data.myReaction === "up"}
               aria-label={t.proposals.thumbsUp}
               onClick={() => react.mutate(data.myReaction === "up" ? null : "up")}
@@ -113,7 +115,7 @@ export default function ProposalDetailPage({
             </Button>
             <Button
               variant={data.myReaction === "down" ? "default" : "outline"}
-              disabled={isArchived || react.isPending}
+              disabled={isArchived || react.isPending || !canReact}
               aria-pressed={data.myReaction === "down"}
               aria-label={t.proposals.thumbsDown}
               onClick={() => react.mutate(data.myReaction === "down" ? null : "down")}
@@ -124,6 +126,10 @@ export default function ProposalDetailPage({
             {isArchived ? (
               <span className="text-xs text-muted-foreground">
                 {t.proposals.reactionLocked}
+              </span>
+            ) : !canReact ? (
+              <span className="text-xs text-muted-foreground text-pretty">
+                {t.panel.proposalsAreResidentOnly}
               </span>
             ) : null}
           </div>
@@ -144,19 +150,31 @@ export default function ProposalDetailPage({
             </div>
           ) : null}
 
-          {session.isAdmin && !isArchived ? (
+          {canArchive && !isArchived ? (
             <div className="rounded-xl border border-dashed border-border bg-card/60 p-4">
               <h2 className="font-heading text-sm font-semibold">
                 {t.motions.detail.adminActions}
               </h2>
-              <Button
-                variant="destructive"
-                className="mt-3"
-                onClick={() => setArchiveOpen(true)}
-              >
-                <Archive aria-hidden />
-                {t.proposals.archive}
-              </Button>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {/* The proposal is copied into the motion, not linked to it:
+                    the building votes on the motion's words, and editing the
+                    proposal later must not change what was voted on. */}
+                {canDraftMotion ? (
+                  <Button
+                    variant="outline"
+                    render={
+                      <Link href={`${routes.motionsNew}?fromProposal=${proposalId}`} />
+                    }
+                  >
+                    <FilePlus2 aria-hidden />
+                    {t.admin.createMotionFrom}
+                  </Button>
+                ) : null}
+                <Button variant="destructive" onClick={() => setArchiveOpen(true)}>
+                  <Archive aria-hidden />
+                  {t.proposals.archive}
+                </Button>
+              </div>
             </div>
           ) : null}
         </article>

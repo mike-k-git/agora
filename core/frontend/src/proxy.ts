@@ -16,13 +16,20 @@ const PROTECTED_PREFIXES = [
   routes.search,
   routes.notifications,
   routes.settings,
-  routes.admin,
 ];
 
-const ADMIN_ONLY_PATHS = [routes.admin, routes.motionsNew];
+/**
+ * Paths that only mean something in the administrator panel. The resident
+ * directory is here because it lists who owns and rents every unit, which is
+ * administrative rather than neighbourly information.
+ */
+const ADMIN_PANEL_PATHS = [routes.residents, routes.motionsNew];
 
 /** Signed-in users have no reason to see these. */
 const AUTH_PAGES: string[] = [routes.login, routes.register];
+
+/** `/admin` used to be a page; it is a panel now. Keep old links working. */
+const RETIRED_ADMIN_PATH = "/admin";
 
 function startsWithPath(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
@@ -48,6 +55,10 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(routes.dashboard, request.url));
   }
 
+  if (startsWithPath(pathname, RETIRED_ADMIN_PATH)) {
+    return NextResponse.redirect(new URL(routes.dashboard, request.url));
+  }
+
   const isProtected = PROTECTED_PREFIXES.some((p) => startsWithPath(pathname, p));
   if (!isProtected) {
     return NextResponse.next();
@@ -59,8 +70,14 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  const isAdminOnly = ADMIN_ONLY_PATHS.some((p) => startsWithPath(pathname, p));
-  if (isAdminOnly && !session.isAdmin) {
+  // Asking about the panel is enough, and asking about it is also stricter than
+  // asking about rights. `isAuthIdentity` refuses a session whose panel the
+  // account cannot use, or whose active building is not selectable inside that
+  // panel — so `panel === "admin"` already implies administrator rights over
+  // whatever the session is scoped to. Switching to a building where the viewer
+  // is an ordinary resident is impossible without leaving the panel first.
+  const isAdminPanelPath = ADMIN_PANEL_PATHS.some((p) => startsWithPath(pathname, p));
+  if (isAdminPanelPath && session.panel !== "admin") {
     return NextResponse.redirect(new URL(routes.dashboard, request.url));
   }
 

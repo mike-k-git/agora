@@ -3,33 +3,47 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
+import { OrgBadge } from "@/components/org-badge";
 import { PageContainer, PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { WrongPanel } from "@/components/wrong-panel";
 import { Badge } from "@/components/ui/badge";
-import { useAuth } from "@/context/auth-context";
+import { useAuth, useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { UnitSummary } from "@/lib/api/types";
-import { t } from "@/lib/i18n";
+import { percentage } from "@/lib/format";
+import { fill, t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
-function UnitRow({ unit, isOwnUnit }: { unit: UnitSummary; isOwnUnit: boolean }) {
+function UnitRow({
+  unit,
+  isOwnUnit,
+  share,
+}: {
+  unit: UnitSummary;
+  isOwnUnit: boolean;
+  share: number;
+}) {
   const inactive = unit.status === "inactive";
 
   return (
     <Link
       href={routes.resident(unit.id)}
       className={cn(
-        "group grid gap-2 rounded-xl border bg-card p-4 transition-colors sm:grid-cols-[5rem_1fr_1fr_auto] sm:items-center sm:gap-4",
+        "group grid gap-2 rounded-xl border bg-card p-4 transition-colors sm:grid-cols-[8rem_1fr_1fr_auto] sm:items-center sm:gap-4",
         "hover:border-primary/40 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
         isOwnUnit ? "border-primary/40 bg-accent/30" : "border-border",
         inactive && "bg-card/50",
       )}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="font-heading text-base font-semibold group-hover:text-primary">
           {unit.unitNumber}
         </span>
+        {/* Unit numbers repeat across buildings, so this badge is what makes
+            the list readable at all when several are in view. */}
+        <OrgBadge org={unit.org} />
       </div>
 
       <div className="min-w-0 text-sm">
@@ -51,8 +65,15 @@ function UnitRow({ unit, isOwnUnit }: { unit: UnitSummary; isOwnUnit: boolean })
             {t.residents.statusInactive}
           </Badge>
         ) : null}
-        <span className="text-xs tabular-nums text-muted-foreground">
-          {unit.votingWeight}
+        {/* A quota means little on its own; a share of the whole vote reads
+            immediately, and it is what the number actually is. */}
+        <span
+          className="text-xs tabular-nums text-muted-foreground"
+          aria-label={fill(t.residents.weightShareLabel, { value: share })}
+        >
+          {inactive
+            ? t.common.notAvailable
+            : fill(t.residents.weightShare, { value: share })}
         </span>
       </div>
     </Link>
@@ -60,12 +81,36 @@ function UnitRow({ unit, isOwnUnit }: { unit: UnitSummary; isOwnUnit: boolean })
 }
 
 export default function ResidentsPage() {
-  const { session } = useAuth();
+  const { org } = useAuth();
+  const canView = useCan("resident:view");
 
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.residents,
     queryFn: api.getUnits,
+    enabled: canView,
   });
+
+  /**
+   * A share is a share **of its own building**. Summing weights across
+   * buildings would make every unit look smaller the more buildings the
+   * administrator covers — a number that changes with who is looking at it.
+   */
+  const totalByOrg = new Map<string, number>();
+  for (const unit of data ?? []) {
+    if (unit.status !== "active") continue;
+    totalByOrg.set(unit.org.id, (totalByOrg.get(unit.org.id) ?? 0) + unit.votingWeight);
+  }
+
+  if (!canView) {
+    return (
+      <PageContainer>
+        <PageHeader title={t.residents.title} />
+        <div className="mt-6">
+          <WrongPanel />
+        </div>
+      </PageContainer>
+    );
+  }
 
   return (
     <PageContainer>
@@ -73,7 +118,9 @@ export default function ResidentsPage() {
 
       <div className="mt-6">
         {isPending ? <LoadingState rows={5} /> : null}
-        {isError ? <ErrorState message={error.message} onRetry={() => refetch()} /> : null}
+        {isError ? (
+          <ErrorState message={error.message} onRetry={() => refetch()} />
+        ) : null}
         {data?.length === 0 ? <EmptyState message={t.residents.empty} /> : null}
 
         {data && data.length > 0 ? (
@@ -82,7 +129,8 @@ export default function ResidentsPage() {
               <UnitRow
                 key={unit.id}
                 unit={unit}
-                isOwnUnit={unit.id === session.unitId}
+                isOwnUnit={unit.id === org?.unitId}
+                share={percentage(unit.votingWeight, totalByOrg.get(unit.org.id) ?? 0)}
               />
             ))}
           </div>

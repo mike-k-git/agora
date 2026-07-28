@@ -22,19 +22,21 @@ function TallyRow({
   total: number;
   tone: keyof typeof TALLY_BAR_CLASS;
 }) {
+  // Weights are quotas, but a quota out of context says nothing. What decides
+  // the vote is the share, so the share is what the screen shows.
   const share = percentage(weight, total);
   return (
     <div>
       <div className="flex items-baseline justify-between gap-3 text-sm">
         <span className="font-medium">{label}</span>
         <span className="tabular-nums text-muted-foreground">
-          {weight} · {share}%
+          {fill(t.residents.weightShare, { value: share })}
         </span>
       </div>
       <div
         className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted"
         role="img"
-        aria-label={`${label}: ${weight} (${share}%)`}
+        aria-label={`${label}: ${share}%`}
       >
         <div
           className={`h-full rounded-full ${TALLY_BAR_CLASS[tone]}`}
@@ -95,8 +97,7 @@ export function MotionResult({ decision }: { decision: MotionDecision }) {
           </dt>
           <dd className="mt-0.5 tabular-nums">
             {fill(t.motions.detail.participationValue, {
-              participated: participatedWeight,
-              total: totalEligibleWeight,
+              participated: percentage(participatedWeight, totalEligibleWeight),
             })}
           </dd>
         </div>

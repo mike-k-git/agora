@@ -3,12 +3,17 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
 
 import { ClauseStatusBadge } from "@/components/badges";
+import { OrgBadge } from "@/components/org-badge";
 import { PageContainer, PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { ClauseSummary } from "@/lib/api/types";
 import { formatDate } from "@/lib/format";
@@ -18,17 +23,22 @@ import { cn } from "@/lib/utils";
 
 function ClauseRow({ clause }: { clause: ClauseSummary }) {
   const repealed = clause.status === "repealed";
+  const pending = clause.pendingAmendment;
 
   return (
     <Link
       href={routes.bylawClause(clause.id)}
       className={cn(
-        "group block rounded-xl border border-border bg-card p-4 transition-colors sm:p-5",
+        "group block rounded-xl border bg-card p-4 transition-colors sm:p-5",
         "hover:border-primary/40 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
+        // A rule with a vote hanging over it is outlined, so the list itself
+        // shows where the rulebook is about to move.
+        pending ? "border-dashed border-primary/50 bg-accent/20" : "border-border",
         repealed && "bg-card/50",
       )}
     >
       <div className="flex flex-wrap items-center gap-2">
+        <OrgBadge org={clause.org} />
         <span className="font-mono text-sm font-semibold text-primary">
           {clause.clauseNumber}
         </span>
@@ -54,16 +64,29 @@ function ClauseRow({ clause }: { clause: ClauseSummary }) {
         {clause.text}
       </p>
 
-      <p className="mt-3 text-xs text-muted-foreground">
-        {clause.lastAmendedAt
-          ? fill(t.bylaws.lastAmended, { date: formatDate(clause.lastAmendedAt) })
-          : t.bylaws.neverAmended}
-      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <p className="text-xs text-muted-foreground">
+          {clause.lastAmendedAt
+            ? fill(t.bylaws.lastAmended, { date: formatDate(clause.lastAmendedAt) })
+            : t.bylaws.neverAmended}
+        </p>
+        {pending ? (
+          <>
+            <Badge variant="secondary">{t.bylaws.pending.badge}</Badge>
+            <span className="text-xs text-muted-foreground">
+              {fill(t.bylaws.pending.takesEffect, {
+                date: formatDate(pending.effectiveAt),
+              })}
+            </span>
+          </>
+        ) : null}
+      </div>
     </Link>
   );
 }
 
 export default function BylawsPage() {
+  const canPropose = useCan("bylaw:propose");
   const [includeRepealed, setIncludeRepealed] = useState(false);
 
   const { data, isPending, isError, error, refetch } = useQuery({
@@ -77,15 +100,29 @@ export default function BylawsPage() {
         title={t.bylaws.title}
         description={t.bylaws.subtitle}
         actions={
-          <div className="flex items-center gap-2">
-            <Switch
-              id="show-repealed"
-              checked={includeRepealed}
-              onCheckedChange={setIncludeRepealed}
-            />
-            <Label htmlFor="show-repealed" className="text-sm font-normal">
-              {t.bylaws.showRepealed}
-            </Label>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Switch
+                id="show-repealed"
+                checked={includeRepealed}
+                onCheckedChange={setIncludeRepealed}
+              />
+              <Label htmlFor="show-repealed" className="text-sm font-normal">
+                {t.bylaws.showRepealed}
+              </Label>
+            </div>
+            {/* Even adding a rule goes to the building for a vote. */}
+            {canPropose ? (
+              <Button
+                variant="outline"
+                render={
+                  <Link href={`${routes.motionsNew}?amendment=new`} />
+                }
+              >
+                <Plus aria-hidden />
+                {t.bylaws.proposeNewClause}
+              </Button>
+            ) : null}
           </div>
         }
       />

@@ -6,12 +6,15 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Check, Minus } from "lucide-react";
 
 import { PageContainer, Section } from "@/components/page-header";
+import { ResidentSeat } from "@/components/residents/resident-seat";
 import { ErrorState, LoadingState } from "@/components/states";
+import { WrongPanel } from "@/components/wrong-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { UnitParticipation, VoteChoice } from "@/lib/api/types";
-import { formatDate } from "@/lib/format";
+import { formatDate, percentage } from "@/lib/format";
 import { fill, t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 
@@ -73,11 +76,39 @@ export default function UnitDetailPage({
   params: Promise<{ unitId: string }>;
 }) {
   const { unitId } = use(params);
+  const canView = useCan("resident:view");
+  const canAssign = useCan("resident:assign");
 
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.resident(unitId),
     queryFn: () => api.getUnit(unitId),
+    enabled: canView,
   });
+
+  // The share is a proportion of the building, so it needs the other units.
+  // Usually already in cache from the directory the viewer arrived through.
+  const { data: units } = useQuery({
+    queryKey: queryKeys.residents,
+    queryFn: api.getUnits,
+    enabled: canView,
+  });
+
+  // The share is of this unit's own building, never of every building the
+  // administrator happens to cover.
+  const totalWeight =
+    units
+      ?.filter((u) => u.status === "active" && u.org.id === data?.org.id)
+      .reduce((sum, u) => sum + u.votingWeight, 0) ?? 0;
+
+  if (!canView) {
+    return (
+      <PageContainer className="max-w-3xl">
+        <div className="mt-4">
+          <WrongPanel />
+        </div>
+      </PageContainer>
+    );
+  }
 
   return (
     <PageContainer className="max-w-3xl">
@@ -123,10 +154,30 @@ export default function UnitDetailPage({
               </div>
               <div>
                 <dt className="text-xs text-muted-foreground">{t.residents.weight}</dt>
-                <dd className="mt-0.5 text-sm tabular-nums">{data.votingWeight}</dd>
+                <dd className="mt-0.5 text-sm tabular-nums">
+                  {data.status === "inactive"
+                    ? t.common.notAvailable
+                    : fill(t.residents.weightShare, {
+                        value: percentage(data.votingWeight, totalWeight),
+                      })}
+                </dd>
               </div>
             </dl>
           </header>
+
+          {canAssign ? (
+            <Section title={t.residents.manage}>
+              {data.status === "inactive" ? (
+                <p className="rounded-xl border border-border bg-muted/50 p-4 text-sm text-muted-foreground text-pretty">
+                  {t.residents.inactiveNotice}
+                </p>
+              ) : null}
+              <div className="overflow-hidden rounded-xl border border-border bg-card">
+                <ResidentSeat unit={data} role="owner" />
+                <ResidentSeat unit={data} role="tenant" />
+              </div>
+            </Section>
+          ) : null}
 
           <Section title={t.residents.detail.participation}>
             {data.participation.length === 0 ? (

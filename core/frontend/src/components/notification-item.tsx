@@ -1,10 +1,16 @@
-import Link from "next/link";
+"use client";
 
 import { NotificationTypeBadge } from "@/components/badges";
+import {
+  RecordBody,
+  RecordCard,
+  RecordMeta,
+  RecordTitle,
+} from "@/components/cards/record-card";
+import { OrgBadge } from "@/components/org-badge";
 import { RelativeTime } from "@/components/relative-time";
 import type { AppNotification } from "@/lib/api/types";
 import { t } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 
 export function NotificationItem({
   notification,
@@ -13,47 +19,31 @@ export function NotificationItem({
   notification: AppNotification;
   className?: string;
 }) {
-  const content = (
-    <>
-      <div className="flex flex-wrap items-center gap-2">
+  return (
+    <RecordCard
+      // A notice with nowhere to go is still a notice; it just is not a link.
+      href={notification.href ?? undefined}
+      tone={notification.read ? "default" : "accent"}
+      className={className}
+    >
+      <RecordMeta>
+        <OrgBadge org={notification.org} />
         <NotificationTypeBadge type={notification.type} />
         {!notification.read ? (
-          <span className="flex items-center gap-1.5 text-xs font-medium text-primary">
+          <span className="flex items-center gap-1.5 font-medium text-primary">
             <span className="size-1.5 rounded-full bg-primary" aria-hidden />
             {t.notifications.unread}
           </span>
         ) : null}
         <RelativeTime
           iso={notification.createdAt}
-          className="ml-auto text-xs text-muted-foreground"
+          className="ml-auto text-muted-foreground"
         />
-      </div>
-      <p className="mt-2 text-sm leading-snug font-medium text-balance">
-        {notification.title}
-      </p>
-      <p className="mt-1 text-sm text-muted-foreground text-pretty">{notification.body}</p>
-    </>
-  );
+      </RecordMeta>
 
-  const shell = cn(
-    "block rounded-xl border p-4 transition-colors",
-    notification.read ? "border-border bg-card" : "border-primary/30 bg-accent/40",
-    className,
-  );
+      <RecordTitle className="mt-2 text-sm">{notification.title}</RecordTitle>
 
-  if (!notification.href) {
-    return <div className={shell}>{content}</div>;
-  }
-
-  return (
-    <Link
-      href={notification.href}
-      className={cn(
-        shell,
-        "hover:border-primary/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
-      )}
-    >
-      {content}
-    </Link>
+      <RecordBody>{notification.body}</RecordBody>
+    </RecordCard>
   );
 }

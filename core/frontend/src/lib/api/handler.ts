@@ -3,31 +3,69 @@ import "server-only";
 import { NextResponse } from "next/server";
 import type { ZodType } from "zod";
 
-import type { AuthIdentity } from "@/lib/api/types";
 import { getSession } from "@/lib/auth/session";
+import {
+  toScopedViewer,
+  toViewer,
+  type ScopedViewer,
+  type Viewer,
+} from "@/lib/auth/viewer";
 import { ApiError } from "@/lib/mock/store";
 
+function toErrorResponse(error: unknown): NextResponse {
+  if (error instanceof ApiError) {
+    return NextResponse.json({ detail: error.message }, { status: error.status });
+  }
+  console.error("Unhandled route handler error:", error);
+  return NextResponse.json({ detail: "Unexpected server error." }, { status: 500 });
+}
+
 /**
- * Wraps a Route Handler body: resolves the session, converts `ApiError` into
- * the `{ detail }` error envelope the client expects, and never lets an
- * unexpected throw escape as an HTML error page.
+ * Wraps a Route Handler body: resolves the session, flattens it to the active
+ * building's `Viewer`, converts `ApiError` into the `{ detail }` error
+ * envelope the client expects, and never lets an unexpected throw escape as an
+ * HTML error page.
+ *
+ * Resolving the viewer here is what makes per-building rights uniform: every
+ * endpoint sees exactly one building's membership and cannot accidentally act
+ * with rights held somewhere else.
  */
 export async function withSession<T>(
-  fn: (viewer: AuthIdentity) => T | Promise<T>,
+  fn: (viewer: Viewer) => T | Promise<T>,
 ): Promise<NextResponse> {
-  const viewer = await getSession();
-  if (!viewer) {
+  const identity = await getSession();
+  if (!identity) {
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   }
 
   try {
-    return NextResponse.json(await fn(viewer));
+    return NextResponse.json(await fn(toViewer(identity)));
   } catch (error) {
-    if (error instanceof ApiError) {
-      return NextResponse.json({ detail: error.message }, { status: error.status });
-    }
-    console.error("Unhandled route handler error:", error);
-    return NextResponse.json({ detail: "Unexpected server error." }, { status: 500 });
+    return toErrorResponse(error);
+  }
+}
+
+/**
+ * The aggregate counterpart of `withSession`, for the two endpoints that read
+ * across buildings — the dashboard and notifications.
+ *
+ * Everything else keeps `withSession`, which refuses the aggregate scope. That
+ * split is the whole guarantee: an endpoint cannot accidentally leak a second
+ * building's data by forgetting to filter, because it never receives more than
+ * one building to begin with.
+ */
+export async function withScope<T>(
+  fn: (viewer: ScopedViewer) => T | Promise<T>,
+): Promise<NextResponse> {
+  const identity = await getSession();
+  if (!identity) {
+    return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
+  }
+
+  try {
+    return NextResponse.json(await fn(toScopedViewer(identity)));
+  } catch (error) {
+    return toErrorResponse(error);
   }
 }
 

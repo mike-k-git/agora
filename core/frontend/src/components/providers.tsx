@@ -35,8 +35,8 @@ export function Providers({
   const [queryClient] = useState(createQueryClient);
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider session={session}>{children}</AuthProvider>
-    </QueryClientProvider>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider session={session}>{children}</AuthProvider>
+      </QueryClientProvider>
   );
 }

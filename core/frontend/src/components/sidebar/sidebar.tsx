@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { OrganizationSwitcher } from "@/components/sidebar/organization-switcher";
-import { navItems, secondaryNavItems, visibleNavItems, type NavItem } from "@/config/nav";
+import { PanelSwitch } from "@/components/sidebar/panel-switch";
+import { navFor, secondaryNavItems, type NavItem } from "@/config/nav";
 import { useAuth } from "@/context/auth-context";
 import { routes } from "@/lib/routes";
 import { t } from "@/lib/i18n";
@@ -44,7 +45,7 @@ function SidebarLink({
 }
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const { session } = useAuth();
+  const { panel } = useAuth();
   const pathname = usePathname();
 
   return (
@@ -68,10 +69,10 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       {/* `min-h-0` lets this flex child shrink below its content so the
           overflow scrolls here instead of stretching the sidebar. */}
       <nav
-        aria-label={t.nav.dashboard}
+        aria-label={panel === "admin" ? t.panel.admin : t.panel.resident}
         className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2.5"
       >
-        {visibleNavItems(navItems, session.isAdmin).map((item) => (
+        {navFor(panel).map((item) => (
           <SidebarLink
             key={item.href}
             item={item}
@@ -81,19 +82,26 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         ))}
       </nav>
 
-      <nav
-        aria-label={t.nav.account}
-        className="flex shrink-0 flex-col gap-0.5 border-t border-sidebar-border px-2.5 py-3"
+      <div
+        className={cn(
+          "flex shrink-0 flex-col gap-3 border-t border-sidebar-border px-2.5 py-3",
+        )}
       >
-        {secondaryNavItems.map((item) => (
-          <SidebarLink
-            key={item.href}
-            item={item}
-            active={isActive(pathname, item.href)}
-            onNavigate={onNavigate}
-          />
-        ))}
-      </nav>
+        {/* Changing panel changes what the app is, so it sits with the other
+            scope control rather than among the destinations. */}
+        <PanelSwitch onNavigate={onNavigate} />
+
+        <nav aria-label={t.nav.account} className="flex flex-col gap-0.5">
+          {secondaryNavItems.map((item) => (
+            <SidebarLink
+              key={item.href}
+              item={item}
+              active={isActive(pathname, item.href)}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </nav>
+      </div>
     </div>
   );
 }

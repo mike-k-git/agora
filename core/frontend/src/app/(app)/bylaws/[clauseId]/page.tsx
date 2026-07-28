@@ -3,12 +3,14 @@
 import { use } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, GitCommitHorizontal } from "lucide-react";
+import { ArrowLeft, FilePen, GitCommitHorizontal, Trash2 } from "lucide-react";
 
 import { ClauseStatusBadge } from "@/components/badges";
+import { PendingAmendmentNotice } from "@/components/bylaws/pending-amendment-notice";
 import { PageContainer, Section } from "@/components/page-header";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { ClauseVersion } from "@/lib/api/types";
 import { formatDate } from "@/lib/format";
@@ -93,6 +95,7 @@ export default function ClauseDetailPage({
   params: Promise<{ clauseId: string }>;
 }) {
   const { clauseId } = use(params);
+  const canPropose = useCan("bylaw:propose");
 
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.clause(clauseId),
@@ -140,6 +143,43 @@ export default function ClauseDetailPage({
               </p>
             ) : null}
           </header>
+
+          {data.pendingAmendment ? (
+            <PendingAmendmentNotice
+              amendment={data.pendingAmendment}
+              currentText={data.text}
+              showDiff
+            />
+          ) : null}
+
+          {/* Administration can only ever ask. Both buttons lead to the motion
+              form — there is no path from here that edits the rulebook. */}
+          {canPropose && data.status === "active" && !data.pendingAmendment ? (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                render={
+                  <Link
+                    href={`${routes.motionsNew}?amendment=amend&clauseId=${data.id}`}
+                  />
+                }
+              >
+                <FilePen aria-hidden />
+                {t.bylaws.proposeAmendment}
+              </Button>
+              <Button
+                variant="outline"
+                render={
+                  <Link
+                    href={`${routes.motionsNew}?amendment=repeal&clauseId=${data.id}`}
+                  />
+                }
+              >
+                <Trash2 aria-hidden />
+                {t.bylaws.proposeRepeal}
+              </Button>
+            </div>
+          ) : null}
 
           <Section title={t.bylaws.detail.history}>
             {data.history.length <= 1 ? (

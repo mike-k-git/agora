@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Ban, Paperclip } from "lucide-react";
 
 import { MotionStatusBadge, MotionTypeBadge } from "@/components/badges";
-import { ClauseDiffView } from "@/components/motions/clause-diff-view";
+import { AmendmentView } from "@/components/motions/amendment-view";
 import { MotionAdminActions } from "@/components/motions/motion-admin-actions";
 import { MotionResult } from "@/components/motions/motion-result";
 import { VotingPanel } from "@/components/motions/voting-panel";
@@ -14,7 +14,7 @@ import { PageContainer, Section } from "@/components/page-header";
 import { RelativeTime } from "@/components/relative-time";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { useAuth } from "@/context/auth-context";
+import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { MotionDetail } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
@@ -49,7 +49,8 @@ export default function MotionDetailPage({
 }) {
   // `use` unwraps the params promise inside a client component.
   const { motionId } = use(params);
-  const { session } = useAuth();
+  const canVote = useCan("motion:vote");
+  const canAdminister = useCan("motion:cancel");
 
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.motion(motionId),
@@ -122,7 +123,7 @@ export default function MotionDetailPage({
             {data.description}
           </p>
 
-          {data.clauseDiff ? <ClauseDiffView diff={data.clauseDiff} /> : null}
+          {data.amendment ? <AmendmentView amendment={data.amendment} /> : null}
 
           <ChoiceMeaning motion={data} />
 
@@ -140,11 +141,20 @@ export default function MotionDetailPage({
             </Section>
           ) : null}
 
-          <VotingPanel motion={data} />
+          {/* Voting is a resident act. Administration runs the vote and does
+              not take part in it, so the ballot is simply absent here rather
+              than disabled — with a line saying where it went. */}
+          {canVote ? (
+            <VotingPanel motion={data} />
+          ) : data.status === "OPEN" ? (
+            <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground text-pretty">
+              {t.motions.detail.votingIsResidentOnly}
+            </p>
+          ) : null}
 
           {data.decision ? <MotionResult decision={data.decision} /> : null}
 
-          {session.isAdmin ? <MotionAdminActions motion={data} /> : null}
+          {canAdminister ? <MotionAdminActions motion={data} /> : null}
         </article>
       ) : null}
     </PageContainer>

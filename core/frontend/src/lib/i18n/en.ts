@@ -34,15 +34,19 @@ export const en = {
     proposals: "Proposals",
     residents: "Residents",
     chat: "Ask Agora",
-    admin: "Admin",
     notifications: "Notifications",
     settings: "Settings",
     search: "Search",
     signOut: "Sign out",
     account: "Account",
     openMenu: "Open account menu",
+    theme: "Theme",
+    themeLight: "Light",
+    themeDark: "Dark",
+    themeSystem: "System",
     openNotifications: "Open notifications",
     searchPlaceholder: "Search bylaws, motions and residents",
+    clearSearch: "Clear search",
     skipToContent: "Skip to content",
   },
 
@@ -57,6 +61,36 @@ export const en = {
     roleTenant: "Tenant · {unit}",
     roleNoUnit: "No unit assigned",
     adminSuffix: " · admin",
+    allBuildings: "All buildings",
+    allBuildingsCount: "{count} buildings",
+    allBuildingsHint: "Everything you have here, side by side.",
+    field: "Building",
+    fieldHint: "Which building this belongs to.",
+    choose: "Choose a building…",
+    errorRequired: "Choose which building this belongs to.",
+    pickBuildingTitle: "Choose a building",
+    pickBuildingBody:
+      "This page covers one building at a time. Pick the one you want to work in.",
+  },
+
+  panel: {
+    resident: "Resident",
+    admin: "Administration",
+    residentDescription: "Vote, propose ideas and read the bylaws.",
+    adminDescription: "Run votes, keep the register and the bylaws.",
+    switchToAdmin: "Switch to administration",
+    switchToResident: "Switch to resident view",
+    switching: "Switching…",
+    wrongPanelTitle: "This page belongs to the other view",
+    wrongPanelBodyAdmin:
+      "Running votes, the register and the bylaws live in the administration view.",
+    wrongPanelBodyResident:
+      "Voting and proposals live in the resident view, where you act as a member of the building.",
+    /** Shown where an action exists but belongs to the other panel. */
+    votingIsResidentOnly:
+      "Ballots are cast from the resident view. Administration runs the vote; it does not take part in it.",
+    proposalsAreResidentOnly:
+      "Proposals and reactions come from residents. Switch to the resident view to take part.",
   },
 
   marketing: {
@@ -97,6 +131,7 @@ export const en = {
 
   dashboard: {
     title: "Dashboard",
+    subtitleResident: "What is open to you right now.",
     greeting: "Welcome back",
     identityOwner: "Owner of unit {unit}",
     identityTenant: "Tenant in unit {unit}",
@@ -109,6 +144,7 @@ export const en = {
     topProposals: "Most supported proposals",
     topProposalsEmpty: "No open proposals yet.",
     quickLinks: "Quick links",
+    openBuilding: "Open this building",
   },
 
   motions: {
@@ -144,8 +180,12 @@ export const en = {
       meansNo: "Voting NO",
       meansAbstain: "Abstaining",
       proposedChange: "Proposed change to clause {clause}",
+      proposedRepeal: "Proposed removal of clause {clause}",
+      proposedNewClause: "Proposed new clause {clause}",
       currentWording: "Current wording",
       proposedWording: "Proposed wording",
+      repealWording: "Wording that would stop applying",
+      newClauseWording: "Wording that would be added",
       attachment: "Attachment",
       cancelled: "This motion was cancelled",
       votingPanel: "Cast your vote",
@@ -163,7 +203,7 @@ export const en = {
       noWeight: "No",
       abstainWeight: "Abstain",
       participation: "Participation",
-      participationValue: "{participated} of {total} eligible weight",
+      participationValue: "{participated}% of the eligible vote took part",
       sealedAt: "Sealed",
       anchoredTx: "Anchor",
       adminActions: "Administrator actions",
@@ -175,6 +215,11 @@ export const en = {
       cancelReasonPlaceholder: "Explain why this motion is being withdrawn…",
       cancelConfirm: "Cancel motion",
       retrySeal: "Retry seal",
+      sealNow: "Seal the result",
+      sealHint:
+        "Voting has closed. Sealing computes the result from the ballot record and publishes it to the building.",
+      votingIsResidentOnly:
+        "Ballots are cast from the resident view. Administration runs the vote; it does not take part in it.",
       sealFailedNotice:
         "Sealing this motion failed. The tally below is recomputed from the ballot record and can be re-sealed.",
     },
@@ -193,8 +238,22 @@ export const en = {
       fieldQuorum: "Quorum threshold (%)",
       fieldOpensAt: "Voting opens",
       fieldClosesAt: "Voting closes",
-      fieldClause: "Clause this motion amends",
-      fieldClauseNone: "No clause reference",
+      fieldAmendment: "Change to the bylaws",
+      amendmentNone: "None — this motion changes no rule",
+      amendmentAmend: "Reword an existing clause",
+      amendmentRepeal: "Strike out a clause",
+      amendmentNew: "Add a new clause",
+      fieldNewClauseNumber: "Clause number",
+      fieldNewClauseNumberPlaceholder: "8.1",
+      fieldNewClauseTitle: "Clause title",
+      fieldNewClauseTitlePlaceholder: "Short-term letting",
+      errorClauseRequired: "Choose which clause this motion changes.",
+      errorClauseNumberRequired: "Give the new clause a number.",
+      errorClauseTitleRequired: "Give the new clause a title.",
+      repealNotice:
+        "If this passes, the clause stops applying on the day the motion is sealed. Its wording stays readable in the history.",
+      fieldClause: "Clause this motion changes",
+      fieldClauseNone: "Choose a clause",
       fieldProposedText: "Proposed new wording",
       fieldProposedTextPlaceholder: "Paste the replacement text for the clause…",
       saveDraft: "Save as draft",
@@ -219,6 +278,20 @@ export const en = {
     statusActive: "Active",
     statusRepealed: "Repealed",
     statusSuperseded: "Superseded",
+    /** Administration proposes; the building decides. Hence "propose". */
+    proposeAmendment: "Propose new wording",
+    proposeRepeal: "Propose removal",
+    proposeNewClause: "Propose a new clause",
+    pending: {
+      badge: "Change proposed",
+      amendTitle: "A change to this clause is on the ballot",
+      repealTitle: "Removal of this clause is on the ballot",
+      body: "It applies only if the motion passes. Until then, the wording below is the rule.",
+      takesEffect: "Would take effect {date}, if the motion passes",
+      openMotion: "Open the motion",
+      wouldBecome: "Would become",
+      wouldBeRemoved: "Would stop applying",
+    },
     detail: {
       history: "Amendment history",
       original: "Original text",
@@ -274,8 +347,32 @@ export const en = {
     status: "Status",
     statusActive: "Active",
     statusInactive: "Inactive",
-    weight: "Voting weight",
+    weight: "Share of the vote",
+    /** Weights are stored as quotas but read as percentages of the whole. */
+    weightShare: "{value}%",
+    weightShareLabel: "{value}% of the vote",
     yourUnit: "Your unit",
+    assignOwner: "Assign owner",
+    assignTenant: "Assign tenant",
+    replaceOwner: "Replace owner",
+    replaceTenant: "Replace tenant",
+    removeOwner: "Remove owner",
+    removeTenant: "Remove tenant",
+    assignTitle: "Assign a resident",
+    assignDescription:
+      "Enter the email of an existing account. They are added to this building and to this unit.",
+    assignEmail: "Email",
+    assignEmailPlaceholder: "resident@example.com",
+    assignConfirm: "Assign",
+    removeTitle: "Remove this resident",
+    removeDescriptionOwner:
+      "The unit becomes inactive until a new owner is assigned, and takes no part in votes meanwhile. Ballots already cast stay in the record.",
+    removeDescriptionTenant:
+      "The unit stays active and its owner votes on tenant motions again. Ballots already cast stay in the record.",
+    removeConfirm: "Remove",
+    manage: "Register",
+    inactiveNotice:
+      "This unit has no owner, so it takes part in no vote. Assigning an owner makes it active again.",
     detail: {
       participation: "Voting participation",
       participationEmpty: "This unit has not been on a roster yet.",
@@ -303,11 +400,9 @@ export const en = {
 
   search: {
     title: "Search",
-    subtitle: "Bylaws, motions and residents in one ranked list.",
-    placeholder: "Search bylaws, motions and residents",
     resultsFor: "Results for “{query}”",
     empty: "No results. Try a clause number, a motion title or a resident's name.",
-    prompt: "Type at least two characters to search.",
+    prompt: "Type at least two characters in the search box above.",
     typeBylaw: "Bylaw",
     typeMotion: "Motion",
     typeResident: "Resident",
@@ -360,18 +455,31 @@ export const en = {
   },
 
   admin: {
-    title: "Building overview",
-    subtitle: "Administrative state of {org}.",
+    subtitle: "What needs you, and what is running.",
     activeUnits: "Active units",
     inactiveUnits: "Inactive units",
-    openMotions: "Open motions",
+    drafts: "Drafts",
     openProposals: "Open proposals",
     actionLog: "Recent administrator actions",
     actionLogEmpty: "No administrator actions recorded yet.",
     sealFailedTitle: "A motion failed to seal",
     sealFailedBody:
       "The tally is recomputable from the ballot record. Retry the seal to publish the result.",
+    awaitingSealTitle: "Voting has closed without a recorded result",
+    awaitingSealBody:
+      "The ballot window is over. Seal the motion to compute the result and publish it to the building.",
     reviewMotion: "Review motion",
+    inFlight: "On the ballot",
+    inFlightEmpty: "Nothing is on the ballot right now.",
+    /**
+     * Says out loud what the screen does not show, so its absence reads as a
+     * rule rather than as a missing feature.
+     */
+    privacyNote:
+      "How a running vote is going is sealed until it closes — for administrators too. You will see the result when the motion is sealed.",
+    proposalPressure: "What residents are pushing for",
+    proposalPressureEmpty: "No open proposals in this building.",
+    createMotionFrom: "Draft a motion from this",
   },
 
   errors: {

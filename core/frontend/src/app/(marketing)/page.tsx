@@ -24,9 +24,7 @@ export default function LandingPage() {
       </header>
 
       <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center px-4 py-12 sm:px-6 sm:py-20">
-        <p className="font-mono text-xs tracking-widest text-muted-foreground uppercase">
-          {t.common.appName}
-        </p>
+        
         <h1 className="mt-4 max-w-3xl font-heading text-3xl leading-[1.1] font-semibold tracking-tight text-balance sm:text-5xl">
           {t.marketing.title}
         </h1>

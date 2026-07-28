@@ -1,21 +1,20 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
-import { Building2, Check, ChevronsUpDown, ShieldCheck } from "lucide-react";
+import { Building2, Check, ChevronsUpDown, LayoutGrid, ShieldCheck } from "lucide-react";
 
+import { useScopeSwitch } from "@/components/scope-switch";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/context/auth-context";
 import { setActiveOrganization } from "@/lib/auth/actions";
-import type { OrgMembership } from "@/lib/api/types";
+import { ALL_BUILDINGS, type OrgMembership } from "@/lib/api/types";
 import { fill, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -30,58 +29,57 @@ function roleLabel(membership: OrgMembership): string {
   return t.organization.roleNoUnit;
 }
 
-/** The building name, styled to stand apart from the Agora wordmark above it. */
-function ActiveBuilding({ membership }: { membership: OrgMembership }) {
+/**
+ * The building name, styled to stand apart from the Agora wordmark above it.
+ * `membership` is null in the aggregate scope, which gets its own label rather
+ * than an empty slot.
+ */
+function ActiveBuilding({
+  membership,
+  count,
+}: {
+  membership: OrgMembership | null;
+  count: number;
+}) {
+  const Icon = membership ? Building2 : LayoutGrid;
+
   return (
     <span className="flex min-w-0 items-center gap-2">
-      <Building2 className="size-4 shrink-0 text-primary" aria-hidden />
+      <Icon className="size-4 shrink-0 text-primary" aria-hidden />
       <span className="min-w-0 flex-1 text-left">
         <span className="block truncate text-sm leading-tight font-semibold text-primary">
-          {membership.orgName}
+          {membership ? membership.orgName : t.organization.allBuildings}
         </span>
         <span className="block truncate text-xs leading-tight text-muted-foreground">
-          {roleLabel(membership)}
-          {membership.isAdmin ? t.organization.adminSuffix : ""}
+          {membership
+            ? `${roleLabel(membership)}${membership.isAdmin ? t.organization.adminSuffix : ""}`
+            : fill(t.organization.allBuildingsCount, { count })}
         </span>
       </span>
     </span>
   );
 }
 
+/**
+ * Chooses what the app is scoped to: one building, or all of them at once.
+ *
+ * The list holds only the buildings that mean something in the current panel —
+ * administering one building and renting in another are separate lives, and
+ * mixing them here is what would make the panels leaky.
+ */
 export function OrganizationSwitcher() {
-  const { session } = useAuth();
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { session, org: active, scope } = useAuth();
+  const { pending, error, run } = useScopeSwitch();
 
-  const active =
-    session.memberships.find((m) => m.orgId === session.orgId) ?? session.memberships[0];
-  const canSwitch = session.memberships.length > 1;
+  // Nothing to choose between: one building, and no aggregate worth offering.
+  const canSwitch = scope.length > 1;
 
   // Session order is join order; the list reads better alphabetically.
-  const listed = [...session.memberships].sort((a, b) =>
-    a.orgName.localeCompare(b.orgName),
-  );
+  const listed = [...scope].sort((a, b) => a.orgName.localeCompare(b.orgName));
 
-  async function onSelect(orgId: string) {
-    if (orgId === session.orgId || pending) return;
-
-    setPending(true);
-    setError(null);
-    const result = await setActiveOrganization(orgId);
-
-    if (!result.ok) {
-      setError(result.message);
-      setPending(false);
-      return;
-    }
-
-    // Every cached query belongs to the building we just left — keeping any of
-    // it would show the previous building's motions under the new name.
-    queryClient.clear();
-    router.refresh();
-    setPending(false);
+  function onSelect(orgId: string) {
+    if (orgId === session.activeOrgId) return;
+    run(() => setActiveOrganization(orgId));
   }
 
   const surface = cn(
@@ -92,7 +90,7 @@ export function OrganizationSwitcher() {
   if (!canSwitch) {
     return (
       <div className={surface} aria-label={t.organization.label}>
-        <ActiveBuilding membership={active} />
+        <ActiveBuilding membership={active} count={scope.length} />
       </div>
     );
   }
@@ -109,15 +107,37 @@ export function OrganizationSwitcher() {
             "focus-visible:ring-3 focus-visible:ring-sidebar-ring/50 focus-visible:outline-none",
           )}
         >
-          <ActiveBuilding membership={active} />
+          <ActiveBuilding membership={active} count={scope.length} />
           <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         </DropdownMenuTrigger>
 
         <DropdownMenuContent align="start" className="w-60">
           <DropdownMenuGroup>
+            <DropdownMenuItem
+              onClick={() => onSelect(ALL_BUILDINGS)}
+              className="items-start gap-2 py-1.5"
+            >
+              <Check
+                aria-hidden
+                className={cn("mt-0.5 shrink-0", active !== null && "invisible")}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium">
+                  {t.organization.allBuildings}
+                </span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {t.organization.allBuildingsHint}
+                </span>
+              </span>
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+
+          <DropdownMenuSeparator />
+
+          <DropdownMenuGroup>
             <DropdownMenuLabel>{t.organization.yourBuildings}</DropdownMenuLabel>
             {listed.map((membership) => {
-              const isActive = membership.orgId === session.orgId;
+              const isActive = membership.orgId === session.activeOrgId;
               return (
                 <DropdownMenuItem
                   key={membership.orgId}

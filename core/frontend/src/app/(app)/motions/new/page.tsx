@@ -2,13 +2,15 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, ArrowLeft } from "lucide-react";
 
+import { BuildingSelect, SELECT_CLASS, useTargetOrg } from "@/components/building-select";
 import { PageContainer, PageHeader } from "@/components/page-header";
+import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,9 +23,14 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { WrongPanel } from "@/components/wrong-panel";
+import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import {
+  AMENDMENT_KINDS,
   createMotionFormSchema,
+  toAmendment,
+  type AmendmentKind,
   type CreateMotionFormValues,
 } from "@/lib/schemas/motion";
 import { toDateTimeLocalValue } from "@/lib/format";
@@ -41,8 +48,25 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   );
 }
 
-export default function NewMotionPage() {
+/**
+ * The form proper. It is mounted only once its starting values are known, so
+ * `defaultValues` is right on the first render and nothing has to be pushed
+ * into the form afterwards — no `reset` in an effect, which the React Compiler
+ * lint rules would refuse anyway.
+ */
+function NewMotionForm({
+  initialTitle,
+  initialDescription,
+  initialAmendmentKind,
+  initialClauseId,
+}: {
+  initialTitle: string;
+  initialDescription: string;
+  initialAmendmentKind: AmendmentKind;
+  initialClauseId: string;
+}) {
   const router = useRouter();
+  const { defaultOrgId, mustChoose } = useTargetOrg();
   const queryClient = useQueryClient();
   const [confirmOpen, setConfirmOpen] = useState(false);
 
@@ -53,11 +77,6 @@ export default function NewMotionPage() {
     closesAt: toDateTimeLocalValue(new Date(Date.now() + 8 * DAY)),
   }));
 
-  const { data: clauseOptions } = useQuery({
-    queryKey: queryKeys.clauseOptions,
-    queryFn: api.getClauseOptions,
-  });
-
   const {
     register,
     handleSubmit,
@@ -67,20 +86,35 @@ export default function NewMotionPage() {
   } = useForm<CreateMotionFormValues>({
     resolver: zodResolver(createMotionFormSchema),
     defaultValues: {
-      title: "",
-      description: "",
+      orgId: defaultOrgId,
+      title: initialTitle,
+      description: initialDescription,
       motionType: "TENANT_VOTING",
       quorumThreshold: 50,
       opensAt: defaultWindow.opensAt,
       closesAt: defaultWindow.closesAt,
-      clauseId: "",
+      amendmentKind: initialAmendmentKind,
+      clauseId: initialClauseId,
       proposedText: "",
+      newClauseNumber: "",
+      newClauseTitle: "",
     },
   });
 
   // `useWatch` instead of `watch()` — the latter returns a function the React
   // Compiler cannot memoize, which disables optimisation for the whole page.
-  const selectedClauseId = useWatch({ control, name: "clauseId" });
+  const amendmentKind = useWatch({ control, name: "amendmentKind" });
+  const targetOrgId = useWatch({ control, name: "orgId" });
+
+  // Clauses belong to one building, so the list follows the choice above it.
+  const { data: clauseOptions } = useQuery({
+    queryKey: queryKeys.clauseOptions(targetOrgId),
+    queryFn: () => api.getClauseOptions(targetOrgId),
+    enabled: targetOrgId.length > 0,
+  });
+
+  const touchesExistingClause = amendmentKind === "amend" || amendmentKind === "repeal";
+  const needsWording = amendmentKind === "amend" || amendmentKind === "new";
 
   const create = useMutation({
     mutationFn: ({
@@ -93,18 +127,17 @@ export default function NewMotionPage() {
       api.createMotion({
         title: values.title,
         description: values.description,
+        orgId: values.orgId,
         motionType: values.motionType,
         quorumThreshold: values.quorumThreshold,
         opensAt: new Date(values.opensAt).toISOString(),
         closesAt: new Date(values.closesAt).toISOString(),
-        clauseId: values.clauseId || null,
-        proposedText: values.clauseId ? values.proposedText : null,
+        amendment: toAmendment(values),
         publish,
       }),
     onSuccess: (motion) => {
       queryClient.invalidateQueries({ queryKey: ["motions"] });
       queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
-      queryClient.invalidateQueries({ queryKey: queryKeys.adminOverview });
       queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
       setConfirmOpen(false);
       router.push(routes.motion(motion.id));
@@ -129,6 +162,21 @@ export default function NewMotionPage() {
       />
 
       <form className="mt-6 flex flex-col gap-5" noValidate>
+        {/* Only asked when the answer is open. It comes first because the
+            clause list below depends on it. */}
+        {mustChoose ? (
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="orgId">{t.organization.field}</Label>
+            <BuildingSelect
+              id="orgId"
+              aria-invalid={Boolean(errors.orgId)}
+              aria-describedby={errors.orgId ? "org-error" : undefined}
+              {...register("orgId")}
+            />
+            <FieldError id="org-error" message={errors.orgId?.message} />
+          </div>
+        ) : null}
+
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="title">{t.motions.form.fieldTitle}</Label>
           <Input
@@ -207,28 +255,91 @@ export default function NewMotionPage() {
           </div>
         </div>
 
+        {/* The bylaws can only be changed through a motion, so the choice of
+            what kind of change this is belongs on this form and nowhere else. */}
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="clauseId">
-            {t.motions.form.fieldClause}
-            <span className="text-xs font-normal text-muted-foreground">
-              {t.common.optional}
-            </span>
-          </Label>
+          <Label htmlFor="amendmentKind">{t.motions.form.fieldAmendment}</Label>
           <select
-            id="clauseId"
-            className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30"
-            {...register("clauseId")}
+            id="amendmentKind"
+            className={SELECT_CLASS}
+            {...register("amendmentKind")}
           >
-            <option value="">{t.motions.form.fieldClauseNone}</option>
-            {clauseOptions?.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
+            <option value="none">{t.motions.form.amendmentNone}</option>
+            <option value="amend">{t.motions.form.amendmentAmend}</option>
+            <option value="repeal">{t.motions.form.amendmentRepeal}</option>
+            <option value="new">{t.motions.form.amendmentNew}</option>
           </select>
         </div>
 
-        {selectedClauseId ? (
+        {touchesExistingClause ? (
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="clauseId">{t.motions.form.fieldClause}</Label>
+            <select
+              id="clauseId"
+              className={SELECT_CLASS}
+              aria-invalid={Boolean(errors.clauseId)}
+              aria-describedby={errors.clauseId ? "clause-error" : undefined}
+              {...register("clauseId")}
+            >
+              <option value="">{t.motions.form.fieldClauseNone}</option>
+              {clauseOptions?.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <FieldError id="clause-error" message={errors.clauseId?.message} />
+          </div>
+        ) : null}
+
+        {amendmentKind === "repeal" ? (
+          <p className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground text-pretty">
+            {t.motions.form.repealNotice}
+          </p>
+        ) : null}
+
+        {amendmentKind === "new" ? (
+          <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="newClauseNumber">
+                {t.motions.form.fieldNewClauseNumber}
+              </Label>
+              <Input
+                id="newClauseNumber"
+                placeholder={t.motions.form.fieldNewClauseNumberPlaceholder}
+                aria-invalid={Boolean(errors.newClauseNumber)}
+                aria-describedby={
+                  errors.newClauseNumber ? "clause-number-error" : undefined
+                }
+                {...register("newClauseNumber")}
+              />
+              <FieldError
+                id="clause-number-error"
+                message={errors.newClauseNumber?.message}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="newClauseTitle">
+                {t.motions.form.fieldNewClauseTitle}
+              </Label>
+              <Input
+                id="newClauseTitle"
+                placeholder={t.motions.form.fieldNewClauseTitlePlaceholder}
+                aria-invalid={Boolean(errors.newClauseTitle)}
+                aria-describedby={
+                  errors.newClauseTitle ? "clause-title-error" : undefined
+                }
+                {...register("newClauseTitle")}
+              />
+              <FieldError
+                id="clause-title-error"
+                message={errors.newClauseTitle?.message}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {needsWording ? (
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="proposedText">{t.motions.form.fieldProposedText}</Label>
             <Textarea
@@ -289,5 +400,80 @@ export default function NewMotionPage() {
         </DialogContent>
       </Dialog>
     </PageContainer>
+  );
+}
+
+/**
+ * Decides what the form starts from, then mounts it.
+ *
+ * A motion can be raised from scratch or drafted out of a proposal that has
+ * gathered support. The proposal is copied, not linked: the building votes on
+ * the words in the motion, and a later edit to the proposal must not change
+ * what was voted on. `?fromProposal=` is a starting point, nothing more.
+ */
+export default function NewMotionPage() {
+  const canCreate = useCan("motion:create");
+  const searchParams = useSearchParams();
+  const fromProposalId = searchParams.get("fromProposal");
+
+  // The bylaws pages link here to start a change, so the form can open already
+  // pointed at the right clause and the right kind of change. Anything the URL
+  // cannot justify falls back to "no change to the bylaws".
+  const requestedKind = searchParams.get("amendment");
+  const initialAmendmentKind: AmendmentKind = (
+    AMENDMENT_KINDS as readonly string[]
+  ).includes(requestedKind ?? "")
+    ? (requestedKind as AmendmentKind)
+    : "none";
+
+  const source = useQuery({
+    queryKey: queryKeys.proposal(fromProposalId ?? ""),
+    queryFn: () => api.getProposal(fromProposalId as string),
+    enabled: Boolean(fromProposalId) && canCreate,
+  });
+
+  // Raising a motion is an administrative act. The proxy guards the route on
+  // request, but a panel switch happens client-side and would otherwise leave
+  // this form mounted and submittable.
+  if (!canCreate) {
+    return (
+      <PageContainer className="max-w-3xl">
+        <PageHeader title={t.motions.form.title} />
+        <div className="mt-6">
+          <WrongPanel />
+        </div>
+      </PageContainer>
+    );
+  }
+
+  if (fromProposalId && source.isPending) {
+    return (
+      <PageContainer className="max-w-3xl">
+        <PageHeader title={t.motions.form.title} />
+        <LoadingState className="mt-6" rows={3} />
+      </PageContainer>
+    );
+  }
+
+  if (fromProposalId && source.isError) {
+    return (
+      <PageContainer className="max-w-3xl">
+        <PageHeader title={t.motions.form.title} />
+        <ErrorState
+          className="mt-6"
+          message={source.error.message}
+          onRetry={() => source.refetch()}
+        />
+      </PageContainer>
+    );
+  }
+
+  return (
+    <NewMotionForm
+      initialTitle={source.data?.title ?? ""}
+      initialDescription={source.data?.body ?? ""}
+      initialAmendmentKind={initialAmendmentKind}
+      initialClauseId={searchParams.get("clauseId") ?? ""}
+    />
   );
 }

@@ -24,7 +24,9 @@ export const routes = {
 
     chat: '/chat',
 
-    admin: '/admin',
+    // `/admin` is deliberately absent: administration is a panel the session
+    // switches into, not a place to navigate to. `src/proxy.ts` redirects the
+    // retired path.
     settings: '/settings',
 
 

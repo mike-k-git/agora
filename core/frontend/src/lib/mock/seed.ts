@@ -41,12 +41,17 @@ export type OrganizationRecord = {
   address: string;
 };
 
-export const MIRADOR = "org-mirador";
-export const VENTURA = "org-ventura";
+export const BUILDING_1 = "org-1";
+export const BUILDING_2 = "org-2";
+export const BUILDING_3 = "org-3";
 
 export const organizations: OrganizationRecord[] = [
-  { id: MIRADOR, name: "Edifici Mirador", address: "Carrer del Mirador 14" },
-  { id: VENTURA, name: "Casa Ventura", address: "Passatge de Sants 7" },
+  { id: BUILDING_1, name: "Building 1", address: "14 North Street" },
+  { id: BUILDING_2, name: "Building 2", address: "7 Harbour Lane" },
+  // Small building, deliberately sparser than the other two: it is where the
+  // demo administrator holds no rights at all, and several screens legitimately
+  // have nothing to show.
+  { id: BUILDING_3, name: "Building 3", address: "31 Willow Road" },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -99,6 +104,10 @@ export const accounts: AccountRecord[] = [
   { id: "a-nuria", name: "Núria Bosch", email: "nuria@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
   { id: "a-oriol", name: "Oriol Camps", email: "oriol@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
   { id: "a-lena", name: "Lena Prat", email: "lena@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
+  // ---- Building 3 ----
+  { id: "a-ivan", name: "Ivan Petrov", email: "ivan@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
+  { id: "a-hana", name: "Hana Kovac", email: "hana@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
+  { id: "a-omar", name: "Omar Diallo", email: "omar@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -113,30 +122,41 @@ export type MembershipRecord = {
 };
 
 export const memberships: MembershipRecord[] = [
-  // Marta administers Mirador but is an ordinary owner in Ventura — switching
-  // buildings as her makes the Admin section appear and disappear.
-  { accountId: "a-marta", organizationId: MIRADOR, isAdmin: true },
-  { accountId: "a-marta", organizationId: VENTURA, isAdmin: false },
+  // Marta is the multi-tenure case the app has to get right: she owns a unit in
+  // two buildings and rents in a third, and she administers exactly one of them.
+  // Switching buildings as her makes the Admin section — and her right to vote
+  // on owner motions — appear and disappear.
+  //
+  //   Building 1 · owner 2A · administrator
+  //   Building 2 · owner 1A · ordinary resident
+  //   Building 3 · tenant 1B · ordinary resident, no owner vote
+  { accountId: "a-marta", organizationId: BUILDING_1, isAdmin: true },
+  { accountId: "a-marta", organizationId: BUILDING_2, isAdmin: false },
+  { accountId: "a-marta", organizationId: BUILDING_3, isAdmin: false },
 
-  // Alex owns a unit in Mirador and rents one in Ventura — his role changes
+  // Alex owns a unit in Building 1 and rents one in Building 2 — his role changes
   // with the building, and so does which motions he may vote on.
-  { accountId: "a-alex", organizationId: MIRADOR, isAdmin: false },
-  { accountId: "a-alex", organizationId: VENTURA, isAdmin: false },
+  { accountId: "a-alex", organizationId: BUILDING_1, isAdmin: false },
+  { accountId: "a-alex", organizationId: BUILDING_2, isAdmin: false },
 
   // Sofia belongs to a single building — the switcher has nothing to offer her.
-  { accountId: "a-sofia", organizationId: MIRADOR, isAdmin: false },
+  { accountId: "a-sofia", organizationId: BUILDING_1, isAdmin: false },
 
-  { accountId: "a-elena", organizationId: MIRADOR, isAdmin: false },
-  { accountId: "a-marc", organizationId: MIRADOR, isAdmin: false },
-  { accountId: "a-pau", organizationId: MIRADOR, isAdmin: false },
-  { accountId: "a-nadia", organizationId: MIRADOR, isAdmin: false },
-  { accountId: "a-irene", organizationId: MIRADOR, isAdmin: false },
-  { accountId: "a-joan", organizationId: MIRADOR, isAdmin: false },
-  { accountId: "a-tomas", organizationId: MIRADOR, isAdmin: false },
+  { accountId: "a-elena", organizationId: BUILDING_1, isAdmin: false },
+  { accountId: "a-marc", organizationId: BUILDING_1, isAdmin: false },
+  { accountId: "a-pau", organizationId: BUILDING_1, isAdmin: false },
+  { accountId: "a-nadia", organizationId: BUILDING_1, isAdmin: false },
+  { accountId: "a-irene", organizationId: BUILDING_1, isAdmin: false },
+  { accountId: "a-joan", organizationId: BUILDING_1, isAdmin: false },
+  { accountId: "a-tomas", organizationId: BUILDING_1, isAdmin: false },
 
-  { accountId: "a-nuria", organizationId: VENTURA, isAdmin: false },
-  { accountId: "a-oriol", organizationId: VENTURA, isAdmin: true },
-  { accountId: "a-lena", organizationId: VENTURA, isAdmin: false },
+  { accountId: "a-nuria", organizationId: BUILDING_2, isAdmin: false },
+  { accountId: "a-oriol", organizationId: BUILDING_2, isAdmin: true },
+  { accountId: "a-lena", organizationId: BUILDING_2, isAdmin: false },
+
+  { accountId: "a-ivan", organizationId: BUILDING_3, isAdmin: true },
+  { accountId: "a-hana", organizationId: BUILDING_3, isAdmin: false },
+  { accountId: "a-omar", organizationId: BUILDING_3, isAdmin: false },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -155,21 +175,28 @@ export type UnitRecord = {
 };
 
 export const units: UnitRecord[] = [
-  // ---- Edifici Mirador ----
-  { id: "u-1", organizationId: MIRADOR, unitNumber: "1A", ownerAccountId: "a-elena", tenantAccountId: "a-sofia", status: "active", weight: 8 },
-  { id: "u-2", organizationId: MIRADOR, unitNumber: "1B", ownerAccountId: "a-marc", tenantAccountId: null, status: "active", weight: 8 },
-  { id: "u-3", organizationId: MIRADOR, unitNumber: "2A", ownerAccountId: "a-marta", tenantAccountId: null, status: "active", weight: 12 },
-  { id: "u-4", organizationId: MIRADOR, unitNumber: "2B", ownerAccountId: "a-pau", tenantAccountId: "a-nadia", status: "active", weight: 12 },
-  { id: "u-5", organizationId: MIRADOR, unitNumber: "3A", ownerAccountId: "a-irene", tenantAccountId: null, status: "active", weight: 14 },
-  { id: "u-6", organizationId: MIRADOR, unitNumber: "3B", ownerAccountId: "a-alex", tenantAccountId: null, status: "active", weight: 14 },
-  { id: "u-7", organizationId: MIRADOR, unitNumber: "4A", ownerAccountId: "a-joan", tenantAccountId: "a-tomas", status: "active", weight: 16 },
-  { id: "u-8", organizationId: MIRADOR, unitNumber: "4B", ownerAccountId: null, tenantAccountId: null, status: "inactive", weight: 16 },
+  // ---- Building 1 ----
+  { id: "u-1", organizationId: BUILDING_1, unitNumber: "1A", ownerAccountId: "a-elena", tenantAccountId: "a-sofia", status: "active", weight: 8 },
+  { id: "u-2", organizationId: BUILDING_1, unitNumber: "1B", ownerAccountId: "a-marc", tenantAccountId: null, status: "active", weight: 8 },
+  { id: "u-3", organizationId: BUILDING_1, unitNumber: "2A", ownerAccountId: "a-marta", tenantAccountId: null, status: "active", weight: 12 },
+  { id: "u-4", organizationId: BUILDING_1, unitNumber: "2B", ownerAccountId: "a-pau", tenantAccountId: "a-nadia", status: "active", weight: 12 },
+  { id: "u-5", organizationId: BUILDING_1, unitNumber: "3A", ownerAccountId: "a-irene", tenantAccountId: null, status: "active", weight: 14 },
+  { id: "u-6", organizationId: BUILDING_1, unitNumber: "3B", ownerAccountId: "a-alex", tenantAccountId: null, status: "active", weight: 14 },
+  { id: "u-7", organizationId: BUILDING_1, unitNumber: "4A", ownerAccountId: "a-joan", tenantAccountId: "a-tomas", status: "active", weight: 16 },
+  { id: "u-8", organizationId: BUILDING_1, unitNumber: "4B", ownerAccountId: null, tenantAccountId: null, status: "inactive", weight: 16 },
 
-  // ---- Casa Ventura ----
-  { id: "v-1", organizationId: VENTURA, unitNumber: "1A", ownerAccountId: "a-marta", tenantAccountId: null, status: "active", weight: 22 },
-  { id: "v-2", organizationId: VENTURA, unitNumber: "1B", ownerAccountId: "a-nuria", tenantAccountId: "a-alex", status: "active", weight: 22 },
-  { id: "v-3", organizationId: VENTURA, unitNumber: "2A", ownerAccountId: "a-oriol", tenantAccountId: null, status: "active", weight: 28 },
-  { id: "v-4", organizationId: VENTURA, unitNumber: "2B", ownerAccountId: "a-lena", tenantAccountId: null, status: "active", weight: 28 },
+  // ---- Building 2 ----
+  { id: "v-1", organizationId: BUILDING_2, unitNumber: "1A", ownerAccountId: "a-marta", tenantAccountId: null, status: "active", weight: 22 },
+  { id: "v-2", organizationId: BUILDING_2, unitNumber: "1B", ownerAccountId: "a-nuria", tenantAccountId: "a-alex", status: "active", weight: 22 },
+  { id: "v-3", organizationId: BUILDING_2, unitNumber: "2A", ownerAccountId: "a-oriol", tenantAccountId: null, status: "active", weight: 28 },
+  { id: "v-4", organizationId: BUILDING_2, unitNumber: "2B", ownerAccountId: "a-lena", tenantAccountId: null, status: "active", weight: 28 },
+
+  // ---- Building 3 ----
+  // Marta rents w-2 rather than owning it: on OWNER_VOTING motions the ballot
+  // belongs to Hana, so Marta sees the motion but cannot cast a vote.
+  { id: "w-1", organizationId: BUILDING_3, unitNumber: "1A", ownerAccountId: "a-ivan", tenantAccountId: null, status: "active", weight: 30 },
+  { id: "w-2", organizationId: BUILDING_3, unitNumber: "1B", ownerAccountId: "a-hana", tenantAccountId: "a-marta", status: "active", weight: 30 },
+  { id: "w-3", organizationId: BUILDING_3, unitNumber: "2A", ownerAccountId: "a-omar", tenantAccountId: null, status: "active", weight: 40 },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -190,13 +217,13 @@ export type ClauseRecord = {
 };
 
 export const clauses: ClauseRecord[] = [
-  // ---- Edifici Mirador ----
+  // ---- Building 1 ----
   {
     id: "c-1-1",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     clauseNumber: "1.1",
     title: "Purpose and scope",
-    text: "These bylaws govern the use of the building at Carrer del Mirador 14 and bind every owner, tenant and their guests. Where these bylaws are silent, the Horizontal Property Act applies.",
+    text: "These bylaws govern the use of the building at 14 North Street and bind every owner, tenant and their guests. Where these bylaws are silent, the Horizontal Property Act applies.",
     status: "active",
     amendsClauseId: null,
     createdByMotionId: null,
@@ -205,7 +232,7 @@ export const clauses: ClauseRecord[] = [
   },
   {
     id: "c-3-4",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     clauseNumber: "3.4",
     title: "Use of common areas",
     text: "The courtyard, roof terrace and lobby are for the shared use of all residents. No resident may store personal belongings in a common area for more than 24 hours, nor reserve a common area for private use without prior written approval from the administration.",
@@ -217,7 +244,7 @@ export const clauses: ClauseRecord[] = [
   },
   {
     id: "c-4-2-v1",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     clauseNumber: "4.2",
     title: "Quiet hours",
     text: "Noise that is audible from a neighbouring unit is prohibited between 23:00 and 08:00 on weekdays, and between 23:00 and 10:00 on weekends and public holidays.",
@@ -229,7 +256,7 @@ export const clauses: ClauseRecord[] = [
   },
   {
     id: "c-4-2-v2",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     clauseNumber: "4.2",
     title: "Quiet hours",
     text: "Noise that is audible from a neighbouring unit is prohibited between 22:00 and 08:00 on weekdays, and between 23:00 and 10:00 on weekends and public holidays. Renovation work using power tools is additionally restricted to 09:00–19:00 on weekdays.",
@@ -241,7 +268,7 @@ export const clauses: ClauseRecord[] = [
   },
   {
     id: "c-5-1",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     clauseNumber: "5.1",
     title: "Pets",
     text: "Residents may keep domestic pets provided they are not left unattended in common areas, are kept on a lead in the lobby and courtyard, and do not cause a persistent nuisance to other units.",
@@ -253,7 +280,7 @@ export const clauses: ClauseRecord[] = [
   },
   {
     id: "c-6-3",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     clauseNumber: "6.3",
     title: "Waste separation and collection",
     text: "Household waste must be separated into organic, packaging, paper and glass and deposited in the designated containers in the basement. Bulky items may not be left in the bin room and must be booked for municipal collection by the resident disposing of them.",
@@ -265,7 +292,7 @@ export const clauses: ClauseRecord[] = [
   },
   {
     id: "c-7-1",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     clauseNumber: "7.1",
     title: "Bicycle and stroller storage",
     text: "Bicycles, strollers and similar items may not be stored anywhere on the property outside a resident's own unit, including landings, the courtyard and the bin room.",
@@ -276,13 +303,13 @@ export const clauses: ClauseRecord[] = [
     createdAt: at(-1460),
   },
 
-  // ---- Casa Ventura ----
+  // ---- Building 2 ----
   {
     id: "cv-1-1",
-    organizationId: VENTURA,
+    organizationId: BUILDING_2,
     clauseNumber: "1.1",
     title: "Purpose and scope",
-    text: "These bylaws govern the use of the building at Passatge de Sants 7. Casa Ventura is a four-unit building without a resident concierge; all common-area duties are shared between the units in proportion to their quota.",
+    text: "These bylaws govern the use of the building at 7 Harbour Lane. Building 2 is a four-unit building without a resident concierge; all common-area duties are shared between the units in proportion to their quota.",
     status: "active",
     amendsClauseId: null,
     createdByMotionId: null,
@@ -291,7 +318,7 @@ export const clauses: ClauseRecord[] = [
   },
   {
     id: "cv-2-1",
-    organizationId: VENTURA,
+    organizationId: BUILDING_2,
     clauseNumber: "2.1",
     title: "Stairwell cleaning rota",
     text: "The stairwell and entrance hall are cleaned on a weekly rota, one unit per week in ascending unit order. A unit that cannot take its turn must arrange a swap in advance with another unit.",
@@ -303,7 +330,7 @@ export const clauses: ClauseRecord[] = [
   },
   {
     id: "cv-4-1",
-    organizationId: VENTURA,
+    organizationId: BUILDING_2,
     clauseNumber: "4.1",
     title: "Terrace access",
     text: "The rear terrace is common property. It may be used by any resident between 08:00 and 22:00. Furniture left on the terrace is used at the owner's own risk and must be cleared before the winter months.",
@@ -312,6 +339,47 @@ export const clauses: ClauseRecord[] = [
     createdByMotionId: null,
     repealedByMotionId: null,
     createdAt: at(-900),
+  },
+
+  // ---- Building 3 ----
+  // Three clauses, no amendment history: a young building whose bylaws have
+  // never been changed. The clause detail page shows a single-entry history,
+  // which is a state the other two buildings never produce.
+  {
+    id: "cw-1-1",
+    organizationId: BUILDING_3,
+    clauseNumber: "1.1",
+    title: "Purpose and scope",
+    text: "These bylaws govern the use of the building at 31 Willow Road and bind every owner, tenant and their guests. The building has three units and no common budget beyond the shared utilities account.",
+    status: "active",
+    amendsClauseId: null,
+    createdByMotionId: null,
+    repealedByMotionId: null,
+    createdAt: at(-320),
+  },
+  {
+    id: "cw-2-1",
+    organizationId: BUILDING_3,
+    clauseNumber: "2.1",
+    title: "Waste separation",
+    text: "Household waste must be separated into the four containers in the entrance recess. Bulky items are the responsibility of the unit disposing of them and may not be left in common areas for longer than 24 hours.",
+    status: "active",
+    amendsClauseId: null,
+    createdByMotionId: null,
+    repealedByMotionId: null,
+    createdAt: at(-320),
+  },
+  {
+    id: "cw-3-1",
+    organizationId: BUILDING_3,
+    clauseNumber: "3.1",
+    title: "Shared utilities account",
+    text: "Water and stairwell electricity are billed to a shared account and split by unit quota. Statements are circulated quarterly and any unit may request the underlying invoices.",
+    status: "active",
+    amendsClauseId: null,
+    createdByMotionId: null,
+    repealedByMotionId: null,
+    createdAt: at(-320),
   },
 ];
 
@@ -330,6 +398,18 @@ export type DecisionRecord = {
   anchoredTx: string | null;
 };
 
+/**
+ * What a motion would do to the bylaws if it passes.
+ *
+ * Every change to the rulebook is one of these three shapes, and every one of
+ * them arrives as a motion — there is no path that edits a clause directly.
+ * That is the product's central promise: behind any rule, a vote.
+ */
+export type MotionAmendmentRecord =
+  | { kind: "amend"; clauseId: string; proposedText: string }
+  | { kind: "repeal"; clauseId: string }
+  | { kind: "new"; clauseNumber: string; title: string; proposedText: string };
+
 export type MotionRecord = {
   id: string;
   organizationId: string;
@@ -342,9 +422,8 @@ export type MotionRecord = {
   publishedAt: string | null;
   opensAt: string;
   closesAt: string;
-  /** Clause this motion would amend, if any. */
-  clauseId: string | null;
-  proposedText: string | null;
+  /** The change to the bylaws this motion would make, if any. */
+  amendment: MotionAmendmentRecord | null;
   attachment: { name: string; sizeLabel: string } | null;
   cancellationReason: string | null;
   decision: DecisionRecord | null;
@@ -353,7 +432,7 @@ export type MotionRecord = {
 export const motions: MotionRecord[] = [
   {
     id: "m-1",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Install a secure bike storage rack in the courtyard",
     description:
       "Following the repeal of clause 7.1, the administration proposes installing a covered, key-access bike rack for 24 bicycles in the north corner of the courtyard. The quoted cost is €4,200, funded from the existing common reserve — no extra contribution is required from any unit.",
@@ -368,15 +447,14 @@ export const motions: MotionRecord[] = [
     publishedAt: at(-6),
     opensAt: at(-2),
     closesAt: at(3, 20),
-    clauseId: null,
-    proposedText: null,
+    amendment: null,
     attachment: { name: "bike-rack-quote.pdf", sizeLabel: "218 KB" },
     cancellationReason: null,
     decision: null,
   },
   {
     id: "m-2",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Amend clause 4.2 — extend weekday quiet hours to 21:30",
     description:
       "Three units have reported repeated late-evening noise from renovation work. This motion tightens the weekday quiet period by a further 30 minutes. It does not change the weekend rule, and it does not change the separate restriction on power tools.",
@@ -391,16 +469,18 @@ export const motions: MotionRecord[] = [
     publishedAt: at(-5),
     opensAt: at(-1),
     closesAt: at(5, 20),
-    clauseId: "c-4-2-v2",
-    proposedText:
-      "Noise that is audible from a neighbouring unit is prohibited between 21:30 and 08:00 on weekdays, and between 23:00 and 10:00 on weekends and public holidays. Renovation work using power tools is additionally restricted to 09:00–19:00 on weekdays.",
+    amendment: {
+      kind: "amend",
+      clauseId: "c-4-2-v2",
+      proposedText: "Noise that is audible from a neighbouring unit is prohibited between 21:30 and 08:00 on weekdays, and between 23:00 and 10:00 on weekends and public holidays. Renovation work using power tools is additionally restricted to 09:00–19:00 on weekdays.",
+    },
     attachment: null,
     cancellationReason: null,
     decision: null,
   },
   {
     id: "m-3",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Replace the lobby intercom with a video entry system",
     description:
       "The current intercom has failed twice this year and spare parts are no longer manufactured. Two quotes were collected; the selected supplier offers a 5-year parts-and-labour warranty. Voting opens in two days.",
@@ -415,15 +495,14 @@ export const motions: MotionRecord[] = [
     publishedAt: at(-1),
     opensAt: at(2),
     closesAt: at(9, 20),
-    clauseId: null,
-    proposedText: null,
+    amendment: null,
     attachment: { name: "intercom-quotes.pdf", sizeLabel: "643 KB" },
     cancellationReason: null,
     decision: null,
   },
   {
     id: "m-4",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Approve the 2026 façade renovation budget (€148,000)",
     description:
       "The street-facing façade requires structural repair to the balcony slabs. The budget covers scaffolding, concrete repair, waterproofing and repainting, financed over 24 months.",
@@ -438,8 +517,7 @@ export const motions: MotionRecord[] = [
     publishedAt: at(-40),
     opensAt: at(-32),
     closesAt: at(-20, 20),
-    clauseId: null,
-    proposedText: null,
+    amendment: null,
     attachment: { name: "facade-tender-summary.pdf", sizeLabel: "1.2 MB" },
     cancellationReason: null,
     decision: {
@@ -455,7 +533,7 @@ export const motions: MotionRecord[] = [
   },
   {
     id: "m-5",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Extend weekday quiet hours to 22:00",
     description:
       "Amends clause 4.2 to bring the weekday quiet period forward by one hour and adds an explicit restriction on power-tool renovation work.",
@@ -470,8 +548,11 @@ export const motions: MotionRecord[] = [
     publishedAt: at(-200),
     opensAt: at(-192),
     closesAt: at(-181, 20),
-    clauseId: "c-4-2-v1",
-    proposedText: clauses.find((c) => c.id === "c-4-2-v2")?.text ?? "",
+    amendment: {
+      kind: "amend",
+      clauseId: "c-4-2-v1",
+      proposedText: clauses.find((c) => c.id === "c-4-2-v2")?.text ?? "",
+    },
     attachment: null,
     cancellationReason: null,
     decision: {
@@ -487,7 +568,7 @@ export const motions: MotionRecord[] = [
   },
   {
     id: "m-6",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Permit short-term tourist rentals in the building",
     description:
       "Proposed by three owners, this motion would have allowed units to be let on a nightly basis subject to a municipal licence and a per-night common-area levy.",
@@ -502,8 +583,7 @@ export const motions: MotionRecord[] = [
     publishedAt: at(-80),
     opensAt: at(-72),
     closesAt: at(-60, 20),
-    clauseId: null,
-    proposedText: null,
+    amendment: null,
     attachment: null,
     cancellationReason: null,
     decision: {
@@ -519,7 +599,7 @@ export const motions: MotionRecord[] = [
   },
   {
     id: "m-7",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Change the cleaning contractor",
     description:
       "Proposed switch of the common-area cleaning contract to a new supplier from the start of next quarter.",
@@ -534,8 +614,7 @@ export const motions: MotionRecord[] = [
     publishedAt: at(-30),
     opensAt: at(-24),
     closesAt: at(-14, 20),
-    clauseId: null,
-    proposedText: null,
+    amendment: null,
     attachment: null,
     cancellationReason:
       "The quoted price excluded the roof terrace, which materially changes the comparison. A corrected motion will be published once a like-for-like quote is available.",
@@ -543,7 +622,7 @@ export const motions: MotionRecord[] = [
   },
   {
     id: "m-8",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Adopt a shared parcel-locker service in the lobby",
     description:
       "Installation of a 20-slot parcel locker operated by a third-party provider at no cost to the community, funded by a per-parcel fee paid by the recipient.",
@@ -558,15 +637,14 @@ export const motions: MotionRecord[] = [
     publishedAt: at(-16),
     opensAt: at(-10),
     closesAt: at(-1, 20),
-    clauseId: null,
-    proposedText: null,
+    amendment: null,
     attachment: null,
     cancellationReason: null,
     decision: null,
   },
   {
     id: "m-9",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Repeal clause 7.1 — bicycle and stroller storage prohibition",
     description:
       "Repeals the blanket prohibition on storing bicycles and strollers outside a unit, so that a shared storage solution can be proposed separately.",
@@ -581,8 +659,7 @@ export const motions: MotionRecord[] = [
     publishedAt: at(-200),
     opensAt: at(-192),
     closesAt: at(-181, 20),
-    clauseId: "c-7-1",
-    proposedText: null,
+    amendment: { kind: "repeal", clauseId: "c-7-1" },
     attachment: null,
     cancellationReason: null,
     decision: {
@@ -597,10 +674,10 @@ export const motions: MotionRecord[] = [
     },
   },
 
-  // ---- Casa Ventura ----
+  // ---- Building 2 ----
   {
     id: "mv-1",
-    organizationId: VENTURA,
+    organizationId: BUILDING_2,
     title: "Replace the entrance door lock with a keypad",
     description:
       "The entrance lock has been rekeyed twice after lost keys. A keypad with per-unit codes removes the cost of rekeying and lets each unit issue a temporary code to visitors. Quoted at €780 including installation.",
@@ -615,15 +692,14 @@ export const motions: MotionRecord[] = [
     publishedAt: at(-4),
     opensAt: at(-1),
     closesAt: at(6, 20),
-    clauseId: null,
-    proposedText: null,
+    amendment: null,
     attachment: null,
     cancellationReason: null,
     decision: null,
   },
   {
     id: "mv-2",
-    organizationId: VENTURA,
+    organizationId: BUILDING_2,
     title: "Amend clause 4.1 — extend terrace access to 23:00 in summer",
     description:
       "Two units asked to use the terrace later during July and August. This motion extends the permitted window to 23:00 for those two months only; the rest of the year is unchanged.",
@@ -638,16 +714,18 @@ export const motions: MotionRecord[] = [
     publishedAt: at(-3),
     opensAt: at(-1),
     closesAt: at(8, 20),
-    clauseId: "cv-4-1",
-    proposedText:
-      "The rear terrace is common property. It may be used by any resident between 08:00 and 22:00, extended to 23:00 during July and August. Furniture left on the terrace is used at the owner's own risk and must be cleared before the winter months.",
+    amendment: {
+      kind: "amend",
+      clauseId: "cv-4-1",
+      proposedText: "The rear terrace is common property. It may be used by any resident between 08:00 and 22:00, extended to 23:00 during July and August. Furniture left on the terrace is used at the owner's own risk and must be cleared before the winter months.",
+    },
     attachment: null,
     cancellationReason: null,
     decision: null,
   },
   {
     id: "mv-3",
-    organizationId: VENTURA,
+    organizationId: BUILDING_2,
     title: "Repair the rear terrace waterproofing",
     description:
       "Water ingress into unit 2A was traced to the terrace membrane. The works were quoted at €6,400 and financed from the reserve.",
@@ -662,8 +740,7 @@ export const motions: MotionRecord[] = [
     publishedAt: at(-120),
     opensAt: at(-112),
     closesAt: at(-100, 20),
-    clauseId: null,
-    proposedText: null,
+    amendment: null,
     attachment: { name: "terrace-survey.pdf", sizeLabel: "894 KB" },
     cancellationReason: null,
     decision: {
@@ -675,6 +752,90 @@ export const motions: MotionRecord[] = [
       quorumMet: true,
       sealedAt: at(-100, 21),
       anchoredTx: "0xbb51…3ae7",
+    },
+  },
+
+  // ---- Building 3 ----
+  // One tenant vote Marta can cast and one owner vote she cannot: the pair is
+  // what makes "the same account has different rights per building" visible on
+  // a single screen.
+  {
+    id: "mw-1",
+    organizationId: BUILDING_3,
+    title: "Fit a coded lock on the bin recess",
+    description:
+      "The entrance recess is accessible from the street and neighbouring households have been using our containers. A coded lock costs €180 fitted, taken from the shared utilities account.",
+    choiceMeaning: {
+      yes: "A coded lock is fitted and the code is circulated to all three units.",
+      no: "The recess stays open and the containers are moved inside at night.",
+      abstain: "Your unit is counted toward quorum but does not influence the outcome.",
+    },
+    motionType: "TENANT_VOTING",
+    status: "OPEN",
+    quorumThreshold: 50,
+    publishedAt: at(-4),
+    opensAt: at(-1),
+    closesAt: at(6, 20),
+    amendment: null,
+    attachment: null,
+    cancellationReason: null,
+    decision: null,
+  },
+  {
+    id: "mw-2",
+    organizationId: BUILDING_3,
+    title: "Amend clause 3.1 — move to monthly utility statements",
+    description:
+      "Quarterly statements make it hard to spot a leak early. This motion moves the shared utilities account to monthly statements circulated to every unit.",
+    choiceMeaning: {
+      yes: "Clause 3.1 is amended to the proposed wording on the day the motion is sealed.",
+      no: "Clause 3.1 keeps its current wording and statements stay quarterly.",
+      abstain: "Your unit is counted toward quorum but does not influence the outcome.",
+    },
+    motionType: "OWNER_VOTING",
+    status: "OPEN",
+    quorumThreshold: 66,
+    publishedAt: at(-3),
+    opensAt: at(-1),
+    closesAt: at(7, 20),
+    amendment: {
+      kind: "amend",
+      clauseId: "cw-3-1",
+      proposedText: "Water and stairwell electricity are billed to a shared account and split by unit quota. Statements are circulated monthly and any unit may request the underlying invoices.",
+    },
+    attachment: null,
+    cancellationReason: null,
+    decision: null,
+  },
+  {
+    id: "mw-3",
+    organizationId: BUILDING_3,
+    title: "Replace the entrance light fitting",
+    description:
+      "The entrance fitting has been out since the storm. Replacing it with an LED unit costs €95 including fitting.",
+    choiceMeaning: {
+      yes: "The fitting is replaced within two weeks.",
+      no: "The existing fitting is repaired instead.",
+      abstain: "Your unit is counted toward quorum but does not influence the outcome.",
+    },
+    motionType: "TENANT_VOTING",
+    status: "CLOSED_YES",
+    quorumThreshold: 50,
+    publishedAt: at(-60),
+    opensAt: at(-54),
+    closesAt: at(-47, 20),
+    amendment: null,
+    attachment: null,
+    cancellationReason: null,
+    decision: {
+      yesWeight: 70,
+      noWeight: 0,
+      abstainWeight: 30,
+      totalEligibleWeight: 100,
+      participatedWeight: 100,
+      quorumMet: true,
+      sealedAt: at(-47, 21),
+      anchoredTx: "0x7c04…91da",
     },
   },
 ];
@@ -712,7 +873,7 @@ export const ballots: BallotRecord[] = [
   { id: "b-12", motionId: "m-8", unitId: "u-6", choice: "YES", createdAt: at(-6) },
   { id: "b-13", motionId: "m-8", unitId: "u-7", choice: "NO", createdAt: at(-5) },
 
-  // Sealed Mirador motions — participation history for the resident directory.
+  // Sealed Building 1 motions — participation history for the resident directory.
   ...(["m-4", "m-5", "m-6", "m-9"] as const).flatMap((motionId, m) =>
     (["u-1", "u-2", "u-3", "u-4", "u-5", "u-7"] as const).map((unitId, i) => ({
       id: `b-seal-${m}-${i}`,
@@ -727,7 +888,7 @@ export const ballots: BallotRecord[] = [
   { id: "b-seal-1-6", motionId: "m-5", unitId: "u-6", choice: "YES", createdAt: at(-185) },
   { id: "b-seal-3-6", motionId: "m-9", unitId: "u-6", choice: "ABSTAIN", createdAt: at(-185) },
 
-  // ---- Casa Ventura ----
+  // ---- Building 2 ----
   // mv-1 — open tenant vote. v-2 (Alex rents there) has not voted yet.
   { id: "bv-1", motionId: "mv-1", unitId: "v-1", choice: "YES", createdAt: at(-1, 10) },
   { id: "bv-2", motionId: "mv-1", unitId: "v-3", choice: "YES", createdAt: at(-1, 13) },
@@ -741,6 +902,22 @@ export const ballots: BallotRecord[] = [
   { id: "bv-6", motionId: "mv-3", unitId: "v-2", choice: "ABSTAIN", createdAt: at(-105) },
   { id: "bv-7", motionId: "mv-3", unitId: "v-3", choice: "YES", createdAt: at(-104) },
   { id: "bv-8", motionId: "mv-3", unitId: "v-4", choice: "YES", createdAt: at(-103) },
+
+  // ---- Building 3 ----
+  // mw-1 — open tenant vote. w-2 (Marta rents there) has not voted yet, so the
+  // demo administrator always has one ballot waiting in the building where she
+  // holds no rights.
+  { id: "bw-1", motionId: "mw-1", unitId: "w-1", choice: "YES", createdAt: at(-1, 11) },
+
+  // mw-2 — open owner vote. Marta is a tenant here; the w-2 ballot belongs to
+  // Hana, who has not cast it.
+  { id: "bw-2", motionId: "mw-2", unitId: "w-1", choice: "YES", createdAt: at(-1, 12) },
+  { id: "bw-3", motionId: "mw-2", unitId: "w-3", choice: "ABSTAIN", createdAt: at(0, 9) },
+
+  // mw-3 — sealed.
+  { id: "bw-4", motionId: "mw-3", unitId: "w-1", choice: "YES", createdAt: at(-52) },
+  { id: "bw-5", motionId: "mw-3", unitId: "w-2", choice: "YES", createdAt: at(-51) },
+  { id: "bw-6", motionId: "mw-3", unitId: "w-3", choice: "ABSTAIN", createdAt: at(-50) },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -760,10 +937,10 @@ export type ProposalRecord = {
 };
 
 export const proposals: ProposalRecord[] = [
-  // ---- Edifici Mirador ----
+  // ---- Building 1 ----
   {
     id: "p-1",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Add EV charging points in the garage",
     body: "Four of us now drive electric and charge from domestic sockets on extension leads, which the insurer has flagged as a fire risk. I propose we ask for quotes for four wall boxes on a shared submeter, billed per kWh to the units that use them.",
     status: "open",
@@ -774,7 +951,7 @@ export const proposals: ProposalRecord[] = [
   },
   {
     id: "p-2",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Convert the unused basement storage room into a coworking corner",
     body: "The room next to the bin store has been empty since the boiler was replaced. Two desks, a table and decent lighting would cost very little and several residents work from home.",
     status: "open",
@@ -785,7 +962,7 @@ export const proposals: ProposalRecord[] = [
   },
   {
     id: "p-3",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Plant shade trees along the courtyard wall",
     body: "The courtyard is unusable from June to September. Three semi-mature trees along the south wall would make it usable again and reduce the heat load on the first-floor units.",
     status: "open",
@@ -796,7 +973,7 @@ export const proposals: ProposalRecord[] = [
   },
   {
     id: "p-4",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Switch the stairwell lighting to motion sensors",
     body: "The stairwell lights currently run on a timer that is either too short or left on all night. Motion sensors would pay for themselves within two years.",
     status: "open",
@@ -807,7 +984,7 @@ export const proposals: ProposalRecord[] = [
   },
   {
     id: "p-5",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Rent the roof terrace out for private events",
     body: "We could generate income for the community by letting the roof terrace on weekends.",
     status: "archived",
@@ -819,7 +996,7 @@ export const proposals: ProposalRecord[] = [
   },
   {
     id: "p-6",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     title: "Ban all deliveries after 20:00",
     body: "Delivery couriers buzz every unit late at night.",
     status: "archived",
@@ -830,10 +1007,10 @@ export const proposals: ProposalRecord[] = [
     archivedAt: at(-64),
   },
 
-  // ---- Casa Ventura ----
+  // ---- Building 2 ----
   {
     id: "pv-1",
-    organizationId: VENTURA,
+    organizationId: BUILDING_2,
     title: "Put a bench and a table on the rear terrace",
     body: "The terrace is empty and nobody uses it. A weatherproof bench and a small table would cost under 300 euros and make it somewhere people actually sit.",
     status: "open",
@@ -844,12 +1021,27 @@ export const proposals: ProposalRecord[] = [
   },
   {
     id: "pv-2",
-    organizationId: VENTURA,
+    organizationId: BUILDING_2,
     title: "Share a single waste-collection booking for bulky items",
     body: "Each of us books municipal collection separately. One booking a quarter for the whole building would be simpler and we would stop leaving things in the hall.",
     status: "open",
     submittedByUnitId: "v-4",
     createdAt: at(-2),
+    archiveReason: null,
+    archivedAt: null,
+  },
+
+  // ---- Building 3 ----
+  // One open proposal and nothing archived, so the archived tab here is a
+  // genuine empty state rather than a screen that always has content.
+  {
+    id: "pw-1",
+    organizationId: BUILDING_3,
+    title: "Put a doormat and a shoe rack in the entrance",
+    body: "Half the hallway grit comes in on shoes. A rack by the door costs almost nothing and would cut the cleaning we all share.",
+    status: "open",
+    submittedByUnitId: "w-2",
+    createdAt: at(-5),
     archiveReason: null,
     archivedAt: null,
   },
@@ -887,6 +1079,11 @@ export const reactions: ReactionRecord[] = [
   { proposalId: "pv-1", unitId: "v-3", reaction: "up" },
   { proposalId: "pv-2", unitId: "v-1", reaction: "up" },
   { proposalId: "pv-2", unitId: "v-3", reaction: "down" },
+
+  // w-2 is Marta's unit and deliberately has no reaction, so the reaction
+  // buttons start in their untouched state when she switches to Building 3.
+  { proposalId: "pw-1", unitId: "w-1", reaction: "up" },
+  { proposalId: "pw-1", unitId: "w-3", reaction: "up" },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -908,7 +1105,7 @@ export type NotificationRecord = {
 export const notifications: NotificationRecord[] = [
   {
     id: "n-1",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     recipientUnitId: null,
     type: "VOTING_OPENED",
     title: "Voting is open: bike storage rack",
@@ -918,7 +1115,7 @@ export const notifications: NotificationRecord[] = [
   },
   {
     id: "n-2",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     recipientUnitId: null,
     type: "VOTING_OPENED",
     title: "Voting is open: amend clause 4.2",
@@ -928,7 +1125,7 @@ export const notifications: NotificationRecord[] = [
   },
   {
     id: "n-3",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     recipientUnitId: null,
     type: "MOTION_PUBLISHED",
     title: "New motion published: lobby video entry system",
@@ -938,7 +1135,7 @@ export const notifications: NotificationRecord[] = [
   },
   {
     id: "n-4",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     recipientUnitId: null,
     type: "PROPOSAL_ARCHIVED",
     title: "Proposal archived: rent the roof terrace out for private events",
@@ -948,7 +1145,7 @@ export const notifications: NotificationRecord[] = [
   },
   {
     id: "n-5",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     recipientUnitId: null,
     type: "MOTION_RESULT",
     title: "Result: façade renovation budget approved",
@@ -958,7 +1155,7 @@ export const notifications: NotificationRecord[] = [
   },
   {
     id: "n-6",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     recipientUnitId: null,
     type: "UNIT_LIST_CHANGED",
     title: "Unit list updated",
@@ -968,7 +1165,7 @@ export const notifications: NotificationRecord[] = [
   },
   {
     id: "n-7",
-    organizationId: MIRADOR,
+    organizationId: BUILDING_1,
     recipientUnitId: "u-6",
     type: "VOTING_CLOSING_SOON",
     title: "Closing soon: bike storage rack",
@@ -977,10 +1174,10 @@ export const notifications: NotificationRecord[] = [
     createdAt: at(0, 8),
   },
 
-  // ---- Casa Ventura ----
+  // ---- Building 2 ----
   {
     id: "nv-1",
-    organizationId: VENTURA,
+    organizationId: BUILDING_2,
     recipientUnitId: null,
     type: "VOTING_OPENED",
     title: "Voting is open: entrance keypad",
@@ -990,7 +1187,7 @@ export const notifications: NotificationRecord[] = [
   },
   {
     id: "nv-2",
-    organizationId: VENTURA,
+    organizationId: BUILDING_2,
     recipientUnitId: null,
     type: "VOTING_OPENED",
     title: "Voting is open: amend clause 4.1",
@@ -1000,7 +1197,7 @@ export const notifications: NotificationRecord[] = [
   },
   {
     id: "nv-3",
-    organizationId: VENTURA,
+    organizationId: BUILDING_2,
     recipientUnitId: "v-2",
     type: "VOTING_CLOSING_SOON",
     title: "Closing soon: entrance keypad",
@@ -1008,19 +1205,59 @@ export const notifications: NotificationRecord[] = [
     href: "/motions/mv-1",
     createdAt: at(0, 8),
   },
+
+  // ---- Building 3 ----
+  {
+    id: "nw-1",
+    organizationId: BUILDING_3,
+    recipientUnitId: null,
+    type: "VOTING_OPENED",
+    title: "Voting is open: coded lock on the bin recess",
+    body: "Voting on fitting a coded lock to the bin recess is now open.",
+    href: "/motions/mw-1",
+    createdAt: at(-1, 9),
+  },
+  {
+    id: "nw-2",
+    organizationId: BUILDING_3,
+    recipientUnitId: null,
+    type: "MOTION_RESULT",
+    title: "Result: entrance light fitting replaced",
+    body: "The motion passed with 70% in favour and quorum met.",
+    href: "/motions/mw-3",
+    createdAt: at(-47, 21),
+  },
+  {
+    id: "nw-3",
+    organizationId: BUILDING_3,
+    recipientUnitId: "w-2",
+    type: "VOTING_CLOSING_SOON",
+    title: "Closing soon: coded lock on the bin recess",
+    body: "Your unit has not voted yet. Voting closes in six days.",
+    href: "/motions/mw-1",
+    createdAt: at(0, 8),
+  },
 ];
 
 /** Composite keys `${unitId}:${notificationId}` that have been read. */
+/**
+ * Keyed by `accountId:notificationId`.
+ *
+ * Not by unit: an administrator may have no unit in a building and still get
+ * its notices, and one person reads their own bell across every building they
+ * belong to. Read state is a property of a reader, not of a flat.
+ */
 export const readNotifications = new Set<string>([
-  "u-6:n-4",
-  "u-6:n-5",
-  "u-6:n-6",
-  "u-1:n-4",
-  "u-1:n-5",
-  "u-3:n-4",
-  "u-3:n-5",
-  "u-3:n-6",
-  "v-2:nv-2",
+  "a-alex:n-4",
+  "a-alex:n-5",
+  "a-alex:n-6",
+  "a-sofia:n-4",
+  "a-sofia:n-5",
+  "a-marta:n-4",
+  "a-marta:n-5",
+  "a-marta:n-6",
+  "a-alex:nv-2",
+  "a-marta:nw-2",
 ]);
 
 /* ------------------------------------------------------------------ */
@@ -1036,13 +1273,17 @@ export type AdminLogRecord = {
 };
 
 export const adminLog: AdminLogRecord[] = [
-  { id: "l-1", organizationId: MIRADOR, actor: "Marta Ruiz", action: "Published motion “Replace the lobby intercom with a video entry system”", createdAt: at(-1, 12) },
-  { id: "l-2", organizationId: MIRADOR, actor: "Marta Ruiz", action: "Opened voting on “Amend clause 4.2 — extend weekday quiet hours to 21:30”", createdAt: at(-1, 9) },
-  { id: "l-3", organizationId: MIRADOR, actor: "Marta Ruiz", action: "Opened voting on “Install a secure bike storage rack in the courtyard”", createdAt: at(-2, 9) },
-  { id: "l-4", organizationId: MIRADOR, actor: "Marta Ruiz", action: "Marked unit 4B inactive", createdAt: at(-27) },
-  { id: "l-5", organizationId: MIRADOR, actor: "Marta Ruiz", action: "Archived proposal “Rent the roof terrace out for private events”", createdAt: at(-38) },
+  { id: "l-1", organizationId: BUILDING_1, actor: "Marta Ruiz", action: "Published motion “Replace the lobby intercom with a video entry system”", createdAt: at(-1, 12) },
+  { id: "l-2", organizationId: BUILDING_1, actor: "Marta Ruiz", action: "Opened voting on “Amend clause 4.2 — extend weekday quiet hours to 21:30”", createdAt: at(-1, 9) },
+  { id: "l-3", organizationId: BUILDING_1, actor: "Marta Ruiz", action: "Opened voting on “Install a secure bike storage rack in the courtyard”", createdAt: at(-2, 9) },
+  { id: "l-4", organizationId: BUILDING_1, actor: "Marta Ruiz", action: "Marked unit 4B inactive", createdAt: at(-27) },
+  { id: "l-5", organizationId: BUILDING_1, actor: "Marta Ruiz", action: "Archived proposal “Rent the roof terrace out for private events”", createdAt: at(-38) },
 
-  { id: "lv-1", organizationId: VENTURA, actor: "Oriol Camps", action: "Opened voting on “Replace the entrance door lock with a keypad”", createdAt: at(-1, 9) },
-  { id: "lv-2", organizationId: VENTURA, actor: "Oriol Camps", action: "Opened voting on “Amend clause 4.1 — extend terrace access to 23:00 in summer”", createdAt: at(-1, 10) },
-  { id: "lv-3", organizationId: VENTURA, actor: "Oriol Camps", action: "Re-sealed motion “Repair the rear terrace waterproofing”", createdAt: at(-100, 21) },
+  { id: "lv-1", organizationId: BUILDING_2, actor: "Oriol Camps", action: "Opened voting on “Replace the entrance door lock with a keypad”", createdAt: at(-1, 9) },
+  { id: "lv-2", organizationId: BUILDING_2, actor: "Oriol Camps", action: "Opened voting on “Amend clause 4.1 — extend terrace access to 23:00 in summer”", createdAt: at(-1, 10) },
+  { id: "lv-3", organizationId: BUILDING_2, actor: "Oriol Camps", action: "Re-sealed motion “Repair the rear terrace waterproofing”", createdAt: at(-100, 21) },
+
+  { id: "lw-1", organizationId: BUILDING_3, actor: "Ivan Petrov", action: "Opened voting on “Fit a coded lock on the bin recess”", createdAt: at(-1, 9) },
+  { id: "lw-2", organizationId: BUILDING_3, actor: "Ivan Petrov", action: "Opened voting on “Amend clause 3.1 — move to monthly utility statements”", createdAt: at(-1, 10) },
+  { id: "lw-3", organizationId: BUILDING_3, actor: "Ivan Petrov", action: "Sealed motion “Replace the entrance light fitting”", createdAt: at(-47, 21) },
 ];

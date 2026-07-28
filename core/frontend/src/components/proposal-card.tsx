@@ -1,40 +1,58 @@
-import Link from "next/link";
+"use client";
+
+import type { ReactNode } from "react";
 import { ThumbsDown, ThumbsUp } from "lucide-react";
 
+import {
+  RecordBody,
+  RecordCard,
+  RecordFooter,
+  RecordMeta,
+  RecordNote,
+  RecordTitle,
+} from "@/components/cards/record-card";
+import { OrgBadge } from "@/components/org-badge";
+import { RelativeTime } from "@/components/relative-time";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { RelativeTime } from "@/components/relative-time";
 import type { Proposal, Reaction } from "@/lib/api/types";
 import { routes } from "@/lib/routes";
 import { fill, t } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 
 /**
  * Presentational. The page owns the mutation and passes `onReact`; clicking
  * the currently selected reaction sends `null`, which clears it.
+ *
+ * Without `onReact` the counts still show but the buttons are inert — which is
+ * exactly what administration should see: how much support an idea has, with no
+ * way to add its own weight to it.
+ *
+ * `action` is the slot for whatever the current panel can do with a proposal,
+ * so the card itself stays free of any notion of who is looking at it.
+ *
+ * The card deliberately is not a link: it holds buttons, and a button inside an
+ * anchor is invalid markup with an ambiguous click target. The title carries
+ * the link instead.
  */
 export function ProposalCard({
   proposal,
   onReact,
   pending = false,
+  action,
   className,
 }: {
   proposal: Proposal;
   onReact?: (reaction: Reaction | null) => void;
   pending?: boolean;
+  action?: ReactNode;
   className?: string;
 }) {
   const isArchived = proposal.status === "archived";
 
   return (
-    <article
-      className={cn(
-        "rounded-xl border border-border bg-card p-4 sm:p-5",
-        isArchived && "bg-card/50",
-        className,
-      )}
-    >
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+    <RecordCard tone={isArchived ? "muted" : "default"} className={className}>
+      <RecordMeta className="text-muted-foreground">
+        <OrgBadge org={proposal.org} />
         <Badge variant="outline" className="font-normal">
           {fill(t.proposals.submittedBy, { unit: proposal.submittedByUnit })}
         </Badge>
@@ -44,30 +62,19 @@ export function ProposalCard({
             {t.proposals.tabArchived}
           </Badge>
         ) : null}
-      </div>
+      </RecordMeta>
 
-      <h3 className="mt-3 font-heading text-base leading-snug font-semibold text-balance">
-        <Link
-          href={routes.proposal(proposal.id)}
-          className="hover:text-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-        >
-          {proposal.title}
-        </Link>
-      </h3>
-      <p className="mt-1.5 line-clamp-3 text-sm text-muted-foreground text-pretty">
-        {proposal.body}
-      </p>
+      <RecordTitle href={routes.proposal(proposal.id)}>{proposal.title}</RecordTitle>
+
+      <RecordBody clamp>{proposal.body}</RecordBody>
 
       {isArchived && proposal.archiveReason ? (
-        <div className="mt-3 rounded-lg border border-border bg-muted/50 p-3">
-          <p className="text-xs font-medium text-muted-foreground">
-            {t.proposals.archiveReason}
-          </p>
-          <p className="mt-1 text-sm text-pretty">{proposal.archiveReason}</p>
-        </div>
+        <RecordNote label={t.proposals.archiveReason}>
+          {proposal.archiveReason}
+        </RecordNote>
       ) : null}
 
-      <div className="mt-4 flex items-center gap-2">
+      <RecordFooter className="mt-4 gap-2">
         <Button
           variant={proposal.myReaction === "up" ? "default" : "outline"}
           size="sm"
@@ -90,7 +97,9 @@ export function ProposalCard({
           <ThumbsDown aria-hidden />
           {proposal.downCount}
         </Button>
-      </div>
-    </article>
+
+        {action ? <div className="ml-auto">{action}</div> : null}
+      </RecordFooter>
+    </RecordCard>
   );
 }

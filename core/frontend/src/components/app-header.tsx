@@ -1,11 +1,22 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { Suspense, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, LogOut, Menu, Search, Settings, User } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Bell,
+  LogOut,
+  Menu,
+  Search,
+  Settings,
+  User,
+  X,
+} from "lucide-react";
 
+import { usePanelSwitch } from "@/components/sidebar/panel-switch";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -16,10 +27,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import { logout } from "@/lib/auth/actions";
 import { routes } from "@/lib/routes";
+import { MIN_QUERY_LENGTH } from "@/lib/search";
+import { cn } from "@/lib/utils";
 import { t } from "@/lib/i18n";
 
 function useUnreadCount(): number {
@@ -30,24 +44,85 @@ function useUnreadCount(): number {
   return data?.filter((n) => !n.read).length ?? 0;
 }
 
-function unitLabel(unit: string | null, isAdmin: boolean): string {
-  if (isAdmin) return t.dashboard.identityAdmin;
-  return unit ? `${t.residents.unit} ${unit}` : t.dashboard.identityNoUnit;
+/**
+ * The only search field in the product. It sits in the header because search is
+ * reachable from every screen — which is also why the results page carries no
+ * field of its own: a second one would just be this one, drawn twice.
+ */
+function HeaderSearch() {
+  const router = useRouter();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const searchParams = useSearchParams();
+  const query = (searchParams.get("q") ?? "").trim();
+  const [draft, setDraft] = useState(query);
+  const [lastQuery, setLastQuery] = useState(query);
+
+  // The URL says what is being searched, so the field follows it: a shared link
+  // arrives with its query in the box, and leaving the results clears it rather
+  // than leaving text that no longer describes anything on screen.
+  if (lastQuery !== query) {
+    setLastQuery(query);
+    setDraft(query);
+  }
+
+  const ready = draft.trim().length >= MIN_QUERY_LENGTH;
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!ready) return;
+    router.push(`${routes.search}?q=${encodeURIComponent(draft.trim())}`);
+  }
+
+  return (
+    <form onSubmit={onSubmit} role="search" className="relative">
+      <Search
+        className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+        aria-hidden
+      />
+      <input
+        ref={inputRef}
+        type="search"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        placeholder={t.nav.searchPlaceholder}
+        aria-label={t.nav.searchPlaceholder}
+        // The native clear affordance is dropped rather than styled: WebKit
+        // places it against the border edge, ignoring the padding, so it never
+        // lines up with anything else in the header. Ours is below.
+        className={cn(
+          "h-9 w-full rounded-lg border border-input bg-card pl-8 text-sm placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden",
+          draft ? "pr-9" : "pr-3",
+        )}
+      />
+
+      {draft ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t.nav.clearSearch}
+          // The button disappears with the text that justified it, so focus
+          // has to be handed somewhere; the field it just emptied is the only
+          // sensible place — otherwise it falls to the document.
+          onClick={() => {
+            setDraft("");
+            inputRef.current?.focus();
+          }}
+          className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
+        >
+          <X className="size-3.5" aria-hidden />
+        </Button>
+      ) : null}
+    </form>
+  );
 }
 
 export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
   const { session } = useAuth();
+  const panelSwitch = usePanelSwitch();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [query, setQuery] = useState("");
   const unreadCount = useUnreadCount();
-
-  function onSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = query.trim();
-    if (trimmed.length < 2) return;
-    router.push(`${routes.search}?q=${encodeURIComponent(trimmed)}`);
-  }
 
   async function onSignOut() {
     await logout();
@@ -61,29 +136,23 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
       <Button
         variant="ghost"
         size="icon"
-        className="lg:hidden"
+        className="shrink-0 lg:hidden"
         onClick={onOpenNav}
         aria-label={t.nav.openMenu}
       >
         <Menu className="size-4" aria-hidden />
       </Button>
 
-      <form onSubmit={onSearch} role="search" className="relative min-w-0 flex-1 sm:max-w-md">
-        <Search
-          className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-          aria-hidden
-        />
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={t.nav.searchPlaceholder}
-          aria-label={t.nav.searchPlaceholder}
-          className="h-8 w-full rounded-lg border border-input bg-card pr-3 pl-8 text-sm placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-        />
-      </form>
+      {/* Auto margins on both sides put the field near the middle of the
+          content column, roughly over the results it leads to, instead of
+          against the edge. `useSearchParams` needs the boundary. */}
+      <div className="mx-auto w-full max-w-md min-w-0">
+        <Suspense fallback={<Skeleton className="h-9 w-full rounded-lg" />}>
+          <HeaderSearch />
+        </Suspense>
+      </div>
 
-      <div className="ml-auto flex items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1">
         <Button
           variant="ghost"
           size="icon"
@@ -118,18 +187,31 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
             {/* `DropdownMenuLabel` renders Base UI's GroupLabel, which throws
                 unless it sits inside a group. */}
             <DropdownMenuGroup>
+              {/* Just who is signed in. Which panel and which building are
+                  already stated by the sidebar and the switcher above it;
+                  repeating them here made the name hard to read. */}
               <DropdownMenuLabel className="text-foreground">
                 <span className="block truncate text-sm font-medium">{session.name}</span>
-                <span className="block truncate text-xs font-normal text-muted-foreground">
-                  {unitLabel(session.unit, session.isAdmin)}
-                </span>
               </DropdownMenuLabel>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
+            {/* The same switch as in the sidebar. It lives here too because
+                this menu is where people look for "who am I right now". */}
+            {panelSwitch.available ? (
+              <DropdownMenuItem
+                disabled={panelSwitch.pending}
+                onClick={() => panelSwitch.switchTo()}
+              >
+                <ArrowLeftRight aria-hidden />
+                {panelSwitch.pending ? t.panel.switching : panelSwitch.label}
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem render={<Link href={routes.settings} />}>
               <Settings aria-hidden />
               {t.nav.settings}
             </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <ThemeToggle />
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onClick={onSignOut}>
               <LogOut aria-hidden />

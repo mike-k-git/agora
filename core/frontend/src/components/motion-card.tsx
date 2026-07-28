@@ -1,12 +1,19 @@
-import Link from "next/link";
+"use client";
+
 import { CheckCircle2, CircleDashed, MinusCircle } from "lucide-react";
 
 import { MotionStatusBadge, MotionTypeBadge } from "@/components/badges";
+import {
+  RecordCard,
+  RecordFooter,
+  RecordMeta,
+  RecordTitle,
+} from "@/components/cards/record-card";
+import { OrgBadge } from "@/components/org-badge";
 import { RelativeTime } from "@/components/relative-time";
 import type { MotionSummary } from "@/lib/api/types";
 import { routes } from "@/lib/routes";
 import { fill, t } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 
 const VOTE_LABEL = {
   YES: t.motions.detail.voteYes,
@@ -51,27 +58,19 @@ export function MotionCard({
   const isUpcoming = motion.status === "PUBLISHED";
 
   return (
-    <Link
-      href={routes.motion(motion.id)}
-      className={cn(
-        "group block rounded-xl border border-border bg-card p-4 transition-colors sm:p-5",
-        "hover:border-primary/40 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
-        className,
-      )}
-    >
-      <div className="flex flex-wrap items-center gap-2">
+    <RecordCard href={routes.motion(motion.id)} className={className}>
+      <RecordMeta>
+        <OrgBadge org={motion.org} />
         <MotionStatusBadge status={motion.status} />
         <MotionTypeBadge motionType={motion.motionType} />
-        <span className="ml-auto text-xs text-muted-foreground">
+        <span className="ml-auto text-muted-foreground">
           {fill(t.motions.quorumValue, { value: motion.quorumThreshold })}
         </span>
-      </div>
+      </RecordMeta>
 
-      <h3 className="mt-3 font-heading text-base leading-snug font-semibold text-balance group-hover:text-primary">
-        {motion.title}
-      </h3>
+      <RecordTitle>{motion.title}</RecordTitle>
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+      <RecordFooter className="text-xs">
         <span className="text-muted-foreground">
           {isUpcoming ? t.motions.opens : t.motions.closes}{" "}
           <RelativeTime
@@ -80,7 +79,7 @@ export function MotionCard({
           />
         </span>
         {isLive || isUpcoming ? <VoteStatus motion={motion} /> : null}
-      </div>
-    </Link>
+      </RecordFooter>
+    </RecordCard>
   );
 }

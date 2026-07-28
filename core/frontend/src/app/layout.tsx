@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist_Mono, Plus_Jakarta_Sans, Source_Serif_4 } from "next/font/google";
 import "./globals.css";
+import { ThemeProvider } from "next-themes";
 
 const jakartaSans = Plus_Jakarta_Sans({
   variable: "--font-sans",
@@ -35,8 +36,16 @@ export default function RootLayout({
     <html
       lang="en"
       className={`${jakartaSans.variable} ${sourceSerif.variable} ${geistMono.variable} h-full antialiased`}
+      suppressHydrationWarning
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+        <body className="min-h-full flex flex-col">
+          <ThemeProvider
+            attribute="class"
+            defaultTheme="system"
+            enableSystem
+            storageKey="theme"
+          >{children}</ThemeProvider>
+        </body>
     </html>
   );
 }
