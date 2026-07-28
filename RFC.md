@@ -15,7 +15,7 @@ A condo/homeowners association management platform with cryptographically verifi
 
 | Layer | Technology |
 |---|---|
-| Core backend | Node.js 24, TypeScript; Fastify target |
+| Core backend | Node.js 24, TypeScript, Fastify 5 |
 | Voting engine | Python 3.14, FastAPI, Pydantic v2 |
 | ORM / DB driver | Prisma 7 (Core); SQLAlchemy 2.0 async and asyncpg (VMS) |
 | Database | PostgreSQL 18 (Core); PostgreSQL 16 (VMS) |

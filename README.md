@@ -67,7 +67,7 @@ make help
 
 | Service | URL (dev) | Description |
 |---|---|---|
-| Core backend | via NGINX at `/api/core/` | Node/TypeScript REST API |
+| Core backend | via NGINX at `/api/core/` | Node/TypeScript Fastify REST API |
 | VMS | via NGINX at `/api/vms/` | Python/FastAPI voting engine |
 | Frontend | http://localhost:5173 | React/TypeScript (Vite) |
 | NGINX | http://localhost:81 | Entry point, routes to services |
@@ -77,13 +77,17 @@ make help
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
 | Blockchain | localhost:8545 | Local Ganache node (dev only) |
 
+Core exposes `/api/core/health` for liveness and `/api/core/ready` for
+PostgreSQL readiness. OpenAPI documentation is available in development at
+`/api/core/documentation/`.
+
 ---
 
 ## Project structure
 ```
 agora/
 ├── core/
-│ ├── backend/ # Core pnpm workspace, Prisma, and current Express runtime
+│ ├── backend/ # Core pnpm workspace, Prisma, and Fastify runtime
 │ └── frontend/ # React/TS — all user-facing pages
 ├── vms/ # Python/FastAPI — voting engine, Merkle, blockchain
 ├── infra/

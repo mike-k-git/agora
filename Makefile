@@ -162,7 +162,7 @@ status:
 health:
 	@echo "\033[33m\n-- CHECKING SERVICE HEALTH --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
-	@curl -sf http://localhost/api/core/health | python3 -m json.tool 2>/dev/null \
+	@curl -sf http://localhost:81/api/core/ready | python3 -m json.tool 2>/dev/null \
 		|| echo "\033[31m  UNREACHABLE\033[0m"
 	@echo "\n\033[33mVMS:\033[0m"
 	@curl -sf http://localhost/api/vms/health | python3 -m json.tool 2>/dev/null \
@@ -177,8 +177,8 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/6] Core backend health...\033[0m"
-	@curl -sf http://localhost:81/api/core/health > /dev/null \
+	@echo "\n\033[33m[1/6] Core backend readiness...\033[0m"
+	@curl -sf http://localhost:81/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
@@ -213,7 +213,7 @@ test-smoke:
 test-smoke-verbose:
 	@echo "\033[33m\n-- SMOKE TEST RESPONSES --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
-	@curl -s http://localhost:81/api/core/health | python3 -m json.tool
+	@curl -s http://localhost:81/api/core/ready | python3 -m json.tool
 	@echo "\n\033[33mVMS:\033[0m"
 	@curl -s http://localhost:81/api/vms/health | python3 -m json.tool
 	@echo "\n\033[33mElasticsearch:\033[0m"

@@ -4,6 +4,8 @@ services:
     build:
       dockerfile: core/backend/Dockerfile.dev
     command: pnpm test
+    healthcheck:
+      disable: true
     environment:
       - NODE_ENV=test
 

@@ -12,6 +12,9 @@ services:
   core-backend:
     build:
       dockerfile: core/backend/Dockerfile.prod
+    environment:
+      - NODE_ENV=production
+      - API_DOCUMENTATION_ENABLED=false
     restart: unless-stopped
     deploy:
       resources:
