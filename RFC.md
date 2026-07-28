@@ -16,7 +16,7 @@ A condo/homeowners association management platform with cryptographically verifi
 | Layer | Technology |
 |---|---|
 | Core backend | Node.js 24, TypeScript; Fastify target |
-| Voting engine | Python 3.12, FastAPI, Pydantic v2 |
+| Voting engine | Python 3.14, FastAPI, Pydantic v2 |
 | ORM / DB driver | Prisma 7 (Core); SQLAlchemy 2.0 async and asyncpg (VMS) |
 | Database | PostgreSQL 18 (Core); PostgreSQL 16 (VMS) |
 | Database migrations | Prisma (Core); Alembic (VMS) |
@@ -36,7 +36,6 @@ A condo/homeowners association management platform with cryptographically verifi
 - All team members must be able to explain the project and their contributions during evaluation.
 - Commit history must show meaningful contributions from all team members.
 - Privacy Policy and Terms of Service pages must exist and contain real content.
-
 
 ## I — Invariants
 
@@ -118,6 +117,7 @@ re-argued in future sessions.
 ---
 
 **D1 — Motion lifecycle**
+
 ```
 DRAFT → IN_PROGRESS → PUBLISHED → OPEN → SEAL_IN_PROGRESS
                                            ├→ CLOSED_YES
@@ -162,6 +162,9 @@ One unit, one vote. An account that owns multiple units holds one vote
 per unit. Weight is recorded on the roster entry at freeze time (I4),
 not recomputed at tally time.
 
+Any co-owner casts the unit's single ballot at the unit's full weight,
+latest wins.
+
 ---
 
 **D4 — Quorum definition**
@@ -178,36 +181,40 @@ immutable after publication (I3).
 
 **D5 — Ballot choices**
 
-Three valid choices: `YES`, `NO`, `ABSTAIN`.
+Two valid cast choices: `YES`, `NO`. Plus `WITHDRAWN`
 
-- `ABSTAIN` counts toward participation for quorum purposes but not
-  toward the YES/NO result.
 - A unit that casts no ballot at all does not count toward quorum.
-- Withdrawal is represented as `choice = WITHDRAWN` in `ballot_event`.
+- A withdrawn unit may re-cast while the motion is open.
   A withdrawn vote does not count toward quorum or tally.
 
 ---
 
 **D6 — Merkle commitment strategy**
 
-At seal time, one Merkle tree is built. Each leaf is derived from one
+At open time, one Merkle tree is built. Each leaf is derived from one
+roster commitment row:
+
+```leaf = hash(prefix + motion_id + unit_id + weight)```
+
+This commitment represents a frozen snapshot of all eligible units.
+
+At seal time, another Merkle tree is built. Each leaf is derived from one
 final ballot event:
 
-```leaf = hash(motion_id + unit_id + choice + salt)```
+```leaf = hash(prefix + motion_id + unit_id + salt + choice + weight)```
 
 `salt` is 32 random bytes generated server-side at ballot submission
 time and stored alongside the vote. Its purpose is to prevent
 brute-forcing the vote choice from the public leaf hash (since the
 choice space is only three values).
 
-The tally result (`yes_weight`, `no_weight`, `abstain_weight`,
-`quorum_met`, `final_status`) is included as an additional leaf so that
-a tally manipulation is detectable independently of the individual
-ballot leaves.
+The tally result (`yes_weight`, `no_weight`, `quorum_met`,
+`final_status`) is aggregate-only.
 
 The Merkle root is signed by the server (ECDSA) and anchored to the
 Avalanche Fuji smart contract. A receipt (leaf preimage + inclusion path
-+ signed root) is stored per ballot event for future voter-side
+
+- signed root) is stored per ballot event for future voter-side
 verification.
 
 **Documented limitation:** the server constructs the tree from data it
@@ -364,6 +371,7 @@ _Endpoint list to be completed as implementation progresses._
 **Units and temporal relationships**
 
 Owner and tenant relationships are temporal membership rows:
+
 ```
 membership(user_id, organization_id, unit_id, type, valid_from, valid_to)
 ```
@@ -375,6 +383,7 @@ inserted.
 ---
 
 **Clauses**
+
 ```
 clause(
 id,
@@ -427,7 +436,7 @@ ballot_event(
 id,
 motion_id,
 unit_id,
-choice,      -- YES | NO | ABSTAIN | WITHDRAWN
+choice,      -- YES | NO | WITHDRAWN
 salt,
 leaf_hash,
 created_at
@@ -444,16 +453,12 @@ at seal time. `WITHDRAWN` does not count toward quorum or tally.
 
 ```
 decision(
-id,
 motion_id,
-yes_weight,
-no_weight,
-abstain_weight,
-total_eligible_weight,
+outcome,
+tally_yes,
+tally_no,
 quorum_met,
-final_status,
-merkle_root,
-signed_root,
+sealed_root,
 anchored_tx,
 sealed_at
 )
@@ -479,6 +484,7 @@ created_at,
 updated_at
 )
 ```
+
 ```
 proposal_reaction(
 id,
@@ -613,7 +619,7 @@ explicit admin confirmation.
 | **seal** | The process of building the Merkle tree, signing the root, and anchoring it on-chain at poll close. |
 | **signed_root** | The Merkle root plus the server's ECDSA signature over it. |
 | **anchored_tx** | The blockchain transaction hash of an on-chain anchor call. |
-| **tally** | The sum of weights per choice (yes, no, abstain) computed at seal time from the final ballot events. |
+| **tally** | The sum of weights per choice (yes, no) computed at seal time from the final ballot events. |
 | **valid_from / valid_to** | Temporal bounds on a relationship row. `valid_to IS NULL` means currently active. |
 | **CRUD layer** | Tables owned by the backend team: accounts, parties, units, ownership, occupancy, etc. |
 | **governance layer** | Tables owned by the voting engine: motions, roster entries, ballots, decisions. |

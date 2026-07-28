@@ -89,25 +89,73 @@ services:
       context: ./vms
     environment:
       - DATABASE_URL=${VMS_DATABASE_URL}
-      - VMS_SECRET=${VMS_SECRET}
-      - BLOCKCHAIN_RPC_URL=${BLOCKCHAIN_RPC_URL}
+      - ANCHOR_CONTRACT_ADDRESS=${ANCHOR_CONTRACT_ADDRESS}
+      - ANCHOR_WALLET_PRIVATE_KEY=${ANCHOR_WALLET_PRIVATE_KEY}
+      - RPC_URL=${BLOCKCHAIN_RPC_URL}
+      - ISSUER=${ISSUER}
+      - USER_TOKEN__PUBLIC_KEY_FILE=/run/keys/user_pub.pem
+      - USER_TOKEN__AUDIENCE_KEY=${USER_TOKEN__AUDIENCE_KEY}
+      - USER_TOKEN__TYP=${USER_TOKEN__TYP}
+      - SERVICE_TOKEN__PUBLIC_KEY_FILE=/run/keys/service_pub.pem
+      - SERVICE_TOKEN__AUDIENCE_KEY=${SERVICE_TOKEN__AUDIENCE_KEY}
+      - SERVICE_TOKEN__TYP=${SERVICE_TOKEN__TYP}
+    volumes:
+      - ./infra/keys/user_pub.pem:/run/keys/user_pub.pem:ro
+      - ./infra/keys/service_pub.pem:/run/keys/service_pub.pem:ro
     depends_on:
       vms-db:
         condition: service_healthy
+      anvil-deployer:
+        condition: service_completed_successfully
 
   vms-db:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     environment:
       - POSTGRES_DB=${VMS_DB_NAME}
       - POSTGRES_USER=${VMS_DB_USER}
       - POSTGRES_PASSWORD=${VMS_DB_PASSWORD}
     volumes:
-      - vms-db-data:/var/lib/postgresql/data
+      - vms-db-data:/var/lib/postgresql
+      - ./vms/db-init/test-db.sql:/docker-entrypoint-initdb.d/test-db.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${VMS_DB_USER} -d ${VMS_DB_NAME}"]
       interval: 5s
       timeout: 5s
       retries: 5
+
+  anvil:
+    build:
+      context: ./infra/anvil
+      dockerfile: Dockerfile
+    ports:
+      - "8545:8545"
+    volumes:
+      - ./anvil:/anvil
+    healthcheck:
+      test:
+        ["CMD", "cast", "block-number", "--rpc-url", "http://localhost:8545"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  anvil-deployer:
+    build:
+      context: ./infra/anvil
+      dockerfile: Dockerfile.deploy
+    working_dir: /anvil
+    entrypoint: ["forge"]
+    command:
+      - create
+      - "src/Anchors.sol:Anchors"
+      - --rpc-url
+      - http://anvil:8545
+      - --private-key
+      - "${ANCHOR_WALLET_PRIVATE_KEY}"
+      - --broadcast
+    depends_on:
+      anvil:
+        condition: service_healthy
+    restart: no
 
   elasticsearch:
     image: elasticsearch:8.12.0

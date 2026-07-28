@@ -31,8 +31,8 @@ services:
     volumes:
       - ./vms:/app                 # hot reload via uvicorn --reload
     environment:
-      - ENVIRONMENT=development
-    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+      - ENVIRONMENT=http://anvil:8545
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
   vms-db:
     ports:
@@ -49,9 +49,4 @@ services:
   kibana:
     ports:
       - "5601:5601"               # Kibana UI direct access in dev
-
-  local-blockchain:               # dev only — not in prod
-    image: trufflesuite/ganache
-    ports:
-      - "8545:8545"
-    command: --deterministic --accounts 10
+ 

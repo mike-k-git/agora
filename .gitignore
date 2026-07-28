@@ -2,6 +2,10 @@
 .env.dev
 .env.prod
 .env
+.env.host
+
+# Keys / secrets - never commit these
+*.pem
 
 # Dependencies
 node_modules/
@@ -9,6 +13,10 @@ node_modules/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Python virtualenvs / build artifacts
+.venv/
+*.egg-info/
 
 # Build output
 dist/
@@ -28,3 +36,8 @@ Thumbs.db
 
 # Docker
 *.tar
+
+# Foundry build artifacts (infra/anvil)
+infra/anvil/out/
+infra/anvil/cache/
+infra/anvil/broadcast/

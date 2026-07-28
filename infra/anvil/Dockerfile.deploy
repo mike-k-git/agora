@@ -1,0 +1,6 @@
+FROM ghcr.io/foundry-rs/foundry
+WORKDIR /anvil
+COPY foundry.toml .
+COPY src/ src/
+RUN forge build
+ENTRYPOINT ["forge"]
