@@ -13,6 +13,7 @@ services:
       - /workspace/core/backend/node_modules
     environment:
       - NODE_ENV=development
+      - API_DOCUMENTATION_ENABLED=true
     command: pnpm dev
 
   core-frontend:

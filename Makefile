@@ -2,9 +2,10 @@
 COMPOSE_BASE    = docker-compose.base.yml
 COMPOSE_DEV     = docker-compose.dev.yml
 COMPOSE_PROD    = docker-compose.prod.yml
+ENV_DEFAULTS    = .env.example
 ENV_DEV         = .env.dev
 ENV_PROD        = .env.prod
-DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file $(ENV_DEV)
+DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file $(ENV_DEFAULTS) --env-file $(ENV_DEV)
 DC_PROD         = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
 ############## DECLARATIONS ##############
 
@@ -17,17 +18,32 @@ check_env = \
 		exit 1; \
 	fi; \
 	echo "\033[32m ----- Env file found: $(1) -----\033[0m"
+
+check_dev_keys = \
+	@if ! command -v openssl >/dev/null 2>&1; then \
+		echo "\033[31m >> OpenSSL is required to validate development verification keys\033[0m"; \
+		exit 1; \
+	fi; \
+	for key in infra/keys/user_pub.pem infra/keys/service_pub.pem; do \
+		if [ ! -s "$$key" ] || ! openssl ec -pubin -in "$$key" -noout -check >/dev/null 2>&1; then \
+			echo "\033[31m >> Missing or invalid development verification key: $$key\033[0m"; \
+			echo "\033[31m >> Generate it using the commands in README.md\033[0m"; \
+			exit 1; \
+		fi; \
+	done
 ############## HELPER FUNCTIONS ##############
 
 ############## DEV TARGETS ##############
 dev:
 	$(call check_env,$(ENV_DEV))
+	$(check_dev_keys)
 	@echo "\033[33m\n-- BUILDING AND STARTING DEV ENVIRONMENT --\033[0m"
 	@$(DC_DEV) up --build
 	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
 
 dev-detach:
 	$(call check_env,$(ENV_DEV))
+	$(check_dev_keys)
 	@echo "\033[33m\n-- STARTING DEV ENVIRONMENT (detached) --\033[0m"
 	@$(DC_DEV) up --build -d
 	@echo "\033[32m\n ----- Dev environment running in background -----\033[0m"
@@ -162,7 +178,7 @@ status:
 health:
 	@echo "\033[33m\n-- CHECKING SERVICE HEALTH --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
-	@curl -sf http://localhost/api/core/health | python3 -m json.tool 2>/dev/null \
+	@curl -sf http://localhost:81/api/core/ready | python3 -m json.tool 2>/dev/null \
 		|| echo "\033[31m  UNREACHABLE\033[0m"
 	@echo "\n\033[33mVMS:\033[0m"
 	@curl -sf http://localhost/api/vms/health | python3 -m json.tool 2>/dev/null \
@@ -177,8 +193,8 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/6] Core backend health...\033[0m"
-	@curl -sf http://localhost:81/api/core/health > /dev/null \
+	@echo "\n\033[33m[1/6] Core backend readiness...\033[0m"
+	@curl -sf http://localhost:81/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
@@ -213,7 +229,7 @@ test-smoke:
 test-smoke-verbose:
 	@echo "\033[33m\n-- SMOKE TEST RESPONSES --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
-	@curl -s http://localhost:81/api/core/health | python3 -m json.tool
+	@curl -s http://localhost:81/api/core/ready | python3 -m json.tool
 	@echo "\n\033[33mVMS:\033[0m"
 	@curl -s http://localhost:81/api/vms/health | python3 -m json.tool
 	@echo "\n\033[33mElasticsearch:\033[0m"

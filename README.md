@@ -11,9 +11,10 @@ Full design decisions and architecture: see `RFC.md` and `PRODUCT_SHAPE.md`.
 
 ## Prerequisites
 
-- Docker and Docker Compose
+- Docker and Docker Compose 2.17+
 - Make
 - Git
+- OpenSSL
 
 ## First-time setup
 
@@ -22,8 +23,14 @@ git clone <repo-url> agora
 cd agora
 cp .env.example .env.dev
 # Open .env.dev and fill in the required values
+openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -out infra/keys/user_pub.pem
+openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -out infra/keys/service_pub.pem
 make dev-detach
 ```
+
+Compose loads tracked development defaults from `.env.example`, then applies
+overrides from `.env.dev`. Explicit shell variables retain their normal highest
+precedence.
 
 When all containers are up, verify the stack:
 
@@ -67,7 +74,7 @@ make help
 
 | Service | URL (dev) | Description |
 |---|---|---|
-| Core backend | via NGINX at `/api/core/` | Node/TypeScript REST API |
+| Core backend | via NGINX at `/api/core/` | Node/TypeScript Fastify REST API |
 | VMS | via NGINX at `/api/vms/` | Python/FastAPI voting engine |
 | Frontend | http://localhost:5173 | React/TypeScript (Vite) |
 | NGINX | http://localhost:81 | Entry point, routes to services |
@@ -77,13 +84,17 @@ make help
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
 | Blockchain | localhost:8545 | Local Ganache node (dev only) |
 
+Core exposes `/api/core/health` for liveness and `/api/core/ready` for
+PostgreSQL readiness. OpenAPI documentation is available in development at
+`/api/core/documentation/`.
+
 ---
 
 ## Project structure
 ```
 agora/
 ├── core/
-│ ├── backend/ # Core pnpm workspace, Prisma, and current Express runtime
+│ ├── backend/ # Core pnpm workspace, Prisma, and Fastify runtime
 │ └── frontend/ # React/TS — all user-facing pages
 ├── vms/ # Python/FastAPI — voting engine, Merkle, blockchain
 ├── infra/
