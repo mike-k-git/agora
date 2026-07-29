@@ -1,0 +1,182 @@
+import type {
+  AccountSettings,
+  AppNotification,
+  AuthIdentity,
+  ChatAnswer,
+  ClauseDetail,
+  ClauseSummary,
+  CreateMotionInput,
+  CreateProposalInput,
+  DashboardSummary,
+  MotionDetail,
+  MotionSummary,
+  Proposal,
+  Reaction,
+  ResidentRole,
+  SearchResult,
+  UnitDetail,
+  UnitSummary,
+  VoteChoice,
+} from "@/lib/api/types";
+
+/** Error shape every endpoint returns: `{ detail: string }`. */
+export class ApiClientError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiClientError";
+  }
+}
+
+/**
+ * Requests are always same-origin. The backend, when it lands, is reached
+ * through the Route Handlers in `src/app/api/**` acting as a proxy — see
+ * `src/lib/api/upstream.ts`. That keeps the session in a first-party httpOnly
+ * cookie and means no call site here ever changes.
+ */
+const BASE_URL = "";
+
+/**
+ * Pulls the error message out of a response body.
+ *
+ * Handlers in this app always send `{ detail: string }`. The proxy normalises
+ * the backend's `422` bodies — FastAPI sends `detail` as an array there — but
+ * the array case is handled here too so a direct backend response, or a future
+ * handler that forgets to normalise, still produces something readable instead
+ * of a bare status line.
+ */
+function errorDetail(body: unknown, status: number): string {
+  const fallback = `Request failed with status ${status}.`;
+  if (typeof body !== "object" || body === null || !("detail" in body)) return fallback;
+
+  const detail = (body as { detail: unknown }).detail;
+  if (typeof detail === "string") return detail;
+
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0] as { loc?: unknown; msg?: unknown };
+    const field = Array.isArray(first.loc)
+      ? first.loc.filter((part) => part !== "body").join(".")
+      : "";
+    const message = typeof first.msg === "string" ? first.msg : "is invalid";
+    return field ? `${field}: ${message}` : message;
+  }
+
+  return fallback;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${BASE_URL}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...init?.headers },
+      credentials: "include",
+    });
+  } catch {
+    throw new ApiClientError(0, "Could not reach the server. Check your connection.");
+  }
+
+  if (!response.ok) {
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      // Response had no JSON body — errorDetail falls back to the status line.
+    }
+    throw new ApiClientError(response.status, errorDetail(body, response.status));
+  }
+
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+function post<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, { method: "POST", body: JSON.stringify(body) });
+}
+
+/* ------------------------------------------------------------------ */
+/* Query keys                                                          */
+/* ------------------------------------------------------------------ */
+
+export const queryKeys = {
+  session: ["session"] as const,
+  dashboard: ["dashboard"] as const,
+  motions: (scope: "active" | "past") => ["motions", scope] as const,
+  motion: (motionId: string) => ["motions", "detail", motionId] as const,
+  bylaws: (includeRepealed: boolean) => ["bylaws", { includeRepealed }] as const,
+  clause: (clauseId: string) => ["bylaws", "detail", clauseId] as const,
+  clauseOptions: (orgId: string) => ["bylaws", "options", orgId] as const,
+  proposals: (status: "open" | "archived") => ["proposals", status] as const,
+  proposal: (proposalId: string) => ["proposals", "detail", proposalId] as const,
+  residents: ["residents"] as const,
+  resident: (unitId: string) => ["residents", "detail", unitId] as const,
+  notifications: ["notifications"] as const,
+  search: (query: string) => ["search", query] as const,
+  settings: ["settings"] as const,
+};
+
+/* ------------------------------------------------------------------ */
+/* Fetchers — thin, typed wrappers around the endpoints                */
+/* ------------------------------------------------------------------ */
+
+export const api = {
+  getSession: () => request<AuthIdentity>("/api/session"),
+
+  getDashboard: () => request<DashboardSummary>("/api/dashboard"),
+
+  getMotions: (scope: "active" | "past") =>
+    request<MotionSummary[]>(`/api/motions?scope=${scope}`),
+  getMotion: (motionId: string) => request<MotionDetail>(`/api/motions/${motionId}`),
+  createMotion: (input: CreateMotionInput & { publish: boolean }) =>
+    post<MotionSummary>("/api/motions", input),
+  vote: (motionId: string, choice: VoteChoice) =>
+    post<MotionDetail>(`/api/motions/${motionId}/vote`, { choice }),
+  cancelMotion: (motionId: string, reason: string) =>
+    post<MotionDetail>(`/api/motions/${motionId}/cancel`, { reason }),
+  sealMotion: (motionId: string) => post<MotionDetail>(`/api/motions/${motionId}/seal`, {}),
+
+  getClauses: (includeRepealed: boolean) =>
+    request<ClauseSummary[]>(`/api/bylaws?includeRepealed=${includeRepealed}`),
+  getClause: (clauseId: string) => request<ClauseDetail>(`/api/bylaws/${clauseId}`),
+  getClauseOptions: (orgId: string) =>
+    request<{ id: string; label: string }[]>(
+      `/api/bylaws/options?orgId=${encodeURIComponent(orgId)}`,
+    ),
+
+  getProposals: (status: "open" | "archived") =>
+    request<Proposal[]>(`/api/proposals?status=${status}`),
+  getProposal: (proposalId: string) => request<Proposal>(`/api/proposals/${proposalId}`),
+  createProposal: (input: CreateProposalInput) => post<Proposal>("/api/proposals", input),
+  react: (proposalId: string, reaction: Reaction | null) =>
+    post<Proposal>(`/api/proposals/${proposalId}/react`, { reaction }),
+  archiveProposal: (proposalId: string, reason: string) =>
+    post<Proposal>(`/api/proposals/${proposalId}/archive`, { reason }),
+
+  getUnits: () => request<UnitSummary[]>("/api/residents"),
+  getUnit: (unitId: string) => request<UnitDetail>(`/api/residents/${unitId}`),
+  assignResident: (unitId: string, role: ResidentRole, email: string) =>
+    request<UnitDetail>(`/api/residents/${unitId}/${role}`, {
+      method: "PUT",
+      body: JSON.stringify({ email }),
+    }),
+  removeResident: (unitId: string, role: ResidentRole) =>
+    request<UnitDetail>(`/api/residents/${unitId}/${role}`, { method: "DELETE" }),
+
+  getNotifications: () => request<AppNotification[]>("/api/notifications"),
+  markNotificationsRead: (notificationId: string | null) =>
+    post<AppNotification[]>("/api/notifications", { notificationId }),
+
+  search: (query: string) =>
+    request<SearchResult[]>(`/api/search?q=${encodeURIComponent(query)}`),
+
+  getSettings: () => request<AccountSettings>("/api/settings"),
+  updateProfile: (name: string) =>
+    request<AccountSettings>("/api/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    }),
+
+  ask: (question: string) => post<ChatAnswer>("/api/chat", { question }),
+};
