@@ -46,7 +46,28 @@ async def lifespan(app: FastAPI):
         await app.state.w3.provider.disconnect()
 
 
-app = FastAPI(title="wireframe", lifespan=lifespan)
+DESCRIPTION = """
+Cryptographically verifiable voting for condominium and HOA governance.
+
+Core hands this service a motion and a frozen roster. The service commits the
+roster to a Merkle root and anchors it on-chain, accepts ballots, seals them
+into a second anchored root, and computes the outcome per unit. Receipts and
+the published roster can be checked against the anchored roots without trusting
+this service's own answers.
+
+**Trust boundary.** Authentication is ES256 verify-only. This service holds
+Core's public keys and cannot mint tokens. It owns no identity and no
+eligibility rules: it trusts the roster it is given, and it counts votes per
+*unit*, not per person.
+"""
+
+app = FastAPI(
+    title="VMS",
+    summary="The voting engine microservice",
+    description=DESCRIPTION,
+    version="0.1.0",
+    lifespan=lifespan,
+)
 
 app.include_router(motion.router)
 
