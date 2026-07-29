@@ -33,7 +33,7 @@ services:
       - ./vms:/app                 # hot reload via uvicorn --reload
     environment:
       - ENVIRONMENT=http://anvil:8545
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --root-path /api/vms
 
   vms-db:
     ports:

@@ -30,7 +30,7 @@ services:
     build:
       dockerfile: Dockerfile.prod
     restart: unless-stopped
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --root-path /api/vms
 
   elasticsearch:
     environment:
