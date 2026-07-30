@@ -25,7 +25,6 @@ def fold_path(
 
 
 def commitment(receipt) -> bytes:
-    print(receipt)
     u = receipt["unit_id"].encode()
     msg = b"".join([u, bytes.fromhex(receipt["salt"])])
     return sha256(msg).digest()
@@ -38,4 +37,10 @@ def rebuild_leaf(receipt) -> bytes:
         + commitment(receipt)
         + receipt["choice"].encode()
         + receipt["weight"].encode()
+    ).digest()
+
+
+def rebuild_roster_leaf(motion_id, unit_id, weight_str) -> bytes:
+    return sha256(
+        b"\x02" + motion_id.encode() + unit_id.encode() + weight_str.encode()
     ).digest()
