@@ -162,10 +162,10 @@ status:
 health:
 	@echo "\033[33m\n-- CHECKING SERVICE HEALTH --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
-	@curl -sf http://localhost/api/core/health | python3 -m json.tool 2>/dev/null \
+	@curl -sf http://localhost:81/api/core/health | python3 -m json.tool 2>/dev/null \
 		|| echo "\033[31m  UNREACHABLE\033[0m"
 	@echo "\n\033[33mVMS:\033[0m"
-	@curl -sf http://localhost/api/vms/health | python3 -m json.tool 2>/dev/null \
+	@curl -sf http://localhost:81/api/vms/health | python3 -m json.tool 2>/dev/null \
 		|| echo "\033[31m  UNREACHABLE\033[0m"
 	@echo "\n\033[33mElasticsearch:\033[0m"
 	@curl -sf http://localhost:9200/_cluster/health | python3 -m json.tool 2>/dev/null \
