@@ -23,7 +23,7 @@ A condo/homeowners association management platform with cryptographically verifi
 | Task queue | SAQ (async background jobs, retries, dead-letter queue) |
 | Blockchain | Solidity smart contract on Avalanche Fuji; AsyncWeb3 for anchoring Merkle commitments |
 | Frontend | React 19, TypeScript, Vite, Tailwind |
-| Authentication | JWT access/refresh tokens, Google OAuth2, TOTP MFA |
+| Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; Google OAuth2 and TOTP planned |
 | Testing | Node test runner (Core); pytest, pytest-asyncio, httpx (VMS) |
 | Logging | ELK Stack |
 | Deployment | Docker Compose – single `docker compose up` |
@@ -351,6 +351,25 @@ SAQ's retry mechanism. After N failed retries the motion moves to
 `SEAL_FAILED` and an admin alert notification is generated. The tally is
 recomputable from DB state regardless of on-chain anchor status; the
 admin can manually trigger a re-seal from the dashboard. See R1.
+
+---
+
+**D18 — Authentication credential boundaries**
+
+Core stores login email in trimmed lowercase form and requires every
+non-null email to be unique. Passwords are represented only by a password
+hash. Registration creates an account; organization administration and unit
+membership remain separate operations.
+
+Core API access tokens are short-lived HS256 JWTs accepted only by Core.
+Refresh credentials are opaque random values, rotated on use, grouped into a
+revocable token family, and persisted only as hashes. Raw passwords and raw
+refresh credentials are never stored.
+
+VMS does not accept Core API access tokens. Core-to-VMS calls use the separate
+ES256 user and service capability-token contracts enforced by VMS. Google
+OAuth2 and TOTP reuse the Core account and session model when implemented;
+neither is part of the initial password-authentication slice.
 
 ---
 

@@ -18,6 +18,29 @@ if (!databaseName.endsWith("_test")) {
 
 const pool = new Pool({ connectionString: databaseUrl });
 
+function isDatabaseError(
+  error: unknown,
+  expected: { code: string; column?: string; constraint?: string },
+): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+
+  const databaseError = error as {
+    code?: string;
+    column?: string;
+    constraint?: string;
+  };
+
+  return (
+    databaseError.code === expected.code &&
+    (expected.column === undefined ||
+      databaseError.column === expected.column) &&
+    (expected.constraint === undefined ||
+      databaseError.constraint === expected.constraint)
+  );
+}
+
 after(async () => {
   await pool.end();
 });
@@ -58,8 +81,8 @@ const expectedColumnSpecs: Record<string, string> = {
     "archive_reason:text archived_by_user_id:uuid created_at:timestamptz " +
     "updated_at:timestamptz",
   refresh_tokens:
-    "id:uuid user_id:uuid token_hash:varchar expires_at:timestamptz " +
-    "revoked_at:timestamptz created_at:timestamptz",
+    "id:uuid user_id:uuid family_id:uuid token_hash:varchar " +
+    "expires_at:timestamptz revoked_at:timestamptz created_at:timestamptz",
   super_user: "id:uuid",
   units:
     "id:uuid organization_id:uuid name:varchar number:varchar " +
@@ -75,6 +98,15 @@ const expectedColumns = Object.entries(expectedColumnSpecs)
     columns.split(" ").map((column) => `${table}.${column}`),
   )
   .sort();
+
+const requiredColumns = new Set([
+  ...Object.keys(expectedColumnSpecs).map((table) => `${table}.id`),
+  "refresh_tokens.user_id",
+  "refresh_tokens.family_id",
+  "refresh_tokens.token_hash",
+  "refresh_tokens.expires_at",
+  "refresh_tokens.created_at",
+]);
 
 test("migration matches the approved tables, columns, keys, and types", async () => {
   const columns = await pool.query<{
@@ -114,8 +146,14 @@ test("migration matches the approved tables, columns, keys, and types", async ()
   );
 
   for (const column of columns.rows) {
+    const columnKey = `${column.tableName}.${column.columnName}`;
+
     assert.equal(column.columnDefault, null);
-    assert.equal(column.isNullable, column.columnName === "id" ? "NO" : "YES");
+    assert.equal(
+      column.isNullable,
+      requiredColumns.has(columnKey) ? "NO" : "YES",
+      `unexpected nullability for ${columnKey}`,
+    );
 
     if (column.typeName === "varchar") {
       assert.equal(column.characterMaximumLength, 255);
@@ -257,6 +295,206 @@ test("migration defines the approved foreign-key relationships", async () => {
   );
 });
 
+test("migration defines the authentication lookup indexes", async () => {
+  const expectedIndexNames = [
+    "refresh_tokens_expires_at_idx",
+    "refresh_tokens_family_id_revoked_at_idx",
+    "refresh_tokens_token_hash_key",
+    "refresh_tokens_user_id_idx",
+    "users_email_key",
+  ];
+  const result = await pool.query<{
+    columns: string[];
+    isUnique: boolean;
+    name: string;
+    tableName: string;
+  }>(
+    `SELECT index_class.relname AS name,
+            table_class.relname AS "tableName",
+            index_info.indisunique AS "isUnique",
+            array_agg(attribute.attname::text ORDER BY key_column.ordinality) AS columns
+       FROM pg_index AS index_info
+       JOIN pg_class AS index_class
+         ON index_class.oid = index_info.indexrelid
+       JOIN pg_class AS table_class
+         ON table_class.oid = index_info.indrelid
+       JOIN pg_namespace AS index_namespace
+         ON index_namespace.oid = index_class.relnamespace
+       CROSS JOIN LATERAL unnest(index_info.indkey)
+         WITH ORDINALITY AS key_column(attnum, ordinality)
+       JOIN pg_attribute AS attribute
+         ON attribute.attrelid = table_class.oid
+        AND attribute.attnum = key_column.attnum
+      WHERE index_namespace.nspname = 'public'
+        AND index_class.relname = ANY($1::text[])
+      GROUP BY index_class.relname, table_class.relname, index_info.indisunique
+      ORDER BY index_class.relname`,
+    [expectedIndexNames],
+  );
+
+  assert.deepEqual(
+    Object.fromEntries(
+      result.rows.map((row) => [
+        row.name,
+        {
+          columns: row.columns,
+          isUnique: row.isUnique,
+          tableName: row.tableName,
+        },
+      ]),
+    ),
+    {
+      refresh_tokens_expires_at_idx: {
+        columns: ["expires_at"],
+        isUnique: false,
+        tableName: "refresh_tokens",
+      },
+      refresh_tokens_family_id_revoked_at_idx: {
+        columns: ["family_id", "revoked_at"],
+        isUnique: false,
+        tableName: "refresh_tokens",
+      },
+      refresh_tokens_token_hash_key: {
+        columns: ["token_hash"],
+        isUnique: true,
+        tableName: "refresh_tokens",
+      },
+      refresh_tokens_user_id_idx: {
+        columns: ["user_id"],
+        isUnique: false,
+        tableName: "refresh_tokens",
+      },
+      users_email_key: {
+        columns: ["email"],
+        isUnique: true,
+        tableName: "users",
+      },
+    },
+  );
+});
+
+test("authentication persistence enforces identity and token invariants", async () => {
+  const client = await pool.connect();
+  const userId = randomUUID();
+  const familyId = randomUUID();
+  const createdAt = new Date();
+  const revokedAt = new Date(createdAt.getTime() + 1_000);
+  const expiresAt = new Date(createdAt.getTime() + 60_000);
+  const tokenHash = "a".repeat(64);
+
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `INSERT INTO users (id, email)
+       VALUES ($1, $2), ($3, NULL), ($4, NULL)`,
+      [userId, "resident@agora.test", randomUUID(), randomUUID()],
+    );
+    await client.query(
+      `INSERT INTO refresh_tokens
+         (id, user_id, family_id, token_hash, expires_at, revoked_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, NULL, $6),
+              ($7, $2, $3, $8, $5, $9, $6)`,
+      [
+        randomUUID(),
+        userId,
+        familyId,
+        tokenHash,
+        expiresAt,
+        createdAt,
+        randomUUID(),
+        "b".repeat(64),
+        revokedAt,
+      ],
+    );
+
+    await client.query("SAVEPOINT noncanonical_email");
+    await assert.rejects(
+      client.query("INSERT INTO users (id, email) VALUES ($1, $2)", [
+        randomUUID(),
+        "Resident@Agora.Test",
+      ]),
+      (error: unknown) =>
+        isDatabaseError(error, {
+          code: "23514",
+          constraint: "users_email_canonical_check",
+        }),
+    );
+    await client.query("ROLLBACK TO SAVEPOINT noncanonical_email");
+
+    await client.query("SAVEPOINT duplicate_email");
+    await assert.rejects(
+      client.query("INSERT INTO users (id, email) VALUES ($1, $2)", [
+        randomUUID(),
+        "resident@agora.test",
+      ]),
+      (error: unknown) =>
+        isDatabaseError(error, {
+          code: "23505",
+          constraint: "users_email_key",
+        }),
+    );
+    await client.query("ROLLBACK TO SAVEPOINT duplicate_email");
+
+    await client.query("SAVEPOINT duplicate_token_hash");
+    await assert.rejects(
+      client.query(
+        `INSERT INTO refresh_tokens
+           (id, user_id, family_id, token_hash, expires_at, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [randomUUID(), userId, randomUUID(), tokenHash, expiresAt, createdAt],
+      ),
+      (error: unknown) =>
+        isDatabaseError(error, {
+          code: "23505",
+          constraint: "refresh_tokens_token_hash_key",
+        }),
+    );
+    await client.query("ROLLBACK TO SAVEPOINT duplicate_token_hash");
+
+    await client.query("SAVEPOINT missing_token_hash");
+    await assert.rejects(
+      client.query(
+        `INSERT INTO refresh_tokens
+           (id, user_id, family_id, expires_at, created_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [randomUUID(), userId, randomUUID(), expiresAt, createdAt],
+      ),
+      (error: unknown) =>
+        isDatabaseError(error, { code: "23502", column: "token_hash" }),
+    );
+    await client.query("ROLLBACK TO SAVEPOINT missing_token_hash");
+
+    await client.query("SAVEPOINT missing_user");
+    await assert.rejects(
+      client.query(
+        `INSERT INTO refresh_tokens
+           (id, user_id, family_id, token_hash, expires_at, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          randomUUID(),
+          randomUUID(),
+          randomUUID(),
+          "c".repeat(64),
+          expiresAt,
+          createdAt,
+        ],
+      ),
+      (error: unknown) =>
+        isDatabaseError(error, {
+          code: "23503",
+          constraint: "refresh_tokens_user_id_fkey",
+        }),
+    );
+    await client.query("ROLLBACK TO SAVEPOINT missing_user");
+  } finally {
+    try {
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+    }
+  }
+});
+
 test("membership unit and organization must be consistent", async () => {
   const client = await pool.connect();
   const organizationId = randomUUID();
@@ -291,22 +529,11 @@ test("membership unit and organization must be consistent", async () => {
          VALUES ($1, $2, $3, $4)`,
         [randomUUID(), userId, otherOrganizationId, unitId],
       ),
-      (error: unknown) => {
-        if (typeof error !== "object" || error === null) {
-          return false;
-        }
-
-        const databaseError = error as {
-          code?: string;
-          constraint?: string;
-        };
-
-        return (
-          databaseError.code === "23503" &&
-          databaseError.constraint ===
-            "memberships_organization_id_unit_id_fkey"
-        );
-      },
+      (error: unknown) =>
+        isDatabaseError(error, {
+          code: "23503",
+          constraint: "memberships_organization_id_unit_id_fkey",
+        }),
     );
     await client.query("ROLLBACK TO SAVEPOINT mismatched_organization");
 
@@ -317,21 +544,11 @@ test("membership unit and organization must be consistent", async () => {
          VALUES ($1, $2, $3)`,
         [randomUUID(), userId, randomUUID()],
       ),
-      (error: unknown) => {
-        if (typeof error !== "object" || error === null) {
-          return false;
-        }
-
-        const databaseError = error as {
-          code?: string;
-          constraint?: string;
-        };
-
-        return (
-          databaseError.code === "23503" &&
-          databaseError.constraint === "memberships_unit_id_fkey"
-        );
-      },
+      (error: unknown) =>
+        isDatabaseError(error, {
+          code: "23503",
+          constraint: "memberships_unit_id_fkey",
+        }),
     );
     await client.query("ROLLBACK TO SAVEPOINT missing_unit");
   } finally {
