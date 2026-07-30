@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from app.merkle import canonical_weight
 from app.models import Choice, MotionStatus, Outcome, QuorumBasis
@@ -12,14 +12,14 @@ from app.models import Choice, MotionStatus, Outcome, QuorumBasis
 class RosterRow(BaseModel):
     user_id: uuid.UUID
     unit_id: uuid.UUID
-    weight: Decimal
+    weight: Decimal = Field(gt=0, max_digits=10, decimal_places=4)
 
 
 class MotionOpen(BaseModel):
     id: uuid.UUID
-    threshold: Decimal
+    threshold: Decimal = Field(gt=0, le=1, max_digits=5, decimal_places=4)
     quorum_basis: QuorumBasis
-    quorum_threshold: Decimal
+    quorum_threshold: Decimal = Field(ge=0, le=1, max_digits=5, decimal_places=4)
     roster: list[RosterRow]
 
 
