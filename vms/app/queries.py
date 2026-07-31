@@ -7,6 +7,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.merkle import ballot_leaf, commitment
 from app.models import BallotEvent, Choice, RosterEntry
 
+LATEST_FIRST = (BallotEvent.seq.desc(),)
+
+
+async def latest_ballot(
+    motion_id: uuid.UUID, unit_id: uuid.UUID, session: AsyncSession
+) -> BallotEvent | None:
+    return await session.scalar(
+        select(BallotEvent)
+        .where(BallotEvent.motion_id == motion_id, BallotEvent.unit_id == unit_id)
+        .order_by(*LATEST_FIRST)
+        .limit(1)
+    )
+
 
 async def get_voter_entry(
     motion_id: uuid.UUID, user_id: uuid.UUID, session: AsyncSession
@@ -30,9 +43,7 @@ async def get_live_ballots(
         select(BallotEvent)
         .where(BallotEvent.motion_id == motion_id)
         .distinct(BallotEvent.unit_id)
-        .order_by(
-            BallotEvent.unit_id, BallotEvent.cast_at.desc(), BallotEvent.seq.desc()
-        )
+        .order_by(BallotEvent.unit_id, *LATEST_FIRST)
     )
 
     return [ballot for ballot in live if ballot.choice != Choice.withdrawn]
