@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.merkle import ballot_leaf, commitment
-from app.models import BallotEvent, Choice, RosterEntry
+from app.models import BallotEvent, Choice, Motion, RosterEntry
 
 LATEST_FIRST = (BallotEvent.seq.desc(),)
 
@@ -56,3 +56,12 @@ def leaf_of(ballot: BallotEvent) -> bytes:
         ballot.choice,
         ballot.weight,
     )
+
+
+async def lock_motion(motion_id: uuid.UUID, session: AsyncSession) -> Motion:
+    motion = await session.get(
+        Motion, motion_id, with_for_update=True, populate_existing=True
+    )
+    if motion is None:
+        raise RuntimeError("MotionDep resolved this row in the same transaction")
+    return motion

@@ -35,7 +35,13 @@ from app.models import (
     RosterEntry,
 )
 from app.outcome import collapse, decide, quorum, tally
-from app.queries import get_live_ballots, get_voter_entry, latest_ballot, leaf_of
+from app.queries import (
+    get_live_ballots,
+    get_voter_entry,
+    latest_ballot,
+    leaf_of,
+    lock_motion,
+)
 from app.schemas import (
     BallotCreate,
     BallotReceipt,
@@ -188,6 +194,8 @@ async def cast_ballot(
         motion_id=motion.id, user_id=current_user, session=session
     )
 
+    motion = await lock_motion(motion_id=motion.id, session=session)
+
     if motion.motion_status != MotionStatus.open:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
 
@@ -233,6 +241,8 @@ async def withdraw(
     entry = await get_voter_entry(
         motion_id=motion.id, user_id=current_user, session=session
     )
+
+    motion = await lock_motion(motion_id=motion.id, session=session)
 
     if motion.motion_status != MotionStatus.open:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")

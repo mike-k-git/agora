@@ -3,10 +3,10 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from app.models import BallotEvent, Choice, MotionStatus
-from app.queries import get_live_ballots
+from app.models import BallotEvent, Choice, Motion, MotionStatus
+from app.queries import get_live_ballots, lock_motion
 from app.schemas import RosterRow
 from tests.auth_helpers import bearer, user_token
 
@@ -730,3 +730,20 @@ async def test_withdraw_on_tie(make_motion, db_session, client, auth_keys):
     live = await get_live_ballots(motion.id, db_session)
 
     assert len(live) == 0
+
+
+async def test_lock_motion_sees_committed_status_change(
+    make_motion, sessionmaker_factory
+):
+    motion = await make_motion()
+    async with sessionmaker_factory() as s1:
+        motion = await s1.scalar(select(Motion).where(Motion.id == motion.id))
+        async with sessionmaker_factory() as s2:
+            await s2.execute(
+                update(Motion)
+                .where(Motion.id == motion.id)
+                .values(motion_status=MotionStatus.sealing)
+            )
+            await s2.commit()
+        await lock_motion(motion_id=motion.id, session=s1)
+        assert motion.motion_status == MotionStatus.sealing
