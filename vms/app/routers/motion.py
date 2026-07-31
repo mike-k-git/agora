@@ -284,12 +284,17 @@ async def seal(
     motion: MotionDep,
     service: CurrentServiceDep,
 ):
+    motion = await lock_motion(motion_id=motion.id, session=session)
+
     if motion.motion_status not in (MotionStatus.open, MotionStatus.sealing):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="already sealed")
 
     motion.motion_status = MotionStatus.sealing
+
+    # get_live_ballots runs after the lock is released. It is safe because
+    # the real boundary is the status transition, not the read. Any cast that
+    # acquires the lock afterwards re-reads `sealing` and is refused.
     await session.commit()
-    await session.refresh(motion)
 
     live_ballots = await get_live_ballots(motion.id, session)
 
