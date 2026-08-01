@@ -6,6 +6,22 @@ import type { FastifyInstance } from "fastify";
 
 import { buildApp } from "../../src/app";
 import type { DatabaseHealthClient } from "../../src/database/prisma";
+import type { AuthService } from "../../src/modules/auth/service";
+
+const unusedAuth: AuthService = {
+  async register() {
+    throw new Error("Auth should not be used by health tests");
+  },
+  async login() {
+    throw new Error("Auth should not be used by health tests");
+  },
+  async verifyAccessToken() {
+    throw new Error("Auth should not be used by health tests");
+  },
+  async getCurrentUser() {
+    throw new Error("Auth should not be used by health tests");
+  },
+};
 
 async function withTestApp(
   database: DatabaseHealthClient,
@@ -13,6 +29,7 @@ async function withTestApp(
   documentationEnabled = false,
 ): Promise<void> {
   const app = buildApp({
+    auth: unusedAuth,
     database,
     documentationEnabled,
     logger: false,
@@ -126,6 +143,7 @@ test("database failures do not expose credentials in logs", async () => {
     },
   });
   const app = buildApp({
+    auth: unusedAuth,
     database: {
       async ping(): Promise<void> {
         throw new Error("postgresql://user:secret@database/internal");

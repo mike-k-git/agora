@@ -15,8 +15,7 @@ services:
     environment:
       - DATABASE_URL=${CORE_DATABASE_URL}
       - VMS_URL=http://vms:8000
-      - VMS_SECRET=${VMS_SECRET}
-      - JWT_SECRET=${JWT_SECRET}
+      - CORE_ACCESS_TOKEN_SECRET=${CORE_ACCESS_TOKEN_SECRET}
     depends_on:
       core-db:
         condition: service_healthy

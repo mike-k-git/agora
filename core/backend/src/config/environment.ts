@@ -4,6 +4,8 @@ import { config as loadEnvironment } from "dotenv";
 import { z } from "zod";
 
 const workspaceRoot = resolve(__dirname, "../../../..");
+const developmentAccessTokenSecret =
+  "EzCXptP8M7Mw+Ae8pXXy4hpxsWsYmguKjhNOq6ELKkg=";
 
 loadEnvironment({ path: resolve(workspaceRoot, ".env"), quiet: true });
 
@@ -20,6 +22,68 @@ const booleanEnvironmentVariableSchema = z
   .enum(["true", "false"])
   .transform((value) => value === "true");
 
+const base64SecretSchema = z
+  .string()
+  .regex(
+    /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u,
+    "must be valid base64",
+  )
+  .transform((value) => Buffer.from(value, "base64"))
+  .refine((value) => value.byteLength >= 32, {
+    message: "must decode to at least 32 bytes",
+  });
+
+function isWeakSecret(secret: Buffer): boolean {
+  const text = secret.toString("utf8").toLowerCase();
+  const knownPatterns = [
+    "0123456789",
+    "abcdefghijklmnopqrstuvwxyz",
+    "default",
+    "example",
+    "password",
+    "placeholder",
+    "qwerty",
+    "secret",
+  ];
+  const looksLikePlaceholder =
+    knownPatterns.some((pattern) => text.includes(pattern)) ||
+    /(change.?me|replace.?me)/u.test(text);
+  const frequencies = new Map<number, number>();
+
+  for (const byte of secret) {
+    frequencies.set(byte, (frequencies.get(byte) ?? 0) + 1);
+  }
+
+  const estimatedEntropyBits = [...frequencies.values()].reduce(
+    (entropy, frequency) => {
+      const probability = frequency / secret.length;
+      return entropy - probability * Math.log2(probability) * secret.length;
+    },
+    0,
+  );
+  const repeatedPattern = Array.from(
+    { length: Math.min(16, Math.floor(secret.length / 2)) },
+    (_, index) => index + 1,
+  ).some(
+    (patternLength) =>
+      secret.length % patternLength === 0 &&
+      secret.every(
+        (byte, index) => byte === secret[index % patternLength],
+      ),
+  );
+  const step = (secret[1] - secret[0] + 256) % 256;
+  const sequentialPattern = secret.every(
+    (byte, index) => byte === (secret[0] + step * index) % 256,
+  );
+
+  return (
+    looksLikePlaceholder ||
+    estimatedEntropyBits <= 128 ||
+    repeatedPattern ||
+    sequentialPattern
+  );
+}
+
 const environmentSchema = z
   .object({
     NODE_ENV: z
@@ -28,6 +92,29 @@ const environmentSchema = z
     PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
     DATABASE_URL: z.string().min(1),
     API_DOCUMENTATION_ENABLED: booleanEnvironmentVariableSchema.optional(),
+    CORE_ACCESS_TOKEN_SECRET: base64SecretSchema,
+  })
+  .superRefine((environment, context) => {
+    const isDevelopmentSecret = environment.CORE_ACCESS_TOKEN_SECRET.equals(
+      Buffer.from(developmentAccessTokenSecret, "base64"),
+    );
+
+    if (environment.NODE_ENV === "production" && isDevelopmentSecret) {
+      context.addIssue({
+        code: "custom",
+        path: ["CORE_ACCESS_TOKEN_SECRET"],
+        message: "must not use the development-only value in production",
+      });
+    } else if (
+      !isDevelopmentSecret &&
+      isWeakSecret(environment.CORE_ACCESS_TOKEN_SECRET)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["CORE_ACCESS_TOKEN_SECRET"],
+        message: "must be random and must not be a placeholder",
+      });
+    }
   })
   .transform((value) => ({
     ...value,
@@ -46,11 +133,12 @@ function isPostgreSqlUrl(value: string): boolean {
   }
 }
 
-export function getEnvironment(): Environment {
-  const databaseUrl =
-    process.env.DATABASE_URL ?? process.env.CORE_DATABASE_URL;
+export function parseEnvironment(
+  values: Record<string, string | undefined>,
+): Environment {
+  const databaseUrl = values.DATABASE_URL ?? values.CORE_DATABASE_URL;
   const result = environmentSchema.safeParse({
-    ...process.env,
+    ...values,
     DATABASE_URL: databaseUrl,
   });
 
@@ -69,4 +157,8 @@ export function getEnvironment(): Environment {
   }
 
   return result.data;
+}
+
+export function getEnvironment(): Environment {
+  return parseEnvironment(process.env);
 }
