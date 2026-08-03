@@ -103,6 +103,11 @@
     },
     {
       "type": "error",
+      "name": "InvalidRoot",
+      "inputs": []
+    },
+    {
+      "type": "error",
       "name": "Unauthorized",
       "inputs": []
     }

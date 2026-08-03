@@ -8,6 +8,7 @@ enum Kind {
 
 error Unauthorized();
 error AlreadyAnchored();
+error InvalidRoot();
 
 contract Anchors {
     address public immutable writer;
@@ -19,12 +20,9 @@ contract Anchors {
     }
 
     function commit(bytes32 subjectId, Kind kind, bytes32 rootHash) external {
-        if (msg.sender != writer) {
-            revert Unauthorized();
-        }
-        if (commitments[subjectId][kind] != bytes32(0)) {
-            revert AlreadyAnchored();
-        }
+        if (msg.sender != writer) revert Unauthorized();
+        if (rootHash == bytes32(0)) revert InvalidRoot();
+        if (commitments[subjectId][kind] != bytes32(0)) revert AlreadyAnchored();
         commitments[subjectId][kind] = rootHash;
         emit Committed(subjectId, kind, rootHash, block.timestamp);
     }

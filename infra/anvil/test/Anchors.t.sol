@@ -2,7 +2,7 @@
 pragma solidity >=0.8.35 <0.9.0;
 
 import {Test} from "forge-std/Test.sol";
-import {Anchors, Kind, Unauthorized, AlreadyAnchored} from "../src/Anchors.sol";
+import {Anchors, Kind, Unauthorized, AlreadyAnchored, InvalidRoot} from "../src/Anchors.sol";
 
 contract AnchorsTest is Test {
     Anchors anchors;
@@ -56,6 +56,13 @@ contract AnchorsTest is Test {
 
     function test_WriterIsDeployer() public view {
         assertEq(anchors.writer(), address(this));
+    }
+
+    function test_RevertWhen_RootIsZero() public {
+        vm.expectRevert(InvalidRoot.selector);
+        anchors.commit(motionId, Kind.RosterCommitment, bytes32(0));
+
+        assertEq(anchors.commitments(motionId, Kind.RosterCommitment), bytes32(0));
     }
 
     function testFuzz_RevertWhen_CallerIsNotWriter(address caller) public {
