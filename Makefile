@@ -334,7 +334,7 @@ abi:
 	@$(DC_DEV) build anvil-deployer
 	@$(DC_DEV) run --rm --no-deps -T anvil-deployer \
 		inspect src/Anchors.sol:Anchors abi --json \
-		| jq '{abi: .}' > .tmp.abi.json \
+		| jq -e '{abi: .}' > .tmp.abi.json \
 		&& mv .tmp.abi.json vms/app/Anchors.abi.json \
 		|| (rm -f .tmp.abi.json; exit 1)
 
@@ -343,7 +343,7 @@ abi-check:
 	@$(DC_DEV) build anvil-deployer
 	@$(DC_DEV) run --rm --no-deps -T anvil-deployer \
 		inspect src/Anchors.sol:Anchors abi --json \
-		| jq '{abi: .}' | diff vms/app/Anchors.abi.json - > /dev/null \
+		| jq -e '{abi: .}' | diff vms/app/Anchors.abi.json - > /dev/null \
 	&& echo "\033[32mPASS\033[0m" \
   || (echo "\033[31mFAIL\033[0m"; exit 1)
 
