@@ -41,3 +41,4 @@ Thumbs.db
 infra/anvil/out/
 infra/anvil/cache/
 infra/anvil/broadcast/
+soljson-*.js
