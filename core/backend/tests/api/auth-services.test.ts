@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
 
 import {
@@ -90,6 +90,17 @@ test("environment requires a strong base64 Core access-token secret", () => {
       }),
     /development-only value/u,
   );
+});
+
+test("environment accepts a generated Core access-token secret", () => {
+  const generatedSecret = randomBytes(32);
+  const environment = parseEnvironment({
+    NODE_ENV: "production",
+    DATABASE_URL: "postgresql://localhost/agora",
+    CORE_ACCESS_TOKEN_SECRET: generatedSecret.toString("base64"),
+  });
+
+  assert.deepEqual(environment.CORE_ACCESS_TOKEN_SECRET, generatedSecret);
 });
 
 test("password hashes use the pinned Argon2id profile and random salts", async () => {
