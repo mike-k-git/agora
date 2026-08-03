@@ -257,11 +257,12 @@ test-ci:
 	@echo "\033[33m\n-- RUNNING ALL TESTS (CI MODE) --\033[0m"
 	@$(MAKE) --no-print-directory test-smoke
 	@$(MAKE) --no-print-directory test-core
+	@$(MAKE) --no-print-directory test-contracts
 	@$(MAKE) --no-print-directory abi-check
 	@$(MAKE) --no-print-directory test-vms
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core abi-check test-vms
+test: test-smoke test-core test-contracts abi-check test-vms
 
 ############## TEST TARGETS ##############
 
@@ -326,6 +327,7 @@ help:
 	@echo "  \033[32mtest-smoke\033[0m        Run infrastructure smoke tests"
 	@echo "  \033[32mtest-smoke-verbose\033[0m  Show full responses from all services"
 	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
+	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo ""
 ############## HELP TARGET ##############
 
@@ -347,6 +349,11 @@ abi-check:
 	&& echo "\033[32mPASS\033[0m" \
   || (echo "\033[31mFAIL\033[0m"; exit 1)
 
+test-contracts:
+	@echo "\033[33m\n-- RUNNING CONTRACT TESTS --\033[0m"
+	@$(DC_DEV) --profile test run --build --rm -T anvil-test -vv
+	@echo "\033[32m\n ----- Contract tests complete! -----\033[0m"
+
 
 .PHONY: dev dev-detach prod \
 				stop clean clean-volumes fclean prune-all\
@@ -358,4 +365,4 @@ abi-check:
 				status health help \
 				test test-ci test-core test-core-db test-vms \
 				test-smoke test-smoke-verbose \
-				abi abi-check
+				abi abi-check test-contracts
