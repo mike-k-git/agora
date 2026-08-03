@@ -250,7 +250,7 @@ test-core-db:
 
 test-vms:
 	@echo "\033[33m\n-- RUNNING VMS TESTS --\033[0m"
-	@$(DC_DEV) exec vms pytest tests/ -v
+	@$(DC_DEV) exec vms pytest
 	@echo "\033[32m\n ----- VMS tests complete! -----\033[0m"
 
 test-ci:
