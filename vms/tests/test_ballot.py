@@ -3,10 +3,10 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from app.models import BallotEvent, Choice, MotionStatus
-from app.queries import get_live_ballots
+from app.models import BallotEvent, Choice, Motion, MotionStatus
+from app.queries import get_live_ballots, lock_motion
 from app.schemas import RosterRow
 from tests.auth_helpers import bearer, user_token
 
@@ -619,3 +619,131 @@ async def test_seq_breaks_cast_at_tie(make_motion, db_session):
     assert live[0].cast_at == tie
     assert live[0].choice == Choice.no
     assert live[0].seq > first.seq
+
+
+async def test_cast_on_tie(make_motion, db_session, client, auth_keys):
+    shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
+    user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
+    user_b = uuid.UUID("bbcc28bc-7370-4410-9b45-576b41a1c3cf")
+
+    roster = [
+        RosterRow(user_id=user_a, unit_id=shared_unit, weight=Decimal("2.5000")),
+        RosterRow(user_id=user_b, unit_id=shared_unit, weight=Decimal("2.5000")),
+    ]
+    motion = await make_motion(roster=roster)
+    tie = datetime.now(tz=UTC)
+
+    first = BallotEvent(
+        motion_id=motion.id,
+        unit_id=shared_unit,
+        user_id=user_a,
+        choice=Choice.yes,
+        weight=Decimal("2.5000"),
+        salt="salt",
+        leaf_hash="hash",
+        cast_at=tie,
+    )
+    db_session.add(first)
+    await db_session.flush()
+
+    second = BallotEvent(
+        motion_id=motion.id,
+        unit_id=shared_unit,
+        user_id=user_b,
+        choice=Choice.no,
+        weight=Decimal("2.5000"),
+        salt="salt",
+        leaf_hash="hash",
+        cast_at=tie,
+    )
+    db_session.add(second)
+    await db_session.flush()
+
+    await db_session.commit()
+
+    cast_a = await client.post(
+        f"/motions/{motion.id!s}/ballots",
+        json={"choice": "no"},
+        headers=bearer(user_token(user_a)),
+    )
+
+    assert cast_a.status_code == 200
+
+    all_ballot_events = (
+        await db_session.scalars(
+            select(BallotEvent).where(
+                BallotEvent.motion_id == motion.id, BallotEvent.unit_id == shared_unit
+            )
+        )
+    ).all()
+
+    assert len(all_ballot_events) == 2
+
+
+async def test_withdraw_on_tie(make_motion, db_session, client, auth_keys):
+    shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
+    user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
+    user_b = uuid.UUID("bbcc28bc-7370-4410-9b45-576b41a1c3cf")
+
+    roster = [
+        RosterRow(user_id=user_a, unit_id=shared_unit, weight=Decimal("2.5000")),
+        RosterRow(user_id=user_b, unit_id=shared_unit, weight=Decimal("2.5000")),
+    ]
+    motion = await make_motion(roster=roster)
+    tie = datetime.now(tz=UTC)
+
+    first = BallotEvent(
+        motion_id=motion.id,
+        unit_id=shared_unit,
+        user_id=user_a,
+        choice=Choice.withdrawn,
+        weight=Decimal("2.5000"),
+        salt="salt",
+        leaf_hash="hash",
+        cast_at=tie,
+    )
+    db_session.add(first)
+    await db_session.flush()
+
+    second = BallotEvent(
+        motion_id=motion.id,
+        unit_id=shared_unit,
+        user_id=user_b,
+        choice=Choice.yes,
+        weight=Decimal("2.5000"),
+        salt="salt",
+        leaf_hash="hash",
+        cast_at=tie,
+    )
+    db_session.add(second)
+    await db_session.flush()
+
+    await db_session.commit()
+
+    delete_a = await client.delete(
+        f"/motions/{motion.id!s}/ballots",
+        headers=bearer(user_token(user_a)),
+    )
+
+    assert delete_a.status_code == 204
+
+    live = await get_live_ballots(motion.id, db_session)
+
+    assert len(live) == 0
+
+
+async def test_lock_motion_sees_committed_status_change(
+    make_motion, sessionmaker_factory
+):
+    motion = await make_motion()
+    async with sessionmaker_factory() as s1:
+        motion = await s1.scalar(select(Motion).where(Motion.id == motion.id))
+        async with sessionmaker_factory() as s2:
+            await s2.execute(
+                update(Motion)
+                .where(Motion.id == motion.id)
+                .values(motion_status=MotionStatus.sealing)
+            )
+            await s2.commit()
+        await lock_motion(motion_id=motion.id, session=s1)
+        assert motion.motion_status == MotionStatus.sealing

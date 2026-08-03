@@ -35,7 +35,13 @@ from app.models import (
     RosterEntry,
 )
 from app.outcome import collapse, decide, quorum, tally
-from app.queries import get_live_ballots, get_voter_entry, leaf_of
+from app.queries import (
+    get_live_ballots,
+    get_voter_entry,
+    latest_ballot,
+    leaf_of,
+    lock_motion,
+)
 from app.schemas import (
     BallotCreate,
     BallotReceipt,
@@ -184,17 +190,18 @@ async def cast_ballot(
     motion: MotionDep,
 ) -> BallotReceipt:
 
-    entry = await get_voter_entry(motion.id, current_user, session)
+    entry = await get_voter_entry(
+        motion_id=motion.id, user_id=current_user, session=session
+    )
+
+    motion = await lock_motion(motion_id=motion.id, session=session)
 
     if motion.motion_status != MotionStatus.open:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
 
     choice = Choice(body.choice.value)
-    latest = await session.scalar(
-        select(BallotEvent)
-        .where(BallotEvent.motion_id == motion.id, BallotEvent.unit_id == entry.unit_id)
-        .order_by(BallotEvent.cast_at.desc())
-        .limit(1)
+    latest = await latest_ballot(
+        motion_id=motion.id, unit_id=entry.unit_id, session=session
     )
 
     if latest and latest.choice == choice:
@@ -231,15 +238,17 @@ async def withdraw(
     current_user: CurrentUserDep,
     motion: MotionDep,
 ):
-    entry = await get_voter_entry(motion.id, current_user, session)
+    entry = await get_voter_entry(
+        motion_id=motion.id, user_id=current_user, session=session
+    )
+
+    motion = await lock_motion(motion_id=motion.id, session=session)
 
     if motion.motion_status != MotionStatus.open:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
-    latest = await session.scalar(
-        select(BallotEvent)
-        .where(BallotEvent.motion_id == motion.id, BallotEvent.unit_id == entry.unit_id)
-        .order_by(BallotEvent.cast_at.desc())
-        .limit(1)
+
+    latest = await latest_ballot(
+        motion_id=motion.id, unit_id=entry.unit_id, session=session
     )
 
     if latest is None or latest.choice == Choice.withdrawn:
@@ -275,12 +284,17 @@ async def seal(
     motion: MotionDep,
     service: CurrentServiceDep,
 ):
+    motion = await lock_motion(motion_id=motion.id, session=session)
+
     if motion.motion_status not in (MotionStatus.open, MotionStatus.sealing):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="already sealed")
 
     motion.motion_status = MotionStatus.sealing
+
+    # get_live_ballots runs after the lock is released. It is safe because
+    # the real boundary is the status transition, not the read. Any cast that
+    # acquires the lock afterwards re-reads `sealing` and is refused.
     await session.commit()
-    await session.refresh(motion)
 
     live_ballots = await get_live_ballots(motion.id, session)
 

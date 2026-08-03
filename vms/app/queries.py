@@ -5,7 +5,20 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.merkle import ballot_leaf, commitment
-from app.models import BallotEvent, Choice, RosterEntry
+from app.models import BallotEvent, Choice, Motion, RosterEntry
+
+LATEST_FIRST = (BallotEvent.seq.desc(),)
+
+
+async def latest_ballot(
+    motion_id: uuid.UUID, unit_id: uuid.UUID, session: AsyncSession
+) -> BallotEvent | None:
+    return await session.scalar(
+        select(BallotEvent)
+        .where(BallotEvent.motion_id == motion_id, BallotEvent.unit_id == unit_id)
+        .order_by(*LATEST_FIRST)
+        .limit(1)
+    )
 
 
 async def get_voter_entry(
@@ -30,9 +43,7 @@ async def get_live_ballots(
         select(BallotEvent)
         .where(BallotEvent.motion_id == motion_id)
         .distinct(BallotEvent.unit_id)
-        .order_by(
-            BallotEvent.unit_id, BallotEvent.cast_at.desc(), BallotEvent.seq.desc()
-        )
+        .order_by(BallotEvent.unit_id, *LATEST_FIRST)
     )
 
     return [ballot for ballot in live if ballot.choice != Choice.withdrawn]
@@ -45,3 +56,12 @@ def leaf_of(ballot: BallotEvent) -> bytes:
         ballot.choice,
         ballot.weight,
     )
+
+
+async def lock_motion(motion_id: uuid.UUID, session: AsyncSession) -> Motion:
+    motion = await session.get(
+        Motion, motion_id, with_for_update=True, populate_existing=True
+    )
+    if motion is None:
+        raise RuntimeError("MotionDep resolved this row in the same transaction")
+    return motion
