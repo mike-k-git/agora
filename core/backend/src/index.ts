@@ -1,11 +1,25 @@
 import { buildApp } from "./app";
 import { getEnvironment } from "./config/environment";
 import { createDatabaseClient } from "./database/prisma";
+import { createAccessTokenService } from "./modules/auth/access-token";
+import { createPasswordService } from "./modules/auth/password";
+import { createAuthRepository } from "./modules/auth/repository";
+import { createAuthService } from "./modules/auth/service";
 
 async function start(): Promise<void> {
   const environment = getEnvironment();
   const database = createDatabaseClient(environment.DATABASE_URL);
+  const passwords = await createPasswordService();
+  const accessTokens = createAccessTokenService(
+    environment.CORE_ACCESS_TOKEN_SECRET,
+  );
+  const auth = createAuthService({
+    repository: createAuthRepository(database.prisma),
+    passwords,
+    accessTokens,
+  });
   const app = buildApp({
+    auth,
     database,
     documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
   });

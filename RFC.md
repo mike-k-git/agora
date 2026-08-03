@@ -286,11 +286,11 @@ units and assigns owner and tenant accounts.
 
 **D11 — GDPR / account deletion**
 
-Deleting or anonymizing an account nulls the personal identifiers on
-the account row. Vote records reference `unit_id` only (I2) and are not
-modified. What is erased: account email, name, OAuth identifiers, TOTP
-secret. What is retained: the unit's voting history, anonymized to the
-unit identifier.
+Deleting or anonymizing an account nulls the personal identifiers and login
+credentials on the account row. Vote records reference `unit_id` only (I2)
+and are not modified. What is erased: account email, name, password hash,
+OAuth identifiers, TOTP secret, and all refresh-token rows. What is retained:
+the unit's voting history, anonymized to the unit identifier.
 
 ---
 
@@ -361,10 +361,29 @@ non-null email to be unique. Passwords are represented only by a password
 hash. Registration creates an account; organization administration and unit
 membership remain separate operations.
 
-Core API access tokens are short-lived HS256 JWTs accepted only by Core.
-Refresh credentials are opaque random values, rotated on use, grouped into a
-revocable token family, and persisted only as hashes. Raw passwords and raw
-refresh credentials are never stored.
+Password input is 8 through 128 Unicode characters, has no composition rule,
+and is neither trimmed, lowercased, nor normalized. Core hashes passwords with
+Argon2id v19 using 19,456 KiB of memory, two iterations, parallelism 1, a
+random 16-byte salt, and a 32-byte output. Login performs the same dummy Argon2
+verification for unknown emails and accounts without a password hash; these
+cases and a wrong password share one `401` response. Accounts do not need a
+membership to log in.
+
+Core API access tokens are short-lived HS256 JWTs accepted only by Core. The
+protected header is exactly `alg=HS256` and `typ=at+jwt`. The claims are
+exactly `iss=agora-core`, `aud=agora-core-api`, UUID `sub`, `iat`, and `exp`;
+the lifetime is 900 seconds and verification allows at most 30 seconds of
+clock tolerance. Email, roles, memberships, organizations, panels, and units
+are deliberately absent. The base64 `CORE_ACCESS_TOKEN_SECRET` must decode to
+at least 32 random bytes; missing, weak, and placeholder values fail startup.
+It is available only to Core and is distinct from frontend secrets and the VMS
+ES256 capability-token keys.
+
+When refresh sessions are added, refresh credentials will be opaque random
+values, rotated on use, grouped into a revocable token family, and persisted
+only as hashes. Refresh, logout, OAuth2, and TOTP are not part of the initial
+password-authentication slice. Raw passwords and raw refresh credentials are
+never stored.
 
 VMS does not accept Core API access tokens. Core-to-VMS calls use the separate
 ES256 user and service capability-token contracts enforced by VMS. Google
@@ -378,6 +397,19 @@ neither is part of the initial password-authentication slice.
 Voting engine and CRUD endpoints.
 Request and response bodies are JSON.
 All endpoints require authentication unless noted. Errors follow `{ "detail": "..." }` FastAPI convention.
+
+The initial Core password-authentication endpoints are:
+
+| Method | Path | Authentication | Contract |
+|---|---|---|---|
+| `POST` | `/auth/register` | Public | Creates a canonical email/password account and returns `{ id, email }`; no token or membership side effect |
+| `POST` | `/auth/login` | Public | Returns `{ accessToken, tokenType: "Bearer", expiresIn: 900 }` with `Cache-Control: no-store` |
+| `GET` | `/auth/me` | Core access token | Returns the token subject's current `{ id, email }` |
+
+Missing bearer credentials use the `Bearer realm="agora-core"` challenge.
+Unreadable, expired, or otherwise invalid credentials add
+`error="invalid_token"`. Rate limiting is required before public internet
+exposure but is a separate operational slice.
 
 _Endpoint list to be completed as implementation progresses._
 

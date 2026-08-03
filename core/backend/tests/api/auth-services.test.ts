@@ -1,0 +1,390 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { test } from "node:test";
+
+import {
+  decodeJwt,
+  decodeProtectedHeader,
+  generateKeyPair,
+  SignJWT,
+} from "jose";
+
+import { ApplicationError } from "../../src/errors/application-error";
+import { parseEnvironment } from "../../src/config/environment";
+import {
+  Prisma,
+  type PrismaClient,
+} from "../../src/generated/prisma/client";
+import {
+  ACCESS_TOKEN_TTL_SECONDS,
+  createAccessTokenService,
+  InvalidAccessTokenError,
+} from "../../src/modules/auth/access-token";
+import {
+  createPasswordService,
+  type PasswordService,
+} from "../../src/modules/auth/password";
+import {
+  createAuthRepository,
+  EmailAlreadyExistsError,
+  type AuthRepository,
+} from "../../src/modules/auth/repository";
+import { createAuthService } from "../../src/modules/auth/service";
+
+const developmentSecret =
+  "EzCXptP8M7Mw+Ae8pXXy4hpxsWsYmguKjhNOq6ELKkg=";
+
+test("environment requires a strong base64 Core access-token secret", () => {
+  const decodedSecret = createHash("sha256").update("test secret").digest();
+  const encodedSecret = decodedSecret.toString("base64");
+  const environment = parseEnvironment({
+    NODE_ENV: "test",
+    CORE_DATABASE_URL: "postgresql://agora:password@localhost:5432/agora_test",
+    CORE_ACCESS_TOKEN_SECRET: encodedSecret,
+  });
+
+  assert.equal(environment.DATABASE_URL.endsWith("/agora_test"), true);
+  assert.deepEqual(environment.CORE_ACCESS_TOKEN_SECRET, decodedSecret);
+
+  const strongPrintableSecret = Buffer.from(
+    "cc087239eb93e3081173a77d0b79526fed408d08539c0adb3d9df41e6511893b",
+  );
+  const productionEnvironment = parseEnvironment({
+    NODE_ENV: "production",
+    DATABASE_URL: "postgresql://localhost/agora",
+    CORE_ACCESS_TOKEN_SECRET: strongPrintableSecret.toString("base64"),
+  });
+  assert.deepEqual(
+    productionEnvironment.CORE_ACCESS_TOKEN_SECRET,
+    strongPrintableSecret,
+  );
+
+  for (const secret of [
+    undefined,
+    "not base64!",
+    Buffer.alloc(31).toString("base64"),
+    Buffer.alloc(32).toString("base64"),
+    Buffer.from("0123456789abcdef0123456789abcdef").toString("base64"),
+    Buffer.from(Array.from({ length: 32 }, (_, index) => index)).toString(
+      "base64",
+    ),
+    Buffer.from("replace-me-with-a-random-secret-value").toString("base64"),
+  ]) {
+    assert.throws(
+      () =>
+        parseEnvironment({
+          NODE_ENV: "test",
+          DATABASE_URL: "postgresql://localhost/agora_test",
+          CORE_ACCESS_TOKEN_SECRET: secret,
+        }),
+      /CORE_ACCESS_TOKEN_SECRET/u,
+    );
+  }
+
+  assert.throws(
+    () =>
+      parseEnvironment({
+        NODE_ENV: "production",
+        DATABASE_URL: "postgresql://localhost/agora",
+        CORE_ACCESS_TOKEN_SECRET: developmentSecret,
+      }),
+    /development-only value/u,
+  );
+});
+
+test("password hashes use the pinned Argon2id profile and random salts", async () => {
+  const passwords = await createPasswordService();
+  const firstHash = await passwords.hash("correct horse battery staple");
+  const secondHash = await passwords.hash("correct horse battery staple");
+  const hashParts = firstHash.split("$");
+
+  assert.match(firstHash, /^\$argon2id\$v=19\$m=19456,t=2,p=1\$/u);
+  assert.equal(Buffer.from(hashParts[4], "base64").byteLength, 16);
+  assert.equal(Buffer.from(hashParts[5], "base64").byteLength, 32);
+  assert.notEqual(firstHash, secondHash);
+  assert.equal(
+    await passwords.verify(firstHash, "correct horse battery staple"),
+    true,
+  );
+  assert.equal(await passwords.verify(firstHash, "wrong password"), false);
+  assert.equal(await passwords.verify("not-a-password-hash", "password"), false);
+  await assert.rejects(
+    passwords.hash(`password-${"\ud800"}`),
+    /well-formed Unicode/u,
+  );
+  await assert.rejects(
+    passwords.verify(firstHash, `password-${"\ud801"}`),
+    /well-formed Unicode/u,
+  );
+});
+
+test("access tokens contain only the frozen claims and verify with strict policy", async () => {
+  const secret = Buffer.alloc(32, 11);
+  const issuedAt = new Date("2026-08-01T12:00:00.000Z");
+  const userId = "0f76483d-3f66-42f1-b6e9-18f0eea04d26";
+  let currentDate = issuedAt;
+  const accessTokens = createAccessTokenService(secret, () => currentDate);
+  const token = await accessTokens.issue(userId);
+  const protectedHeader = decodeProtectedHeader(token);
+  const payload = decodeJwt(token);
+
+  assert.deepEqual(protectedHeader, { alg: "HS256", typ: "at+jwt" });
+  assert.deepEqual(Object.keys(payload).sort(), [
+    "aud",
+    "exp",
+    "iat",
+    "iss",
+    "sub",
+  ]);
+  assert.equal(payload.iss, "agora-core");
+  assert.equal(payload.aud, "agora-core-api");
+  assert.equal(payload.sub, userId);
+  assert.equal(payload.exp! - payload.iat!, ACCESS_TOKEN_TTL_SECONDS);
+  assert.equal(await accessTokens.verify(token), userId);
+
+  currentDate = new Date(
+    issuedAt.getTime() + (ACCESS_TOKEN_TTL_SECONDS + 29) * 1_000,
+  );
+  assert.equal(await accessTokens.verify(token), userId);
+
+  currentDate = new Date(
+    issuedAt.getTime() + (ACCESS_TOKEN_TTL_SECONDS + 30) * 1_000,
+  );
+  await assert.rejects(
+    accessTokens.verify(token),
+    (error) => error instanceof InvalidAccessTokenError,
+  );
+});
+
+test("access-token verification rejects altered algorithms, headers, claims, and keys", async () => {
+  const secret = Buffer.alloc(32, 13);
+  const wrongSecret = Buffer.alloc(32, 14);
+  const issuedAt = Math.floor(
+    new Date("2026-08-01T12:00:00.000Z").getTime() / 1_000,
+  );
+  const currentDate = new Date(issuedAt * 1_000);
+  const accessTokens = createAccessTokenService(secret, () => currentDate);
+  const { privateKey: vmsPrivateKey } = await generateKeyPair("ES256");
+  const claims = {
+    iss: "agora-core",
+    aud: "agora-core-api",
+    sub: "0f76483d-3f66-42f1-b6e9-18f0eea04d26",
+    iat: issuedAt,
+    exp: issuedAt + ACCESS_TOKEN_TTL_SECONDS,
+  };
+
+  const invalidTokens = await Promise.all([
+    new SignJWT(claims)
+      .setProtectedHeader({ alg: "HS384", typ: "at+jwt" })
+      .sign(secret),
+    new SignJWT(claims)
+      .setProtectedHeader({ alg: "ES256", typ: "at+jwt" })
+      .sign(vmsPrivateKey),
+    new SignJWT(claims)
+      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+      .sign(secret),
+    new SignJWT(claims)
+      .setProtectedHeader({ alg: "HS256", typ: "AT+JWT" })
+      .sign(secret),
+    new SignJWT(claims)
+      .setProtectedHeader({ alg: "HS256", typ: "application/at+jwt" })
+      .sign(secret),
+    new SignJWT({ ...claims, iss: "another-service" })
+      .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+      .sign(secret),
+    new SignJWT({ ...claims, aud: "another-api" })
+      .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+      .sign(secret),
+    new SignJWT({ ...claims, sub: "not-a-uuid" })
+      .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+      .sign(secret),
+    new SignJWT({ ...claims, role: "admin" })
+      .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+      .sign(secret),
+    new SignJWT({ ...claims, aud: ["agora-core-api"] })
+      .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+      .sign(secret),
+    new SignJWT({ ...claims, exp: claims.exp + 1 })
+      .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+      .sign(secret),
+    new SignJWT({
+      ...claims,
+      iat: claims.iat + 0.5,
+      exp: claims.exp + 0.5,
+    })
+      .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+      .sign(secret),
+    new SignJWT(claims)
+      .setProtectedHeader({
+        alg: "HS256",
+        typ: "at+jwt",
+        kid: "unexpected-key-id",
+      })
+      .sign(secret),
+    new SignJWT({
+      iss: claims.iss,
+      aud: claims.aud,
+      sub: claims.sub,
+      exp: claims.exp,
+    })
+      .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+      .sign(secret),
+    new SignJWT(claims)
+      .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+      .sign(wrongSecret),
+  ]);
+
+  for (const token of invalidTokens) {
+    await assert.rejects(
+      accessTokens.verify(token),
+      (error) => error instanceof InvalidAccessTokenError,
+    );
+  }
+});
+
+test("access-token verification applies clock tolerance to future issued-at claims", async () => {
+  const secret = Buffer.alloc(32, 16);
+  const currentTime = Math.floor(
+    new Date("2026-08-01T12:00:00.000Z").getTime() / 1_000,
+  );
+  const accessTokens = createAccessTokenService(
+    secret,
+    () => new Date(currentTime * 1_000),
+  );
+
+  async function issueFutureToken(offsetSeconds: number): Promise<string> {
+    const issuedAt = currentTime + offsetSeconds;
+    return new SignJWT({
+      iss: "agora-core",
+      aud: "agora-core-api",
+      sub: "0f76483d-3f66-42f1-b6e9-18f0eea04d26",
+      iat: issuedAt,
+      exp: issuedAt + ACCESS_TOKEN_TTL_SECONDS,
+    })
+      .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+      .sign(secret);
+  }
+
+  assert.equal(
+    await accessTokens.verify(await issueFutureToken(30)),
+    "0f76483d-3f66-42f1-b6e9-18f0eea04d26",
+  );
+  await assert.rejects(
+    accessTokens.verify(await issueFutureToken(31)),
+    (error) => error instanceof InvalidAccessTokenError,
+  );
+});
+
+test("access-token service rejects secrets shorter than 32 bytes", () => {
+  assert.throws(
+    () => createAccessTokenService(Buffer.alloc(31)),
+    /at least 32 bytes/u,
+  );
+});
+
+test("login performs one real or dummy password verification", async () => {
+  let credentialUser: { id: string; passwordHash: string | null } | null = null;
+  let dummyVerificationCount = 0;
+  let passwordVerificationCount = 0;
+  const repository: AuthRepository = {
+    async createPasswordUser() {
+      throw new Error("Not used by this test");
+    },
+    async findCredentialsByEmail() {
+      return credentialUser;
+    },
+    async findPublicUserById() {
+      return null;
+    },
+  };
+  const passwords: PasswordService = {
+    async hash() {
+      throw new Error("Not used by this test");
+    },
+    async verify() {
+      passwordVerificationCount += 1;
+      return false;
+    },
+    async verifyDummy() {
+      dummyVerificationCount += 1;
+    },
+  };
+  const auth = createAuthService({
+    repository,
+    passwords,
+    accessTokens: createAccessTokenService(Buffer.alloc(32, 15)),
+  });
+
+  for (const user of [
+    null,
+    { id: "0f76483d-3f66-42f1-b6e9-18f0eea04d26", passwordHash: null },
+  ]) {
+    credentialUser = user;
+    await assert.rejects(
+      auth.login("USER@example.com", "password"),
+      (error) =>
+        error instanceof ApplicationError &&
+        error.statusCode === 401 &&
+        error.message === "Email or password is incorrect.",
+    );
+  }
+
+  credentialUser = {
+    id: "0f76483d-3f66-42f1-b6e9-18f0eea04d26",
+    passwordHash: "$argon2id$stored-hash",
+  };
+  await assert.rejects(
+    auth.login("USER@example.com", "password"),
+    (error) =>
+      error instanceof ApplicationError &&
+      error.statusCode === 401 &&
+      error.message === "Email or password is incorrect.",
+  );
+
+  assert.equal(dummyVerificationCount, 2);
+  assert.equal(passwordVerificationCount, 1);
+});
+
+test("auth repository maps only email-targeted unique violations", async () => {
+  function repositoryThatThrows(error: Error): AuthRepository {
+    return createAuthRepository({
+      user: {
+        async create() {
+          throw error;
+        },
+      },
+    } as unknown as PrismaClient);
+  }
+
+  const idViolation = new Prisma.PrismaClientKnownRequestError(
+    "ID conflict",
+    {
+      code: "P2002",
+      clientVersion: "7.8.0",
+      meta: { modelName: "User", target: ["id"] },
+    },
+  );
+  const emailViolation = new Prisma.PrismaClientKnownRequestError(
+    "Email conflict",
+    {
+      code: "P2002",
+      clientVersion: "7.8.0",
+      meta: { modelName: "User", target: ["email"] },
+    },
+  );
+
+  await assert.rejects(
+    repositoryThatThrows(idViolation).createPasswordUser(
+      "user@example.com",
+      "hash",
+    ),
+    (error) => error === idViolation,
+  );
+  await assert.rejects(
+    repositoryThatThrows(emailViolation).createPasswordUser(
+      "user@example.com",
+      "hash",
+    ),
+    (error) => error instanceof EmailAlreadyExistsError,
+  );
+});

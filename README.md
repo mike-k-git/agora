@@ -88,6 +88,18 @@ Core exposes `/api/core/health` for liveness and `/api/core/ready` for
 PostgreSQL readiness. OpenAPI documentation is available in development at
 `/api/core/documentation/`.
 
+Core password authentication exposes public `POST /api/core/auth/register`
+and `POST /api/core/auth/login` endpoints. Registration creates only the
+account and does not log it in or assign a membership. Send the access token
+returned by login as `Authorization: Bearer <token>` to the protected
+`GET /api/core/auth/me` endpoint.
+
+`CORE_ACCESS_TOKEN_SECRET` must be base64 that decodes to at least 32 random
+bytes; weak and placeholder values fail startup. The value in `.env.example`
+is development-only; generate a distinct production value with
+`openssl rand -base64 32`. This secret belongs only to Core and must not reuse
+the frontend `JWT_SECRET` or any VMS key.
+
 ---
 
 ## Project structure

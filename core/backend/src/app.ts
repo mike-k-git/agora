@@ -15,10 +15,13 @@ import {
   createRequestId,
   registerRequestIdHeader,
 } from "./middleware/request-id";
+import { authRoutes } from "./modules/auth/routes";
+import type { AuthService } from "./modules/auth/service";
 import { healthRoutes } from "./modules/health";
 import { registerOpenApi } from "./openapi";
 
 export interface BuildAppOptions {
+  auth: AuthService;
   database: DatabaseHealthClient;
   documentationEnabled?: boolean;
   logger?: FastifyServerOptions["logger"];
@@ -62,6 +65,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+  app.decorateRequest("authentication", null);
   registerRequestIdHeader(app);
 
   app.setErrorHandler((error, request, reply) => {
@@ -123,6 +127,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   }
 
   app.register(healthRoutes, { database: options.database });
+  app.register(authRoutes, { auth: options.auth });
 
   app.setNotFoundHandler(async () => {
     throw new ApplicationError({

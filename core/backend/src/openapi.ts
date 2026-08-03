@@ -24,7 +24,21 @@ export function registerOpenApi(app: FastifyInstance): void {
           description: "Core API through Nginx",
         },
       ],
+      components: {
+        securitySchemes: {
+          CoreAccessToken: {
+            type: "http",
+            scheme: "bearer",
+            bearerFormat: "JWT",
+            description: "Core HS256 access token.",
+          },
+        },
+      },
       tags: [
+        {
+          name: "Authentication",
+          description: "Core password authentication and current user.",
+        },
         {
           name: "Health",
           description: "Core API liveness and readiness checks.",
