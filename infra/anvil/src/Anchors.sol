@@ -1,15 +1,32 @@
-pragma solidity ^0.8.35;
+// SPDX-License-Identifier: MIT
+pragma solidity >=0.8.35 <0.9.0;
 
-enum Kind {RosterCommitment, SealedRoot }
+enum Kind {
+    RosterCommitment,
+    SealedRoot
+}
+
+error Unauthorized();
+error AlreadyAnchored();
 
 contract Anchors {
-  mapping (bytes32 => mapping(Kind => bytes32)) public commitments;
-  event Committed(bytes32 indexed subjectId, Kind kind, bytes32 rootHash, uint256 timestamp);
+    address public immutable writer;
+    mapping(bytes32 => mapping(Kind => bytes32)) public commitments;
+    event Committed(bytes32 indexed subjectId, Kind kind, bytes32 rootHash, uint256 timestamp);
 
-  function commit(bytes32 subjectId, Kind kind, bytes32 rootHash) external {
-    require(commitments[subjectId][kind] == bytes32(0), "already anchored");
-    commitments[subjectId][kind] = rootHash;
-    emit Committed(subjectId, kind, rootHash, block.timestamp);
-  }
+    constructor() {
+        writer = msg.sender;
+    }
+
+    function commit(bytes32 subjectId, Kind kind, bytes32 rootHash) external {
+        if (msg.sender != writer) {
+            revert Unauthorized();
+        }
+        if (commitments[subjectId][kind] != bytes32(0)) {
+            revert AlreadyAnchored();
+        }
+        commitments[subjectId][kind] = rootHash;
+        emit Committed(subjectId, kind, rootHash, block.timestamp);
+    }
 }
 
