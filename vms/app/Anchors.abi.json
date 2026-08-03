@@ -1,82 +1,110 @@
 {
-    "abi": [
+  "abi": [
+    {
+      "type": "constructor",
+      "inputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "commit",
+      "inputs": [
         {
-            "type": "function",
-            "name": "commit",
-            "inputs": [
-                {
-                    "name": "subjectId",
-                    "type": "bytes32",
-                    "internalType": "bytes32"
-                },
-                {
-                    "name": "kind",
-                    "type": "uint8",
-                    "internalType": "enum Kind"
-                },
-                {
-                    "name": "rootHash",
-                    "type": "bytes32",
-                    "internalType": "bytes32"
-                }
-            ],
-            "outputs": [],
-            "stateMutability": "nonpayable"
+          "name": "subjectId",
+          "type": "bytes32",
+          "internalType": "bytes32"
         },
         {
-            "type": "function",
-            "name": "commitments",
-            "inputs": [
-                {
-                    "name": "",
-                    "type": "bytes32",
-                    "internalType": "bytes32"
-                },
-                {
-                    "name": "",
-                    "type": "uint8",
-                    "internalType": "enum Kind"
-                }
-            ],
-            "outputs": [
-                {
-                    "name": "",
-                    "type": "bytes32",
-                    "internalType": "bytes32"
-                }
-            ],
-            "stateMutability": "view"
+          "name": "kind",
+          "type": "uint8",
+          "internalType": "enum Kind"
         },
         {
-            "type": "event",
-            "name": "Committed",
-            "inputs": [
-                {
-                    "name": "subjectId",
-                    "type": "bytes32",
-                    "indexed": true,
-                    "internalType": "bytes32"
-                },
-                {
-                    "name": "kind",
-                    "type": "uint8",
-                    "indexed": false,
-                    "internalType": "enum Kind"
-                },
-                {
-                    "name": "rootHash",
-                    "type": "bytes32",
-                    "indexed": false,
-                    "internalType": "bytes32"
-                },
-                {
-                    "name": "timestamp",
-                    "type": "uint256",
-                    "indexed": false,
-                    "internalType": "uint256"
-                }
-            ],
-            "anonymous": false
+          "name": "rootHash",
+          "type": "bytes32",
+          "internalType": "bytes32"
         }
-    ]
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "commitments",
+      "inputs": [
+        {
+          "name": "",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        },
+        {
+          "name": "",
+          "type": "uint8",
+          "internalType": "enum Kind"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "writer",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "event",
+      "name": "Committed",
+      "inputs": [
+        {
+          "name": "subjectId",
+          "type": "bytes32",
+          "indexed": true,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "kind",
+          "type": "uint8",
+          "indexed": false,
+          "internalType": "enum Kind"
+        },
+        {
+          "name": "rootHash",
+          "type": "bytes32",
+          "indexed": false,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "timestamp",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "error",
+      "name": "AlreadyAnchored",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "Unauthorized",
+      "inputs": []
+    }
+  ]
 }
