@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 
-import { AppHeader } from "@/components/app-header";
+import { AppHeader } from "@/components/layout/app-header";
 import { Sidebar } from "@/components/sidebar/sidebar";
 import { Button } from "@/components/ui/button";
 import { t } from "@/lib/i18n";

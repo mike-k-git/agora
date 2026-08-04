@@ -2,7 +2,7 @@
 
 import { ArrowLeftRight } from "lucide-react";
 
-import { useScopeSwitch } from "@/components/scope-switch";
+import { useScopeSwitch } from "@/components/sidebar/scope-switch";
 import { useAuth } from "@/context/auth-context";
 import { canUsePanel, type Panel } from "@/lib/api/types";
 import { setPanel } from "@/lib/auth/actions";

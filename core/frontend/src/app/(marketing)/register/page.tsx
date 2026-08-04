@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { routes } from "@/lib/routes";
 import { t } from "@/lib/i18n";
 
@@ -24,12 +25,12 @@ export default function RegisterPage() {
         </p>
       </div>
 
-      <div className="flex gap-3 rounded-xl border border-border bg-card p-4">
+      <Card className="flex gap-3">
         <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
         <p className="text-sm text-muted-foreground text-pretty">
           {t.settings.backendPending}
         </p>
-      </div>
+      </Card>
 
       <div className="flex items-center gap-2 text-sm">
         <span className="text-muted-foreground">{t.auth.haveAccount}</span>

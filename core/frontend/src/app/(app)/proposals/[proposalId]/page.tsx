@@ -18,8 +18,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { Card } from "@/components/ui/card";
+import { FormError, FormTextarea } from "@/components/ui/form-field";
 import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { Reaction } from "@/lib/api/types";
@@ -71,6 +71,13 @@ export default function ProposalDetailPage({
 
   const isArchived = data?.status === "archived";
 
+  /* Which of the two buttons is waiting, so only that one spins. `variables`
+     is null when a reaction is being withdrawn, and the button being waited on
+     is then the one currently pressed. */
+  const pendingReaction = react.isPending
+    ? (react.variables ?? data?.myReaction ?? null)
+    : null;
+
   return (
     <PageContainer className="max-w-3xl">
       <Button variant="ghost" size="sm" render={<Link href={routes.proposals} />}>
@@ -106,6 +113,7 @@ export default function ProposalDetailPage({
             <Button
               variant={data.myReaction === "up" ? "default" : "outline"}
               disabled={isArchived || react.isPending || !canReact}
+              loading={pendingReaction === "up"}
               aria-pressed={data.myReaction === "up"}
               aria-label={t.proposals.thumbsUp}
               onClick={() => react.mutate(data.myReaction === "up" ? null : "up")}
@@ -116,6 +124,7 @@ export default function ProposalDetailPage({
             <Button
               variant={data.myReaction === "down" ? "default" : "outline"}
               disabled={isArchived || react.isPending || !canReact}
+              loading={pendingReaction === "down"}
               aria-pressed={data.myReaction === "down"}
               aria-label={t.proposals.thumbsDown}
               onClick={() => react.mutate(data.myReaction === "down" ? null : "down")}
@@ -137,7 +146,7 @@ export default function ProposalDetailPage({
           {react.isError ? <ErrorState message={react.error.message} /> : null}
 
           {isArchived && data.archiveReason ? (
-            <div className="rounded-xl border border-border bg-muted/50 p-4">
+            <Card variant="subtle">
               <p className="text-xs font-medium text-muted-foreground">
                 {t.proposals.archiveReason}
               </p>
@@ -147,11 +156,11 @@ export default function ProposalDetailPage({
                   {fill(t.proposals.archivedOn, { date: formatDate(data.archivedAt) })}
                 </p>
               ) : null}
-            </div>
+            </Card>
           ) : null}
 
           {canArchive && !isArchived ? (
-            <div className="rounded-xl border border-dashed border-border bg-card/60 p-4">
+            <Card variant="dashed">
               <h2 className="font-heading text-sm font-semibold">
                 {t.motions.detail.adminActions}
               </h2>
@@ -175,7 +184,7 @@ export default function ProposalDetailPage({
                   {t.proposals.archive}
                 </Button>
               </div>
-            </div>
+            </Card>
           ) : null}
         </article>
       ) : null}
@@ -187,21 +196,16 @@ export default function ProposalDetailPage({
             <DialogDescription>{t.proposals.archiveDescription}</DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="archive-reason">{t.proposals.archiveReason}</Label>
-            <Textarea
-              id="archive-reason"
-              rows={4}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              placeholder={t.proposals.archiveReasonPlaceholder}
-            />
-          </div>
+          <FormTextarea
+            label={t.proposals.archiveReason}
+            rows={4}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder={t.proposals.archiveReasonPlaceholder}
+          />
 
           {archive.isError ? (
-            <p role="alert" className="text-sm text-destructive">
-              {archive.error.message}
-            </p>
+            <FormError>{archive.error.message}</FormError>
           ) : null}
 
           <DialogFooter>
@@ -210,7 +214,8 @@ export default function ProposalDetailPage({
             </Button>
             <Button
               variant="destructive"
-              disabled={reason.trim().length < MIN_REASON_LENGTH || archive.isPending}
+              disabled={reason.trim().length < MIN_REASON_LENGTH}
+              loading={archive.isPending}
               onClick={() => archive.mutate()}
             >
               {t.proposals.archiveConfirm}

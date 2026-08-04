@@ -15,8 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import type { ResidentRole, UnitDetail } from "@/lib/api/types";
 import { assignResidentSchema, type AssignResidentValues } from "@/lib/schemas/resident";
@@ -135,21 +134,15 @@ export function ResidentSeat({
             onSubmit={handleSubmit((values) => assign.mutate(values))}
             className="flex flex-col gap-1.5"
           >
-            <Label htmlFor={`assign-email-${role}`}>{t.residents.assignEmail}</Label>
-            <Input
-              id={`assign-email-${role}`}
+            <FormInput
+              label={t.residents.assignEmail}
               type="email"
               placeholder={t.residents.assignEmailPlaceholder}
-              aria-invalid={Boolean(errors.email)}
+              error={errors.email?.message}
               {...register("email")}
             />
-            {errors.email ? (
-              <p className="text-xs text-destructive">{errors.email.message}</p>
-            ) : null}
             {assign.isError ? (
-              <p role="alert" className="text-sm text-destructive text-pretty">
-                {assign.error.message}
-              </p>
+              <FormError>{assign.error.message}</FormError>
             ) : null}
           </form>
 
@@ -160,7 +153,7 @@ export function ResidentSeat({
             <Button
               type="submit"
               form={`assign-${role}`}
-              disabled={assign.isPending}
+              loading={assign.isPending}
             >
               {assign.isPending ? t.common.saving : t.residents.assignConfirm}
             </Button>
@@ -176,9 +169,7 @@ export function ResidentSeat({
           </DialogHeader>
 
           {remove.isError ? (
-            <p role="alert" className="text-sm text-destructive text-pretty">
-              {remove.error.message}
-            </p>
+            <FormError>{remove.error.message}</FormError>
           ) : null}
 
           <DialogFooter>
@@ -187,7 +178,7 @@ export function ResidentSeat({
             </Button>
             <Button
               variant="destructive"
-              disabled={remove.isPending}
+              loading={remove.isPending}
               onClick={() => remove.mutate()}
             >
               {t.residents.removeConfirm}

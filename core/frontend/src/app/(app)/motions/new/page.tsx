@@ -6,9 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AlertCircle, ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 
-import { BuildingSelect, SELECT_CLASS, useTargetOrg } from "@/components/building-select";
+import { BuildingSelect, useTargetOrg } from "@/components/building-select";
 import { PageContainer, PageHeader } from "@/components/page-header";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -20,9 +20,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import {
+  FormField,
+  FormInput,
+  FormSelect,
+  FormTextarea,
+  FormError,
+} from "@/components/ui/form-field";
 import { WrongPanel } from "@/components/wrong-panel";
 import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
@@ -39,14 +43,24 @@ import { t } from "@/lib/i18n";
 
 const DAY = 24 * 60 * 60 * 1000;
 
-function FieldError({ id, message }: { id: string; message?: string }) {
-  if (!message) return null;
-  return (
-    <p id={id} className="text-xs text-destructive">
-      {message}
-    </p>
-  );
-}
+const MOTION_TYPE_OPTIONS = [
+  { value: "TENANT_VOTING", label: t.motions.form.fieldTypeTenant },
+  { value: "OWNER_VOTING", label: t.motions.form.fieldTypeOwner },
+] as const;
+
+/* Built from `AMENDMENT_KINDS` rather than written out, so a kind added to the
+   schema cannot quietly go missing from the form. */
+const AMENDMENT_LABEL: Record<AmendmentKind, string> = {
+  none: t.motions.form.amendmentNone,
+  amend: t.motions.form.amendmentAmend,
+  repeal: t.motions.form.amendmentRepeal,
+  new: t.motions.form.amendmentNew,
+};
+
+const AMENDMENT_OPTIONS = AMENDMENT_KINDS.map((value) => ({
+  value,
+  label: AMENDMENT_LABEL[value],
+}));
 
 /**
  * The form proper. It is mounted only once its starting values are known, so
@@ -165,131 +179,80 @@ function NewMotionForm({
         {/* Only asked when the answer is open. It comes first because the
             clause list below depends on it. */}
         {mustChoose ? (
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="orgId">{t.organization.field}</Label>
-            <BuildingSelect
-              id="orgId"
-              aria-invalid={Boolean(errors.orgId)}
-              aria-describedby={errors.orgId ? "org-error" : undefined}
-              {...register("orgId")}
-            />
-            <FieldError id="org-error" message={errors.orgId?.message} />
-          </div>
+          <FormField label={t.organization.field} error={errors.orgId?.message}>
+            {(control) => <BuildingSelect {...register("orgId")} {...control} />}
+          </FormField>
         ) : null}
 
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="title">{t.motions.form.fieldTitle}</Label>
-          <Input
-            id="title"
-            placeholder={t.motions.form.fieldTitlePlaceholder}
-            aria-invalid={Boolean(errors.title)}
-            aria-describedby={errors.title ? "title-error" : undefined}
-            {...register("title")}
-          />
-          <FieldError id="title-error" message={errors.title?.message} />
-        </div>
+        <FormInput
+          label={t.motions.form.fieldTitle}
+          placeholder={t.motions.form.fieldTitlePlaceholder}
+          error={errors.title?.message}
+          {...register("title")}
+        />
 
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="description">{t.motions.form.fieldDescription}</Label>
-          <Textarea
-            id="description"
-            rows={6}
-            placeholder={t.motions.form.fieldDescriptionPlaceholder}
-            aria-invalid={Boolean(errors.description)}
-            aria-describedby={errors.description ? "description-error" : undefined}
-            {...register("description")}
+        <FormTextarea
+          label={t.motions.form.fieldDescription}
+          rows={6}
+          placeholder={t.motions.form.fieldDescriptionPlaceholder}
+          error={errors.description?.message}
+          {...register("description")}
+        />
+
+        <div className="grid gap-5 sm:grid-cols-2">
+          <FormSelect
+            label={t.motions.form.fieldType}
+            options={MOTION_TYPE_OPTIONS}
+            {...register("motionType")}
           />
-          <FieldError id="description-error" message={errors.description?.message} />
+
+          <FormInput
+            label={t.motions.form.fieldQuorum}
+            type="number"
+            min={1}
+            max={100}
+            error={errors.quorumThreshold?.message}
+            {...register("quorumThreshold", { valueAsNumber: true })}
+          />
         </div>
 
         <div className="grid gap-5 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="motionType">{t.motions.form.fieldType}</Label>
-            <select
-              id="motionType"
-              className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30"
-              {...register("motionType")}
-            >
-              <option value="TENANT_VOTING">{t.motions.form.fieldTypeTenant}</option>
-              <option value="OWNER_VOTING">{t.motions.form.fieldTypeOwner}</option>
-            </select>
-          </div>
+          <FormInput
+            label={t.motions.form.fieldOpensAt}
+            type="datetime-local"
+            error={errors.opensAt?.message}
+            {...register("opensAt")}
+          />
 
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="quorumThreshold">{t.motions.form.fieldQuorum}</Label>
-            <Input
-              id="quorumThreshold"
-              type="number"
-              min={1}
-              max={100}
-              aria-invalid={Boolean(errors.quorumThreshold)}
-              aria-describedby={errors.quorumThreshold ? "quorum-error" : undefined}
-              {...register("quorumThreshold", { valueAsNumber: true })}
-            />
-            <FieldError id="quorum-error" message={errors.quorumThreshold?.message} />
-          </div>
-        </div>
-
-        <div className="grid gap-5 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="opensAt">{t.motions.form.fieldOpensAt}</Label>
-            <Input
-              id="opensAt"
-              type="datetime-local"
-              aria-invalid={Boolean(errors.opensAt)}
-              {...register("opensAt")}
-            />
-            <FieldError id="opens-error" message={errors.opensAt?.message} />
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="closesAt">{t.motions.form.fieldClosesAt}</Label>
-            <Input
-              id="closesAt"
-              type="datetime-local"
-              aria-invalid={Boolean(errors.closesAt)}
-              aria-describedby={errors.closesAt ? "closes-error" : undefined}
-              {...register("closesAt")}
-            />
-            <FieldError id="closes-error" message={errors.closesAt?.message} />
-          </div>
+          <FormInput
+            label={t.motions.form.fieldClosesAt}
+            type="datetime-local"
+            error={errors.closesAt?.message}
+            {...register("closesAt")}
+          />
         </div>
 
         {/* The bylaws can only be changed through a motion, so the choice of
             what kind of change this is belongs on this form and nowhere else. */}
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="amendmentKind">{t.motions.form.fieldAmendment}</Label>
-          <select
-            id="amendmentKind"
-            className={SELECT_CLASS}
-            {...register("amendmentKind")}
-          >
-            <option value="none">{t.motions.form.amendmentNone}</option>
-            <option value="amend">{t.motions.form.amendmentAmend}</option>
-            <option value="repeal">{t.motions.form.amendmentRepeal}</option>
-            <option value="new">{t.motions.form.amendmentNew}</option>
-          </select>
-        </div>
+        <FormSelect
+          label={t.motions.form.fieldAmendment}
+          options={AMENDMENT_OPTIONS}
+          {...register("amendmentKind")}
+        />
 
         {touchesExistingClause ? (
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="clauseId">{t.motions.form.fieldClause}</Label>
-            <select
-              id="clauseId"
-              className={SELECT_CLASS}
-              aria-invalid={Boolean(errors.clauseId)}
-              aria-describedby={errors.clauseId ? "clause-error" : undefined}
-              {...register("clauseId")}
-            >
-              <option value="">{t.motions.form.fieldClauseNone}</option>
-              {clauseOptions?.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <FieldError id="clause-error" message={errors.clauseId?.message} />
-          </div>
+          <FormSelect
+            label={t.motions.form.fieldClause}
+            error={errors.clauseId?.message}
+            options={[
+              { value: "", label: t.motions.form.fieldClauseNone },
+              ...(clauseOptions ?? []).map((option) => ({
+                value: option.id,
+                label: option.label,
+              })),
+            ]}
+            {...register("clauseId")}
+          />
         ) : null}
 
         {amendmentKind === "repeal" ? (
@@ -300,80 +263,45 @@ function NewMotionForm({
 
         {amendmentKind === "new" ? (
           <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="newClauseNumber">
-                {t.motions.form.fieldNewClauseNumber}
-              </Label>
-              <Input
-                id="newClauseNumber"
-                placeholder={t.motions.form.fieldNewClauseNumberPlaceholder}
-                aria-invalid={Boolean(errors.newClauseNumber)}
-                aria-describedby={
-                  errors.newClauseNumber ? "clause-number-error" : undefined
-                }
-                {...register("newClauseNumber")}
-              />
-              <FieldError
-                id="clause-number-error"
-                message={errors.newClauseNumber?.message}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="newClauseTitle">
-                {t.motions.form.fieldNewClauseTitle}
-              </Label>
-              <Input
-                id="newClauseTitle"
-                placeholder={t.motions.form.fieldNewClauseTitlePlaceholder}
-                aria-invalid={Boolean(errors.newClauseTitle)}
-                aria-describedby={
-                  errors.newClauseTitle ? "clause-title-error" : undefined
-                }
-                {...register("newClauseTitle")}
-              />
-              <FieldError
-                id="clause-title-error"
-                message={errors.newClauseTitle?.message}
-              />
-            </div>
+            <FormInput
+              label={t.motions.form.fieldNewClauseNumber}
+              placeholder={t.motions.form.fieldNewClauseNumberPlaceholder}
+              error={errors.newClauseNumber?.message}
+              {...register("newClauseNumber")}
+            />
+            <FormInput
+              label={t.motions.form.fieldNewClauseTitle}
+              placeholder={t.motions.form.fieldNewClauseTitlePlaceholder}
+              error={errors.newClauseTitle?.message}
+              {...register("newClauseTitle")}
+            />
           </div>
         ) : null}
 
         {needsWording ? (
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="proposedText">{t.motions.form.fieldProposedText}</Label>
-            <Textarea
-              id="proposedText"
-              rows={5}
-              placeholder={t.motions.form.fieldProposedTextPlaceholder}
-              aria-invalid={Boolean(errors.proposedText)}
-              aria-describedby={errors.proposedText ? "proposed-error" : undefined}
-              {...register("proposedText")}
-            />
-            <FieldError id="proposed-error" message={errors.proposedText?.message} />
-          </div>
+          <FormTextarea
+            label={t.motions.form.fieldProposedText}
+            rows={5}
+            placeholder={t.motions.form.fieldProposedTextPlaceholder}
+            error={errors.proposedText?.message}
+            {...register("proposedText")}
+          />
         ) : null}
 
         {create.isError ? (
-          <p
-            role="alert"
-            className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-          >
-            <AlertCircle className="size-4 shrink-0" aria-hidden />
-            {create.error.message}
-          </p>
+          <FormError>{create.error.message}</FormError>
         ) : null}
 
         <div className="flex flex-wrap gap-2 border-t border-border pt-5">
           <Button
             type="button"
             variant="outline"
-            disabled={create.isPending}
+            loading={create.isPending}
             onClick={submitDraft}
           >
             {t.motions.form.saveDraft}
           </Button>
-          <Button type="button" disabled={create.isPending} onClick={submitPublish}>
+          <Button type="button" loading={create.isPending} onClick={submitPublish}>
             {t.motions.form.publish}
           </Button>
         </div>
@@ -391,7 +319,7 @@ function NewMotionForm({
               {t.common.cancel}
             </Button>
             <Button
-              disabled={create.isPending}
+              loading={create.isPending}
               onClick={() => create.mutate({ values: getValues(), publish: true })}
             >
               {t.motions.form.publishConfirm}

@@ -10,6 +10,7 @@ import { PendingAmendmentNotice } from "@/components/bylaws/pending-amendment-no
 import { PageContainer, Section } from "@/components/page-header";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { ClauseVersion } from "@/lib/api/types";
@@ -183,9 +184,9 @@ export default function ClauseDetailPage({
 
           <Section title={t.bylaws.detail.history}>
             {data.history.length <= 1 ? (
-              <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
+              <Card render={<p />} className="text-sm text-muted-foreground">
                 {t.bylaws.detail.noHistory}
-              </p>
+              </Card>
             ) : (
               <ol className="flex flex-col gap-3">
                 {data.history.map((version, index) => (

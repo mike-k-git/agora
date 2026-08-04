@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCheck } from "lucide-react";
 
-import { NotificationItem } from "@/components/notification-item";
+import { NotificationItem } from "@/components/notifications/notification-item";
 import { PageContainer, PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -38,7 +38,7 @@ export default function NotificationsPage() {
           unreadCount > 0 ? (
             <Button
               variant="outline"
-              disabled={markAllRead.isPending}
+              loading={markAllRead.isPending}
               onClick={() => markAllRead.mutate()}
             >
               <CheckCheck aria-hidden />
@@ -57,7 +57,7 @@ export default function NotificationsPage() {
       <div className="mt-4">
         {isPending ? <LoadingState rows={4} /> : null}
         {isError ? <ErrorState message={error.message} onRetry={() => refetch()} /> : null}
-        {data?.length === 0 ? <EmptyState message={t.notifications.empty} /> : null}
+        {data?.length === 0 ? <EmptyState title={t.notifications.empty} /> : null}
 
         {data && data.length > 0 ? (
           <div className="flex flex-col gap-3">

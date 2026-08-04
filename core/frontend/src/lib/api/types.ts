@@ -176,13 +176,28 @@ function isOrgMembership(value: unknown): value is OrgMembership {
 
 export type MotionType = "TENANT_VOTING" | "OWNER_VOTING";
 
+/**
+ * Mirrors the `motion_status` enum in `core/backend/prisma/schema.prisma`.
+ *
+ * Kept exhaustive rather than trimmed to what the screens use today: the
+ * badge map below is a `Record<MotionStatus, …>`, so a status the backend can
+ * emit and the frontend has never heard of is a type error here rather than a
+ * blank badge in production.
+ *
+ * Cancellation is two values because the two have different authors — a vote
+ * that failed to reach quorum was cancelled by the rules, one cancelled by an
+ * administrator was cancelled by a person, and the record has to say which.
+ */
 export type MotionStatus =
   | "DRAFT"
+  | "IN_PROGRESS"
   | "PUBLISHED"
   | "OPEN"
+  | "SEAL_IN_PROGRESS"
   | "CLOSED_YES"
   | "CLOSED_NO"
-  | "CANCELLED"
+  | "CANCELLED_NO_QUORUM"
+  | "CANCELLED_BY_ADMIN"
   | "SEAL_FAILED";
 
 export type VoteChoice = "YES" | "NO" | "ABSTAIN";

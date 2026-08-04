@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 
-import { AppShell } from "@/components/app-shell";
-import { Providers } from "@/components/providers";
+import { AppShell } from "@/components/layout/app-shell";
+import { Providers } from "@/components/layout/providers";
 import { getSession } from "@/lib/auth/session";
 import { routes } from "@/lib/routes";
 

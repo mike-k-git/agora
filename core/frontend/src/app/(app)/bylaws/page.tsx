@@ -130,7 +130,7 @@ export default function BylawsPage() {
       <div className="mt-6">
         {isPending ? <LoadingState rows={4} /> : null}
         {isError ? <ErrorState message={error.message} onRetry={() => refetch()} /> : null}
-        {data?.length === 0 ? <EmptyState message={t.bylaws.empty} /> : null}
+        {data?.length === 0 ? <EmptyState title={t.bylaws.empty} /> : null}
 
         {data && data.length > 0 ? (
           <div className="flex flex-col gap-3">

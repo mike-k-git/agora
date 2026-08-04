@@ -8,6 +8,7 @@ import { PageContainer, PageHeader } from "@/components/page-header";
 import { ErrorState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api/client";
 import { t } from "@/lib/i18n";
@@ -51,7 +52,7 @@ export default function ChatPage() {
 
       <div className="mt-6 flex flex-col gap-4">
         {turns.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border bg-card/40 p-5">
+          <Card variant="dashed" className="p-5">
             <p className="flex items-center gap-2 text-sm font-medium">
               <Sparkles className="size-4 text-primary" aria-hidden />
               {t.chat.examplesTitle}
@@ -70,7 +71,7 @@ export default function ChatPage() {
                 </li>
               ))}
             </ul>
-          </div>
+          </Card>
         ) : (
           <ol aria-live="polite" className="flex flex-col gap-4">
             {turns.map((turn) => (
@@ -96,7 +97,7 @@ export default function ChatPage() {
             aria-label={t.chat.title}
             className="h-9"
           />
-          <Button type="submit" size="lg" disabled={ask.isPending || !draft.trim()}>
+          <Button type="submit" size="lg" disabled={!draft.trim()} loading={ask.isPending}>
             <Send aria-hidden />
             {ask.isPending ? t.chat.sending : t.chat.send}
           </Button>

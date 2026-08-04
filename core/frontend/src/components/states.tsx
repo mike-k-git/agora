@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { AlertTriangle, Inbox } from "lucide-react";
+import { AlertTriangle, Inbox, type LucideIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { t } from "@/lib/i18n";
@@ -23,14 +24,11 @@ export function LoadingState({
     >
       <span className="sr-only">{t.common.loading}</span>
       {Array.from({ length: rows }).map((_, index) => (
-        <div
-          key={index}
-          className="rounded-xl border border-border bg-card p-4 sm:p-5"
-        >
+        <Card key={index} padding="lg">
           <Skeleton className="h-4 w-2/3" />
           <Skeleton className="mt-3 h-3 w-1/3" />
           <Skeleton className="mt-4 h-3 w-full" />
-        </div>
+        </Card>
       ))}
     </div>
   );
@@ -46,12 +44,10 @@ export function ErrorState({
   className?: string;
 }) {
   return (
-    <div
+    <Card
       role="alert"
-      className={cn(
-        "flex flex-col items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-5",
-        className,
-      )}
+      variant="destructive"
+      className={cn("flex flex-col items-start gap-3 p-5", className)}
     >
       <div className="flex items-center gap-2 text-destructive">
         <AlertTriangle className="size-4" aria-hidden />
@@ -63,29 +59,54 @@ export function ErrorState({
           {t.common.retry}
         </Button>
       ) : null}
-    </div>
+    </Card>
   );
 }
 
+/**
+ * Nothing to show, said in one place.
+ *
+ * `title` is deliberately quiet rather than a bold heading: every message the
+ * app passes in is a full sentence ("No motions are open for your unit right
+ * now."), and sentences set in semibold read as an error. If empty states
+ * should ever speak up, that is this one class, changed once.
+ *
+ * `icon` defaults to the generic empty tray. Override it when a screen has a
+ * better symbol for its own kind of nothing.
+ */
 export function EmptyState({
-  message,
+  icon: Icon = Inbox,
+  title,
+  description,
   action,
   className,
 }: {
-  message: string;
+  icon?: LucideIcon;
+  title: string;
+  description?: string;
   action?: ReactNode;
   className?: string;
 }) {
   return (
-    <div
+    <Card
+      variant="dashed"
       className={cn(
-        "flex flex-col items-center gap-3 rounded-xl border border-dashed border-border bg-card/40 px-6 py-12 text-center",
+        "flex flex-col items-center gap-3 px-6 py-12 text-center",
         className,
       )}
     >
-      <Inbox className="size-6 text-muted-foreground" aria-hidden />
-      <p className="max-w-sm text-sm text-muted-foreground">{message}</p>
+      <Icon className="size-6 text-muted-foreground" aria-hidden />
+
+      <div className="flex max-w-sm flex-col gap-1">
+        <p className="text-sm text-muted-foreground">{title}</p>
+        {description ? (
+          <p className="text-xs text-muted-foreground/80 text-pretty">
+            {description}
+          </p>
+        ) : null}
+      </div>
+
       {action}
-    </div>
+    </Card>
   );
 }

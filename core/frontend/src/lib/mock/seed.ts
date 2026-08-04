@@ -609,7 +609,7 @@ export const motions: MotionRecord[] = [
       abstain: "Your unit is counted toward quorum but does not influence the outcome.",
     },
     motionType: "TENANT_VOTING",
-    status: "CANCELLED",
+    status: "CANCELLED_BY_ADMIN",
     quorumThreshold: 50,
     publishedAt: at(-30),
     opensAt: at(-24),

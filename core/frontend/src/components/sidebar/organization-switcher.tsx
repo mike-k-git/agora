@@ -2,7 +2,7 @@
 
 import { Building2, Check, ChevronsUpDown, LayoutGrid, ShieldCheck } from "lucide-react";
 
-import { useScopeSwitch } from "@/components/scope-switch";
+import { useScopeSwitch } from "@/components/sidebar/scope-switch";
 import {
   DropdownMenu,
   DropdownMenuContent,

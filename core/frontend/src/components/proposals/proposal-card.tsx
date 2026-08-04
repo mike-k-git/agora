@@ -10,7 +10,7 @@ import {
   RecordMeta,
   RecordNote,
   RecordTitle,
-} from "@/components/cards/record-card";
+} from "@/components/record-card";
 import { OrgBadge } from "@/components/org-badge";
 import { RelativeTime } from "@/components/relative-time";
 import { Badge } from "@/components/ui/badge";

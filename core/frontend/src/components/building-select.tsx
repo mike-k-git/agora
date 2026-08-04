@@ -2,13 +2,10 @@
 
 import type { ComponentProps } from "react";
 
+import { selectClassName } from "@/components/ui/form-field";
 import { useAuth } from "@/context/auth-context";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-
-/** Native `<select>` has no shadcn primitive here; keep the styling in one place. */
-export const SELECT_CLASS =
-  "h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30";
 
 /**
  * Which building a new record belongs to.
@@ -24,7 +21,7 @@ export function BuildingSelect({ className, ...props }: ComponentProps<"select">
   const listed = [...scope].sort((a, b) => a.orgName.localeCompare(b.orgName));
 
   return (
-    <select className={cn(SELECT_CLASS, className)} {...props}>
+    <select className={cn(selectClassName, className)} {...props}>
       <option value="">{t.organization.choose}</option>
       {listed.map((membership) => (
         <option key={membership.orgId} value={membership.orgId}>

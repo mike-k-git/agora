@@ -11,25 +11,39 @@ import type {
 
 const MOTION_STATUS_LABEL: Record<MotionStatus, string> = {
   DRAFT: t.motions.statusDraft,
+  IN_PROGRESS: t.motions.statusInProgress,
   PUBLISHED: t.motions.statusPublished,
   OPEN: t.motions.statusOpen,
+  SEAL_IN_PROGRESS: t.motions.statusSealInProgress,
   CLOSED_YES: t.motions.statusClosedYes,
   CLOSED_NO: t.motions.statusClosedNo,
-  CANCELLED: t.motions.statusCancelled,
+  CANCELLED_NO_QUORUM: t.motions.statusCancelledNoQuorum,
+  CANCELLED_BY_ADMIN: t.motions.statusCancelledByAdmin,
   SEAL_FAILED: t.motions.statusSealFailed,
 };
 
 /**
- * Status colour is semantic, not decorative: open votes are the only thing
- * that needs the accent, failures are the only thing that needs alarm.
+ * Status colour is semantic, not decorative. Four meanings, and no more:
+ *
+ *   green   the vote is open — the only thing anyone can act on
+ *   amber   something is in flight and could still fail
+ *   red     it failed
+ *   grey    settled, one way or another
+ *
+ * The two cancellations share the struck-through grey because they read the
+ * same to a resident: this vote is not happening. Which of the two it was is
+ * carried by the label, not the colour.
  */
 const MOTION_STATUS_CLASS: Record<MotionStatus, string> = {
   DRAFT: "bg-muted text-muted-foreground",
+  IN_PROGRESS: "bg-warning/15 text-warning",
   PUBLISHED: "bg-secondary text-secondary-foreground",
   OPEN: "bg-primary text-primary-foreground",
+  SEAL_IN_PROGRESS: "bg-warning/15 text-warning",
   CLOSED_YES: "bg-accent text-accent-foreground border border-primary/30",
   CLOSED_NO: "bg-muted text-muted-foreground border border-border",
-  CANCELLED: "bg-muted text-muted-foreground line-through decoration-1",
+  CANCELLED_NO_QUORUM: "bg-muted text-muted-foreground line-through decoration-1",
+  CANCELLED_BY_ADMIN: "bg-muted text-muted-foreground line-through decoration-1",
   SEAL_FAILED: "bg-destructive/10 text-destructive",
 };
 

@@ -23,6 +23,7 @@ import type {
   DashboardSummary,
   MotionAmendment,
   MotionDetail,
+  MotionStatus,
   MotionSummary,
   OrgMembership,
   OrgRef,
@@ -290,7 +291,29 @@ function requireUnit(viewer: Viewer): string {
 /* Motions                                                             */
 /* ------------------------------------------------------------------ */
 
-const ACTIVE_STATUSES = new Set(["PUBLISHED", "OPEN"]);
+/**
+ * Where each status sits in the two lists a resident sees.
+ *
+ * Typed as a full `Record` rather than a set of the interesting ones so that a
+ * status added to `MotionStatus` cannot quietly land in "past" — the compiler
+ * asks where it belongs.
+ *
+ *   unpublished  the administrator's workspace; hidden unless they can publish
+ *   active       on the ballot or about to be
+ *   past         decided, abandoned or failed
+ */
+const MOTION_SCOPE: Record<MotionStatus, "unpublished" | "active" | "past"> = {
+  DRAFT: "unpublished",
+  IN_PROGRESS: "unpublished",
+  PUBLISHED: "active",
+  OPEN: "active",
+  SEAL_IN_PROGRESS: "past",
+  CLOSED_YES: "past",
+  CLOSED_NO: "past",
+  CANCELLED_NO_QUORUM: "past",
+  CANCELLED_BY_ADMIN: "past",
+  SEAL_FAILED: "past",
+};
 
 /**
  * Drafts belong to whoever can publish them. Tying this to the capability
@@ -385,11 +408,11 @@ function listMotionsIn(
     .filter((m) => m.organizationId === viewer.orgId)
     .map(openIfDue)
     .filter((m) => {
-      // A draft is the administrator's workspace, not a decision yet.
-      if (m.status === "DRAFT") return canSeeDrafts(viewer);
-      return scope === "active"
-        ? ACTIVE_STATUSES.has(m.status)
-        : !ACTIVE_STATUSES.has(m.status);
+      // An unpublished motion is the administrator's workspace, not a
+      // decision yet, so it appears in neither list for anyone else.
+      const where = MOTION_SCOPE[m.status];
+      if (where === "unpublished") return canSeeDrafts(viewer);
+      return where === scope;
     })
     .sort((a, b) =>
       scope === "active"
@@ -606,7 +629,7 @@ function cancelMotionIn(
     throw new ApiError(409, "Only a published or open motion can be cancelled.");
   }
 
-  motion.status = "CANCELLED";
+  motion.status = "CANCELLED_BY_ADMIN";
   motion.cancellationReason = reason;
 
   const now = new Date().toISOString();
@@ -654,8 +677,13 @@ function sealMotionIn(viewer: Viewer, motionId: string): MotionDetail {
   const tally = recomputeTally(motion);
   tally.anchoredTx = `0x${Math.random().toString(16).slice(2, 6)}…${Math.random().toString(16).slice(2, 6)}`;
   motion.decision = tally;
-  motion.status =
-    tally.quorumMet && tally.yesWeight > tally.noWeight ? "CLOSED_YES" : "CLOSED_NO";
+  // A vote that missed quorum was not rejected — it did not happen, and the
+  // record has to say so. Only a quorate vote can produce a yes or a no.
+  motion.status = !tally.quorumMet
+    ? "CANCELLED_NO_QUORUM"
+    : tally.yesWeight > tally.noWeight
+      ? "CLOSED_YES"
+      : "CLOSED_NO";
 
   // Sealing is the only moment the rulebook changes, and only on a yes.
   if (motion.status === "CLOSED_YES") applyAmendment(motion);
@@ -759,7 +787,7 @@ function pendingAmendmentFor(clauseId: string): PendingAmendment | null {
   const motion = db.motions
     .filter(
       (m) =>
-        ACTIVE_STATUSES.has(m.status) &&
+        MOTION_SCOPE[m.status] === "active" &&
         m.amendment !== null &&
         m.amendment.kind !== "new" &&
         m.amendment.clauseId === clauseId,
@@ -1028,7 +1056,7 @@ function getUnitIn(viewer: Viewer, unitId: string): UnitDetail {
   // voted in a live vote would leak information the roster does not publish.
   const participation: UnitParticipation[] = db.motions
     .filter((m) => m.organizationId === viewer.orgId)
-    .filter((m) => !ACTIVE_STATUSES.has(m.status) && m.status !== "DRAFT")
+    .filter((m) => MOTION_SCOPE[m.status] === "past")
     .filter((m) => rosterFor(m).some((u) => u.id === unit.id))
     .sort((a, b) => b.closesAt.localeCompare(a.closesAt))
     .map((motion) => {

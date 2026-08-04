@@ -3,6 +3,7 @@ import { CircleDot } from "lucide-react";
 
 import { InlineDiff } from "@/components/motions/inline-diff";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import type { PendingAmendment } from "@/lib/api/types";
 import { formatDate } from "@/lib/format";
 import { fill, t } from "@/lib/i18n";
@@ -40,7 +41,7 @@ export function PendingAmendmentNotice({
       </p>
 
       {showDiff ? (
-        <div className="mt-3 rounded-lg border border-border bg-card p-3">
+        <Card padding="sm" className="mt-3 rounded-lg">
           <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
             {isRepeal ? t.bylaws.pending.wouldBeRemoved : t.bylaws.pending.wouldBecome}
           </h3>
@@ -57,7 +58,7 @@ export function PendingAmendmentNotice({
               />
             )}
           </div>
-        </div>
+        </Card>
       ) : null}
 
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">

@@ -121,7 +121,7 @@ export default function ResidentsPage() {
         {isError ? (
           <ErrorState message={error.message} onRetry={() => refetch()} />
         ) : null}
-        {data?.length === 0 ? <EmptyState message={t.residents.empty} /> : null}
+        {data?.length === 0 ? <EmptyState title={t.residents.empty} /> : null}
 
         {data && data.length > 0 ? (
           <div className="flex flex-col gap-2">

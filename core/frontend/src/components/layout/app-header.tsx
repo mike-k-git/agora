@@ -16,8 +16,9 @@ import {
 } from "lucide-react";
 
 import { usePanelSwitch } from "@/components/sidebar/panel-switch";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -79,18 +80,23 @@ function HeaderSearch() {
         className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
         aria-hidden
       />
-      <input
+      <Input
         ref={inputRef}
         type="search"
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         placeholder={t.nav.searchPlaceholder}
         aria-label={t.nav.searchPlaceholder}
+        // Taller than a form input and sitting on the card colour, because it
+        // is furniture in the header rather than a field being filled in. The
+        // border, focus ring and placeholder come from `Input` so this cannot
+        // drift away from every other text field.
+        //
         // The native clear affordance is dropped rather than styled: WebKit
         // places it against the border edge, ignoring the padding, so it never
         // lines up with anything else in the header. Ours is below.
         className={cn(
-          "h-9 w-full rounded-lg border border-input bg-card pl-8 text-sm placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden",
+          "h-9 bg-card pl-8 text-sm dark:bg-card [&::-webkit-search-cancel-button]:hidden",
           draft ? "pr-9" : "pr-3",
         )}
       />
