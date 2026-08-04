@@ -6,10 +6,15 @@
 are required only when running Core tooling outside containers.
 
 ```bash
-git clone <repo-url> agora
+git clone --recurse-submodules <repo-url> agora
 cd agora
 cp .env.example .env.dev    # fill in any required values
 make dev-detach
+```
+
+```bash
+# if already cloned without submodules
+git submodule update --init --recursive   # forge-std, for the Foundry suite
 ```
 
 Services:

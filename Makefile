@@ -257,10 +257,12 @@ test-ci:
 	@echo "\033[33m\n-- RUNNING ALL TESTS (CI MODE) --\033[0m"
 	@$(MAKE) --no-print-directory test-smoke
 	@$(MAKE) --no-print-directory test-core
+	@$(MAKE) --no-print-directory test-contracts
+	@$(MAKE) --no-print-directory abi-check
 	@$(MAKE) --no-print-directory test-vms
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-vms
+test: test-smoke test-core test-contracts abi-check test-vms
 
 ############## TEST TARGETS ##############
 
@@ -317,12 +319,41 @@ help:
 	@echo "\033[33mInfo:\033[0m"
 	@echo "  \033[32mhelp\033[0m              Show this message"
 	@echo ""
+	@echo "\033[33mAnchors ABI:\033[0m"
+	@echo "  \033[32mabi\033[0m               Generate Anchors ABI into vms/app/"
+	@echo "  \033[32mabi-check\033[0m         Compare committed ABI with freshly generated"
+	@echo ""
 	@echo "\033[33mTests:\033[0m"
 	@echo "  \033[32mtest-smoke\033[0m        Run infrastructure smoke tests"
 	@echo "  \033[32mtest-smoke-verbose\033[0m  Show full responses from all services"
 	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
+	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo ""
 ############## HELP TARGET ##############
+
+
+abi:
+	@$(DC_DEV) build anvil-deployer
+	@$(DC_DEV) run --rm --no-deps -T anvil-deployer \
+		inspect src/Anchors.sol:Anchors abi --json \
+		| jq -e '{abi: .}' > .tmp.abi.json \
+		&& mv .tmp.abi.json vms/app/Anchors.abi.json \
+		|| (rm -f .tmp.abi.json; exit 1)
+
+abi-check:
+	@echo "\033[33m\n-- RUNNING ABI CHECK --\033[0m"
+	@$(DC_DEV) build anvil-deployer
+	@$(DC_DEV) run --rm --no-deps -T anvil-deployer \
+		inspect src/Anchors.sol:Anchors abi --json \
+		| jq -e '{abi: .}' | diff vms/app/Anchors.abi.json - > /dev/null \
+	&& echo "\033[32mPASS\033[0m" \
+  || (echo "\033[31mFAIL\033[0m"; exit 1)
+
+test-contracts:
+	@echo "\033[33m\n-- RUNNING CONTRACT TESTS --\033[0m"
+	@$(DC_DEV) --profile test run --build --rm -T anvil-test -vv
+	@echo "\033[32m\n ----- Contract tests complete! -----\033[0m"
+
 
 .PHONY: dev dev-detach prod \
 				stop clean clean-volumes fclean prune-all\
@@ -333,4 +364,5 @@ help:
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
 				test test-ci test-core test-core-db test-vms \
-				test-smoke test-smoke-verbose
+				test-smoke test-smoke-verbose \
+				abi abi-check test-contracts

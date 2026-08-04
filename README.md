@@ -19,7 +19,7 @@ Full design decisions and architecture: see `RFC.md` and `PRODUCT_SHAPE.md`.
 ## First-time setup
 
 ```bash
-git clone <repo-url> agora
+git clone --recurse-submodules <repo-url> agora
 cd agora
 cp .env.example .env.dev
 # Open .env.dev and fill in the required values

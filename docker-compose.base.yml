@@ -167,6 +167,13 @@ services:
         condition: service_healthy
     restart: no
 
+  anvil-test:
+    build:
+        context: ./infra/anvil
+        dockerfile: Dockerfile.test
+    profiles:
+      - test
+
   elasticsearch:
     image: elasticsearch:8.12.0
     environment:
