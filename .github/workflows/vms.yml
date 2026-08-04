@@ -1,0 +1,44 @@
+name: vms
+
+on:
+  push:
+    paths: &vms_paths
+      - "vms/**"
+      - "infra/anvil/**"
+      - ".github/workflows/vms.yml"
+  pull_request:
+    paths: *vms_paths
+
+jobs:
+  vms:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Synthesize gitignored dev prerequisites
+        run: |
+          cp .env.example .env.dev
+          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/u.pem
+          openssl ec -in /tmp/u.pem -pubout -out infra/keys/user_pub.pem
+          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/s.pem
+          openssl ec -in /tmp/s.pem -pubout -out infra/keys/service_pub.pem
+
+      - name: Check the committed ABI
+        run: make abi-check
+
+      - name: Run the contract tests
+        run: make test-contracts
+
+      - name: Start the vms subgraph
+        run: make dev-vms
+
+      - name: Run the vms suite
+        run: make test-vms
+
+      - name: Lint
+        run: make lint-vms
+
+      - name: Type-check
+        run: make typecheck-vms
