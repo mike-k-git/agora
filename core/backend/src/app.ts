@@ -57,6 +57,17 @@ function sendError(
     .send({ detail });
 }
 
+function isInvalidJsonBody(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("code" in error)) {
+    return false;
+  }
+
+  return (
+    error.code === "FST_ERR_CTP_EMPTY_JSON_BODY" ||
+    error.code === "FST_ERR_CTP_INVALID_JSON_BODY"
+  );
+}
+
 export function buildApp(options: BuildAppOptions): FastifyInstance {
   const app = Fastify({
     genReqId: createRequestId,
@@ -83,7 +94,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       return sendError(request.id, error.statusCode, error.message, reply);
     }
 
-    if (hasZodFastifySchemaValidationErrors(error)) {
+    if (hasZodFastifySchemaValidationErrors(error) || isInvalidJsonBody(error)) {
       return sendError(
         request.id,
         400,

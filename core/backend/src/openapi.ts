@@ -37,7 +37,8 @@ export function registerOpenApi(app: FastifyInstance): void {
       tags: [
         {
           name: "Authentication",
-          description: "Core password authentication and current user.",
+          description:
+            "Core password authentication, refresh sessions, logout, and current user.",
         },
         {
           name: "Health",

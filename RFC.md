@@ -379,16 +379,49 @@ at least 32 random bytes; missing, weak, and placeholder values fail startup.
 It is available only to Core and is distinct from frontend secrets and the VMS
 ES256 capability-token keys.
 
-When refresh sessions are added, refresh credentials will be opaque random
-values, rotated on use, grouped into a revocable token family, and persisted
-only as hashes. Refresh, logout, OAuth2, and TOTP are not part of the initial
-password-authentication slice. Raw passwords and raw refresh credentials are
-never stored.
+Every successful login creates an independent refresh family with a fixed
+30-day expiry. A refresh credential is 32 random bytes encoded as 43
+characters of canonical unpadded base64url. Core stores only its
+domain-separated SHA-256 digest; raw passwords and raw refresh credentials are
+never stored or logged. Registration remains sessionless.
 
-VMS does not accept Core API access tokens. Core-to-VMS calls use the separate
-ES256 user and service capability-token contracts enforced by VMS. Google
-OAuth2 and TOTP reuse the Core account and session model when implemented;
-neither is part of the initial password-authentication slice.
+Refresh credentials are one-time values. A successful refresh atomically
+revokes the presented generation and creates one successor with the family's
+original expiry. Session creation and family mutations take a shared lock on
+the user lifecycle; family mutations then serialize on one stable PostgreSQL
+lock. Shared user locks keep independent families concurrent. D11 erasure
+takes the exclusive user lock, nulls account credentials, and deletes every
+refresh row without waiting for family expiry.
+
+Presenting a revoked generation is replay: Core commits revocation of every
+active generation in that family before returning the same generic `401` used
+for unknown, expired, deleted-user, and anonymized-user credentials. Retained
+ancestors provide replay detection through the fixed family expiry; scheduled
+cleanup is a separate whole-family operation. D11 erasure is the deliberate
+early-deletion exception.
+
+Logout accepts only the refresh credential, is idempotent, and revokes only
+its current family. Other login families remain usable. Refresh-family
+revocation prevents future refresh but does not invalidate Core access tokens
+already issued; they remain valid through their normal 900-second lifetime and
+clock tolerance.
+
+Core remains a JSON token API and sets no browser cookies. A future Next BFF
+keeps Core access and refresh credentials in server-side storage and exposes
+only a first-party HttpOnly browser session. It must replace refresh
+credentials atomically, single-flight refresh per session, and never blindly
+retry a failed `/auth/refresh` request. Single-flight prevents concurrent local
+refreshes but cannot resolve a lost-response ambiguity: if Core commits a
+rotation and its response is lost, retrying the consumed generation is replay,
+revokes the family, and requires a new login. No overlap window is provided.
+The BFF and browser must never hold a VMS service private key or broad service
+capability.
+
+VMS accepts neither Core access tokens nor Core refresh credentials.
+Core-to-VMS calls use the separate ES256 user and service capability-token
+contracts enforced by VMS. Core family revocation does not revoke an already
+issued VMS capability. Google OAuth2 and TOTP may reuse the Core account and
+session model when implemented, but neither is part of this slice.
 
 ---
 
@@ -398,18 +431,22 @@ Voting engine and CRUD endpoints.
 Request and response bodies are JSON.
 All endpoints require authentication unless noted. Errors follow `{ "detail": "..." }` FastAPI convention.
 
-The initial Core password-authentication endpoints are:
+Core registers the following paths without a proxy prefix. Through Nginx they
+are exposed below `/api/core`, for example `/api/core/auth/refresh`.
 
 | Method | Path | Authentication | Contract |
 |---|---|---|---|
 | `POST` | `/auth/register` | Public | Creates a canonical email/password account and returns `{ id, email }`; no token or membership side effect |
-| `POST` | `/auth/login` | Public | Returns `{ accessToken, tokenType: "Bearer", expiresIn: 900 }` with `Cache-Control: no-store` |
+| `POST` | `/auth/login` | Public | Starts an independent 30-day family and returns `{ accessToken, refreshToken, tokenType: "Bearer", expiresIn: 900, refreshExpiresAt }`, where `refreshExpiresAt` is ISO-8601; uses `Cache-Control: no-store` |
+| `POST` | `/auth/refresh` | Refresh credential in strict JSON body | Atomically rotates one generation and returns the same token bundle with the unchanged family expiry and `Cache-Control: no-store`; invalid credentials return a generic `401` |
+| `POST` | `/auth/logout` | Refresh credential in strict JSON body | Idempotently revokes the identified family and returns `204`; other login families and issued access tokens are unchanged |
 | `GET` | `/auth/me` | Core access token | Returns the token subject's current `{ id, email }` |
 
-Missing bearer credentials use the `Bearer realm="agora-core"` challenge.
-Unreadable, expired, or otherwise invalid credentials add
-`error="invalid_token"`. Rate limiting is required before public internet
-exposure but is a separate operational slice.
+Missing access bearer credentials use the `Bearer realm="agora-core"`
+challenge. Unreadable, expired, or otherwise invalid access tokens add
+`error="invalid_token"`. Refresh failures do not return a bearer challenge.
+Rate limiting is required before public internet exposure but is a separate
+operational slice.
 
 _Endpoint list to be completed as implementation progresses._
 

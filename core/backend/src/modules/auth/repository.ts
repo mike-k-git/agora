@@ -12,10 +12,45 @@ export interface PublicUser {
   email: string | null;
 }
 
+export interface CreateRefreshSessionInput {
+  id: string;
+  userId: string;
+  familyId: string;
+  tokenHash: string;
+  expiresAt: Date;
+  createdAt: Date;
+}
+
+export type CreateRefreshSessionResult = "created" | "invalid-user";
+
+export interface RotateRefreshSessionInput {
+  tokenHash: string;
+  successor: {
+    id: string;
+    tokenHash: string;
+  };
+}
+
+export type RotateRefreshSessionResult =
+  | { kind: "invalid" }
+  | { kind: "replay"; familyId: string }
+  | { kind: "rotated"; expiresAt: Date; userId: string };
+
+export interface RevokeRefreshFamilyInput {
+  tokenHash: string;
+}
+
 export interface AuthRepository {
   createPasswordUser(email: string, passwordHash: string): Promise<PublicUser>;
+  createRefreshSession(
+    input: CreateRefreshSessionInput,
+  ): Promise<CreateRefreshSessionResult>;
   findCredentialsByEmail(email: string): Promise<CredentialUser | null>;
   findPublicUserById(userId: string): Promise<PublicUser | null>;
+  rotateRefreshSession(
+    input: RotateRefreshSessionInput,
+  ): Promise<RotateRefreshSessionResult>;
+  revokeRefreshFamily(input: RevokeRefreshFamilyInput): Promise<void>;
 }
 
 export class EmailAlreadyExistsError extends Error {
@@ -67,10 +102,57 @@ function isEmailUniqueViolation(error: unknown): boolean {
   );
 }
 
-export function createAuthRepository(prisma: PrismaClient): AuthRepository {
+async function acquireRefreshFamilyLock(
+  transaction: Prisma.TransactionClient,
+  familyId: string,
+): Promise<void> {
+  const lockName = `agora-core:refresh-family:v1:${familyId}`;
+
+  await transaction.$queryRaw<Array<{ acquired: number }>>`
+    SELECT 1::integer AS "acquired"
+    FROM pg_advisory_xact_lock(
+      hashtextextended(${lockName}::text, 0::bigint)
+    )
+  `;
+}
+
+interface LockedSessionUser {
+  email: string | null;
+  passwordHash: string | null;
+}
+
+async function lockSessionUser(
+  transaction: Prisma.TransactionClient,
+  userId: string,
+): Promise<LockedSessionUser | null> {
+  // Shared locks preserve family concurrency while excluding D11 erasure.
+  const users = await transaction.$queryRaw<LockedSessionUser[]>`
+    SELECT email, password_hash AS "passwordHash"
+    FROM users
+    WHERE id = ${userId}::uuid
+    FOR SHARE
+  `;
+  return users[0] ?? null;
+}
+
+async function revokeActiveRefreshFamily(
+  transaction: Prisma.TransactionClient,
+  familyId: string,
+  revokedAt: Date,
+): Promise<void> {
+  await transaction.refreshToken.updateMany({
+    where: { familyId, revokedAt: null },
+    data: { revokedAt },
+  });
+}
+
+export function createAuthRepository(
+  prisma: PrismaClient,
+  currentTime: () => Date = () => new Date(),
+): AuthRepository {
   return {
     async createPasswordUser(email, passwordHash) {
-      const now = new Date();
+      const now = currentTime();
 
       try {
         return await prisma.user.create({
@@ -91,6 +173,37 @@ export function createAuthRepository(prisma: PrismaClient): AuthRepository {
         throw error;
       }
     },
+    async createRefreshSession(input) {
+      return prisma.$transaction(
+        async (transaction): Promise<CreateRefreshSessionResult> => {
+          const user = await lockSessionUser(transaction, input.userId);
+
+          // This operation is password-login-specific. Future OAuth session
+          // creation must apply its own credential eligibility check.
+          if (
+            user === null ||
+            user.email === null ||
+            user.passwordHash === null
+          ) {
+            return "invalid-user";
+          }
+
+          await transaction.refreshToken.create({
+            data: {
+              id: input.id,
+              userId: input.userId,
+              familyId: input.familyId,
+              tokenHash: input.tokenHash,
+              expiresAt: input.expiresAt,
+              revokedAt: null,
+              createdAt: input.createdAt,
+            },
+          });
+          return "created";
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+      );
+    },
     findCredentialsByEmail(email) {
       return prisma.user.findUnique({
         where: { email },
@@ -102,6 +215,159 @@ export function createAuthRepository(prisma: PrismaClient): AuthRepository {
         where: { id: userId },
         select: { id: true, email: true },
       });
+    },
+    rotateRefreshSession(input) {
+      return prisma.$transaction(
+        async (transaction) => {
+          const resolved = await transaction.refreshToken.findUnique({
+            where: { tokenHash: input.tokenHash },
+            select: { familyId: true, userId: true },
+          });
+
+          if (resolved === null) {
+            return { kind: "invalid" } as const;
+          }
+
+          const user = await lockSessionUser(transaction, resolved.userId);
+
+          if (user === null) {
+            return { kind: "invalid" } as const;
+          }
+
+          await acquireRefreshFamilyLock(transaction, resolved.familyId);
+
+          const token = await transaction.refreshToken.findUnique({
+            where: { tokenHash: input.tokenHash },
+            select: {
+              id: true,
+              userId: true,
+              familyId: true,
+              expiresAt: true,
+              revokedAt: true,
+              user: { select: { email: true } },
+            },
+          });
+
+          if (
+            token === null ||
+            token.familyId !== resolved.familyId ||
+            token.userId !== resolved.userId
+          ) {
+            return { kind: "invalid" } as const;
+          }
+
+          const rotatedAt = currentTime();
+
+          if (token.revokedAt !== null) {
+            await revokeActiveRefreshFamily(
+              transaction,
+              token.familyId,
+              rotatedAt,
+            );
+            return {
+              kind: "replay",
+              familyId: token.familyId,
+            } as const;
+          }
+
+          if (
+            rotatedAt.getTime() >= token.expiresAt.getTime() ||
+            token.user.email === null
+          ) {
+            if (token.user.email === null) {
+              await revokeActiveRefreshFamily(
+                transaction,
+                token.familyId,
+                rotatedAt,
+              );
+            }
+
+            return { kind: "invalid" } as const;
+          }
+
+          const consumed = await transaction.refreshToken.updateMany({
+            where: {
+              id: token.id,
+              tokenHash: input.tokenHash,
+              familyId: token.familyId,
+              revokedAt: null,
+              expiresAt: { gt: rotatedAt },
+              user: { email: { not: null } },
+            },
+            data: { revokedAt: rotatedAt },
+          });
+
+          if (consumed.count !== 1) {
+            await revokeActiveRefreshFamily(
+              transaction,
+              token.familyId,
+              rotatedAt,
+            );
+            return { kind: "invalid" } as const;
+          }
+
+          await transaction.refreshToken.create({
+            data: {
+              id: input.successor.id,
+              userId: token.userId,
+              familyId: token.familyId,
+              tokenHash: input.successor.tokenHash,
+              expiresAt: token.expiresAt,
+              revokedAt: null,
+              createdAt: rotatedAt,
+            },
+          });
+
+          return {
+            kind: "rotated",
+            expiresAt: token.expiresAt,
+            userId: token.userId,
+          } as const;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+      );
+    },
+    async revokeRefreshFamily(input) {
+      await prisma.$transaction(
+        async (transaction) => {
+          const resolved = await transaction.refreshToken.findUnique({
+            where: { tokenHash: input.tokenHash },
+            select: { familyId: true, userId: true },
+          });
+
+          if (resolved === null) {
+            return;
+          }
+
+          const user = await lockSessionUser(transaction, resolved.userId);
+
+          if (user === null) {
+            return;
+          }
+
+          await acquireRefreshFamilyLock(transaction, resolved.familyId);
+
+          const token = await transaction.refreshToken.findUnique({
+            where: { tokenHash: input.tokenHash },
+            select: { familyId: true, userId: true },
+          });
+
+          if (
+            token === null ||
+            token.familyId !== resolved.familyId ||
+            token.userId !== resolved.userId
+          ) {
+            return;
+          }
+
+          await revokeActiveRefreshFamily(
+            transaction,
+            token.familyId,
+            currentTime(),
+          );
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+      );
     },
   };
 }

@@ -3,6 +3,7 @@ import { getEnvironment } from "./config/environment";
 import { createDatabaseClient } from "./database/prisma";
 import { createAccessTokenService } from "./modules/auth/access-token";
 import { createPasswordService } from "./modules/auth/password";
+import { createRefreshCredentialService } from "./modules/auth/refresh-credential";
 import { createAuthRepository } from "./modules/auth/repository";
 import { createAuthService } from "./modules/auth/service";
 
@@ -17,6 +18,7 @@ async function start(): Promise<void> {
     repository: createAuthRepository(database.prisma),
     passwords,
     accessTokens,
+    refreshCredentials: createRefreshCredentialService(),
   });
   const app = buildApp({
     auth,

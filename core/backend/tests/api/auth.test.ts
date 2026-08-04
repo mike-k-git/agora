@@ -19,10 +19,21 @@ import {
 import {
   EmailAlreadyExistsError,
   type AuthRepository,
+  type CreateRefreshSessionInput,
   type CredentialUser,
   type PublicUser,
+  type RevokeRefreshFamilyInput,
+  type RotateRefreshSessionInput,
+  type RotateRefreshSessionResult,
 } from "../../src/modules/auth/repository";
-import { createAuthService } from "../../src/modules/auth/service";
+import {
+  createRefreshCredentialService,
+  type RefreshCredentialService,
+} from "../../src/modules/auth/refresh-credential";
+import {
+  createAuthService,
+  REFRESH_FAMILY_TTL_SECONDS,
+} from "../../src/modules/auth/service";
 
 interface StoredUser {
   id: string;
@@ -30,8 +41,17 @@ interface StoredUser {
   passwordHash: string | null;
 }
 
+interface StoredRefreshSession extends CreateRefreshSessionInput {
+  revokedAt: Date | null;
+}
+
 class MemoryAuthRepository implements AuthRepository {
   readonly users = new Map<string, StoredUser>();
+  readonly refreshSessions = new Map<string, StoredRefreshSession>();
+  rotateCallCount = 0;
+  revokeCallCount = 0;
+
+  constructor(private readonly now: () => Date) {}
 
   async createPasswordUser(
     email: string,
@@ -46,6 +66,27 @@ class MemoryAuthRepository implements AuthRepository {
     return { id: user.id, email: user.email };
   }
 
+  async createRefreshSession(
+    input: CreateRefreshSessionInput,
+  ): Promise<"created" | "invalid-user"> {
+    const user = this.users.get(input.userId);
+
+    if (
+      user === undefined ||
+      user.email === null ||
+      user.passwordHash === null
+    ) {
+      return "invalid-user";
+    }
+
+    if (this.refreshSessions.has(input.tokenHash)) {
+      throw new Error("Duplicate test refresh credential hash");
+    }
+
+    this.refreshSessions.set(input.tokenHash, { ...input, revokedAt: null });
+    return "created";
+  }
+
   async findCredentialsByEmail(email: string): Promise<CredentialUser | null> {
     const user = [...this.users.values()].find(
       (candidate) => candidate.email === email,
@@ -58,6 +99,65 @@ class MemoryAuthRepository implements AuthRepository {
   async findPublicUserById(userId: string): Promise<PublicUser | null> {
     const user = this.users.get(userId);
     return user === undefined ? null : { id: user.id, email: user.email };
+  }
+
+  async rotateRefreshSession(
+    input: RotateRefreshSessionInput,
+  ): Promise<RotateRefreshSessionResult> {
+    this.rotateCallCount += 1;
+    const token = this.refreshSessions.get(input.tokenHash);
+
+    if (token === undefined) {
+      return { kind: "invalid" };
+    }
+
+    const rotatedAt = this.now();
+
+    if (token.revokedAt !== null) {
+      this.revokeFamily(token.familyId, rotatedAt);
+      return {
+        kind: "replay",
+        familyId: token.familyId,
+      };
+    }
+
+    const user = this.users.get(token.userId);
+
+    if (rotatedAt.getTime() >= token.expiresAt.getTime() || user?.email == null) {
+      if (user?.email === null) {
+        this.revokeFamily(token.familyId, rotatedAt);
+      }
+
+      return { kind: "invalid" };
+    }
+
+    if (this.refreshSessions.has(input.successor.tokenHash)) {
+      throw new Error("Duplicate test refresh credential hash");
+    }
+
+    token.revokedAt = rotatedAt;
+    this.refreshSessions.set(input.successor.tokenHash, {
+      ...input.successor,
+      userId: token.userId,
+      familyId: token.familyId,
+      expiresAt: token.expiresAt,
+      createdAt: rotatedAt,
+      revokedAt: null,
+    });
+    return {
+      kind: "rotated",
+      expiresAt: token.expiresAt,
+      userId: token.userId,
+    };
+  }
+
+  async revokeRefreshFamily(input: RevokeRefreshFamilyInput): Promise<void> {
+    this.revokeCallCount += 1;
+    const token = this.refreshSessions.get(input.tokenHash);
+
+    if (token !== undefined) {
+      this.revokeFamily(token.familyId, this.now());
+    }
   }
 
   add(user: StoredUser): void {
@@ -76,18 +176,36 @@ class MemoryAuthRepository implements AuthRepository {
 
   delete(userId: string): void {
     this.users.delete(userId);
+
+    for (const [tokenHash, session] of this.refreshSessions) {
+      if (session.userId === userId) {
+        this.refreshSessions.delete(tokenHash);
+      }
+    }
+  }
+
+  private revokeFamily(familyId: string, revokedAt: Date): void {
+    for (const session of this.refreshSessions.values()) {
+      if (session.familyId === familyId && session.revokedAt === null) {
+        session.revokedAt = revokedAt;
+      }
+    }
   }
 }
 
 interface TestContext {
   app: FastifyInstance;
   accessTokens: AccessTokenService;
+  currentDate: () => Date;
+  refreshCredentials: RefreshCredentialService;
   repository: MemoryAuthRepository;
+  setCurrentDate: (date: Date) => void;
 }
 
 interface TestAppOptions {
   documentationEnabled?: boolean;
   logger?: FastifyServerOptions["logger"];
+  now?: Date;
 }
 
 let passwords: PasswordService;
@@ -100,9 +218,18 @@ async function withTestApp(
   callback: (context: TestContext) => Promise<void>,
   options: TestAppOptions = {},
 ): Promise<void> {
-  const repository = new MemoryAuthRepository();
-  const accessTokens = createAccessTokenService(Buffer.alloc(32, 17));
-  const auth = createAuthService({ repository, passwords, accessTokens });
+  let currentDate = options.now ?? new Date("2026-08-03T12:00:00.000Z");
+  const now = (): Date => currentDate;
+  const repository = new MemoryAuthRepository(now);
+  const accessTokens = createAccessTokenService(Buffer.alloc(32, 17), now);
+  const refreshCredentials = createRefreshCredentialService();
+  const auth = createAuthService({
+    repository,
+    passwords,
+    accessTokens,
+    refreshCredentials,
+    now,
+  });
   const app = buildApp({
     auth,
     database: { async ping(): Promise<void> {} },
@@ -112,14 +239,23 @@ async function withTestApp(
   await app.ready();
 
   try {
-    await callback({ app, accessTokens, repository });
+    await callback({
+      app,
+      accessTokens,
+      currentDate: now,
+      refreshCredentials,
+      repository,
+      setCurrentDate(date) {
+        currentDate = date;
+      },
+    });
   } finally {
     await app.close();
   }
 }
 
 test("registration canonicalizes email, returns no token, and rejects duplicates", async () => {
-  await withTestApp(async ({ app }) => {
+  await withTestApp(async ({ app, repository }) => {
     const firstResponse = await app.inject({
       method: "POST",
       url: "/auth/register",
@@ -155,6 +291,7 @@ test("registration canonicalizes email, returns no token, and rejects duplicates
       url: "/auth/me",
     });
     assert.equal(unauthenticatedResponse.statusCode, 401);
+    assert.equal(repository.refreshSessions.size, 0);
   });
 });
 
@@ -237,8 +374,8 @@ test("passwords are not trimmed or normalized", async () => {
   });
 });
 
-test("login returns a no-store bearer token with only the frozen claims", async () => {
-  await withTestApp(async ({ app }) => {
+test("login creates a fixed refresh family and returns the exact no-store token bundle", async () => {
+  await withTestApp(async ({ app, currentDate, refreshCredentials, repository }) => {
     const registration = await app.inject({
       method: "POST",
       url: "/auth/register",
@@ -255,8 +392,10 @@ test("login returns a no-store bearer token with only the frozen claims", async 
     });
     const body = response.json<{
       accessToken: string;
+      refreshToken: string;
       tokenType: string;
       expiresIn: number;
+      refreshExpiresAt: string;
     }>();
     const header = decodeProtectedHeader(body.accessToken);
     const payload = decodeJwt(body.accessToken);
@@ -265,6 +404,29 @@ test("login returns a no-store bearer token with only the frozen claims", async 
     assert.equal(response.headers["cache-control"], "no-store");
     assert.equal(body.tokenType, "Bearer");
     assert.equal(body.expiresIn, ACCESS_TOKEN_TTL_SECONDS);
+    assert.equal(body.refreshToken.length, 43);
+    assert.equal(
+      body.refreshExpiresAt,
+      new Date(
+        currentDate().getTime() + REFRESH_FAMILY_TTL_SECONDS * 1_000,
+      ).toISOString(),
+    );
+    assert.deepEqual(Object.keys(body).sort(), [
+      "accessToken",
+      "expiresIn",
+      "refreshExpiresAt",
+      "refreshToken",
+      "tokenType",
+    ]);
+    assert.equal(response.headers["set-cookie"], undefined);
+    assert.equal(repository.refreshSessions.size, 1);
+    const storedSession = [...repository.refreshSessions.values()][0];
+    assert.equal(
+      storedSession.tokenHash,
+      refreshCredentials.hash(body.refreshToken),
+    );
+    assert.notEqual(storedSession.tokenHash, body.refreshToken);
+    assert.equal(storedSession.revokedAt, null);
     assert.deepEqual(header, { alg: "HS256", typ: "at+jwt" });
     assert.deepEqual(Object.keys(payload).sort(), [
       "aud",
@@ -285,6 +447,275 @@ test("login returns a no-store bearer token with only the frozen claims", async 
     });
     assert.equal(meResponse.statusCode, 200);
     assert.deepEqual(meResponse.json(), registeredUser);
+  });
+});
+
+test("refresh rotates once, preserves fixed expiry, and replay revokes the family", async () => {
+  await withTestApp(async ({ app, currentDate, repository, setCurrentDate }) => {
+    await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: { email: "rotate@example.com", password: "password-123" },
+    });
+    const loginResponse = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: "rotate@example.com", password: "password-123" },
+    });
+    const login = loginResponse.json<{
+      accessToken: string;
+      refreshToken: string;
+      refreshExpiresAt: string;
+    }>();
+    setCurrentDate(
+      new Date(currentDate().getTime() + 7 * 24 * 60 * 60 * 1_000),
+    );
+    const refreshResponse = await app.inject({
+      method: "POST",
+      url: "/auth/refresh",
+      payload: { refreshToken: login.refreshToken },
+    });
+    const refreshed = refreshResponse.json<{
+      accessToken: string;
+      expiresIn: number;
+      refreshToken: string;
+      refreshExpiresAt: string;
+      tokenType: string;
+    }>();
+
+    assert.equal(refreshResponse.statusCode, 200);
+    assert.equal(refreshResponse.headers["cache-control"], "no-store");
+    assert.equal(refreshResponse.headers["set-cookie"], undefined);
+    assert.notEqual(refreshed.accessToken, "");
+    assert.notEqual(refreshed.refreshToken, login.refreshToken);
+    assert.equal(refreshed.refreshExpiresAt, login.refreshExpiresAt);
+    assert.deepEqual(Object.keys(refreshed).sort(), [
+      "accessToken",
+      "expiresIn",
+      "refreshExpiresAt",
+      "refreshToken",
+      "tokenType",
+    ]);
+    assert.equal(repository.refreshSessions.size, 2);
+    assert.equal(
+      [...repository.refreshSessions.values()].filter(
+        (session) => session.revokedAt === null,
+      ).length,
+      1,
+    );
+
+    const replayResponse = await app.inject({
+      method: "POST",
+      url: "/auth/refresh",
+      payload: { refreshToken: login.refreshToken },
+    });
+    assert.equal(replayResponse.statusCode, 401);
+    assert.deepEqual(replayResponse.json(), {
+      detail: "Refresh credential is invalid.",
+    });
+    assert.equal(replayResponse.headers["www-authenticate"], undefined);
+    assert.equal(
+      [...repository.refreshSessions.values()].every(
+        (session) => session.revokedAt !== null,
+      ),
+      true,
+    );
+
+    const revokedSuccessorResponse = await app.inject({
+      method: "POST",
+      url: "/auth/refresh",
+      payload: { refreshToken: refreshed.refreshToken },
+    });
+    assert.equal(revokedSuccessorResponse.statusCode, 401);
+    assert.deepEqual(revokedSuccessorResponse.json(), replayResponse.json());
+  });
+});
+
+test("refresh failures use one response for unknown, expired, anonymized, and deleted users", async () => {
+  await withTestApp(async ({ app, repository, setCurrentDate }) => {
+    async function login(email: string): Promise<{
+      refreshExpiresAt: string;
+      refreshToken: string;
+      userId: string;
+    }> {
+      const registration = await app.inject({
+        method: "POST",
+        url: "/auth/register",
+        payload: { email, password: "password-123" },
+      });
+      const userId = registration.json<{ id: string }>().id;
+      const response = await app.inject({
+        method: "POST",
+        url: "/auth/login",
+        payload: { email, password: "password-123" },
+      });
+      const body = response.json<{
+        refreshExpiresAt: string;
+        refreshToken: string;
+      }>();
+      return { ...body, userId };
+    }
+
+    const expired = await login("expired@example.com");
+    const anonymized = await login("anonymous@example.com");
+    const deleted = await login("deleted-refresh@example.com");
+    repository.anonymize(anonymized.userId);
+    repository.delete(deleted.userId);
+
+    const immediatelyInvalidTokens = [
+      Buffer.alloc(32, 99).toString("base64url"),
+      anonymized.refreshToken,
+      deleted.refreshToken,
+    ];
+
+    async function assertInvalid(refreshToken: string): Promise<void> {
+      const response = await app.inject({
+        method: "POST",
+        url: "/auth/refresh",
+        payload: { refreshToken },
+      });
+      assert.equal(response.statusCode, 401);
+      assert.deepEqual(response.json(), {
+        detail: "Refresh credential is invalid.",
+      });
+      assert.equal(response.headers["www-authenticate"], undefined);
+    }
+
+    for (const refreshToken of immediatelyInvalidTokens) {
+      await assertInvalid(refreshToken);
+    }
+
+    setCurrentDate(new Date(expired.refreshExpiresAt));
+    await assertInvalid(expired.refreshToken);
+  });
+});
+
+test("logout is idempotent, family-scoped, and leaves issued access tokens valid", async () => {
+  await withTestApp(async ({ app, setCurrentDate }) => {
+    const registration = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: { email: "families@example.com", password: "password-123" },
+    });
+    const user = registration.json<{ id: string; email: string }>();
+
+    async function login(): Promise<{
+      accessToken: string;
+      refreshExpiresAt: string;
+      refreshToken: string;
+    }> {
+      const response = await app.inject({
+        method: "POST",
+        url: "/auth/login",
+        payload: { email: user.email, password: "password-123" },
+      });
+      return response.json<{
+        accessToken: string;
+        refreshExpiresAt: string;
+        refreshToken: string;
+      }>();
+    }
+
+    const first = await login();
+    const second = await login();
+    const expired = await login();
+    const firstRotation = await app.inject({
+      method: "POST",
+      url: "/auth/refresh",
+      payload: { refreshToken: first.refreshToken },
+    });
+    const firstSuccessor = firstRotation.json<{ refreshToken: string }>();
+    assert.equal(firstRotation.statusCode, 200);
+
+    for (const refreshToken of [first.refreshToken, first.refreshToken]) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/auth/logout",
+        payload: { refreshToken },
+      });
+      assert.equal(response.statusCode, 204);
+      assert.equal(response.payload, "");
+    }
+
+    const firstFamilyRefresh = await app.inject({
+      method: "POST",
+      url: "/auth/refresh",
+      payload: { refreshToken: firstSuccessor.refreshToken },
+    });
+    const secondFamilyRefresh = await app.inject({
+      method: "POST",
+      url: "/auth/refresh",
+      payload: { refreshToken: second.refreshToken },
+    });
+    const secondSuccessor = secondFamilyRefresh.json<{ refreshToken: string }>();
+    const existingAccessToken = await app.inject({
+      method: "GET",
+      url: "/auth/me",
+      headers: { authorization: `Bearer ${first.accessToken}` },
+    });
+    const unknownLogout = await app.inject({
+      method: "POST",
+      url: "/auth/logout",
+      payload: { refreshToken: Buffer.alloc(32, 77).toString("base64url") },
+    });
+    const activeLogout = await app.inject({
+      method: "POST",
+      url: "/auth/logout",
+      payload: { refreshToken: secondSuccessor.refreshToken },
+    });
+
+    assert.equal(firstFamilyRefresh.statusCode, 401);
+    assert.equal(secondFamilyRefresh.statusCode, 200);
+    assert.equal(existingAccessToken.statusCode, 200);
+    assert.deepEqual(existingAccessToken.json(), user);
+    assert.equal(unknownLogout.statusCode, 204);
+    assert.equal(activeLogout.statusCode, 204);
+
+    setCurrentDate(new Date(expired.refreshExpiresAt));
+    const expiredLogout = await app.inject({
+      method: "POST",
+      url: "/auth/logout",
+      payload: { refreshToken: expired.refreshToken },
+    });
+    assert.equal(expiredLogout.statusCode, 204);
+  });
+});
+
+test("refresh and logout reject malformed bodies before repository access", async () => {
+  await withTestApp(async ({ app, repository }) => {
+    const canonical = Buffer.alloc(32).toString("base64url");
+    const noncanonical = `${canonical.slice(0, -1)}B`;
+    const invalidPayloads = [
+      {},
+      { refreshToken: "short" },
+      { refreshToken: ` ${canonical}` },
+      { refreshToken: noncanonical },
+      { refreshToken: canonical, extra: true },
+    ];
+
+    for (const url of ["/auth/refresh", "/auth/logout"]) {
+      for (const payload of invalidPayloads) {
+        const response = await app.inject({ method: "POST", url, payload });
+        assert.equal(response.statusCode, 400);
+        assert.deepEqual(response.json(), {
+          detail: "The request contains invalid input.",
+        });
+      }
+
+      const malformedJson = await app.inject({
+        method: "POST",
+        url,
+        headers: { "content-type": "application/json" },
+        payload: '{"refreshToken":',
+      });
+      assert.equal(malformedJson.statusCode, 400);
+      assert.deepEqual(malformedJson.json(), {
+        detail: "The request contains invalid input.",
+      });
+    }
+
+    assert.equal(repository.rotateCallCount, 0);
+    assert.equal(repository.revokeCallCount, 0);
   });
 });
 
@@ -433,37 +864,83 @@ test("authentication secrets are not written to request logs", async () => {
     },
   });
   const rawPassword = "log-test-password-814";
-  let issuedToken = "";
+  const forbiddenValues = [rawPassword];
+  let userId = "";
 
   await withTestApp(
-    async ({ app }) => {
-      await app.inject({
+    async ({ app, refreshCredentials }) => {
+      const registrationResponse = await app.inject({
         method: "POST",
         url: "/auth/register",
         payload: { email: "logs@example.com", password: rawPassword },
       });
+      userId = registrationResponse.json<{ id: string }>().id;
       const loginResponse = await app.inject({
         method: "POST",
         url: "/auth/login",
         payload: { email: "logs@example.com", password: rawPassword },
       });
-      issuedToken = loginResponse.json<{ accessToken: string }>().accessToken;
+      const login = loginResponse.json<{
+        accessToken: string;
+        refreshToken: string;
+      }>();
+      const loginRefreshHash = refreshCredentials.hash(login.refreshToken);
+      assert.notEqual(loginRefreshHash, null);
+      forbiddenValues.push(
+        login.accessToken,
+        login.refreshToken,
+        loginRefreshHash ?? "",
+      );
       await app.inject({
         method: "GET",
         url: "/auth/me",
-        headers: { authorization: `Bearer ${issuedToken}` },
+        headers: { authorization: `Bearer ${login.accessToken}` },
+      });
+      const refreshResponse = await app.inject({
+        method: "POST",
+        url: "/auth/refresh",
+        payload: { refreshToken: login.refreshToken },
+      });
+      const refreshed = refreshResponse.json<{
+        accessToken: string;
+        refreshToken: string;
+      }>();
+      const successorHash = refreshCredentials.hash(refreshed.refreshToken);
+      assert.notEqual(successorHash, null);
+      forbiddenValues.push(
+        refreshed.accessToken,
+        refreshed.refreshToken,
+        successorHash ?? "",
+      );
+      await app.inject({
+        method: "POST",
+        url: "/auth/refresh",
+        payload: { refreshToken: login.refreshToken },
       });
     },
     { logger: { level: "info", stream } },
   );
 
   const logs = logChunks.join("");
-  assert.equal(logs.includes(rawPassword), false);
-  assert.notEqual(issuedToken, "");
-  assert.equal(logs.includes(issuedToken), false);
+  for (const value of forbiddenValues) {
+    assert.notEqual(value, "");
+    assert.equal(logs.includes(value), false);
+  }
+  assert.notEqual(userId, "");
+  assert.equal(logs.includes(userId), false);
+
+  const replayRecords = logs
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+    .filter((record) => record.event === "refresh_credential_replay");
+  assert.equal(replayRecords.length, 1);
+  assert.equal("userId" in replayRecords[0], false);
+  assert.match(String(replayRecords[0].familyId), /^[0-9a-f-]{36}$/u);
+  assert.equal(typeof replayRecords[0].requestId, "string");
 });
 
-test("OpenAPI documents public auth routes and bearer protection for me", async () => {
+test("OpenAPI documents public session routes and bearer protection for me", async () => {
   await withTestApp(
     async ({ app }) => {
       const schema = app.swagger();
@@ -474,6 +951,8 @@ test("OpenAPI documents public auth routes and bearer protection for me", async 
 
       assert.ok(schema.paths?.["/auth/register"]?.post);
       assert.ok(schema.paths?.["/auth/login"]?.post);
+      assert.ok(schema.paths?.["/auth/refresh"]?.post);
+      assert.ok(schema.paths?.["/auth/logout"]?.post);
       assert.deepEqual(schema.paths?.["/auth/me"]?.get?.security, [
         { CoreAccessToken: [] },
       ]);
@@ -481,12 +960,81 @@ test("OpenAPI documents public auth routes and bearer protection for me", async 
         schema.paths?.["/auth/register"]?.post?.security,
         undefined,
       );
+      assert.equal(schema.paths?.["/auth/login"]?.post?.security, undefined);
+      assert.equal(schema.paths?.["/auth/refresh"]?.post?.security, undefined);
+      assert.equal(schema.paths?.["/auth/logout"]?.post?.security, undefined);
+      assert.ok(schema.paths?.["/auth/refresh"]?.post?.responses?.["401"]);
+      assert.ok(schema.paths?.["/auth/logout"]?.post?.responses?.["204"]);
+
+      function asRecord(
+        value: unknown,
+        description: string,
+      ): Record<string, unknown> {
+        assert.equal(typeof value, "object", description);
+        assert.notEqual(value, null, description);
+        return value as Record<string, unknown>;
+      }
+
+      function assertNoStoreResponse(documentedResponse: unknown): void {
+        const response = asRecord(documentedResponse, "documented response");
+        const headers = asRecord(response.headers, "response headers");
+        assert.deepEqual(headers["Cache-Control"], {
+          description: "Prevents storage of issued credentials.",
+          schema: { type: "string", enum: ["no-store"] },
+        });
+      }
+
+      function assertRefreshRequest(documentedRequest: unknown): void {
+        const request = asRecord(documentedRequest, "documented request");
+        const content = asRecord(request.content, "request content");
+        const json = asRecord(content["application/json"], "JSON content");
+        const body = asRecord(json.schema, "request body schema");
+        const properties = asRecord(body.properties, "request properties");
+        const refreshToken = asRecord(
+          properties.refreshToken,
+          "refresh credential property",
+        );
+
+        assert.deepEqual(body.required, ["refreshToken"]);
+        assert.equal(body.additionalProperties, false);
+        assert.deepEqual(
+          {
+            type: refreshToken.type,
+            minLength: refreshToken.minLength,
+            maxLength: refreshToken.maxLength,
+            pattern: refreshToken.pattern,
+          },
+          {
+            type: "string",
+            minLength: 43,
+            maxLength: 43,
+            pattern: "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$",
+          },
+        );
+      }
+
+      assertNoStoreResponse(
+        schema.paths?.["/auth/login"]?.post?.responses?.["200"],
+      );
+      assertNoStoreResponse(
+        schema.paths?.["/auth/refresh"]?.post?.responses?.["200"],
+      );
+      assertRefreshRequest(
+        schema.paths?.["/auth/refresh"]?.post?.requestBody,
+      );
+      assertRefreshRequest(
+        schema.paths?.["/auth/logout"]?.post?.requestBody,
+      );
       assert.deepEqual(schema.components?.securitySchemes?.CoreAccessToken, {
         type: "http",
         scheme: "bearer",
         bearerFormat: "JWT",
         description: "Core HS256 access token.",
       });
+      assert.deepEqual(
+        Object.keys(schema.components?.securitySchemes ?? {}),
+        ["CoreAccessToken"],
+      );
     },
     { documentationEnabled: true },
   );

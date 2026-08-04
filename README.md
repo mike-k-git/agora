@@ -88,11 +88,24 @@ Core exposes `/api/core/health` for liveness and `/api/core/ready` for
 PostgreSQL readiness. OpenAPI documentation is available in development at
 `/api/core/documentation/`.
 
-Core password authentication exposes public `POST /api/core/auth/register`
-and `POST /api/core/auth/login` endpoints. Registration creates only the
-account and does not log it in or assign a membership. Send the access token
-returned by login as `Authorization: Bearer <token>` to the protected
-`GET /api/core/auth/me` endpoint.
+Core password authentication exposes public `POST /api/core/auth/register`,
+`POST /api/core/auth/login`, `POST /api/core/auth/refresh`, and
+`POST /api/core/auth/logout` endpoints. Registration creates only the account
+and does not log it in or assign a membership. Login returns an access token
+and a one-time refresh credential in an independent family with a fixed
+30-day expiry. Refresh rotates that credential without extending the family;
+replay revokes the family. Logout is idempotent and family-scoped. Access
+tokens already issued remain valid until their normal expiry and verification
+clock tolerance. Successful login and refresh responses use
+`Cache-Control: no-store`.
+
+Send the access token as `Authorization: Bearer <token>` to the protected
+`GET /api/core/auth/me` endpoint. Core is a JSON API and sets no cookies. A
+future Next BFF must keep Core credentials in server-side storage and expose
+only a first-party HttpOnly browser session, with atomic single-flight refresh
+and no blind refresh retry. Core access and refresh credentials are never VMS
+credentials. The BFF and browser must never hold a VMS service private key or
+broad service capability.
 
 `CORE_ACCESS_TOKEN_SECRET` must be base64 that decodes to at least 32 random
 bytes; weak and placeholder values fail startup. The value in `.env.example`
