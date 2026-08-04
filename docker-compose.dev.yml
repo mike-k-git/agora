@@ -23,8 +23,12 @@ services:
       - ./core/frontend:/app
       - /app/node_modules
     ports:
+<<<<<<< HEAD
       - "3000:3000"
     command: npm run dev -- -H 0.0.0.0
+=======
+      - "3000:3000"               # Next.js dev server direct access
+>>>>>>> 3a8e424 (fix(stack): serve the frontend through nginx on Next's port)
 
   vms:
     build:

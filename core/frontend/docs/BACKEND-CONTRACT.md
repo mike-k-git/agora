@@ -18,8 +18,8 @@ of truth and is kept exhaustive. This document covers what each endpoint is
 
 | | |
 |---|---|
-| Implemented | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `GET /health`, `GET /ready` |
-| Frontend connector | ready — `AGORA_AUTH_PROVIDER=core` |
+| Implemented | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `GET /auth/me`, `GET /health`, `GET /ready` |
+| Frontend connector | login only — `AGORA_AUTH_PROVIDER=core`. Refresh and logout are shipped on the backend and not yet consumed here (§1.2, §1.3) |
 | Blocking | `GET /auth/me` returns `{id, email}` and nothing else |
 | Data endpoints | none |
 
@@ -51,22 +51,32 @@ with no building is currently refused with a `403` and a message saying so.
 Once this ships, delete `AGORA_AUTH_BRIDGE` and the branch it guards in
 `src/lib/auth/provider.ts`.
 
-### 1.2 `POST /auth/refresh`
+### 1.2 `POST /auth/refresh` — shipped, not yet consumed
 
-| | |
-|---|---|
-| Why | the access token lives **900 seconds**; the session cookie lives **8 hours**. After fifteen minutes every proxied request `401`s while the viewer still looks signed in |
-| Table | `refresh_tokens` already exists in `schema.prisma` — `family_id`, `revoked_at`, `expires_at` suggest rotation was designed and not wired |
-| Must enforce | rotation on use; reuse of a revoked token revokes the whole family |
-| Frontend side | `src/lib/api/upstream.ts` — the `401` branch becomes refresh-then-retry-once |
+The backend rotates refresh credentials, fixes the family expiry and logs
+replay attempts. Login and refresh both return the same bundle:
+`{accessToken, refreshToken, tokenType, expiresIn, refreshExpiresAt}`.
 
-Until this exists the honest behaviour is what is implemented now: a `401`
-turns into "Your session has expired. Sign in again."
+The frontend does **not** use it yet. `src/lib/auth/core-client.ts` parses only
+`accessToken`, `tokenType` and `expiresIn`, so a session still dies after
+fifteen minutes and `src/lib/api/upstream.ts` turns the resulting `401` into
+"Your session has expired. Sign in again."
 
-### 1.3 `POST /auth/logout`
+Closing that gap is frontend work, not a backend request:
 
-Signing out currently just deletes this app's cookie. The backend's refresh
-family stays valid. Needs to revoke it.
+1. carry `refreshToken` and `refreshExpiresAt` in the session cookie beside the
+   access token — they are as sensitive as it is and belong in the same place
+2. on `401` from `proxyJson`, rotate once and retry; on a second failure, clear
+   the session
+3. rotation returns a *new* refresh credential, so the cookie has to be
+   re-issued on every refresh — a dropped successor logs the viewer out, and a
+   replayed predecessor revokes the whole family by design
+
+### 1.3 `POST /auth/logout` — shipped, not yet consumed
+
+Idempotently revokes the family named by the credential in the body. Signing
+out currently deletes only this app's cookie, so the backend family outlives
+it. Wire this into `logout()` in `src/lib/auth/actions.ts` together with §1.2.
 
 ### 1.4 Registration is a dead end
 
