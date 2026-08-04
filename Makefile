@@ -47,6 +47,13 @@ dev-detach:
 	@echo "\033[33m\n-- STARTING DEV ENVIRONMENT (detached) --\033[0m"
 	@$(DC_DEV) up --build -d
 	@echo "\033[32m\n ----- Dev environment running in background -----\033[0m"
+
+dev-vms:
+	$(call check_env,$(ENV_DEV))
+	$(check_dev_keys)
+	@echo "\033[33m\n-- STARTING VMS SUBGRAPH (detached) --\033[0m"
+	@$(DC_DEV) up --build -d vms
+	@echo "\033[32m\n ----- vms, vms-db, anvil and anvil-deployer running in background -----\033[0m"
 ############## DEV TARGETS ##############
 
 ############## PROD TARGETS ##############
@@ -282,6 +289,7 @@ help:
 	@echo "\033[33mDev:\033[0m"
 	@echo "  \033[32mdev\033[0m               Build and start dev environment (attached)"
 	@echo "  \033[32mdev-detach\033[0m        Build and start dev environment (background)"
+	@echo "  \033[32mdev-vms\033[0m           Build and start vms, vms-db, anvil and anvil-deployer (background)"
 	@echo ""
 	@echo "\033[33mProd:\033[0m"
 	@echo "  \033[32mprod\033[0m              Build and start prod environment (background)"
@@ -367,7 +375,7 @@ test-contracts:
 	@echo "\033[32m\n ----- Contract tests complete! -----\033[0m"
 
 
-.PHONY: dev dev-detach prod \
+.PHONY: dev dev-detach dev-vms prod \
 				stop clean clean-volumes fclean prune-all\
 				re re-hard \
 				migrate migrate-core migrate-vms \
