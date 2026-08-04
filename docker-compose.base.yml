@@ -6,8 +6,10 @@ services:
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
-      - core-backend
-      - vms
+      core-backend:
+        condition: service_healthy
+      vms:
+        condition: service_healthy
 
   core-backend:
     build:
@@ -16,6 +18,8 @@ services:
       - DATABASE_URL=${CORE_DATABASE_URL}
       - VMS_URL=http://vms:8000
       - CORE_ACCESS_TOKEN_SECRET=${CORE_ACCESS_TOKEN_SECRET}
+      - VMS_SECRET=${VMS_SECRET}
+      - JWT_SECRET=${JWT_SECRET}
     depends_on:
       core-db:
         condition: service_healthy
@@ -29,9 +33,10 @@ services:
           "-e",
           "fetch('http://localhost:3000/ready').then(response => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))",
         ]
-      interval: 5s
+      interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 15s
 
   core-migrate:
     build:
@@ -109,6 +114,12 @@ services:
       - SERVICE_TOKEN__PUBLIC_KEY_FILE=/run/keys/service_pub.pem
       - SERVICE_TOKEN__AUDIENCE_KEY=${SERVICE_TOKEN__AUDIENCE_KEY}
       - SERVICE_TOKEN__TYP=${SERVICE_TOKEN__TYP}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
     volumes:
       - ./infra/keys/user_pub.pem:/run/keys/user_pub.pem:ro
       - ./infra/keys/service_pub.pem:/run/keys/service_pub.pem:ro
