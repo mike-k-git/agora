@@ -178,6 +178,8 @@ export function createAuthRepository(
         async (transaction): Promise<CreateRefreshSessionResult> => {
           const user = await lockSessionUser(transaction, input.userId);
 
+          // This operation is password-login-specific. Future OAuth session
+          // creation must apply its own credential eligibility check.
           if (
             user === null ||
             user.email === null ||

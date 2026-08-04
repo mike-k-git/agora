@@ -410,8 +410,12 @@ Core remains a JSON token API and sets no browser cookies. A future Next BFF
 keeps Core access and refresh credentials in server-side storage and exposes
 only a first-party HttpOnly browser session. It must replace refresh
 credentials atomically, single-flight refresh per session, and never blindly
-retry a failed `/auth/refresh` request. The BFF and browser must never hold a
-VMS service private key or broad service capability.
+retry a failed `/auth/refresh` request. Single-flight prevents concurrent local
+refreshes but cannot resolve a lost-response ambiguity: if Core commits a
+rotation and its response is lost, retrying the consumed generation is replay,
+revokes the family, and requires a new login. No overlap window is provided.
+The BFF and browser must never hold a VMS service private key or broad service
+capability.
 
 VMS accepts neither Core access tokens nor Core refresh credentials.
 Core-to-VMS calls use the separate ES256 user and service capability-token
