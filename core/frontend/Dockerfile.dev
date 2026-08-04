@@ -1,7 +1,10 @@
-FROM node:22-alpine
-WORKDIR /app
+ARG NODE_VERSION=24.18.0-alpine
+FROM node:${NODE_VERSION}
 COPY package*.json ./
 RUN npm ci
 COPY . .
 EXPOSE 3000
-CMD ["npm", "run", "dev", "--", "-H", "0.0.0.0"]
+
+# No host or port flags: `next dev` already binds 0.0.0.0:3000, and repeating
+# that here is what led to the compose layer restating it too.
+CMD ["npm", "run", "dev"]

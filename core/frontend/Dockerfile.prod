@@ -1,0 +1,49 @@
+ARG NODE_VERSION=24.18.0-alpine
+FROM node:${NODE_VERSION} AS deps
+WORKDIR /app
+# Only the manifests, so this layer is rebuilt when a dependency changes and
+# not when a component does.
+COPY package.json package-lock.json ./
+RUN npm ci
+
+FROM node:${NODE_VERSION} AS builder
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN npm run build
+
+FROM node:${NODE_VERSION} AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+# `server.js` from the standalone output reads both of these.
+ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
+
+# The app writes nothing to disk and holds session secrets in memory, so it has
+# no business running as root.
+RUN addgroup -g 1001 -S nodejs \
+  && adduser -u 1001 -S nextjs -G nodejs
+
+# `standalone` carries the server and its traced dependencies; the static
+# assets and the build manifest are emitted separately and have to be put
+# where that server expects them.
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+
+# There is no `public/` to copy yet. When one is added, it belongs here:
+#   COPY --from=builder --chown=nextjs:nodejs /app/public ./public
+
+USER nextjs
+
+EXPOSE 3000
+
+# Node 24 has fetch globally, so this needs nothing installed. `/login` is
+# statically rendered and touches neither the session nor the backend, which
+# makes it the honest answer to "is this process serving pages".
+HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:3000/login').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "server.js"]
