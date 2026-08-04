@@ -208,11 +208,28 @@ export function buildIdentity(
 
 /** Returns the identity for valid credentials, or null. */
 export function authenticate(email: string, password: string): AuthIdentity | null {
-  const account = db.accounts.find(
-    (a) => a.email.toLowerCase() === email.trim().toLowerCase(),
-  );
+  const account = findAccountByEmail(email);
   if (!account || account.password !== password) return null;
   return buildIdentity(account);
+}
+
+function findAccountByEmail(email: string): seed.AccountRecord | undefined {
+  return db.accounts.find(
+    (a) => a.email.toLowerCase() === email.trim().toLowerCase(),
+  );
+}
+
+/**
+ * The memberships this store holds for an email, with no password check.
+ *
+ * Exists for the bridge in `src/lib/auth/provider.ts`: the backend proves who
+ * the viewer is, and until it can also say which buildings they belong to,
+ * that half of the identity is answered from here. Deliberately not exported
+ * as a way to sign in — it verifies nothing.
+ */
+export function bridgeIdentityForEmail(email: string): AuthIdentity | null {
+  const account = findAccountByEmail(email);
+  return account ? buildIdentity(account) : null;
 }
 
 /**

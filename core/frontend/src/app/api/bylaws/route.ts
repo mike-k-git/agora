@@ -16,11 +16,11 @@ export async function GET(request: Request) {
   const includeRepealed =
     new URL(request.url).searchParams.get("includeRepealed") === "true";
 
-  return withScope((viewer) => {
+  return withScope(async (viewer) => {
     if (isLive("bylaws")) {
       return proxyJson<ClauseSummary[]>(
         `/bylaws?includeRepealed=${includeRepealed}`,
-        upstreamAuth(viewer),
+        await upstreamAuth(viewer),
       );
     }
     return listClauses(viewer, includeRepealed);

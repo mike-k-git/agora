@@ -7,6 +7,7 @@ import { loginSchema, type LoginInput } from "@/lib/auth/schemas";
 import {
   clearSessionCookie,
   getSession,
+  getUpstreamCredential,
   setSessionCookie,
   signSession,
 } from "@/lib/auth/session";
@@ -19,12 +20,22 @@ export async function login(input: LoginInput): Promise<ActionResult> {
     return { ok: false, message: "Enter a valid email address and password." };
   }
 
-  const identity = await authProvider.login(parsed.data.email, parsed.data.password);
-  if (!identity) {
+  let result;
+  try {
+    result = await authProvider.login(parsed.data.email, parsed.data.password);
+  } catch (error) {
+    // The Core provider refuses through ApiError — a wrong password, an
+    // unreachable backend, a missing bridge. All of them are things the person
+    // in front of the form needs told, not swallowed.
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+
+  if (!result) {
     return { ok: false, message: "Email or password is incorrect." };
   }
 
-  await setSessionCookie(await signSession(identity));
+  await setSessionCookie(await signSession(result.identity, result.upstream));
   return { ok: true };
 }
 
@@ -51,7 +62,8 @@ export async function setActiveOrganization(orgId: string): Promise<ActionResult
 
   try {
     const next = await authProvider.setActiveOrganization(session, orgId);
-    await setSessionCookie(await signSession(next));
+    // Re-issuing the cookie must not drop the backend credential with it.
+    await setSessionCookie(await signSession(next, await getUpstreamCredential()));
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return { ok: false, message: error.message };
@@ -77,7 +89,7 @@ export async function setPanel(panel: Panel): Promise<ActionResult> {
 
   try {
     const next = await authProvider.setPanel(session, panel);
-    await setSessionCookie(await signSession(next));
+    await setSessionCookie(await signSession(next, await getUpstreamCredential()));
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return { ok: false, message: error.message };

@@ -9,13 +9,13 @@ export async function GET(
 ) {
   const { clauseId } = await params;
 
-  return withScope((viewer) => {
+  return withScope(async (viewer) => {
     if (isLive("bylaws")) {
       // A clause in another building must come back as 404, not 403 — the
       // backend has to agree, or this leaks which ids exist.
       return proxyJson<ClauseDetail>(
         `/bylaws/${encodeURIComponent(clauseId)}`,
-        upstreamAuth(viewer),
+        await upstreamAuth(viewer),
       );
     }
     return getClause(viewer, clauseId);

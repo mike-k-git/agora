@@ -14,12 +14,12 @@ import { ApiError, listActiveClauseOptions } from "@/lib/mock/store";
 export async function GET(request: Request) {
   const orgId = new URL(request.url).searchParams.get("orgId");
 
-  return withScope((viewer) => {
+  return withScope(async (viewer) => {
     if (!orgId) throw new ApiError(422, "orgId: choose a building first.");
     if (isLive("bylaws")) {
       return proxyJson<{ id: string; label: string }[]>(
         `/bylaws/options?orgId=${encodeURIComponent(orgId)}`,
-        upstreamAuth(viewer),
+        await upstreamAuth(viewer),
       );
     }
     return listActiveClauseOptions(viewer, orgId);

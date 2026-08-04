@@ -1,5 +1,6 @@
 import "server-only";
 
+import { getUpstreamCredential } from "@/lib/auth/session";
 import { ApiError } from "@/lib/mock/store";
 
 /**
@@ -79,14 +80,21 @@ function readDetail(body: unknown, status: number): string {
 /**
  * The one place the backend credential is attached.
  *
- * It is empty today because nothing issues one: the session cookie is signed
- * by this app, not by the backend. When auth migrates (see
- * `src/lib/auth/provider.ts`), the backend's access token gets stored in that
- * same cookie and returned from here — every proxied route picks it up without
- * being touched, and refresh-on-401 belongs here too.
+ * The token is issued by the backend at login and kept in this app's own
+ * httpOnly cookie (see `src/lib/auth/session.ts`), so every proxied route
+ * picks it up by calling this and nothing else has to know it exists.
+ *
+ * Returns nothing when the provider is still the in-memory store, or when the
+ * token has outlived its fifteen minutes. In the second case the request goes
+ * out unauthenticated and comes back `401`, which `proxyJson` turns into a
+ * message about the session rather than a bare status line. Renewing it needs
+ * a refresh endpoint the backend does not have — see `docs/BACKEND-CONTRACT.md`.
  */
-export function upstreamAuth(_viewer: { userId: string }): { accessToken?: string } {
-  return {};
+export async function upstreamAuth(
+  _viewer: { userId: string },
+): Promise<{ accessToken?: string }> {
+  const credential = await getUpstreamCredential();
+  return credential ? { accessToken: credential.accessToken } : {};
 }
 
 /**
@@ -132,6 +140,14 @@ export async function proxyJson<T>(
     body = await response.json();
   } catch {
     // Non-JSON response — readDetail falls back to the status line.
+  }
+
+  if (response.status === 401) {
+    // Not the caller's mistake: the token this app holds has expired or been
+    // rejected. Nothing can renew it yet, so the honest answer is to say the
+    // session ended rather than to repeat the backend's wording about a
+    // missing bearer token.
+    throw new ApiError(401, "Your session has expired. Sign in again.");
   }
 
   if (!response.ok) {
