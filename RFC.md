@@ -22,7 +22,7 @@ A condo/homeowners association management platform with cryptographically verifi
 | Database migrations | Prisma (Core); Alembic (VMS) |
 | Task queue | SAQ (async background jobs, retries, dead-letter queue) |
 | Blockchain | Solidity smart contract on Avalanche Fuji; AsyncWeb3 for anchoring Merkle commitments |
-| Frontend | React 19, TypeScript, Vite, Tailwind |
+| Frontend | React 19, TypeScript, Tailwind |
 | Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; Google OAuth2 and TOTP planned |
 | Testing | Node test runner (Core); pytest, pytest-asyncio, httpx (VMS) |
 | Logging | ELK Stack |
