@@ -36,3 +36,9 @@ jobs:
 
       - name: Run the vms suite
         run: make test-vms
+
+      - name: Lint
+        run: make lint-vms
+
+      - name: Type-check
+        run: make typecheck-vms
