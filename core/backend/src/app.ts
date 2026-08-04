@@ -1,45 +1,140 @@
-// core/backend/src/app.ts
-import express from "express";
-import { Pool } from "pg";
+import {
+  hasZodFastifySchemaValidationErrors,
+  serializerCompiler,
+  validatorCompiler,
+} from "@fastify/type-provider-zod";
+import Fastify, {
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyServerOptions,
+} from "fastify";
 
-const app = express();
-app.use(express.json());
+import type { DatabaseHealthClient } from "./database/prisma";
+import { ApplicationError } from "./errors/application-error";
+import {
+  createRequestId,
+  registerRequestIdHeader,
+} from "./middleware/request-id";
+import { authRoutes } from "./modules/auth/routes";
+import type { AuthService } from "./modules/auth/service";
+import { healthRoutes } from "./modules/health";
+import { registerOpenApi } from "./openapi";
 
-let pool: Pool | null = null;
-
-function getPool(): Pool {
-  if (!pool) {
-    pool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-    });
-  }
-  return pool;
+export interface BuildAppOptions {
+  auth: AuthService;
+  database: DatabaseHealthClient;
+  documentationEnabled?: boolean;
+  logger?: FastifyServerOptions["logger"];
 }
 
-export async function closePool(): Promise<void> {
-  if (pool) {
-    await pool.end();
-    pool = null;
+function getErrorMetadata(error: unknown): {
+  errorCode?: string;
+  errorType: string;
+} {
+  const errorType = error instanceof Error ? error.name : typeof error;
+
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (typeof error.code === "string" || typeof error.code === "number")
+  ) {
+    return { errorCode: String(error.code), errorType };
   }
+
+  return { errorType };
 }
 
-app.get("/health", async (_req, res) => {
-  let dbStatus = "ok";
+function sendError(
+  requestId: string,
+  statusCode: number,
+  detail: string,
+  reply: FastifyReply,
+): FastifyReply {
+  return reply
+    .header("x-request-id", requestId)
+    .code(statusCode)
+    .send({ detail });
+}
 
-  try {
-    await getPool().query("SELECT 1");
-  } catch (e) {
-    dbStatus = `error: ${(e as Error).message}`;
-  }
-
-  const status = dbStatus === "ok" ? "ok" : "degraded";
-
-  res.status(status === "ok" ? 200 : 503).json({
-    status,
-    service: "agora-core-backend",
-    timestamp: new Date().toISOString(),
-    db: dbStatus,
+export function buildApp(options: BuildAppOptions): FastifyInstance {
+  const app = Fastify({
+    genReqId: createRequestId,
+    logger: options.logger ?? true,
   });
-});
 
-export default app;
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+  app.decorateRequest("authentication", null);
+  registerRequestIdHeader(app);
+
+  app.setErrorHandler((error, request, reply) => {
+    if (error instanceof ApplicationError) {
+      if (error.statusCode >= 500) {
+        request.log.error(
+          {
+            ...getErrorMetadata(error.cause ?? error),
+            requestId: request.id,
+          },
+          error.message,
+        );
+      }
+
+      return sendError(request.id, error.statusCode, error.message, reply);
+    }
+
+    if (hasZodFastifySchemaValidationErrors(error)) {
+      return sendError(
+        request.id,
+        400,
+        "The request contains invalid input.",
+        reply,
+      );
+    }
+
+    const statusCode =
+      typeof error === "object" &&
+      error !== null &&
+      "statusCode" in error &&
+      typeof error.statusCode === "number"
+        ? error.statusCode
+        : undefined;
+
+    if (statusCode !== undefined && statusCode >= 400 && statusCode < 500) {
+      return sendError(
+        request.id,
+        statusCode,
+        "The request could not be processed.",
+        reply,
+      );
+    }
+
+    request.log.error(
+      { ...getErrorMetadata(error), requestId: request.id },
+      "Request failed",
+    );
+
+    return sendError(
+      request.id,
+      500,
+      "An unexpected error occurred.",
+      reply,
+    );
+  });
+
+  if (options.documentationEnabled ?? false) {
+    registerOpenApi(app);
+  }
+
+  app.register(healthRoutes, { database: options.database });
+  app.register(authRoutes, { auth: options.auth });
+
+  app.setNotFoundHandler(async () => {
+    throw new ApplicationError({
+      detail: "The requested route does not exist.",
+      statusCode: 404,
+    });
+  });
+
+  return app;
+}

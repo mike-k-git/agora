@@ -1,0 +1,200 @@
+import uuid
+from decimal import Decimal
+
+from sqlalchemy import select
+
+from app.models import Decision, Outcome
+from tests.auth_helpers import bearer, service_token, user_token
+from tests.merkle_helpers import fold_path, rebuild_leaf
+
+
+async def test_lifecycle(client, chain, db_session, auth_keys):
+    shared_unit = uuid.UUID("d189490f-4895-4926-8422-16e958ef681c")
+    coowner_a = uuid.UUID("8aa0c58e-3f4d-4488-a178-68a855dd17fc")
+    coowner_b = uuid.UUID("4c97a9dc-6b29-4e79-9a6e-b4c03adb1045")
+
+    single_unit_c = uuid.UUID("1136c45e-d1d8-4ab5-8c67-70b51639e48b")
+    user_c = uuid.UUID("fafea134-f720-4834-9855-35a9c2b8cc75")
+
+    single_unit_d = uuid.UUID("b0bc05df-fa78-41b1-a923-0cc13bf1d0f7")
+    user_d = uuid.UUID("57496bfd-e18a-44b5-b6a8-b42c7dbe0b0a")
+
+    silent_unit = uuid.UUID("79dfa874-b2ef-4bfa-aa96-ee2504d5023d")
+    silent_user = uuid.UUID("5642877f-1a37-4a2c-a9ba-5c3c6502eefa")
+
+    motion_id = uuid.uuid4()
+
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.45",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{coowner_a!s}",
+                "unit_id": f"{shared_unit!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{coowner_b!s}",
+                "unit_id": f"{shared_unit!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{user_c!s}",
+                "unit_id": f"{single_unit_c!s}",
+                "weight": "1.0",
+            },
+            {
+                "user_id": f"{user_d!s}",
+                "unit_id": f"{single_unit_d!s}",
+                "weight": "1.0",
+            },
+            {
+                "user_id": f"{silent_user!s}",
+                "unit_id": f"{silent_unit!s}",
+                "weight": "1.0",
+            },
+        ],
+    }
+
+    open_motion = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert open_motion.status_code == 200
+
+    casts_coowner_a = await client.post(
+        f"/motions/{motion_id!s}/ballots",
+        json={"choice": "no"},
+        headers=bearer(user_token(coowner_a)),
+    )
+    assert casts_coowner_a.status_code == 201
+
+    casts_user_c = await client.post(
+        f"/motions/{motion_id!s}/ballots",
+        json={"choice": "yes"},
+        headers=bearer(user_token(user_c)),
+    )
+    assert casts_user_c.status_code == 201
+
+    casts_user_d = await client.post(
+        f"/motions/{motion_id!s}/ballots",
+        json={"choice": "no"},
+        headers=bearer(user_token(user_d)),
+    )
+    assert casts_user_d.status_code == 201
+
+    casts_coowner_b = await client.post(
+        f"/motions/{motion_id!s}/ballots",
+        json={"choice": "yes"},
+        headers=bearer(user_token(coowner_b)),
+    )
+    assert casts_coowner_b.status_code == 201
+
+    withdraw_user_d = await client.delete(
+        f"/motions/{motion_id!s}/ballots",
+        headers=bearer(user_token(user_d)),
+    )
+
+    assert withdraw_user_d.status_code == 204
+
+    withdraw_coowner_b = await client.delete(
+        f"/motions/{motion_id!s}/ballots",
+        headers=bearer(user_token(coowner_b)),
+    )
+
+    assert withdraw_coowner_b.status_code == 204
+
+    recasts_coowner_a = await client.post(
+        f"/motions/{motion_id!s}/ballots",
+        json={"choice": "yes"},
+        headers=bearer(user_token(coowner_a)),
+    )
+    assert recasts_coowner_a.status_code == 201
+
+    seal = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+
+    assert seal.status_code == 200, seal.text
+
+    decision = await db_session.scalar(
+        select(Decision).where(Decision.motion_id == motion_id)
+    )
+
+    assert decision is not None
+
+    assert decision.tally_yes == Decimal("3.5000")
+    assert decision.tally_no == Decimal("0.0000")
+    assert decision.quorum_met is True
+    assert decision.outcome == Outcome.passed
+
+    unit_d_receipt = await client.get(
+        f"/motions/{motion_id!s}/receipt/{single_unit_d!s}",
+        headers=bearer(service_token()),
+    )
+    assert unit_d_receipt.status_code == 404
+
+    published_roster = await client.get(
+        f"/motions/{motion_id!s}/roster", headers=bearer(service_token())
+    )
+
+    assert published_roster.status_code == 200
+
+    published_roster_data = published_roster.json()
+
+    published_units = [
+        e["unit_id"]
+        for e in published_roster_data["entries"]
+        if e["unit_id"] == str(shared_unit)
+    ]
+    assert len(published_units) == 1
+
+    tally = await client.get(
+        f"/motions/{motion_id!s}/tally", headers=bearer(service_token())
+    )
+
+    assert tally.status_code == 200
+
+    tally_data = tally.json()
+
+    assert tally_data.keys() == {
+        "motion_id",
+        "outcome",
+        "tally_yes",
+        "tally_no",
+        "quorum_met",
+        "sealed_root",
+        "anchored_tx",
+        "sealed_at",
+    }
+
+    no_receipt = await client.get(
+        f"/motions/{motion_id!s}/receipt/{silent_unit!s}",
+        headers=bearer(service_token()),
+    )
+
+    assert no_receipt.status_code == 404
+
+    receipt = await client.get(
+        f"/motions/{motion_id!s}/receipt/{shared_unit!s}",
+        headers=bearer(service_token()),
+    )
+
+    assert receipt.status_code == 200
+
+    receipt_data = receipt.json()
+
+    assert receipt_data["choice"] == "yes"
+    assert receipt_data["weight"] == "2.5000"
+
+    leaf = rebuild_leaf(receipt_data)
+    built = fold_path(
+        leaf,
+        receipt_data["leaf_index"],
+        receipt_data["leaf_count"],
+        [bytes.fromhex(p) for p in receipt_data["merkle_path"]],
+    ).hex()
+
+    assert built == receipt_data["signed_root"]["root"]

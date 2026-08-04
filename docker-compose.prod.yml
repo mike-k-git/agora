@@ -11,7 +11,10 @@ services:
 
   core-backend:
     build:
-      dockerfile: Dockerfile.prod
+      dockerfile: core/backend/Dockerfile.prod
+    environment:
+      - NODE_ENV=production
+      - API_DOCUMENTATION_ENABLED=false
     restart: unless-stopped
     deploy:
       resources:
@@ -27,7 +30,7 @@ services:
     build:
       dockerfile: Dockerfile.prod
     restart: unless-stopped
-    command: uvicorn main:app --host 0.0.0.0 --port 8000 --workers 2
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --root-path /api/vms
 
   elasticsearch:
     environment:

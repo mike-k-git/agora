@@ -7,13 +7,14 @@ services:
 
   core-backend:
     build:
-      dockerfile: Dockerfile.dev
+      dockerfile: core/backend/Dockerfile.dev
     volumes:
-      - ./core/backend:/app        # hot reload
-      - /app/node_modules          # exclude node_modules from mount
+      - ./core/backend:/workspace/core/backend # hot reload
+      - /workspace/core/backend/node_modules
     environment:
       - NODE_ENV=development
-    command: npm run dev
+      - API_DOCUMENTATION_ENABLED=true
+    command: pnpm dev
 
   core-frontend:
     build:
@@ -31,8 +32,8 @@ services:
     volumes:
       - ./vms:/app                 # hot reload via uvicorn --reload
     environment:
-      - ENVIRONMENT=development
-    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+      - TEST_DATABASE_URL=${VMS_TEST_DATABASE_URL}
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --root-path /api/vms
 
   vms-db:
     ports:
@@ -49,9 +50,4 @@ services:
   kibana:
     ports:
       - "5601:5601"               # Kibana UI direct access in dev
-
-  local-blockchain:               # dev only — not in prod
-    image: trufflesuite/ganache
-    ports:
-      - "8545:8545"
-    command: --deterministic --accounts 10
+ 

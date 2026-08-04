@@ -2,32 +2,40 @@
 
 ## Getting started
 
-**Prerequisites:** Docker and Docker Compose installed. No local Python or Node setup required – everything runs in containers.
+**Prerequisites:** Docker and Docker Compose installed. Node.js 24 and pnpm 10
+are required only when running Core tooling outside containers.
 
 ```bash
-git clone <repo-url> transcendence
-cd transcendence
-cp .env.example .env        # fill in any required values
-docker compose up --build
+git clone --recurse-submodules <repo-url> agora
+cd agora
+cp .env.example .env.dev    # fill in any required values
+make dev-detach
+```
+
+```bash
+# if already cloned without submodules
+git submodule update --init --recursive   # forge-std, for the Foundry suite
 ```
 
 Services:
 
-- Backend API: <http://localhost:8000>
-- API docs (Swagger): <http://localhost:8000/docs>
+- Core API: <http://localhost:81/api/core/health>
+- VMS API: <http://localhost:81/api/vms/health>
 - Frontend: <http://localhost:5173>
-- Database: localhost:5432 (credentials in .env)
+- Core database: localhost:5434
+- VMS database: localhost:5433
 
-To run migrations manually:
+Core migrations are committed Prisma migrations and run before the Core
+backend starts. Reapply pending Core migrations manually with:
 
 ```bash
-docker compose exec backend alembic upgrade head
+make migrate-core
 ```
 
 To open a psql session:
 
 ```bash
-docker compose exec db psql -U $POSTGRES_USER -d $POSTGRES_DB
+make psql-core
 ```
 
 ---
@@ -156,15 +164,15 @@ Delete the branch after merge.
 
 ## Code style
 
-### Python
+### Python / VMS
 
 - Formatter: `black`
 - Linter: `ruff`
 - Type hints on all function signatures – no bare `Any` without a comment explaining why
-- All database access goes through `AsyncSession` – no sync SQLAlchemy calls (see RFC.md I14)
+- All VMS database access goes through `AsyncSession` – no sync SQLAlchemy calls (see RFC.md I14)
 - Temporal queries (`valid_from / valid_to`) must use the shared utility function – never write the filter inline (see RFC.md I15)
 
-### TypeScript / React
+### TypeScript / Core and React
 
 - Formatter: `prettier`
 - Linter: `eslint`
@@ -174,7 +182,9 @@ Delete the branch after merge.
 ### General
 
 - No business logic in migration files – migrations are schema only
-- No raw SQL strings in application code unless SQLAlchemy cannot express the query (document why with a comment)
+- Core schema changes update both `schema.prisma` and a reviewed Prisma migration
+- VMS schema changes remain in Alembic
+- No raw SQL strings in application code unless the persistence framework cannot express the query (document why with a comment)
 - Every new endpoint needs at least one happy-path test and one error-path test before the PR merges
 
 ---

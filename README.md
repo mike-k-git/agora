@@ -11,19 +11,26 @@ Full design decisions and architecture: see `RFC.md` and `PRODUCT_SHAPE.md`.
 
 ## Prerequisites
 
-- Docker and Docker Compose
+- Docker and Docker Compose 2.17+
 - Make
 - Git
+- OpenSSL
 
 ## First-time setup
 
 ```bash
-git clone <repo-url> agora
+git clone --recurse-submodules <repo-url> agora
 cd agora
 cp .env.example .env.dev
 # Open .env.dev and fill in the required values
-make dev
+openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -out infra/keys/user_pub.pem
+openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -out infra/keys/service_pub.pem
+make dev-detach
 ```
+
+Compose loads tracked development defaults from `.env.example`, then applies
+overrides from `.env.dev`. Explicit shell variables retain their normal highest
+precedence.
 
 When all containers are up, verify the stack:
 
@@ -40,6 +47,7 @@ All 6 checks should pass. If anything fails, see Troubleshooting below.
 ```bash
 make dev          # start everything (attached, shows logs)
 make dev-detach   # start everything (background)
+make migrate-core # reapply pending Core Prisma migrations
 make down         # stop without removing containers
 make re           # restart without wiping data
 make re-hard      # restart and wipe all data (fresh DB)
@@ -50,6 +58,7 @@ Run all tests:
 ```bash
 make test-smoke   # infrastructure checks (services reachable, DBs connected)
 make test-core    # core backend unit/integration tests
+make test-core-db # isolated Core migration and schema tests
 make test-vms     # VMS unit/integration tests
 ```
 
@@ -65,7 +74,7 @@ make help
 
 | Service | URL (dev) | Description |
 |---|---|---|
-| Core backend | via NGINX at `/api/core/` | Node/TypeScript REST API |
+| Core backend | via NGINX at `/api/core/` | Node/TypeScript Fastify REST API |
 | VMS | via NGINX at `/api/vms/` | Python/FastAPI voting engine |
 | Frontend | http://localhost:5173 | React/TypeScript (Vite) |
 | NGINX | http://localhost:81 | Entry point, routes to services |
@@ -75,13 +84,29 @@ make help
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
 | Blockchain | localhost:8545 | Local Ganache node (dev only) |
 
+Core exposes `/api/core/health` for liveness and `/api/core/ready` for
+PostgreSQL readiness. OpenAPI documentation is available in development at
+`/api/core/documentation/`.
+
+Core password authentication exposes public `POST /api/core/auth/register`
+and `POST /api/core/auth/login` endpoints. Registration creates only the
+account and does not log it in or assign a membership. Send the access token
+returned by login as `Authorization: Bearer <token>` to the protected
+`GET /api/core/auth/me` endpoint.
+
+`CORE_ACCESS_TOKEN_SECRET` must be base64 that decodes to at least 32 random
+bytes; weak and placeholder values fail startup. The value in `.env.example`
+is development-only; generate a distinct production value with
+`openssl rand -base64 32`. This secret belongs only to Core and must not reuse
+the frontend `JWT_SECRET` or any VMS key.
+
 ---
 
 ## Project structure
 ```
 agora/
 ├── core/
-│ ├── backend/ # Node/TS — auth, orgs, units, motions, bylaws
+│ ├── backend/ # Core pnpm workspace, Prisma, and Fastify runtime
 │ └── frontend/ # React/TS — all user-facing pages
 ├── vms/ # Python/FastAPI — voting engine, Merkle, blockchain
 ├── infra/
@@ -90,6 +115,8 @@ agora/
 ├── docker-compose.base.yml
 ├── docker-compose.dev.yml
 ├── docker-compose.prod.yml
+├── package.json # Node 24 / pnpm workspace commands
+├── pnpm-workspace.yaml
 ├── Makefile
 ├── RFC.md # Invariants, decisions, schema notes, risks
 ├── PRODUCT_SHAPE.md # Pages, flows, UX decisions
@@ -118,12 +145,20 @@ make logs-vms       # check VMS logs
 make logs-nginx     # check routing logs
 ```
 
-**DB errors on startup**
+**Core migration reports that the database is not empty (`P3005`)**
+
+This can occur only with a disposable Core volume initialized by the earlier
+raw-SQL preview. Remove that Core volume before starting the Prisma-managed
+baseline. The VMS volume is not removed.
+
 ```bash
-# Wipe volumes and start fresh
-docker volume rm agora_core-db-data agora_vms-db-data
-make dev
+make clean
+docker volume rm agora_core-db-data
+make dev-detach
 ```
+
+Do not remove the volume if its data must be retained; create a reviewed
+baseline migration instead.
 
 **Port conflicts**
 Check what's using a port:

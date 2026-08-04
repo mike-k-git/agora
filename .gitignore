@@ -2,16 +2,26 @@
 .env.dev
 .env.prod
 .env
+.env.host
+
+# Keys / secrets - never commit these
+*.pem
 
 # Dependencies
 node_modules/
+.pnpm-store/
 __pycache__/
 *.pyc
 .pytest_cache/
 
+# Python virtualenvs / build artifacts
+.venv/
+*.egg-info/
+
 # Build output
 dist/
 build/
+core/backend/src/generated/prisma/
 
 # Logs
 *.log
@@ -26,3 +36,9 @@ Thumbs.db
 
 # Docker
 *.tar
+
+# Foundry build artifacts (infra/anvil)
+infra/anvil/out/
+infra/anvil/cache/
+infra/anvil/broadcast/
+soljson-*.js

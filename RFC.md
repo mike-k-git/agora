@@ -15,15 +15,16 @@ A condo/homeowners association management platform with cryptographically verifi
 
 | Layer | Technology |
 |---|---|
-| Backend | Python 3.14, FastAPI, Pydantic v2 |
-| ORM / DB driver | SQLAlchemy 2.0 async, asyncpg |
-| Database | PostgreSQL 18 |
-| Database migrations | alembic |
+| Core backend | Node.js 24, TypeScript, Fastify 5 |
+| Voting engine | Python 3.14, FastAPI, Pydantic v2 |
+| ORM / DB driver | Prisma 7 (Core); SQLAlchemy 2.0 async and asyncpg (VMS) |
+| Database | PostgreSQL 18 (Core); PostgreSQL 16 (VMS) |
+| Database migrations | Prisma (Core); Alembic (VMS) |
 | Task queue | SAQ (async background jobs, retries, dead-letter queue) |
 | Blockchain | Solidity smart contract on Avalanche Fuji; AsyncWeb3 for anchoring Merkle commitments |
 | Frontend | React 19, TypeScript, Vite, Tailwind |
-| Authentication | JWT access/refresh tokens, Google OAuth2, TOTP MFA |
-| Testing | pytest, pytest-asyncio, httpx |
+| Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; Google OAuth2 and TOTP planned |
+| Testing | Node test runner (Core); pytest, pytest-asyncio, httpx (VMS) |
 | Logging | ELK Stack |
 | Deployment | Docker Compose – single `docker compose up` |
 
@@ -35,7 +36,6 @@ A condo/homeowners association management platform with cryptographically verifi
 - All team members must be able to explain the project and their contributions during evaluation.
 - Commit history must show meaningful contributions from all team members.
 - Privacy Policy and Terms of Service pages must exist and contain real content.
-
 
 ## I — Invariants
 
@@ -85,11 +85,11 @@ change after that point affects the current motion's tally.
 
 **I5 — Clause supersession, never deletion**
 A clause row is never deleted. A passing motion that amends a clause
-creates a new clause row with `amends_clause_id` pointing to the
+creates a new clause row with `parent_clause_id` pointing to the
 previous version and marks the previous row `superseded`. A passing
 motion that repeals a clause marks it `repealed`. Revival of a repealed
-clause creates a new row with a new clause number and a
-`revived_from_clause_id` soft reference.
+clause creates a new row whose `parent_clause_id` references the repealed
+clause.
 
 ---
 
@@ -117,18 +117,29 @@ re-argued in future sessions.
 ---
 
 **D1 — Motion lifecycle**
+
 ```
-DRAFT → PUBLISHED → OPEN → [sealed] → CLOSED_YES | CLOSED_NO | CANCELLED_NO_QUORUM
-									↘ CANCELLED_BY_ADMIN (available from PUBLISHED or OPEN)
+DRAFT → IN_PROGRESS → PUBLISHED → OPEN → SEAL_IN_PROGRESS
+                                           ├→ CLOSED_YES
+                                           ├→ CLOSED_NO
+                                           ├→ CANCELLED_NO_QUORUM
+                                           └→ SEAL_FAILED
+
+PUBLISHED | OPEN → CANCELLED_BY_ADMIN
 ```
 
 | State | Description |
 |---|---|
 | `DRAFT` | Editable, admin-visible only |
+| `IN_PROGRESS` | Internal preparation is underway before publication. |
 | `PUBLISHED` | Immutable (I3), visible to all eligible residents for reading. No voting yet. Notification sent to all eligible units on transition. |
 | `OPEN` | Voting window active. Scheduler triggers this transition at the configured open timestamp. |
-| `SEALED` | Scheduler triggers at close timestamp. Runs quorum check, builds Merkle tree, anchors on-chain, applies clause amendment if applicable, sets final status, sends result notification. |
+| `SEAL_IN_PROGRESS` | The close job is checking quorum, tallying, building the Merkle tree, and anchoring the result. |
+| `CLOSED_YES` | Sealing completed and the motion passed. |
+| `CLOSED_NO` | Sealing completed and the motion failed. |
+| `CANCELLED_NO_QUORUM` | The frozen roster did not meet quorum. |
 | `CANCELLED_BY_ADMIN` | Available from `PUBLISHED` or `OPEN`. Produces no result, no Merkle commitment. Notification sent with cancellation reason. |
+| `SEAL_FAILED` | Automated sealing retries were exhausted and admin intervention is required. |
 
 ---
 
@@ -151,6 +162,9 @@ One unit, one vote. An account that owns multiple units holds one vote
 per unit. Weight is recorded on the roster entry at freeze time (I4),
 not recomputed at tally time.
 
+Any co-owner casts the unit's single ballot at the unit's full weight,
+latest wins.
+
 ---
 
 **D4 — Quorum definition**
@@ -167,36 +181,40 @@ immutable after publication (I3).
 
 **D5 — Ballot choices**
 
-Three valid choices: `YES`, `NO`, `ABSTAIN`.
+Two valid cast choices: `YES`, `NO`. Plus `WITHDRAWN`
 
-- `ABSTAIN` counts toward participation for quorum purposes but not
-  toward the YES/NO result.
 - A unit that casts no ballot at all does not count toward quorum.
-- Withdrawal is represented as `choice = WITHDRAWN` in `ballot_event`.
+- A withdrawn unit may re-cast while the motion is open.
   A withdrawn vote does not count toward quorum or tally.
 
 ---
 
 **D6 — Merkle commitment strategy**
 
-At seal time, one Merkle tree is built. Each leaf is derived from one
+At open time, one Merkle tree is built. Each leaf is derived from one
+roster commitment row:
+
+```leaf = hash(prefix + motion_id + unit_id + weight)```
+
+This commitment represents a frozen snapshot of all eligible units.
+
+At seal time, another Merkle tree is built. Each leaf is derived from one
 final ballot event:
 
-```leaf = hash(motion_id + unit_id + choice + salt)```
+```leaf = hash(prefix + motion_id + unit_id + salt + choice + weight)```
 
 `salt` is 32 random bytes generated server-side at ballot submission
 time and stored alongside the vote. Its purpose is to prevent
 brute-forcing the vote choice from the public leaf hash (since the
 choice space is only three values).
 
-The tally result (`yes_weight`, `no_weight`, `abstain_weight`,
-`quorum_met`, `final_status`) is included as an additional leaf so that
-a tally manipulation is detectable independently of the individual
-ballot leaves.
+The tally result (`yes_weight`, `no_weight`, `quorum_met`,
+`final_status`) is aggregate-only.
 
 The Merkle root is signed by the server (ECDSA) and anchored to the
 Avalanche Fuji smart contract. A receipt (leaf preimage + inclusion path
-+ signed root) is stored per ballot event for future voter-side
+
+- signed root) is stored per ballot event for future voter-side
 verification.
 
 **Documented limitation:** the server constructs the tree from data it
@@ -268,11 +286,11 @@ units and assigns owner and tenant accounts.
 
 **D11 — GDPR / account deletion**
 
-Deleting or anonymizing an account nulls the personal identifiers on
-the account row. Vote records reference `unit_id` only (I2) and are not
-modified. What is erased: account email, name, OAuth identifiers, TOTP
-secret. What is retained: the unit's voting history, anonymized to the
-unit identifier.
+Deleting or anonymizing an account nulls the personal identifiers and login
+credentials on the account row. Vote records reference `unit_id` only (I2)
+and are not modified. What is erased: account email, name, password hash,
+OAuth identifiers, TOTP secret, and all refresh-token rows. What is retained:
+the unit's voting history, anonymized to the unit identifier.
 
 ---
 
@@ -336,11 +354,62 @@ admin can manually trigger a re-seal from the dashboard. See R1.
 
 ---
 
+**D18 — Authentication credential boundaries**
+
+Core stores login email in trimmed lowercase form and requires every
+non-null email to be unique. Passwords are represented only by a password
+hash. Registration creates an account; organization administration and unit
+membership remain separate operations.
+
+Password input is 8 through 128 Unicode characters, has no composition rule,
+and is neither trimmed, lowercased, nor normalized. Core hashes passwords with
+Argon2id v19 using 19,456 KiB of memory, two iterations, parallelism 1, a
+random 16-byte salt, and a 32-byte output. Login performs the same dummy Argon2
+verification for unknown emails and accounts without a password hash; these
+cases and a wrong password share one `401` response. Accounts do not need a
+membership to log in.
+
+Core API access tokens are short-lived HS256 JWTs accepted only by Core. The
+protected header is exactly `alg=HS256` and `typ=at+jwt`. The claims are
+exactly `iss=agora-core`, `aud=agora-core-api`, UUID `sub`, `iat`, and `exp`;
+the lifetime is 900 seconds and verification allows at most 30 seconds of
+clock tolerance. Email, roles, memberships, organizations, panels, and units
+are deliberately absent. The base64 `CORE_ACCESS_TOKEN_SECRET` must decode to
+at least 32 random bytes; missing, weak, and placeholder values fail startup.
+It is available only to Core and is distinct from frontend secrets and the VMS
+ES256 capability-token keys.
+
+When refresh sessions are added, refresh credentials will be opaque random
+values, rotated on use, grouped into a revocable token family, and persisted
+only as hashes. Refresh, logout, OAuth2, and TOTP are not part of the initial
+password-authentication slice. Raw passwords and raw refresh credentials are
+never stored.
+
+VMS does not accept Core API access tokens. Core-to-VMS calls use the separate
+ES256 user and service capability-token contracts enforced by VMS. Google
+OAuth2 and TOTP reuse the Core account and session model when implemented;
+neither is part of the initial password-authentication slice.
+
+---
+
 ## API
 
 Voting engine and CRUD endpoints.
 Request and response bodies are JSON.
 All endpoints require authentication unless noted. Errors follow `{ "detail": "..." }` FastAPI convention.
+
+The initial Core password-authentication endpoints are:
+
+| Method | Path | Authentication | Contract |
+|---|---|---|---|
+| `POST` | `/auth/register` | Public | Creates a canonical email/password account and returns `{ id, email }`; no token or membership side effect |
+| `POST` | `/auth/login` | Public | Returns `{ accessToken, tokenType: "Bearer", expiresIn: 900 }` with `Cache-Control: no-store` |
+| `GET` | `/auth/me` | Core access token | Returns the token subject's current `{ id, email }` |
+
+Missing bearer credentials use the `Bearer realm="agora-core"` challenge.
+Unreadable, expired, or otherwise invalid credentials add
+`error="invalid_token"`. Rate limiting is required before public internet
+exposure but is a separate operational slice.
 
 _Endpoint list to be completed as implementation progresses._
 
@@ -352,44 +421,47 @@ _Endpoint list to be completed as implementation progresses._
 
 **Units and temporal relationships**
 
-Ownership and occupancy are temporal:
+Owner and tenant relationships are temporal membership rows:
+
 ```
-ownership(unit_id, account_id, valid_from, valid_to)
-occupancy(unit_id, account_id, valid_from, valid_to)
+membership(user_id, organization_id, unit_id, type, valid_from, valid_to)
 ```
 
-`valid_to IS NULL` means currently active. A unit may have at most one
-active ownership row and at most one active occupancy row at any time,
-enforced by a partial unique index on `valid_to IS NULL`. When an owner
-sells or a tenant moves out, the departing row gets `valid_to = now()`
-and a new row is inserted — no update to the original row (I1).
+`valid_to IS NULL` means currently active. When an owner sells or a tenant
+moves out, the departing row gets `valid_to = now()` and a new row is
+inserted.
 
 ---
 
 **Clauses**
+
 ```
 clause(
 id,
 organization_id,
 clause_number          -- string, e.g. "4.2" or "Annex A"
-text,
-status,                -- active | superseded | repealed
-amends_clause_id,      -- nullable FK → clause.id
-revived_from_clause_id,-- nullable FK → clause.id
+title,
+content,
+version,
+parent_clause_id,      -- nullable FK → clause.id
+status,                -- ACTIVE | SUPERSEDED | REPEALED
+valid_from,
+valid_to,
 created_by_motion_id,  -- nullable FK → motion.id
-created_at
+created_at,
+updated_at
 )
 ```
 
 `clause_number` is a string (not integer) to accommodate formats like
-`4.2` or `Annex A`. Current bylaws view: `WHERE status = 'active' ORDER
+`4.2` or `Annex A`. Current bylaws view: `WHERE status = 'ACTIVE' ORDER
 BY clause_number`.
 
 ---
 
 **Motions and roster**
 
-`motion` carries the quorum threshold, motion type, scheduled
+`motion` carries quorum and passing thresholds, motion type, scheduled
 open/close timestamps, status, and all content fields (immutable after
 `PUBLISHED`).
 
@@ -415,7 +487,7 @@ ballot_event(
 id,
 motion_id,
 unit_id,
-choice,      -- YES | NO | ABSTAIN | WITHDRAWN
+choice,      -- YES | NO | WITHDRAWN
 salt,
 leaf_hash,
 created_at
@@ -432,16 +504,12 @@ at seal time. `WITHDRAWN` does not count toward quorum or tally.
 
 ```
 decision(
-id,
 motion_id,
-yes_weight,
-no_weight,
-abstain_weight,
-total_eligible_weight,
+outcome,
+tally_yes,
+tally_no,
 quorum_met,
-final_status,
-merkle_root,
-signed_root,
+sealed_root,
 anchored_tx,
 sealed_at
 )
@@ -457,26 +525,28 @@ One row per sealed motion.
 proposal(
 id,
 organization_id,
-submitted_by_unit_id,
+submitted_by_membership_id,
 title,
-body,
-status,          -- open | archived
+description,
+status,          -- DRAFT | OPEN | CLOSED | ARCHIVED
 archive_reason,  -- nullable, required on archive
+archived_by_user_id,
 created_at,
-archived_at
+updated_at
 )
 ```
+
 ```
 proposal_reaction(
+id,
 proposal_id,
-unit_id,
-reaction,        -- up | down
-created_at
+membership_id,
+reaction,        -- boolean up/down representation
+created_at,
+updated_at
 )
 
 ```
-
-One active reaction per unit per proposal — upsert on change.
 
 ---
 
@@ -485,18 +555,17 @@ One active reaction per unit per proposal — upsert on change.
 ```
 notification(
 id,
-organization_id,
-recipient_unit_id, -- nullable; NULL = broadcast to all units in org
+recipient_membership_id,
 type,
-payload,           -- jsonb
-read_at,           -- nullable
+title,
+message,
+payload,                 -- jsonb
+read_at,                 -- nullable
 created_at
 )
 ```
 
-Broadcast notifications have `recipient_unit_id = NULL` and are fanned
-out to individual unit feeds at read time, not write time, to avoid N
-inserts per event.
+Notifications are stored per recipient membership.
 
 ---
 
@@ -601,7 +670,7 @@ explicit admin confirmation.
 | **seal** | The process of building the Merkle tree, signing the root, and anchoring it on-chain at poll close. |
 | **signed_root** | The Merkle root plus the server's ECDSA signature over it. |
 | **anchored_tx** | The blockchain transaction hash of an on-chain anchor call. |
-| **tally** | The sum of weights per choice (yes, no, abstain) computed at seal time from the final ballot events. |
+| **tally** | The sum of weights per choice (yes, no) computed at seal time from the final ballot events. |
 | **valid_from / valid_to** | Temporal bounds on a relationship row. `valid_to IS NULL` means currently active. |
 | **CRUD layer** | Tables owned by the backend team: accounts, parties, units, ownership, occupancy, etc. |
 | **governance layer** | Tables owned by the voting engine: motions, roster entries, ballots, decisions. |

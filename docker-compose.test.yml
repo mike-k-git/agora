@@ -1,9 +1,15 @@
 # docker-compose.test.yml
 services:
   core-backend:
-    command: npm test
+    build:
+      dockerfile: core/backend/Dockerfile.dev
+    command: pnpm test
+    healthcheck:
+      disable: true
     environment:
       - NODE_ENV=test
 
   vms:
     command: pytest tests/ -v
+    environment:
+      - TEST_DATABASE_URL=${VMS_TEST_DATABASE_URL}

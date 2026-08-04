@@ -2,9 +2,10 @@
 COMPOSE_BASE    = docker-compose.base.yml
 COMPOSE_DEV     = docker-compose.dev.yml
 COMPOSE_PROD    = docker-compose.prod.yml
+ENV_DEFAULTS    = .env.example
 ENV_DEV         = .env.dev
 ENV_PROD        = .env.prod
-DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file $(ENV_DEV)
+DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file $(ENV_DEFAULTS) --env-file $(ENV_DEV)
 DC_PROD         = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
 ############## DECLARATIONS ##############
 
@@ -17,17 +18,32 @@ check_env = \
 		exit 1; \
 	fi; \
 	echo "\033[32m ----- Env file found: $(1) -----\033[0m"
+
+check_dev_keys = \
+	@if ! command -v openssl >/dev/null 2>&1; then \
+		echo "\033[31m >> OpenSSL is required to validate development verification keys\033[0m"; \
+		exit 1; \
+	fi; \
+	for key in infra/keys/user_pub.pem infra/keys/service_pub.pem; do \
+		if [ ! -s "$$key" ] || ! openssl ec -pubin -in "$$key" -noout -check >/dev/null 2>&1; then \
+			echo "\033[31m >> Missing or invalid development verification key: $$key\033[0m"; \
+			echo "\033[31m >> Generate it using the commands in README.md\033[0m"; \
+			exit 1; \
+		fi; \
+	done
 ############## HELPER FUNCTIONS ##############
 
 ############## DEV TARGETS ##############
 dev:
 	$(call check_env,$(ENV_DEV))
+	$(check_dev_keys)
 	@echo "\033[33m\n-- BUILDING AND STARTING DEV ENVIRONMENT --\033[0m"
 	@$(DC_DEV) up --build
 	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
 
 dev-detach:
 	$(call check_env,$(ENV_DEV))
+	$(check_dev_keys)
 	@echo "\033[33m\n-- STARTING DEV ENVIRONMENT (detached) --\033[0m"
 	@$(DC_DEV) up --build -d
 	@echo "\033[32m\n ----- Dev environment running in background -----\033[0m"
@@ -88,7 +104,7 @@ re-hard:
 ############## MIGRATION TARGETS ##############
 migrate-core:
 	@echo "\033[33m\n-- RUNNING CORE MIGRATIONS --\033[0m"
-	@$(DC_DEV) exec core-backend npm run migrate
+	@$(DC_DEV) run --build --rm core-migrate
 	@echo "\033[32m\n ----- Core migrations complete! -----\033[0m"
 
 migrate-vms:
@@ -147,7 +163,7 @@ psql-core:
 
 psql-vms:
 	@echo "\033[33m\n-- OPENING PSQL ON VMS DB --\033[0m"
-	@$(DC_DEV) exec vms-db psql -U $${VMS_DB_USER} -d $${VMS_DB_NAME}
+	@$(DC_DEV) exec vms-db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 ############## SHELL TARGETS ##############
 
 ############## STATUS TARGETS ##############
@@ -162,7 +178,7 @@ status:
 health:
 	@echo "\033[33m\n-- CHECKING SERVICE HEALTH --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
-	@curl -sf http://localhost:81/api/core/health | python3 -m json.tool 2>/dev/null \
+	@curl -sf http://localhost:81/api/core/ready | python3 -m json.tool 2>/dev/null \
 		|| echo "\033[31m  UNREACHABLE\033[0m"
 	@echo "\n\033[33mVMS:\033[0m"
 	@curl -sf http://localhost:81/api/vms/health | python3 -m json.tool 2>/dev/null \
@@ -177,8 +193,8 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/6] Core backend health...\033[0m"
-	@curl -sf http://localhost:81/api/core/health > /dev/null \
+	@echo "\n\033[33m[1/6] Core backend readiness...\033[0m"
+	@curl -sf http://localhost:81/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
@@ -213,7 +229,7 @@ test-smoke:
 test-smoke-verbose:
 	@echo "\033[33m\n-- SMOKE TEST RESPONSES --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
-	@curl -s http://localhost:81/api/core/health | python3 -m json.tool
+	@curl -s http://localhost:81/api/core/ready | python3 -m json.tool
 	@echo "\n\033[33mVMS:\033[0m"
 	@curl -s http://localhost:81/api/vms/health | python3 -m json.tool
 	@echo "\n\033[33mElasticsearch:\033[0m"
@@ -221,22 +237,40 @@ test-smoke-verbose:
 
 test-core:
 	@echo "\033[33m\n-- RUNNING CORE BACKEND TESTS --\033[0m"
-	@$(DC_DEV) exec core-backend npm test
+	@$(DC_DEV) exec core-backend pnpm test
+	@$(MAKE) --no-print-directory test-core-db
 	@echo "\033[32m\n ----- Core tests complete! -----\033[0m"
+
+test-core-db:
+	@echo "\033[33m\n-- RUNNING CORE DATABASE TESTS --\033[0m"
+	@status=0; \
+		$(DC_DEV) --profile test run --build --rm core-db-test || status=$$?; \
+		$(DC_DEV) --profile test rm -sf core-test-db >/dev/null; \
+		exit $$status
 
 test-vms:
 	@echo "\033[33m\n-- RUNNING VMS TESTS --\033[0m"
-	@$(DC_DEV) exec vms pytest tests/ -v
+	@$(DC_DEV) exec vms pytest
 	@echo "\033[32m\n ----- VMS tests complete! -----\033[0m"
+
+lint-vms:
+	@echo "\033[33m\n-- LINTING VMS --\033[0m"
+	@$(DC_DEV) exec vms ruff check .
+
+typecheck-vms:
+	@echo "\033[33m\n-- TYPE-CHECKING VMS --\033[0m"
+	@$(DC_DEV) exec vms basedpyright
 
 test-ci:
 	@echo "\033[33m\n-- RUNNING ALL TESTS (CI MODE) --\033[0m"
 	@$(MAKE) --no-print-directory test-smoke
 	@$(MAKE) --no-print-directory test-core
+	@$(MAKE) --no-print-directory test-contracts
+	@$(MAKE) --no-print-directory abi-check
 	@$(MAKE) --no-print-directory test-vms
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-vms
+test: test-smoke test-core test-contracts abi-check test-vms
 
 ############## TEST TARGETS ##############
 
@@ -293,11 +327,45 @@ help:
 	@echo "\033[33mInfo:\033[0m"
 	@echo "  \033[32mhelp\033[0m              Show this message"
 	@echo ""
+	@echo "\033[33mAnchors ABI:\033[0m"
+	@echo "  \033[32mabi\033[0m               Generate Anchors ABI into vms/app/"
+	@echo "  \033[32mabi-check\033[0m         Compare committed ABI with freshly generated"
+	@echo ""
 	@echo "\033[33mTests:\033[0m"
 	@echo "  \033[32mtest-smoke\033[0m        Run infrastructure smoke tests"
 	@echo "  \033[32mtest-smoke-verbose\033[0m  Show full responses from all services"
+	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
+	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
+	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
+	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
+	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
+	@echo "  \033[32mtypecheck-vms\033[0m     Run VMS type-checking"
 	@echo ""
 ############## HELP TARGET ##############
+
+
+abi:
+	@$(DC_DEV) build anvil-deployer
+	@$(DC_DEV) run --rm --no-deps -T anvil-deployer \
+		inspect src/Anchors.sol:Anchors abi --json \
+		| jq -e '{abi: .}' > .tmp.abi.json \
+		&& mv .tmp.abi.json vms/app/Anchors.abi.json \
+		|| (rm -f .tmp.abi.json; exit 1)
+
+abi-check:
+	@echo "\033[33m\n-- RUNNING ABI CHECK --\033[0m"
+	@$(DC_DEV) build anvil-deployer
+	@$(DC_DEV) run --rm --no-deps -T anvil-deployer \
+		inspect src/Anchors.sol:Anchors abi --json \
+		| jq -e '{abi: .}' | diff vms/app/Anchors.abi.json - > /dev/null \
+	&& echo "\033[32mPASS\033[0m" \
+  || (echo "\033[31mFAIL\033[0m"; exit 1)
+
+test-contracts:
+	@echo "\033[33m\n-- RUNNING CONTRACT TESTS --\033[0m"
+	@$(DC_DEV) --profile test run --build --rm -T anvil-test -vv
+	@echo "\033[32m\n ----- Contract tests complete! -----\033[0m"
+
 
 .PHONY: dev dev-detach prod \
 				stop clean clean-volumes fclean prune-all\
@@ -307,4 +375,6 @@ help:
 				logs-vms-db logs-nginx logs-elk logs-blockchain \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
-				test-smoke test-smoke-verbose
+				test test-ci test-core test-core-db test-vms lint-vms typecheck-vms \
+				test-smoke test-smoke-verbose \
+				abi abi-check test-contracts

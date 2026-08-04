@@ -66,6 +66,7 @@ Entry point for all users. No public-facing page exists — everything
 is behind authentication.
 
 **Contents:**
+
 - Email + password login form
 - Google OAuth button
 - TOTP 2FA prompt (second step if MFA is enabled on the account)
@@ -79,6 +80,7 @@ is behind authentication.
 Personal overview and entry point to everything relevant today.
 
 **Contents:**
+
 - Identity card: role and unit ("Tenant in unit 3B" / "Owner of
   unit 101") with building name
 - Active motions the unit is eligible to vote on, with voting status
@@ -96,10 +98,12 @@ The primary governance surface.
 
 #### Motion list
 
-Two tabs: **Active** (status `PUBLISHED` or `OPEN`) and **Past** (all
-sealed or cancelled motions).
+Two tabs: **Active** (status `PUBLISHED`, `OPEN`, or `SEAL_IN_PROGRESS`) and
+**Past** (all closed or cancelled motions). `DRAFT` and `IN_PROGRESS` are
+admin-only preparation states.
 
 Each card shows:
+
 - Title
 - Motion type badge (`TENANT VOTE` / `OWNER VOTE`)
 - Status badge
@@ -108,12 +112,13 @@ Each card shows:
 - Voting status for this unit (voted / not yet voted) — active motions
   only
 
-Past motion cards additionally show the final status (`CLOSED YES` /
-`CLOSED NO` / `CANCELLED`) and a result summary.
+Past motion cards additionally show the final status (`CLOSED YES`,
+`CLOSED NO`, `CANCELLED NO QUORUM`, or `CANCELLED BY ADMIN`) and a result
+summary.
 
 #### Motion detail
 
-- Full description and explanation of what YES / NO / ABSTAIN mean for
+- Full description and explanation of what YES / NO mean for
   this specific motion
 - Quorum threshold and participation requirement
 - Voting window (open → close timestamps)
@@ -122,14 +127,14 @@ Past motion cards additionally show the final status (`CLOSED YES` /
 - Attached file (if any), downloadable
 - **Voting panel** (visible only during `OPEN` state, only to eligible
   units):
-  - YES / NO / ABSTAIN buttons
+  - YES / NO buttons
   - Current selection highlighted if the unit has already voted
   - "Change vote" available until close
   - Countdown to close time
-- **After seal:** result summary — total eligible units, units
-  participated, yes/no/abstain weights, quorum met or not, final status
+- **After seal:** result summary — yes/no weights, quorum met or not, final status
 
 **Admin extras:**
+
 - Cancel motion button (available in `PUBLISHED` or `OPEN`; requires
   confirmation and a mandatory cancellation reason)
 - Current lifecycle state visible in the status badge
@@ -137,11 +142,13 @@ Past motion cards additionally show the final status (`CLOSED YES` /
 #### Create motion (admin only)
 
 Form fields:
+
 - Title
-- Description (what this motion is about; what YES / NO / ABSTAIN each
+- Description (what this motion is about; what YES / NO each
   mean for this vote)
 - Motion type (`TENANT_VOTING` / `OWNER_VOTING`)
 - Quorum threshold (percentage)
+- Passing threshold (percentage)
 - Scheduled publish date/time
 - Scheduled open date/time
 - Scheduled close date/time
@@ -150,9 +157,11 @@ Form fields:
 - File attachment (optional)
 
 Actions:
+
 - **Save as draft** — motion saved in `DRAFT`, not visible to residents
 - **Publish** — irreversible; confirmation dialog required. Motion moves
-  to `PUBLISHED` and a notification is sent to all eligible units.
+  through `IN_PROGRESS` while publication preparation runs, then to
+  `PUBLISHED`, and a notification is sent to all eligible units.
 
 Once published, no field can be edited. If a correction is needed, the
 motion must be cancelled and a new one created.
@@ -204,6 +213,7 @@ Two tabs: **Open** and **Archived**.
 
 Open proposals are sorted by net reaction score (thumbs up minus thumbs
 down). Each card shows:
+
 - Title
 - Submitter unit
 - Thumbs up / thumbs down counts
@@ -271,6 +281,7 @@ Residents can ask natural language questions about the bylaws and
 building history.
 
 **Contents:**
+
 - Chat interface (message input + scrolling response history)
 - Example prompts shown on first load:
   - "Can I drill at midnight?"
@@ -282,6 +293,7 @@ building history.
 - Session-based history — not persisted across logins in v1
 
 **Context available to the LLM:**
+
 1. Current active bylaws (latest active clause rows)
 2. Building history (all sealed motions: title, description, result,
    clause before/after where applicable)
@@ -296,6 +308,7 @@ this page.
 Unified results for the global header search.
 
 **Contents:**
+
 - Search bar pre-filled with the current query
 - Results in a single ranked list; each item clearly labelled with a
   type badge: `Bylaw` / `Motion` / `Resident`
@@ -312,6 +325,7 @@ names and unit identifiers.
 Full notification history for this unit.
 
 **Contents:**
+
 - Chronological list of all notifications
 - Read / unread state; unread count shown on the bell icon in the header
 - Each notification links to the relevant page
@@ -334,6 +348,7 @@ Full notification history for this unit.
 Personal account management.
 
 **Contents:**
+
 - Display name and email (email read-only if account uses OAuth)
 - Change password
 - TOTP 2FA setup / disable
@@ -363,6 +378,7 @@ Admins see all resident pages with additional controls surfaced inline
 ### Seal failure recovery
 
 If a motion enters `SEAL_FAILED` state:
+
 - Alert banner appears on the admin home page and on the motion detail
   page
 - "Retry seal" button triggers a manual re-seal attempt

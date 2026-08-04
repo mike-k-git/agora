@@ -2,7 +2,7 @@
 
 services:
   nginx:
-    image: nginx:alpine
+    image: nginx:1.31.3-alpine
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
@@ -13,21 +13,71 @@ services:
 
   core-backend:
     build:
-      context: ./core/backend
+      context: .
     environment:
       - DATABASE_URL=${CORE_DATABASE_URL}
       - VMS_URL=http://vms:8000
+      - CORE_ACCESS_TOKEN_SECRET=${CORE_ACCESS_TOKEN_SECRET}
       - VMS_SECRET=${VMS_SECRET}
       - JWT_SECRET=${JWT_SECRET}
+    depends_on:
+      core-db:
+        condition: service_healthy
+      core-migrate:
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:3000/health || exit 1"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:3000/ready').then(response => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  core-migrate:
+    build:
+      context: .
+      dockerfile: core/backend/Dockerfile.tools
+    environment:
+      - DATABASE_URL=${CORE_DATABASE_URL}
     depends_on:
       core-db:
         condition: service_healthy
+    restart: "no"
+
+  core-test-db:
+    image: postgres:18-alpine
+    environment:
+      - POSTGRES_DB=agora_core_test
+      - POSTGRES_USER=agora
+      - POSTGRES_PASSWORD=agora_test
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agora -d agora_core_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+    profiles:
+      - test
+
+  core-db-test:
+    build:
+      context: .
+      dockerfile: core/backend/Dockerfile.tools
+    environment:
+      - DATABASE_URL=postgresql://agora:agora_test@core-test-db:5432/agora_core_test
+      - TEST_DATABASE_URL=postgresql://agora:agora_test@core-test-db:5432/agora_core_test
+    depends_on:
+      core-test-db:
+        condition: service_healthy
+    command: ["sh", "-c", "pnpm migrate:deploy && pnpm prisma:check-migration && pnpm test:db"]
+    profiles:
+      - test
 
   core-frontend:
     build:
@@ -36,13 +86,13 @@ services:
       - core-backend
 
   core-db:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     environment:
       - POSTGRES_DB=${CORE_DB_NAME}
       - POSTGRES_USER=${CORE_DB_USER}
       - POSTGRES_PASSWORD=${CORE_DB_PASSWORD}
     volumes:
-      - core-db-data:/var/lib/postgresql/data
+      - core-db-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${CORE_DB_USER} -d ${CORE_DB_NAME}"]
       interval: 5s
@@ -56,29 +106,86 @@ services:
       - DATABASE_URL=${VMS_DATABASE_URL}
       - VMS_SECRET=${VMS_SECRET}
       - BLOCKCHAIN_RPC_URL=${BLOCKCHAIN_RPC_URL}
+      - ANCHOR_CONTRACT_ADDRESS=${ANCHOR_CONTRACT_ADDRESS}
+      - ANCHOR_WALLET_PRIVATE_KEY=${ANCHOR_WALLET_PRIVATE_KEY}
+      - RPC_URL=${BLOCKCHAIN_RPC_URL}
+      - ISSUER=${ISSUER}
+      - USER_TOKEN__PUBLIC_KEY_FILE=/run/keys/user_pub.pem
+      - USER_TOKEN__AUDIENCE_KEY=${USER_TOKEN__AUDIENCE_KEY}
+      - USER_TOKEN__TYP=${USER_TOKEN__TYP}
+      - SERVICE_TOKEN__PUBLIC_KEY_FILE=/run/keys/service_pub.pem
+      - SERVICE_TOKEN__AUDIENCE_KEY=${SERVICE_TOKEN__AUDIENCE_KEY}
+      - SERVICE_TOKEN__TYP=${SERVICE_TOKEN__TYP}
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 15s
+    volumes:
+      - ./infra/keys/user_pub.pem:/run/keys/user_pub.pem:ro
+      - ./infra/keys/service_pub.pem:/run/keys/service_pub.pem:ro
     depends_on:
       vms-db:
         condition: service_healthy
+      anvil-deployer:
+        condition: service_completed_successfully
 
   vms-db:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     environment:
       - POSTGRES_DB=${VMS_DB_NAME}
       - POSTGRES_USER=${VMS_DB_USER}
       - POSTGRES_PASSWORD=${VMS_DB_PASSWORD}
     volumes:
-      - vms-db-data:/var/lib/postgresql/data
+      - vms-db-data:/var/lib/postgresql
+      - ./vms/db-init/test-db.sql:/docker-entrypoint-initdb.d/test-db.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${VMS_DB_USER} -d ${VMS_DB_NAME}"]
       interval: 5s
       timeout: 5s
       retries: 5
+
+  anvil:
+    build:
+      context: ./infra/anvil
+      dockerfile: Dockerfile
+    ports:
+      - "8545:8545"
+    volumes:
+      - ./anvil:/anvil
+    healthcheck:
+      test:
+        ["CMD", "cast", "block-number", "--rpc-url", "http://localhost:8545"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  anvil-deployer:
+    build:
+      context: ./infra/anvil
+      dockerfile: Dockerfile.deploy
+    working_dir: /anvil
+    entrypoint: ["forge"]
+    command:
+      - create
+      - "src/Anchors.sol:Anchors"
+      - --rpc-url
+      - http://anvil:8545
+      - --private-key
+      - "${ANCHOR_WALLET_PRIVATE_KEY}"
+      - --broadcast
+    depends_on:
+      anvil:
+        condition: service_healthy
+    restart: no
+
+  anvil-test:
+    build:
+        context: ./infra/anvil
+        dockerfile: Dockerfile.test
+    profiles:
+      - test
 
   elasticsearch:
     image: elasticsearch:8.12.0

@@ -1,0 +1,18 @@
+{
+  "name": "agora",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.14.0",
+  "engines": {
+    "node": ">=24.18.0 <25"
+  },
+  "scripts": {
+    "build": "pnpm --filter @agora/core-backend build",
+    "db:migrate:deploy": "pnpm --filter @agora/core-backend migrate:deploy",
+    "prisma:check-migration": "pnpm --filter @agora/core-backend prisma:check-migration",
+    "prisma:generate": "pnpm --filter @agora/core-backend prisma:generate",
+    "prisma:validate": "pnpm --filter @agora/core-backend prisma:validate",
+    "test:db": "pnpm --filter @agora/core-backend test:db",
+    "typecheck": "pnpm --filter @agora/core-backend typecheck"
+  }
+}
