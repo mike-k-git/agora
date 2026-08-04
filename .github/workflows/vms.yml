@@ -30,3 +30,9 @@ jobs:
 
       - name: Run the contract tests
         run: make test-contracts
+
+      - name: Start the vms subgraph
+        run: make dev-vms
+
+      - name: Run the vms suite
+        run: make test-vms
