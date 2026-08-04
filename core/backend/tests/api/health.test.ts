@@ -15,6 +15,12 @@ const unusedAuth: AuthService = {
   async login() {
     throw new Error("Auth should not be used by health tests");
   },
+  async refresh() {
+    throw new Error("Auth should not be used by health tests");
+  },
+  async logout() {
+    throw new Error("Auth should not be used by health tests");
+  },
   async verifyAccessToken() {
     throw new Error("Auth should not be used by health tests");
   },

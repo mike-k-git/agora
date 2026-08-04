@@ -7,7 +7,15 @@ import {
   createAuthenticate,
   setInvalidTokenChallenge,
 } from "./authenticate";
-import type { AuthService } from "./service";
+import {
+  REFRESH_CREDENTIAL_LENGTH,
+  REFRESH_CREDENTIAL_PATTERN,
+} from "./refresh-credential";
+import {
+  RefreshCredentialReplayError,
+  type AuthService,
+  type TokenBundleResult,
+} from "./service";
 
 const emailSchema = z.string().trim().toLowerCase().email().max(255);
 const passwordSchema = z.string().refine(
@@ -36,18 +44,49 @@ const userResponseSchema = z
   })
   .strict();
 
-const loginResponseSchema = z
+const refreshCredentialSchema = z
+  .string()
+  .length(REFRESH_CREDENTIAL_LENGTH)
+  .regex(REFRESH_CREDENTIAL_PATTERN)
+  .describe("A 43-character unpadded base64url refresh credential");
+
+const refreshRequestSchema = z
+  .object({ refreshToken: refreshCredentialSchema })
+  .strict();
+
+const tokenBundleResponseSchema = z
   .object({
     accessToken: z.string().min(1),
+    refreshToken: refreshCredentialSchema,
     tokenType: z.literal("Bearer"),
     expiresIn: z.literal(ACCESS_TOKEN_TTL_SECONDS),
+    refreshExpiresAt: z.string().datetime(),
   })
-  .strict();
+  .strict()
+  .meta({
+    headers: {
+      "Cache-Control": {
+        description: "Prevents storage of issued credentials.",
+        type: "string",
+        enum: ["no-store"],
+      },
+    },
+  });
 
 const detailErrorSchema = z.object({ detail: z.string() }).strict();
 
 interface AuthRouteOptions {
   auth: AuthService;
+}
+
+function serializeTokenBundle(result: TokenBundleResult) {
+  return {
+    accessToken: result.accessToken,
+    refreshToken: result.refreshToken,
+    tokenType: "Bearer" as const,
+    expiresIn: ACCESS_TOKEN_TTL_SECONDS,
+    refreshExpiresAt: result.refreshExpiresAt.toISOString(),
+  } as const;
 }
 
 export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
@@ -92,7 +131,7 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
         tags: ["Authentication"],
         body: credentialsSchema,
         response: {
-          200: loginResponseSchema,
+          200: tokenBundleResponseSchema,
           400: detailErrorSchema,
           401: detailErrorSchema,
         },
@@ -105,11 +144,68 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
       );
 
       reply.header("cache-control", "no-store");
-      return {
-        accessToken: result.accessToken,
-        tokenType: "Bearer" as const,
-        expiresIn: ACCESS_TOKEN_TTL_SECONDS,
-      } as const;
+      return serializeTokenBundle(result);
+    },
+  );
+
+  app.post(
+    "/auth/refresh",
+    {
+      schema: {
+        operationId: "refreshCoreSession",
+        summary: "Rotate a Core refresh credential",
+        description:
+          "Consumes one refresh generation and returns a successor with the family's fixed expiry.",
+        tags: ["Authentication"],
+        body: refreshRequestSchema,
+        response: {
+          200: tokenBundleResponseSchema,
+          400: detailErrorSchema,
+          401: detailErrorSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      try {
+        const result = await auth.refresh(request.body.refreshToken);
+        reply.header("cache-control", "no-store");
+        return serializeTokenBundle(result);
+      } catch (error) {
+        if (error instanceof RefreshCredentialReplayError) {
+          request.log.warn(
+            {
+              event: "refresh_credential_replay",
+              familyId: error.familyId,
+              requestId: request.id,
+            },
+            "Refresh credential replay detected",
+          );
+        }
+
+        throw error;
+      }
+    },
+  );
+
+  app.post(
+    "/auth/logout",
+    {
+      schema: {
+        operationId: "logoutCoreSession",
+        summary: "Log out the current Core session family",
+        description:
+          "Idempotently revokes only the refresh family identified by the supplied credential.",
+        tags: ["Authentication"],
+        body: refreshRequestSchema,
+        response: {
+          204: z.null(),
+          400: detailErrorSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      await auth.logout(request.body.refreshToken);
+      return reply.code(204).send(null);
     },
   );
 

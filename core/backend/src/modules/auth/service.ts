@@ -1,23 +1,32 @@
+import { randomUUID } from "node:crypto";
+
 import { ApplicationError } from "../../errors/application-error";
 import type { AccessTokenService } from "./access-token";
 import type { PasswordService } from "./password";
+import type { RefreshCredentialService } from "./refresh-credential";
 import {
   EmailAlreadyExistsError,
   type AuthRepository,
 } from "./repository";
+
+export const REFRESH_FAMILY_TTL_SECONDS = 2_592_000;
 
 export interface RegisteredUser {
   id: string;
   email: string;
 }
 
-export interface LoginResult {
+export interface TokenBundleResult {
   accessToken: string;
+  refreshToken: string;
+  refreshExpiresAt: Date;
 }
 
 export interface AuthService {
   register(email: string, password: string): Promise<RegisteredUser>;
-  login(email: string, password: string): Promise<LoginResult>;
+  login(email: string, password: string): Promise<TokenBundleResult>;
+  refresh(refreshToken: string): Promise<TokenBundleResult>;
+  logout(refreshToken: string): Promise<void>;
   verifyAccessToken(token: string): Promise<string>;
   getCurrentUser(userId: string): Promise<RegisteredUser | null>;
 }
@@ -26,6 +35,16 @@ interface AuthServiceDependencies {
   repository: AuthRepository;
   passwords: PasswordService;
   accessTokens: AccessTokenService;
+  refreshCredentials: RefreshCredentialService;
+  createId?: () => string;
+  now?: () => Date;
+}
+
+export class RefreshCredentialReplayError extends ApplicationError {
+  constructor(readonly familyId: string) {
+    super({ detail: "Refresh credential is invalid.", statusCode: 401 });
+    this.name = "RefreshCredentialReplayError";
+  }
 }
 
 function canonicalizeEmail(email: string): string {
@@ -47,10 +66,27 @@ function invalidCredentials(): ApplicationError {
   });
 }
 
+function invalidRefreshCredential(): ApplicationError {
+  return new ApplicationError({
+    detail: "Refresh credential is invalid.",
+    statusCode: 401,
+  });
+}
+
+function invalidRefreshCredentialFormat(): ApplicationError {
+  return new ApplicationError({
+    detail: "The request contains invalid input.",
+    statusCode: 400,
+  });
+}
+
 export function createAuthService({
   repository,
   passwords,
   accessTokens,
+  refreshCredentials,
+  createId = randomUUID,
+  now = () => new Date(),
 }: AuthServiceDependencies): AuthService {
   return {
     async register(inputEmail, password) {
@@ -97,7 +133,69 @@ export function createAuthService({
         throw invalidCredentials();
       }
 
-      return { accessToken: await accessTokens.issue(user.id) };
+      const createdAt = now();
+      const refreshCredential = refreshCredentials.generate();
+      const refreshExpiresAt = new Date(
+        createdAt.getTime() + REFRESH_FAMILY_TTL_SECONDS * 1_000,
+      );
+
+      const sessionResult = await repository.createRefreshSession({
+        id: createId(),
+        userId: user.id,
+        familyId: createId(),
+        tokenHash: refreshCredential.tokenHash,
+        expiresAt: refreshExpiresAt,
+        createdAt,
+      });
+
+      if (sessionResult === "invalid-user") {
+        throw invalidCredentials();
+      }
+
+      return {
+        accessToken: await accessTokens.issue(user.id),
+        refreshToken: refreshCredential.token,
+        refreshExpiresAt,
+      };
+    },
+    async refresh(refreshToken) {
+      const tokenHash = refreshCredentials.hash(refreshToken);
+
+      if (tokenHash === null) {
+        throw invalidRefreshCredentialFormat();
+      }
+
+      const successor = refreshCredentials.generate();
+      const result = await repository.rotateRefreshSession({
+        tokenHash,
+        successor: {
+          id: createId(),
+          tokenHash: successor.tokenHash,
+        },
+      });
+
+      if (result.kind === "invalid") {
+        throw invalidRefreshCredential();
+      }
+
+      if (result.kind === "replay") {
+        throw new RefreshCredentialReplayError(result.familyId);
+      }
+
+      return {
+        accessToken: await accessTokens.issue(result.userId),
+        refreshToken: successor.token,
+        refreshExpiresAt: result.expiresAt,
+      };
+    },
+    async logout(refreshToken) {
+      const tokenHash = refreshCredentials.hash(refreshToken);
+
+      if (tokenHash === null) {
+        throw invalidRefreshCredentialFormat();
+      }
+
+      await repository.revokeRefreshFamily({ tokenHash });
     },
     verifyAccessToken(token) {
       return accessTokens.verify(token);

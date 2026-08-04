@@ -25,11 +25,19 @@ import {
   type PasswordService,
 } from "../../src/modules/auth/password";
 import {
+  createRefreshCredentialService,
+  isRefreshCredential,
+} from "../../src/modules/auth/refresh-credential";
+import {
   createAuthRepository,
   EmailAlreadyExistsError,
   type AuthRepository,
+  type CreateRefreshSessionInput,
 } from "../../src/modules/auth/repository";
-import { createAuthService } from "../../src/modules/auth/service";
+import {
+  createAuthService,
+  REFRESH_FAMILY_TTL_SECONDS,
+} from "../../src/modules/auth/service";
 
 const developmentSecret =
   "EzCXptP8M7Mw+Ae8pXXy4hpxsWsYmguKjhNOq6ELKkg=";
@@ -101,6 +109,42 @@ test("environment accepts a generated Core access-token secret", () => {
   });
 
   assert.deepEqual(environment.CORE_ACCESS_TOKEN_SECRET, generatedSecret);
+});
+
+test("refresh credentials use canonical base64url and a frozen domain-separated hash", () => {
+  let requestedBytes = 0;
+  const refreshCredentials = createRefreshCredentialService((size) => {
+    requestedBytes = size;
+    return Buffer.alloc(size, 7);
+  });
+  const issued = refreshCredentials.generate();
+
+  assert.equal(requestedBytes, 32);
+  assert.equal(
+    issued.token,
+    "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+  );
+  assert.equal(issued.token.length, 43);
+  assert.equal(isRefreshCredential(issued.token), true);
+  assert.equal(
+    issued.tokenHash,
+    "b76ac3be2fef99e05fa1a190503d923df13902309e973642a9ba5b7dbe43059a",
+  );
+  assert.equal(refreshCredentials.hash(issued.token), issued.tokenHash);
+
+  const noncanonical = `${issued.token.slice(0, -1)}d`;
+  assert.deepEqual(
+    Buffer.from(noncanonical, "base64url"),
+    Buffer.from(issued.token, "base64url"),
+  );
+  assert.equal(isRefreshCredential(noncanonical), false);
+  assert.equal(refreshCredentials.hash(noncanonical), null);
+  assert.equal(refreshCredentials.hash(`${issued.token}=`), null);
+  assert.equal(refreshCredentials.hash(` ${issued.token}`), null);
+  assert.throws(
+    () => createRefreshCredentialService(() => Buffer.alloc(31)).generate(),
+    /must return 32 bytes/u,
+  );
 });
 
 test("password hashes use the pinned Argon2id profile and random salts", async () => {
@@ -293,6 +337,153 @@ test("access-token service rejects secrets shorter than 32 bytes", () => {
   );
 });
 
+test("login persists only the refresh digest before issuing the access token", async () => {
+  const now = new Date("2026-08-03T12:00:00.000Z");
+  const userId = "0f76483d-3f66-42f1-b6e9-18f0eea04d26";
+  const rowId = "5ffcab9d-8f3f-441f-9073-b9a46c81dbe4";
+  const familyId = "e0519961-a812-4242-aa81-0c014b61f73f";
+  const ids = [rowId, familyId];
+  const events: string[] = [];
+  let persisted: CreateRefreshSessionInput | undefined;
+  const repository: AuthRepository = {
+    async createPasswordUser() {
+      throw new Error("Not used by this test");
+    },
+    async createRefreshSession(input) {
+      events.push("session-persisted");
+      persisted = input;
+      return "created";
+    },
+    async findCredentialsByEmail() {
+      return { id: userId, passwordHash: "$argon2id$stored-hash" };
+    },
+    async findPublicUserById() {
+      return null;
+    },
+    async rotateRefreshSession() {
+      throw new Error("Not used by this test");
+    },
+    async revokeRefreshFamily() {
+      throw new Error("Not used by this test");
+    },
+  };
+  const refreshCredentials = createRefreshCredentialService((size) =>
+    Buffer.alloc(size, 31),
+  );
+  const auth = createAuthService({
+    repository,
+    passwords: {
+      async hash() {
+        throw new Error("Not used by this test");
+      },
+      async verify() {
+        return true;
+      },
+      async verifyDummy() {
+        throw new Error("Not used by this test");
+      },
+    },
+    accessTokens: {
+      async issue() {
+        events.push("access-issued");
+        return "access-token";
+      },
+      async verify() {
+        throw new Error("Not used by this test");
+      },
+    },
+    refreshCredentials,
+    createId() {
+      const id = ids.shift();
+
+      if (id === undefined) {
+        throw new Error("Unexpected UUID request");
+      }
+
+      return id;
+    },
+    now: () => now,
+  });
+  const result = await auth.login("USER@example.com", "password-123");
+
+  assert.deepEqual(events, ["session-persisted", "access-issued"]);
+  assert.ok(persisted);
+  assert.deepEqual(persisted, {
+    id: rowId,
+    userId,
+    familyId,
+    tokenHash: refreshCredentials.hash(result.refreshToken),
+    createdAt: now,
+    expiresAt: new Date(now.getTime() + REFRESH_FAMILY_TTL_SECONDS * 1_000),
+  });
+  assert.notEqual(persisted.tokenHash, result.refreshToken);
+  assert.equal(result.accessToken, "access-token");
+  assert.equal(
+    result.refreshExpiresAt.getTime(),
+    now.getTime() + REFRESH_FAMILY_TTL_SECONDS * 1_000,
+  );
+});
+
+test("login fails generically when the account is invalidated before session creation", async () => {
+  let accessIssueCount = 0;
+  const repository: AuthRepository = {
+    async createPasswordUser() {
+      throw new Error("Not used by this test");
+    },
+    async createRefreshSession() {
+      return "invalid-user";
+    },
+    async findCredentialsByEmail() {
+      return {
+        id: "0f76483d-3f66-42f1-b6e9-18f0eea04d26",
+        passwordHash: "$argon2id$stored-hash",
+      };
+    },
+    async findPublicUserById() {
+      return null;
+    },
+    async rotateRefreshSession() {
+      throw new Error("Not used by this test");
+    },
+    async revokeRefreshFamily() {
+      throw new Error("Not used by this test");
+    },
+  };
+  const auth = createAuthService({
+    repository,
+    passwords: {
+      async hash() {
+        throw new Error("Not used by this test");
+      },
+      async verify() {
+        return true;
+      },
+      async verifyDummy() {
+        throw new Error("Not used by this test");
+      },
+    },
+    accessTokens: {
+      async issue() {
+        accessIssueCount += 1;
+        return "access-token";
+      },
+      async verify() {
+        throw new Error("Not used by this test");
+      },
+    },
+    refreshCredentials: createRefreshCredentialService(),
+  });
+
+  await assert.rejects(
+    auth.login("user@example.com", "password-123"),
+    (error) =>
+      error instanceof ApplicationError &&
+      error.statusCode === 401 &&
+      error.message === "Email or password is incorrect.",
+  );
+  assert.equal(accessIssueCount, 0);
+});
+
 test("login performs one real or dummy password verification", async () => {
   let credentialUser: { id: string; passwordHash: string | null } | null = null;
   let dummyVerificationCount = 0;
@@ -301,11 +492,20 @@ test("login performs one real or dummy password verification", async () => {
     async createPasswordUser() {
       throw new Error("Not used by this test");
     },
+    async createRefreshSession() {
+      throw new Error("Not used by this test");
+    },
     async findCredentialsByEmail() {
       return credentialUser;
     },
     async findPublicUserById() {
       return null;
+    },
+    async rotateRefreshSession() {
+      throw new Error("Not used by this test");
+    },
+    async revokeRefreshFamily() {
+      throw new Error("Not used by this test");
     },
   };
   const passwords: PasswordService = {
@@ -324,6 +524,7 @@ test("login performs one real or dummy password verification", async () => {
     repository,
     passwords,
     accessTokens: createAccessTokenService(Buffer.alloc(32, 15)),
+    refreshCredentials: createRefreshCredentialService(),
   });
 
   for (const user of [
