@@ -153,7 +153,6 @@ async def open_motion(
             settings.anchor_wallet_private_key,
         )
     except Exception as exc:
-        motion.motion_status = MotionStatus.anchor_failed
         await session.commit()
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR, detail="anchoring failed"
@@ -341,16 +340,15 @@ async def seal(
                     "root matches on-chain but no Committed log found",
                 ) from exc
             tx = sealed[-1]["transactionHash"].hex()
-            motion.motion_status = MotionStatus.closed
+            motion.motion_status = MotionStatus.sealed
         else:
-            motion.motion_status = MotionStatus.seal_failed
             await session.commit()
             raise HTTPException(
                 status.HTTP_500_INTERNAL_SERVER_ERROR, detail="sealing failed"
             ) from exc
     else:
         tx = receipt["transactionHash"].hex()
-        motion.motion_status = MotionStatus.closed
+        motion.motion_status = MotionStatus.sealed
 
     roster_commitment_id = await session.scalar(
         select(RosterCommitment.id).where(RosterCommitment.motion_id == motion.id)
@@ -383,7 +381,7 @@ async def receipt(
     motion: MotionDep,
     service: CurrentServiceDep,
 ):
-    if motion.motion_status != MotionStatus.closed:
+    if motion.motion_status != MotionStatus.sealed:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not closed")
 
     live_ballots = await get_live_ballots(motion.id, session)
@@ -434,8 +432,8 @@ async def published_tally(
     motion: MotionDep,
     service: CurrentServiceDep,
 ):
-    if motion.motion_status != MotionStatus.closed:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not closed")
+    if motion.motion_status != MotionStatus.sealed:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not sealed")
 
     decision = await session.scalar(
         select(Decision).where(Decision.motion_id == motion.id)
@@ -469,7 +467,7 @@ async def published_roster(
     if motion.motion_status not in (
         MotionStatus.open,
         MotionStatus.sealing,
-        MotionStatus.closed,
+        MotionStatus.sealed,
     ):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion was not opened")
 

@@ -541,10 +541,9 @@ async def test_unit_id_in_body_is_ignored(client, make_motion, db_session, auth_
 @pytest.mark.parametrize(
     ("motion_status"),
     [
-        (MotionStatus.draft),
         (MotionStatus.sealing),
-        (MotionStatus.closed),
-        (MotionStatus.anchor_failed),
+        (MotionStatus.sealed),
+        (MotionStatus.anchoring),
     ],
 )
 async def test_cast_and_withdraw_against_not_open_motion(
