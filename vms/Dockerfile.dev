@@ -9,7 +9,7 @@ COPY app ./app
 COPY alembic.ini ./
 COPY alembic ./alembic
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends jq xxd \
+  && apt-get install -y --no-install-recommends jq xxd curl\
   && rm -rf /var/lib/apt/lists/* \
   && pip install -e '.[dev]'
 
