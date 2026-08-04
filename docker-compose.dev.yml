@@ -34,6 +34,48 @@ services:
     environment:
       - TEST_DATABASE_URL=${VMS_TEST_DATABASE_URL}
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --root-path /api/vms
+    depends_on:
+      anvil-deployer:
+        condition: service_completed_successfully
+
+  anvil:
+    build:
+      context: ./infra/anvil
+      dockerfile: Dockerfile
+    ports:
+      - "8545:8545"
+    healthcheck:
+      test:
+        ["CMD", "cast", "block-number", "--rpc-url", "http://localhost:8545"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  anvil-deployer:
+    build:
+      context: ./infra/anvil
+      dockerfile: Dockerfile.deploy
+    working_dir: /anvil
+    entrypoint: ["forge"]
+    command:
+      - create
+      - "src/Anchors.sol:Anchors"
+      - --rpc-url
+      - http://anvil:8545
+      - --private-key
+      - "${ANCHOR_WALLET_PRIVATE_KEY}"
+      - --broadcast
+    depends_on:
+      anvil:
+        condition: service_healthy
+    restart: no
+
+  anvil-test:
+    build:
+        context: ./infra/anvil
+        dockerfile: Dockerfile.test
+    profiles:
+      - test
 
   vms-db:
     ports:
