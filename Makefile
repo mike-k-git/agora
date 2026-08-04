@@ -163,7 +163,7 @@ psql-core:
 
 psql-vms:
 	@echo "\033[33m\n-- OPENING PSQL ON VMS DB --\033[0m"
-	@$(DC_DEV) exec vms-db psql -U $${VMS_DB_USER} -d $${VMS_DB_NAME}
+	@$(DC_DEV) exec vms-db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 ############## SHELL TARGETS ##############
 
 ############## STATUS TARGETS ##############
@@ -250,8 +250,16 @@ test-core-db:
 
 test-vms:
 	@echo "\033[33m\n-- RUNNING VMS TESTS --\033[0m"
-	@$(DC_DEV) exec vms pytest tests/ -v
+	@$(DC_DEV) exec vms pytest
 	@echo "\033[32m\n ----- VMS tests complete! -----\033[0m"
+
+lint-vms:
+	@echo "\033[33m\n-- LINTING VMS --\033[0m"
+	@$(DC_DEV) exec vms ruff check .
+
+typecheck-vms:
+	@echo "\033[33m\n-- TYPE-CHECKING VMS --\033[0m"
+	@$(DC_DEV) exec vms basedpyright
 
 test-ci:
 	@echo "\033[33m\n-- RUNNING ALL TESTS (CI MODE) --\033[0m"
@@ -327,7 +335,11 @@ help:
 	@echo "  \033[32mtest-smoke\033[0m        Run infrastructure smoke tests"
 	@echo "  \033[32mtest-smoke-verbose\033[0m  Show full responses from all services"
 	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
+	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
+	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
+	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
+	@echo "  \033[32mtypecheck-vms\033[0m     Run VMS type-checking"
 	@echo ""
 ############## HELP TARGET ##############
 
@@ -363,6 +375,6 @@ test-contracts:
 				logs-vms-db logs-nginx logs-elk logs-blockchain \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
-				test test-ci test-core test-core-db test-vms \
+				test test-ci test-core test-core-db test-vms lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose \
 				abi abi-check test-contracts

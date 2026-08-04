@@ -32,7 +32,7 @@ services:
     volumes:
       - ./vms:/app                 # hot reload via uvicorn --reload
     environment:
-      - ENVIRONMENT=http://anvil:8545
+      - TEST_DATABASE_URL=${VMS_TEST_DATABASE_URL}
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --root-path /api/vms
 
   vms-db:
