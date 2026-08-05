@@ -1,8 +1,12 @@
 import uuid
+from decimal import Decimal
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.chain import to_subject_id
 from app.main import app
+from app.models import Motion, QuorumBasis, RosterEntry
 from tests.auth_helpers import bearer, service_token
 from tests.merkle_helpers import (
     node,
@@ -112,3 +116,200 @@ async def test_roster_verifies_against_anchored_root(client, weight, chain, auth
 
     assert len(leaves) == 2
     assert node(leaves[0], leaves[1]) == anchored_root
+
+
+async def test_same_open_twice(client, auth_keys, chain):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r2.status_code == 200
+
+    assert r.json() == r2.json()
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0, argument_filters={"subjectId": to_subject_id(motion_id)}
+    )
+
+    assert len(logs) == 1
+
+
+async def test_re_open_with_different_roster(client, auth_keys, chain):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    payload["roster"][0]["weight"] = 3
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r2.status_code == 409
+    assert r2.json()["detail"] == "motion exists with different roster"
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0, argument_filters={"subjectId": to_subject_id(motion_id)}
+    )
+
+    assert len(logs) == 1
+
+
+async def test_re_open_with_different_threshold(client, auth_keys, chain):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    payload["threshold"] = 0.1
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r2.status_code == 409
+    assert r2.json()["detail"] == "motion exists with different parameters"
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0, argument_filters={"subjectId": to_subject_id(motion_id)}
+    )
+
+    assert len(logs) == 1
+
+
+async def test_crash_recovery(client, auth_keys, chain, db_session: AsyncSession):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    user_id2 = uuid.uuid4()
+
+    motion = Motion(
+        id=motion_id,
+        threshold=Decimal("0.5"),
+        quorum_basis=QuorumBasis.headcount,
+        quorum_threshold=Decimal("0.5"),
+    )
+
+    db_session.add(motion)
+    await db_session.flush()
+
+    entry_1 = RosterEntry(
+        motion_id=motion_id,
+        user_id=user_id,
+        unit_id=unit_id,
+        weight=Decimal("2.5"),
+    )
+
+    entry_2 = RosterEntry(
+        motion_id=motion_id,
+        user_id=user_id2,
+        unit_id=unit_id2,
+        weight=Decimal("1.0"),
+    )
+    db_session.add(entry_1)
+    db_session.add(entry_2)
+    await db_session.commit()
+
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{user_id!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{user_id2!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0, argument_filters={"subjectId": to_subject_id(motion_id)}
+    )
+
+    assert len(logs) == 1

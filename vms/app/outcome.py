@@ -1,14 +1,9 @@
 import uuid
 from decimal import Decimal
-from typing import Mapping, Protocol, Sequence
+from typing import Iterable, Mapping, Sequence
 
 from app.merkle import WEIGHT_QUANT, canonical_weight
 from app.models import BallotEvent, Choice, Outcome, QuorumBasis
-
-
-class WeightedUnit(Protocol):
-    unit_id: uuid.UUID
-    weight: Decimal
 
 
 def tally(live: Sequence[BallotEvent]) -> tuple[Decimal, Decimal]:
@@ -59,12 +54,12 @@ def decide(yes: Decimal, no: Decimal, quorum_met: bool, threshold: Decimal) -> O
     return Outcome.failed
 
 
-def collapse(roster: Sequence[WeightedUnit]) -> dict[uuid.UUID, Decimal]:
+def collapse(roster: Iterable[tuple[uuid.UUID, Decimal]]) -> dict[uuid.UUID, Decimal]:
     units: dict[uuid.UUID, Decimal] = {}
-    for entry in roster:
-        if entry.unit_id in units and canonical_weight(
-            entry.weight
-        ) != canonical_weight(units[entry.unit_id]):
-            raise ValueError(f"weight mismatch: {entry.unit_id!r}")
-        units[entry.unit_id] = entry.weight.quantize(WEIGHT_QUANT)
+    for unit_id, weight in roster:
+        if unit_id in units and canonical_weight(weight) != canonical_weight(
+            units[unit_id]
+        ):
+            raise ValueError(f"weight mismatch: {unit_id!r}")
+        units[unit_id] = weight.quantize(WEIGHT_QUANT)
     return units

@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Response, status
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from app import chain
@@ -17,6 +18,7 @@ from app.deps import (
     SessionDep,
     W3Dep,
 )
+from app.lifecycle import anchor_and_record
 from app.merkle import (
     ballot_leaf,
     canonical_weight,
@@ -74,36 +76,34 @@ async def open_motion(
         )
 
     try:
-        units = collapse(body.roster).items()
+        _ = collapse((e.unit_id, e.weight) for e in body.roster)
     except ValueError as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail="weight mismatch"
         ) from exc
 
-    leaves = [roster_leaf(body.id, unit_id, weight) for unit_id, weight in units]
-
-    root = merkle_root(leaves)
-
-    motion = Motion(
-        id=body.id,
-        threshold=body.threshold,
-        quorum_basis=body.quorum_basis,
-        quorum_threshold=body.quorum_threshold,
+    await session.execute(
+        pg_insert(Motion)
+        .values(
+            id=body.id,
+            threshold=body.threshold,
+            quorum_basis=body.quorum_basis,
+            quorum_threshold=body.quorum_threshold,
+        )
+        .on_conflict_do_nothing(index_elements=["id"])
     )
-    session.add(motion)
 
-    try:
-        await session.flush()
-    except IntegrityError as exc:
-        await session.rollback()
-        existing_entries = (
-            await session.scalars(
-                select(RosterEntry).where(RosterEntry.motion_id == body.id)
-            )
-        ).all()
+    motion = await lock_motion(body.id, session)
 
+    roster_entries = (
+        await session.scalars(
+            select(RosterEntry).where(RosterEntry.motion_id == body.id)
+        )
+    ).all()
+
+    if roster_entries:
         old_roster = {
-            (e.user_id, e.unit_id, canonical_weight(e.weight)) for e in existing_entries
+            (e.user_id, e.unit_id, canonical_weight(e.weight)) for e in roster_entries
         }
         new_roster = {
             (e.user_id, e.unit_id, canonical_weight(e.weight)) for e in body.roster
@@ -111,65 +111,82 @@ async def open_motion(
 
         if old_roster != new_roster:
             raise HTTPException(
-                status.HTTP_409_CONFLICT, detail="motion exist with different roster"
-            ) from exc
+                status.HTTP_409_CONFLICT, detail="motion exists with different roster"
+            )
 
-        existing_commitment = await session.scalar(
-            select(RosterCommitment).where(RosterCommitment.motion_id == body.id)
-        )
+        if (
+            motion.threshold != body.threshold
+            or motion.quorum_basis != body.quorum_basis
+            or motion.quorum_threshold != body.quorum_threshold
+        ):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail="motion exists with different parameters",
+            )
 
-        if existing_commitment:
-            return {"tx_hash": existing_commitment.anchored_tx}
+    roster_commitment = await session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == body.id)
+    )
 
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="motion exists, but not anchored"
-        ) from exc
+    if roster_commitment:
+        return {"tx_hash": roster_commitment.anchored_tx}
 
-    for entry in body.roster:
-        roster_entry = RosterEntry(
-            motion_id=motion.id,
-            user_id=entry.user_id,
-            unit_id=entry.unit_id,
-            weight=entry.weight,
-        )
-        session.add(roster_entry)
-
+    if not roster_entries:
+        for entry in body.roster:
+            roster_entry = RosterEntry(
+                motion_id=motion.id,
+                user_id=entry.user_id,
+                unit_id=entry.unit_id,
+                weight=entry.weight,
+            )
+            session.add(roster_entry)
     try:
-        await session.flush()
+        await session.commit()
     except IntegrityError as exc:
         await session.rollback()
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail="duplicate user in roster"
         ) from exc
 
+    roster_entries = (
+        await session.scalars(
+            select(RosterEntry).where(RosterEntry.motion_id == body.id)
+        )
+    ).all()
+    units = collapse((e.unit_id, e.weight) for e in roster_entries).items()
+
+    leaves = [roster_leaf(body.id, unit_id, weight) for unit_id, weight in units]
+
+    root = merkle_root(leaves)
+
     sig = sign(root, settings.anchor_wallet_private_key)
-    try:
-        receipt = await chain.commit(
-            w3,
-            contract,
-            motion.id,
-            chain.Kind.ROSTER_ROOT,
-            root,
-            settings.anchor_wallet_private_key,
+
+    await session.commit()
+
+    async def load_proof() -> tuple[str, str] | None:
+        proof = await session.scalar(
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion.id)
         )
-    except Exception as exc:
-        await session.commit()
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="anchoring failed"
-        ) from exc
-    else:
-        roster_commitment = RosterCommitment(
-            motion_id=motion.id,
-            merkle_root=root.hex(),
-            signature=sig.hex(),
-            anchored_tx=receipt["transactionHash"].hex(),
+        return None if proof is None else (proof.merkle_root, proof.anchored_tx)
+
+    return {
+        "tx_hash": await anchor_and_record(
+            session=session,
+            w3=w3,
+            contract=contract,
+            motion=motion,
+            kind=chain.Kind.ROSTER_ROOT,
+            root=root,
+            terminal_status=MotionStatus.open,
+            build_proof=lambda tx: RosterCommitment(
+                motion_id=motion.id,
+                merkle_root=root.hex(),
+                signature=sig.hex(),
+                anchored_tx=tx,
+            ),
+            load_proof=load_proof,
         )
-        session.add(roster_commitment)
-        motion.motion_status = MotionStatus.open
-        await session.commit()
-        return {
-            "tx_hash": receipt["transactionHash"].hex(),
-        }
+    }
 
 
 # Users vote while a motion is open; a vote can be changed any number of times.
