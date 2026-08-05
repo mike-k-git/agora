@@ -6,9 +6,12 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Decision, MotionStatus, Outcome
+from app.chain import Kind, to_subject_id
+from app.main import app
+from app.models import Decision, Motion, MotionStatus, Outcome
 from app.queries import get_live_ballots, lock_motion
 from tests.auth_helpers import bearer, service_token, user_token
 from tests.merkle_helpers import fold_path, rebuild_leaf
@@ -433,3 +436,117 @@ async def test_interleave_seal(
         assert receipt.json()["choice"] == "yes"
 
         assert len(await get_live_ballots(motion_id, db_session)) == 2
+
+
+async def test_seal_twice(client, auth_keys, chain):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    r2 = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+    assert r2.status_code == 200
+
+    r3 = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+    assert r3.status_code == 200
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0, argument_filters={"subjectId": to_subject_id(motion_id)}
+    )
+
+    assert r2.json() == r3.json()
+    assert len(logs) == 2
+    assert sorted([logs[0]["args"]["kind"], logs[1]["args"]["kind"]]) == [
+        Kind.ROSTER_ROOT,
+        Kind.SEALED_ROOT,
+    ]
+
+
+async def test_crash_between_sealing_and_anchor(
+    client, auth_keys, chain, db_session: AsyncSession
+):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    await db_session.execute(
+        update(Motion)
+        .where(Motion.id == motion_id)
+        .values(motion_status=MotionStatus.sealing)
+    )
+    await db_session.commit()
+
+    r2 = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+    assert r2.status_code == 200
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0, argument_filters={"subjectId": to_subject_id(motion_id)}
+    )
+
+    assert len(logs) == 2
+    assert sorted([logs[0]["args"]["kind"], logs[1]["args"]["kind"]]) == [
+        Kind.ROSTER_ROOT,
+        Kind.SEALED_ROOT,
+    ]
+
+    r3 = await client.get(
+        f"/motions/{motion_id!s}/tally", headers=bearer(service_token())
+    )
+
+    assert r3.status_code == 200
+    assert r3.json()["motion_id"] == str(motion_id)
+    assert r3.json()["outcome"] == Outcome.no_quorum
+    assert r2.json()["tx_hash"] == r3.json()["anchored_tx"]

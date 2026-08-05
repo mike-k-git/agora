@@ -302,8 +302,20 @@ async def seal(
 ):
     motion = await lock_motion(motion_id=motion.id, session=session)
 
+    if motion.motion_status == MotionStatus.sealed:
+        decision = await session.scalar(
+            select(Decision).where(Decision.motion_id == motion_id)
+        )
+        if decision is None:
+            raise HTTPException(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="decision does not exist for sealed motion",
+            )
+
+        return {"tx_hash": decision.anchored_tx}
+
     if motion.motion_status not in (MotionStatus.open, MotionStatus.sealing):
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="already sealed")
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
 
     motion.motion_status = MotionStatus.sealing
 
@@ -329,62 +341,45 @@ async def seal(
         live_ballots, collapsed_units, motion.quorum_basis, motion.quorum_threshold
     )
     outcome = decide(yes, no, quorum_met, motion.threshold)
+
     sig = sign(root, settings.anchor_wallet_private_key)
-    try:
-        receipt = await chain.commit(
-            w3,
-            contract,
-            motion.id,
-            chain.Kind.SEALED_ROOT,
-            root,
-            settings.anchor_wallet_private_key,
-        )
-    except Exception as exc:
-        on_chain_commitment = await contract.functions.commitments(
-            chain.to_subject_id(motion.id), chain.Kind.SEALED_ROOT
-        ).call()
-        if on_chain_commitment == root:
-            logs = await contract.events.Committed().get_logs(
-                from_block=0,
-                argument_filters={"subjectId": chain.to_subject_id(motion.id)},
-            )
-            sealed = [
-                log for log in logs if log["args"]["kind"] == chain.Kind.SEALED_ROOT
-            ]
-            if not sealed:
-                raise HTTPException(
-                    status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    "root matches on-chain but no Committed log found",
-                ) from exc
-            tx = sealed[-1]["transactionHash"].hex()
-            motion.motion_status = MotionStatus.sealed
-        else:
-            await session.commit()
-            raise HTTPException(
-                status.HTTP_500_INTERNAL_SERVER_ERROR, detail="sealing failed"
-            ) from exc
-    else:
-        tx = receipt["transactionHash"].hex()
-        motion.motion_status = MotionStatus.sealed
 
     roster_commitment_id = await session.scalar(
         select(RosterCommitment.id).where(RosterCommitment.motion_id == motion.id)
     )
-    decision = Decision(
-        motion_id=motion.id,
-        roster_commitment_id=roster_commitment_id,
-        outcome=outcome,
-        tally_yes=yes,
-        tally_no=no,
-        quorum_met=quorum_met,
-        sealed_root=root.hex(),
-        anchored_tx=tx,
-        sealed_at=datetime.now(UTC),
-        signature=sig.hex(),
-    )
-    session.add(decision)
+
     await session.commit()
-    return
+
+    async def load_proof() -> tuple[str, str] | None:
+        proof = await session.scalar(
+            select(Decision).where(Decision.motion_id == motion.id)
+        )
+        return None if proof is None else (proof.sealed_root, proof.anchored_tx)
+
+    return {
+        "tx_hash": await anchor_and_record(
+            session=session,
+            w3=w3,
+            contract=contract,
+            motion=motion,
+            kind=chain.Kind.SEALED_ROOT,
+            root=root,
+            terminal_status=MotionStatus.sealed,
+            build_proof=lambda tx: Decision(
+                motion_id=motion.id,
+                roster_commitment_id=roster_commitment_id,
+                outcome=outcome,
+                tally_yes=yes,
+                tally_no=no,
+                quorum_met=quorum_met,
+                sealed_root=root.hex(),
+                anchored_tx=tx,
+                sealed_at=datetime.now(UTC),
+                signature=sig.hex(),
+            ),
+            load_proof=load_proof,
+        )
+    }
 
 
 # Per-voter receipt: contains choice, weight, salt, and the path to the root.
@@ -421,7 +416,7 @@ async def receipt(
     if not decision:
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="closed motion does not have a decision",
+            detail="decision does not exist for sealed motion",
         )
 
     verify_root(leaves, decision.sealed_root)
@@ -459,7 +454,7 @@ async def published_tally(
     if not decision:
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="closed motion does not have a decision",
+            detail="decision does not exist for sealed motion",
         )
 
     return TallyResponce(
