@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import BallotEvent, Choice, Motion, MotionStatus
 from app.queries import get_live_ballots, lock_motion
@@ -55,7 +56,9 @@ async def test_cast_ballot_auth_checked_first(client):
     assert r.headers["WWW-Authenticate"] == 'Bearer realm="voting-engine"'
 
 
-async def test_shared_unit_override(client, make_motion, db_session, auth_keys):
+async def test_shared_unit_override(
+    client, make_motion, db_session: AsyncSession, auth_keys
+):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
     user_b = uuid.UUID("bbcc28bc-7370-4410-9b45-576b41a1c3cf")
@@ -162,7 +165,9 @@ async def test_receipt_does_not_identify_caster(client, make_motion, auth_keys):
     assert len(receipt["leaf_hash"]) == 64
 
 
-async def test_concurring_cast_is_noop(client, make_motion, db_session, auth_keys):
+async def test_concurring_cast_is_noop(
+    client, make_motion, db_session: AsyncSession, auth_keys
+):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
     user_b = uuid.UUID("bbcc28bc-7370-4410-9b45-576b41a1c3cf")
@@ -209,7 +214,7 @@ async def test_concurring_cast_is_noop(client, make_motion, db_session, auth_key
 
 
 async def test_coowner_can_override_with_withdrawal(
-    client, make_motion, db_session, auth_keys
+    client, make_motion, db_session: AsyncSession, auth_keys
 ):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -263,7 +268,7 @@ async def test_coowner_can_override_with_withdrawal(
 
 
 async def test_withdrawing_without_prior_ballot_is_noop(
-    client, make_motion, db_session, auth_keys
+    client, make_motion, db_session: AsyncSession, auth_keys
 ):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -295,7 +300,9 @@ async def test_withdrawing_without_prior_ballot_is_noop(
     assert len(all_ballot_events) == 0
 
 
-async def test_withdrawing_twice(client, make_motion, db_session, auth_keys):
+async def test_withdrawing_twice(
+    client, make_motion, db_session: AsyncSession, auth_keys
+):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
 
@@ -360,7 +367,9 @@ async def test_withdrawing_twice(client, make_motion, db_session, auth_keys):
     assert len(all_ballot_events) == 2
 
 
-async def test_reentry_after_withdrawal(client, make_motion, db_session, auth_keys):
+async def test_reentry_after_withdrawal(
+    client, make_motion, db_session: AsyncSession, auth_keys
+):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
 
@@ -427,7 +436,9 @@ async def test_reentry_after_withdrawal(client, make_motion, db_session, auth_ke
     assert len(all_ballot_events) == 3
 
 
-async def test_withdrawal_without_header(client, make_motion, db_session, auth_keys):
+async def test_withdrawal_without_header(
+    client, make_motion, db_session: AsyncSession, auth_keys
+):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
 
@@ -494,7 +505,9 @@ async def test_rejected_choices(client, make_motion, choice, auth_keys):
 # With extra="forbid" such request returns 422.
 
 
-async def test_unit_id_in_body_is_ignored(client, make_motion, db_session, auth_keys):
+async def test_unit_id_in_body_is_ignored(
+    client, make_motion, db_session: AsyncSession, auth_keys
+):
     unit_a = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     unit_b = uuid.UUID("5a7e5bdb-b640-49b0-9570-2a3c3db46fba")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -573,7 +586,7 @@ async def test_cast_and_withdraw_against_not_open_motion(
     assert withdraws_against_not_open_motion.status_code == 409
 
 
-async def test_seq_breaks_cast_at_tie(make_motion, db_session):
+async def test_seq_breaks_cast_at_tie(make_motion, db_session: AsyncSession):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
     user_b = uuid.UUID("bbcc28bc-7370-4410-9b45-576b41a1c3cf")
@@ -620,7 +633,7 @@ async def test_seq_breaks_cast_at_tie(make_motion, db_session):
     assert live[0].seq > first.seq
 
 
-async def test_cast_on_tie(make_motion, db_session, client, auth_keys):
+async def test_cast_on_tie(make_motion, db_session: AsyncSession, client, auth_keys):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
     user_b = uuid.UUID("bbcc28bc-7370-4410-9b45-576b41a1c3cf")
@@ -679,7 +692,9 @@ async def test_cast_on_tie(make_motion, db_session, client, auth_keys):
     assert len(all_ballot_events) == 2
 
 
-async def test_withdraw_on_tie(make_motion, db_session, client, auth_keys):
+async def test_withdraw_on_tie(
+    make_motion, db_session: AsyncSession, client, auth_keys
+):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
     user_b = uuid.UUID("bbcc28bc-7370-4410-9b45-576b41a1c3cf")
