@@ -165,7 +165,7 @@ async def open_motion(
 
     async def load_proof() -> tuple[str, str] | None:
         proof = await session.scalar(
-            select(RosterCommitment).where(RosterCommitment.motion_id == motion.id)
+            select(RosterCommitment).where(RosterCommitment.motion_id == body.id)
         )
         return None if proof is None else (proof.merkle_root, proof.anchored_tx)
 
@@ -179,7 +179,7 @@ async def open_motion(
             root=root,
             terminal_status=MotionStatus.open,
             build_proof=lambda tx: RosterCommitment(
-                motion_id=motion.id,
+                motion_id=body.id,
                 merkle_root=root.hex(),
                 signature=sig.hex(),
                 anchored_tx=tx,
@@ -352,7 +352,7 @@ async def seal(
 
     async def load_proof() -> tuple[str, str] | None:
         proof = await session.scalar(
-            select(Decision).where(Decision.motion_id == motion.id)
+            select(Decision).where(Decision.motion_id == motion_id)
         )
         return None if proof is None else (proof.sealed_root, proof.anchored_tx)
 
@@ -366,7 +366,7 @@ async def seal(
             root=root,
             terminal_status=MotionStatus.sealed,
             build_proof=lambda tx: Decision(
-                motion_id=motion.id,
+                motion_id=motion_id,
                 roster_commitment_id=roster_commitment_id,
                 outcome=outcome,
                 tally_yes=yes,
