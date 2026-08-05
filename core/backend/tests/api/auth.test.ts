@@ -160,6 +160,14 @@ class MemoryAuthRepository implements AuthRepository {
     }
   }
 
+  async deleteExpiredRefreshFamilies() {
+    return {
+      processedFamilies: 0,
+      deletedFamilies: 0,
+      deletedGenerations: 0,
+    };
+  }
+
   add(user: StoredUser): void {
     this.users.set(user.id, user);
   }

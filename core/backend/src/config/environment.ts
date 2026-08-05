@@ -93,6 +93,19 @@ const environmentSchema = z
     DATABASE_URL: z.string().min(1),
     API_DOCUMENTATION_ENABLED: booleanEnvironmentVariableSchema.optional(),
     CORE_ACCESS_TOKEN_SECRET: base64SecretSchema,
+    REFRESH_CLEANUP_ENABLED: booleanEnvironmentVariableSchema.optional(),
+    REFRESH_CLEANUP_INTERVAL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(86_400)
+      .default(3600),
+    REFRESH_CLEANUP_BATCH_SIZE: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(10_000)
+      .default(100),
   })
   .superRefine((environment, context) => {
     const isDevelopmentSecret = environment.CORE_ACCESS_TOKEN_SECRET.equals(
@@ -120,6 +133,7 @@ const environmentSchema = z
     ...value,
     API_DOCUMENTATION_ENABLED:
       value.API_DOCUMENTATION_ENABLED ?? value.NODE_ENV !== "production",
+    REFRESH_CLEANUP_ENABLED: value.REFRESH_CLEANUP_ENABLED ?? true,
   }));
 
 export type Environment = z.infer<typeof environmentSchema>;

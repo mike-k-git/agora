@@ -40,6 +40,17 @@ export interface RevokeRefreshFamilyInput {
   tokenHash: string;
 }
 
+export interface DeleteExpiredRefreshFamiliesInput {
+  batchSize: number;
+  now: Date;
+}
+
+export interface RefreshCleanupSummary {
+  processedFamilies: number;
+  deletedFamilies: number;
+  deletedGenerations: number;
+}
+
 export interface AuthRepository {
   createPasswordUser(email: string, passwordHash: string): Promise<PublicUser>;
   createRefreshSession(
@@ -51,6 +62,9 @@ export interface AuthRepository {
     input: RotateRefreshSessionInput,
   ): Promise<RotateRefreshSessionResult>;
   revokeRefreshFamily(input: RevokeRefreshFamilyInput): Promise<void>;
+  deleteExpiredRefreshFamilies(
+    input: DeleteExpiredRefreshFamiliesInput,
+  ): Promise<RefreshCleanupSummary>;
 }
 
 export class EmailAlreadyExistsError extends Error {
@@ -102,11 +116,13 @@ function isEmailUniqueViolation(error: unknown): boolean {
   );
 }
 
+export const REFRESH_FAMILY_LOCK_NAME_PREFIX = "agora-core:refresh-family:v1:";
+
 async function acquireRefreshFamilyLock(
   transaction: Prisma.TransactionClient,
   familyId: string,
 ): Promise<void> {
-  const lockName = `agora-core:refresh-family:v1:${familyId}`;
+  const lockName = `${REFRESH_FAMILY_LOCK_NAME_PREFIX}${familyId}`;
 
   await transaction.$queryRaw<Array<{ acquired: number }>>`
     SELECT 1::integer AS "acquired"
@@ -144,6 +160,54 @@ async function revokeActiveRefreshFamily(
     where: { familyId, revokedAt: null },
     data: { revokedAt },
   });
+}
+
+async function deleteExpiredRefreshFamily(
+  transaction: Prisma.TransactionClient,
+  familyId: string,
+  now: Date,
+): Promise<number | null> {
+  const resolved = await transaction.$queryRaw<Array<{ userId: string }>>`
+    SELECT user_id AS "userId"
+    FROM refresh_tokens
+    WHERE family_id = ${familyId}::uuid
+    LIMIT 1
+  `;
+
+  if (resolved.length === 0) {
+    return null;
+  }
+
+  const user = await lockSessionUser(transaction, resolved[0].userId);
+
+  if (user === null) {
+    return null;
+  }
+
+  await acquireRefreshFamilyLock(transaction, familyId);
+
+  const generations = await transaction.$queryRaw<
+    Array<{ expiresAt: Date }>
+  >`
+    SELECT expires_at AS "expiresAt"
+    FROM refresh_tokens
+    WHERE family_id = ${familyId}::uuid
+  `;
+
+  if (
+    generations.length === 0 ||
+    generations.some(
+      (generation) => now.getTime() < generation.expiresAt.getTime(),
+    )
+  ) {
+    return null;
+  }
+
+  const deleted = await transaction.refreshToken.deleteMany({
+    where: { familyId },
+  });
+
+  return deleted.count;
 }
 
 export function createAuthRepository(
@@ -368,6 +432,43 @@ export function createAuthRepository(
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
       );
+    },
+    async deleteExpiredRefreshFamilies(input) {
+      const families = await prisma.$queryRaw<
+        Array<{ userId: string; familyId: string }>
+      >`
+        SELECT DISTINCT user_id AS "userId", family_id AS "familyId"
+        FROM refresh_tokens
+        WHERE expires_at <= ${input.now}
+        ORDER BY family_id
+        LIMIT ${input.batchSize}
+      `;
+      const summary: RefreshCleanupSummary = {
+        processedFamilies: 0,
+        deletedFamilies: 0,
+        deletedGenerations: 0,
+      };
+
+      for (const family of families) {
+        const deletedGenerations = await prisma.$transaction(
+          (transaction) =>
+            deleteExpiredRefreshFamily(
+              transaction,
+              family.familyId,
+              input.now,
+            ),
+          { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+        );
+
+        summary.processedFamilies += 1;
+
+        if (deletedGenerations !== null) {
+          summary.deletedFamilies += 1;
+          summary.deletedGenerations += deletedGenerations;
+        }
+      }
+
+      return summary;
     },
   };
 }
