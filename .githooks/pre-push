@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "hook ran; args: $1 $2"; cat
