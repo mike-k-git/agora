@@ -94,3 +94,7 @@ class MotionState(BaseModel):
     motion_status: MotionStatus
     anchored_tx: str | None
     on_chain: bool | None
+
+
+class TxHash(BaseModel):
+    tx_hash: str

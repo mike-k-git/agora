@@ -54,6 +54,7 @@ from app.schemas import (
     RosterResponce,
     SignedRoot,
     TallyResponce,
+    TxHash,
 )
 from app.signing import sign
 from app.verify import verify_root
@@ -63,7 +64,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/motions", tags=["motions"])
 
 
-@router.post("/open")
+@router.post("/open", response_model=TxHash)
 async def open_motion(
     body: MotionOpen,
     session: SessionDep,
@@ -111,7 +112,9 @@ async def open_motion(
         )
     ).all()
 
-    if roster_entries:
+    is_new = not roster_entries
+
+    if not is_new:
         old_roster = {
             (e.user_id, e.unit_id, canonical_weight(e.weight)) for e in roster_entries
         }
@@ -131,7 +134,7 @@ async def open_motion(
     if roster_commitment:
         return {"tx_hash": roster_commitment.anchored_tx}
 
-    if not roster_entries:
+    if is_new:
         for entry in body.roster:
             roster_entry = RosterEntry(
                 motion_id=motion.id,
@@ -161,6 +164,7 @@ async def open_motion(
 
     sig = sign(root, settings.anchor_wallet_private_key)
 
+    # release the read snapshot before the RPC
     await session.commit()
 
     async def load_proof() -> tuple[str, str] | None:
@@ -291,7 +295,7 @@ async def withdraw(
 # Voting closes once a motion is sealed; an admin triggers sealing manually.
 
 
-@router.post("/{motion_id}/seal")
+@router.post("/{motion_id}/seal", response_model=TxHash)
 async def seal(
     motion_id: uuid.UUID,
     session: SessionDep,
@@ -348,6 +352,7 @@ async def seal(
         select(RosterCommitment.id).where(RosterCommitment.motion_id == motion.id)
     )
 
+    # release the read snapshot before the RPC
     await session.commit()
 
     async def load_proof() -> tuple[str, str] | None:
@@ -394,7 +399,7 @@ async def receipt(
     service: CurrentServiceDep,
 ):
     if motion.motion_status != MotionStatus.sealed:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not closed")
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not sealed")
 
     live_ballots = await get_live_ballots(motion.id, session)
 
