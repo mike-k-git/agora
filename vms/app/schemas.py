@@ -23,16 +23,6 @@ class MotionOpen(BaseModel):
     roster: list[RosterRow]
 
 
-class MotionRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    threshold: Decimal
-    quorum_basis: QuorumBasis
-    quorum_threshold: Decimal
-    motion_status: MotionStatus
-
-
 class CastChoice(enum.StrEnum):
     yes = "yes"
     no = "no"
@@ -97,3 +87,10 @@ class RosterResponce(BaseModel):
     motion_id: uuid.UUID
     frozen_at: datetime
     entries: list[RosterEntryRead]
+
+
+class MotionState(BaseModel):
+    motion_id: uuid.UUID
+    motion_status: MotionStatus
+    anchored_tx: str | None
+    on_chain: bool | None

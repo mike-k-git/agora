@@ -48,6 +48,7 @@ from app.schemas import (
     BallotCreate,
     BallotReceipt,
     MotionOpen,
+    MotionState,
     Receipt,
     RosterEntryRead,
     RosterResponce,
@@ -514,4 +515,47 @@ async def published_roster(
             RosterEntryRead(unit_id=unit_id, weight=weight)
             for unit_id, weight in collapsed_units.items()
         ],
+    )
+
+
+@router.get("/{motion_id}", response_model=MotionState)
+async def motion_state(
+    motion_id: uuid.UUID,
+    motion: MotionDep,
+    service: CurrentServiceDep,
+    session: SessionDep,
+    contract: ContractDep,
+):
+    if motion.motion_status in (MotionStatus.sealing, MotionStatus.sealed):
+        anchored_tx = await session.scalar(
+            select(Decision.anchored_tx).where(Decision.motion_id == motion_id)
+        )
+    else:
+        anchored_tx = await session.scalar(
+            select(RosterCommitment.anchored_tx).where(
+                RosterCommitment.motion_id == motion_id
+            )
+        )
+
+    on_chain = None
+    if motion.motion_status in (MotionStatus.anchoring, MotionStatus.sealing):
+        kind = (
+            chain.Kind.ROSTER_ROOT
+            if motion.motion_status is MotionStatus.anchoring
+            else chain.Kind.SEALED_ROOT
+        )
+        try:
+            root = await contract.functions.commitments(
+                chain.to_subject_id(motion_id), kind
+            ).call()
+        except Exception:
+            logger.warning("chain read failed for motion %s", motion_id, exc_info=True)
+        else:
+            on_chain = root != b"\x00" * 32
+
+    return MotionState(
+        motion_id=motion_id,
+        motion_status=motion.motion_status,
+        anchored_tx=anchored_tx,
+        on_chain=on_chain,
     )
