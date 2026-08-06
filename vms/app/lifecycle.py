@@ -1,3 +1,4 @@
+import logging
 from typing import Awaitable, Callable
 
 from fastapi import HTTPException, status
@@ -10,6 +11,8 @@ from app import chain
 from app.config import settings
 from app.db import Base
 from app.models import Motion, MotionStatus
+
+logger = logging.getLogger(__name__)
 
 
 async def anchor_and_record(
@@ -25,26 +28,35 @@ async def anchor_and_record(
     load_proof: Callable[[], Awaitable[tuple[str, str] | None]],
 ) -> str:
 
+    motion_id = motion.id
+
     async def look_at_chain() -> str | None:
         existing = await contract.functions.commitments(
-            chain.to_subject_id(motion.id), kind
+            chain.to_subject_id(motion_id), kind
         ).call()
         if existing == bytes(32):
             return None
         if existing != root:
+            logger.error(
+                "local root does not match on-chain root for motion %s", motion_id
+            )
             raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                "local root does not match on chain root",
+                status.HTTP_409_CONFLICT, "local root does not match on-chain root"
             )
         logs = await contract.events.Committed().get_logs(
-            from_block=0, argument_filters={"subjectId": chain.to_subject_id(motion.id)}
+            from_block=0, argument_filters={"subjectId": chain.to_subject_id(motion_id)}
         )
 
         anchored = [log for log in logs if log["args"]["kind"] == kind]
         if not anchored:
+            logger.error(
+                "local root matches on-chain root but no Committed "
+                "log found for motion %s",
+                motion_id,
+            )
             raise HTTPException(
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
-                "root matches on chain but no Committed log found",
+                "local root matches on-chain root but no Committed log found",
             )
 
         return anchored[-1]["transactionHash"].hex()
@@ -53,16 +65,23 @@ async def anchor_and_record(
     if tx is None:
         try:
             receipt = await chain.commit(
-                w3, contract, motion.id, kind, root, settings.anchor_wallet_private_key
+                w3, contract, motion_id, kind, root, settings.anchor_wallet_private_key
             )
             tx = receipt["transactionHash"].hex()
         except Exception as exc:
+            logger.exception("anchoring failed for motion %s", motion_id)
             tx = await look_at_chain()
             if tx is None:
+                logger.error(
+                    "anchoring failed and nothing is on chain for motion %s", motion_id
+                )
                 raise HTTPException(
                     status.HTTP_500_INTERNAL_SERVER_ERROR,
                     "anchoring failed and nothing is on chain",
                 ) from exc
+            logger.warning(
+                "adopted on-chain anchor for motion %s, tx %s", motion_id, tx
+            )
 
     session.add(build_proof(tx))
     motion.motion_status = terminal_status
@@ -72,12 +91,20 @@ async def anchor_and_record(
         await session.rollback()
         existing = await load_proof()
         if existing is None:
+            logger.exception(
+                "proof row conflict but no row found for motion %s", motion_id
+            )
             raise HTTPException(
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
                 "proof row conflict but no row found",
             ) from exc
         r, t = existing
         if r != root.hex():
+            logger.error(
+                "motion %s already has a proof row with a different root",
+                motion_id,
+                exc_info=True,
+            )
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
                 "motion already has a proof row with a different root",
