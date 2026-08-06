@@ -95,6 +95,15 @@ async def open_motion(
 
     motion = await lock_motion(body.id, session)
 
+    if (
+        motion.threshold != body.threshold
+        or motion.quorum_basis != body.quorum_basis
+        or motion.quorum_threshold != body.quorum_threshold
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="motion exists with different parameters",
+        )
     roster_entries = (
         await session.scalars(
             select(RosterEntry).where(RosterEntry.motion_id == body.id)
@@ -112,16 +121,6 @@ async def open_motion(
         if old_roster != new_roster:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, detail="motion exists with different roster"
-            )
-
-        if (
-            motion.threshold != body.threshold
-            or motion.quorum_basis != body.quorum_basis
-            or motion.quorum_threshold != body.quorum_threshold
-        ):
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                detail="motion exists with different parameters",
             )
 
     roster_commitment = await session.scalar(
