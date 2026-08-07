@@ -20,7 +20,10 @@ interface RefreshCleanupDependencies {
   batchSize: number;
   enabled: boolean;
   logger: CleanupLogger;
+  stopTimeoutMs?: number;
 }
+
+const DEFAULT_STOP_TIMEOUT_MS = 30_000;
 
 export function createRefreshCleanupService({
   repository,
@@ -29,10 +32,13 @@ export function createRefreshCleanupService({
   batchSize,
   enabled,
   logger,
+  stopTimeoutMs = DEFAULT_STOP_TIMEOUT_MS,
 }: RefreshCleanupDependencies): RefreshCleanupService {
   let timer: NodeJS.Timeout | undefined;
   let running: Promise<void> | undefined;
+  let stopTimer: NodeJS.Timeout | undefined;
   let stopped = false;
+
 
   async function runOnce(): Promise<RefreshCleanupSummary> {
     let summary: RefreshCleanupSummary = {
@@ -54,7 +60,14 @@ export function createRefreshCleanupService({
           summary.deletedGenerations + batch.deletedGenerations,
       };
 
-      if (batch.processedFamilies < batchSize) {
+      // A short batch means the candidate set is drained. A full batch that
+      // deleted nothing means every remaining candidate is a family with a
+      // future generation: those stay in the table until they expire, and
+      // re-selecting them in this pass would loop on the same batch forever.
+      if (
+        batch.processedFamilies < batchSize ||
+        batch.deletedFamilies === 0
+      ) {
         break;
       }
     }
@@ -83,7 +96,7 @@ export function createRefreshCleanupService({
 
   return {
     start() {
-      if (stopped || !enabled) {
+      if (stopped || !enabled || timer !== undefined) {
         return;
       }
 
@@ -101,7 +114,34 @@ export function createRefreshCleanupService({
         timer = undefined;
       }
 
-      await running;
+      if (running === undefined) {
+        return;
+      }
+
+      // The in-flight pass may be blocked waiting for a database advisory
+      // lock held by another connection. Do not let shutdown hang on it
+      // forever.
+      const pass = running;
+      const timeout = new Promise<"timeout">((resolve) => {
+        stopTimer = setTimeout(() => resolve("timeout"), stopTimeoutMs);
+      });
+
+      const outcome = await Promise.race([
+        pass.then(() => "completed" as const),
+        timeout,
+      ]);
+
+      if (stopTimer !== undefined) {
+        clearTimeout(stopTimer);
+        stopTimer = undefined;
+      }
+
+      if (outcome === "timeout") {
+        logger.error(
+          { timeoutMs: stopTimeoutMs },
+          "Refresh-family cleanup pass did not finish in time; continuing shutdown",
+        );
+      }
     },
   };
 }
