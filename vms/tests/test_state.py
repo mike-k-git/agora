@@ -1,0 +1,233 @@
+import secrets
+import uuid
+from typing import Any, NoReturn
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import chain as real_chain
+from app.config import settings
+from app.deps import get_contract
+from app.main import app
+from app.models import Decision, MotionStatus, RosterCommitment
+from tests.auth_helpers import bearer, service_token
+
+
+class _SpyContract:
+    def __init__(self) -> None:
+        self.touched = False
+
+    @property
+    def functions(self) -> NoReturn:
+        self.touched = True
+        raise AssertionError("chain touched on a sealed motion")
+
+
+class _DeadCall:
+    async def call(self) -> NoReturn:
+        raise ConnectionError("rpc down")
+
+
+class _DeadFunction:
+    def commitments(self, subject_id: bytes, kind: int) -> _DeadCall:
+        return _DeadCall()
+
+
+class _DeadContract:
+    functions = _DeadFunction()
+
+
+def _payload(motion_id: uuid.UUID) -> dict[str, Any]:
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    return {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+
+async def test_sealed_motion_on_chain_null(
+    chain, db_session: AsyncSession, auth_keys, client
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 200
+
+    r2 = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+
+    assert r2.status_code == 200
+
+    decisions = (
+        await db_session.scalars(
+            select(Decision).where(Decision.motion_id == motion_id)
+        )
+    ).all()
+
+    assert len(decisions) == 1
+
+    spy = _SpyContract()
+    app.dependency_overrides[get_contract] = lambda: spy
+
+    r3 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))
+
+    assert r3.status_code == 200
+    assert r3.json()["motion_status"] == MotionStatus.sealed
+    assert r3.json()["anchored_tx"] == decisions[0].anchored_tx
+    assert r3.json()["on_chain"] is None
+    assert spy.touched is False
+
+
+async def test_anchoring_motion_without_proof_row(
+    client, chain, monkeypatch, auth_keys
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    real_commit = real_chain.commit
+
+    async def die_before_broadcast(*args, **kwargs):
+        raise RuntimeError("broadcast fails")
+
+    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 500
+
+    # It is safe to use arbitrary bytes here, because there is no stored root
+    # for a motion in `ancoring` and with no proof row.
+    await real_commit(
+        chain,
+        app.state.contract,
+        motion_id,
+        real_chain.Kind.ROSTER_ROOT,
+        secrets.token_bytes(32),
+        settings.anchor_wallet_private_key,
+    )
+
+    r2 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))
+
+    assert r2.status_code == 200
+    assert r2.json()["motion_status"] == MotionStatus.anchoring
+    assert r2.json()["anchored_tx"] is None
+    assert r2.json()["on_chain"] is True
+
+
+async def test_anchoring_motion_with_nothing_on_chain(
+    client, chain, monkeypatch, auth_keys
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    async def die_before_broadcast(*args, **kwargs):
+        raise RuntimeError("broadcast fails")
+
+    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 500
+
+    r2 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))
+
+    assert r2.status_code == 200
+    assert r2.json()["motion_status"] == MotionStatus.anchoring
+    assert r2.json()["anchored_tx"] is None
+    assert r2.json()["on_chain"] is False
+
+
+async def test_sealing_motion_with_nothing_on_chain(
+    client, chain, monkeypatch, auth_keys
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    async def die_before_broadcast(*args, **kwargs):
+        raise RuntimeError("broadcast fails")
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 200
+
+    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+
+    r2 = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+    assert r2.status_code == 500
+
+    r3 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))
+    assert r3.status_code == 200
+    assert r3.json()["motion_status"] == MotionStatus.sealing
+    assert r3.json()["anchored_tx"] is None
+    assert r3.json()["on_chain"] is False
+
+
+async def test_rpc_raises_during_anchoring(chain, monkeypatch, client, auth_keys):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    async def die_before_broadcast(*args, **kwargs):
+        raise RuntimeError("broadcast fails")
+
+    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 500
+
+    app.dependency_overrides[get_contract] = _DeadContract
+
+    r2 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))
+    assert r2.status_code == 200
+    assert r2.json()["motion_status"] == MotionStatus.anchoring
+    assert r2.json()["anchored_tx"] is None
+    assert r2.json()["on_chain"] is None
+
+
+async def test_open_motion(chain, client, auth_keys, db_session: AsyncSession):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 200
+
+    roster_commitment = (
+        await db_session.scalars(
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+        )
+    ).all()
+
+    assert len(roster_commitment) == 1
+
+    r2 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))
+
+    assert r2.status_code == 200
+    assert r2.json()["motion_status"] == MotionStatus.open
+    assert r2.json()["anchored_tx"] == roster_commitment[0].anchored_tx
+    assert r2.json()["on_chain"] is None

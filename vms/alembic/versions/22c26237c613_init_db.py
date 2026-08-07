@@ -34,14 +34,11 @@ def upgrade() -> None:
         sa.Column(
             "motion_status",
             sa.Enum(
-                "draft",
                 "anchoring",
                 "open",
                 "sealing",
-                "closed",
+                "sealed",
                 "cancelled",
-                "anchor_failed",
-                "seal_failed",
                 name="motion_status",
             ),
             nullable=False,

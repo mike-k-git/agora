@@ -25,14 +25,11 @@ class QuorumBasis(enum.StrEnum):
 
 
 class MotionStatus(enum.StrEnum):
-    draft = "draft"
     anchoring = "anchoring"
     open = "open"
     sealing = "sealing"
-    closed = "closed"
+    sealed = "sealed"
     cancelled = "cancelled"
-    anchor_failed = "anchor_failed"
-    seal_failed = "seal_failed"
 
 
 class Choice(enum.StrEnum):
@@ -57,7 +54,7 @@ class Motion(Base):
     )
     quorum_threshold: Mapped[Decimal] = mapped_column(Numeric(5, 4))
     motion_status: Mapped[MotionStatus] = mapped_column(
-        SAEnum(MotionStatus, name="motion_status"), default=MotionStatus.draft
+        SAEnum(MotionStatus, name="motion_status"), default=MotionStatus.anchoring
     )
 
 
