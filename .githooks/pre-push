@@ -1,0 +1,37 @@
+#!/bin/sh
+
+zero=$(git hash-object --stdin </dev/null | tr '0-9a-f' '0')
+
+need_check=false
+
+while read -r _local_ref local_oid _remote_ref _remote_oid; do
+  if test "$local_oid" = "$zero"; then
+    # Handle delete
+    :
+  else
+    range="origin/main...$local_oid"
+    diff=$(git diff --name-only "$range" -- vms/)
+    if [ -n "$diff" ]; then
+      need_check=true
+    fi
+  fi
+done
+
+if "$need_check"; then
+  if ! make -s require-vms >/dev/null 2>&1; then
+    echo "Warning: All checks were skipped because the VMS stack is not running. Proceeding with the push." >&2
+    exit 0
+  fi
+
+  if ! make -s lint-vms EXEC_FLAGS=-T; then
+    echo "Error: VMS linting failed. Run 'make lint-vms' for more information." >&2
+    exit 1
+  fi
+
+  if ! make -s typecheck-vms EXEC_FLAGS=-T; then
+    echo "Error: VMS type checking failed. Rerun 'make typecheck-vms' for more information." >&2
+    exit 1
+  fi
+fi
+
+exit 0

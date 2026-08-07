@@ -7,6 +7,7 @@ ENV_DEV         = .env.dev
 ENV_PROD        = .env.prod
 DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file $(ENV_DEFAULTS) --env-file $(ENV_DEV)
 DC_PROD         = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
+EXEC_FLAGS      ?=
 ############## DECLARATIONS ##############
 
 ############## HELPER FUNCTIONS ##############
@@ -262,11 +263,11 @@ test-vms:
 
 lint-vms:
 	@echo "\033[33m\n-- LINTING VMS --\033[0m"
-	@$(DC_DEV) exec vms ruff check .
+	@$(DC_DEV) exec $(EXEC_FLAGS) vms ruff check .
 
 typecheck-vms:
 	@echo "\033[33m\n-- TYPE-CHECKING VMS --\033[0m"
-	@$(DC_DEV) exec vms basedpyright
+	@$(DC_DEV) exec $(EXEC_FLAGS) vms basedpyright
 
 test-ci:
 	@echo "\033[33m\n-- RUNNING ALL TESTS (CI MODE) --\033[0m"
@@ -349,6 +350,9 @@ help:
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
 	@echo "  \033[32mtypecheck-vms\033[0m     Run VMS type-checking"
 	@echo ""
+	@echo "\033[33mHooks:\033[0m"
+	@echo "  \033[32mhooks\033[0m             Install pre-push hooks at .githooks"
+	@echo ""
 ############## HELP TARGET ##############
 
 
@@ -375,6 +379,17 @@ test-contracts:
 	@echo "\033[32m\n ----- Contract tests complete! -----\033[0m"
 
 
+############## HOOK TARGETS ##############
+require-vms:
+	@$(DC_DEV) ps --status running -q vms | grep -q .
+
+hooks:
+	@echo "\033[33m\n-- INSTALLING PRE-PUSH HOOKS --\033[0m"
+	@git config core.hooksPath .githooks
+	@echo "\033[32m\n ----- Pre-push hooks are set up at .githooks -----\033[0m"
+
+############## HOOK TARGETS ##############
+
 .PHONY: dev dev-detach dev-vms prod \
 				stop clean clean-volumes fclean prune-all\
 				re re-hard \
@@ -385,4 +400,5 @@ test-contracts:
 				status health help \
 				test test-ci test-core test-core-db test-vms lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose \
-				abi abi-check test-contracts
+				abi abi-check test-contracts \
+				require-vms hooks
