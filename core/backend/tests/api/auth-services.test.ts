@@ -366,6 +366,9 @@ test("login persists only the refresh digest before issuing the access token", a
     async revokeRefreshFamily() {
       throw new Error("Not used by this test");
     },
+    async deleteExpiredRefreshFamilies() {
+      throw new Error("Not used by this test");
+    },
   };
   const refreshCredentials = createRefreshCredentialService((size) =>
     Buffer.alloc(size, 31),
@@ -448,6 +451,9 @@ test("login fails generically when the account is invalidated before session cre
     async revokeRefreshFamily() {
       throw new Error("Not used by this test");
     },
+    async deleteExpiredRefreshFamilies() {
+      throw new Error("Not used by this test");
+    },
   };
   const auth = createAuthService({
     repository,
@@ -505,6 +511,9 @@ test("login performs one real or dummy password verification", async () => {
       throw new Error("Not used by this test");
     },
     async revokeRefreshFamily() {
+      throw new Error("Not used by this test");
+    },
+    async deleteExpiredRefreshFamilies() {
       throw new Error("Not used by this test");
     },
   };

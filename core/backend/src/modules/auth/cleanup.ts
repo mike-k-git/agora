@@ -1,0 +1,156 @@
+import type {
+  AuthRepository,
+  RefreshCleanupSummary,
+} from "./repository";
+
+export interface RefreshCleanupService {
+  start(): void;
+  stop(): Promise<void>;
+}
+
+export interface CleanupLogger {
+  info(obj: object, message: string): void;
+  error(obj: object, message: string): void;
+}
+
+interface RefreshCleanupDependencies {
+  repository: AuthRepository;
+  now?: () => Date;
+  intervalSeconds: number;
+  batchSize: number;
+  enabled: boolean;
+  logger: CleanupLogger;
+  stopTimeoutMs?: number;
+}
+
+const DEFAULT_STOP_TIMEOUT_MS = 30_000;
+
+export function createRefreshCleanupService({
+  repository,
+  now = () => new Date(),
+  intervalSeconds,
+  batchSize,
+  enabled,
+  logger,
+  stopTimeoutMs = DEFAULT_STOP_TIMEOUT_MS,
+}: RefreshCleanupDependencies): RefreshCleanupService {
+  let timer: NodeJS.Timeout | undefined;
+  let running: Promise<void> | undefined;
+  let stopTimer: NodeJS.Timeout | undefined;
+  let stopped = false;
+
+  async function runOnce(): Promise<RefreshCleanupSummary> {
+    let summary: RefreshCleanupSummary = {
+      processedFamilies: 0,
+      deletedFamilies: 0,
+      deletedGenerations: 0,
+      failedFamilies: 0,
+    };
+    // Each batch starts after the last family of the previous batch, so a
+    // full batch of undeleted or failed families cannot be re-selected
+    // within the same pass. A new pass restarts from the beginning.
+    let after: string | undefined;
+
+    for (;;) {
+      const result = await repository.deleteExpiredRefreshFamilies({
+        batchSize,
+        now: now(),
+        after,
+      });
+
+      summary = {
+        processedFamilies: summary.processedFamilies +
+          result.summary.processedFamilies,
+        deletedFamilies: summary.deletedFamilies +
+          result.summary.deletedFamilies,
+        deletedGenerations: summary.deletedGenerations +
+          result.summary.deletedGenerations,
+        failedFamilies: summary.failedFamilies + result.summary.failedFamilies,
+      };
+
+      // A short batch means the keyset walk has reached the end of the
+      // candidate set.
+      if (result.summary.processedFamilies < batchSize) {
+        break;
+      }
+
+      after = result.lastFamilyId ?? undefined;
+    }
+
+    return summary;
+  }
+
+  function tick(): void {
+    if (running !== undefined || stopped) {
+      return;
+    }
+
+    running = runOnce()
+      .then((summary) => {
+        if (
+          summary.processedFamilies > 0 ||
+          summary.deletedFamilies > 0 ||
+          summary.failedFamilies > 0
+        ) {
+          logger.info(summary, "Refresh-family cleanup pass completed");
+        }
+      })
+      .catch((error: unknown) => {
+        logger.error({ err: error }, "Refresh-family cleanup pass failed");
+      })
+      .finally(() => {
+        running = undefined;
+      });
+  }
+
+  return {
+    start() {
+      if (stopped || !enabled || timer !== undefined) {
+        return;
+      }
+
+      tick();
+
+      timer = setInterval(() => {
+        tick();
+      }, intervalSeconds * 1_000);
+    },
+    async stop() {
+      stopped = true;
+
+      if (timer !== undefined) {
+        clearInterval(timer);
+        timer = undefined;
+      }
+
+      if (running === undefined) {
+        return;
+      }
+
+      // The in-flight pass may be blocked waiting for a database advisory
+      // lock held by another connection. Do not let shutdown hang on it
+      // forever.
+      const pass = running;
+      const timeout = new Promise<"timeout">((resolve) => {
+        stopTimer = setTimeout(() => resolve("timeout"), stopTimeoutMs);
+      });
+
+      const outcome = await Promise.race([
+        pass.then(() => "completed" as const),
+        timeout,
+      ]);
+
+      if (stopTimer !== undefined) {
+        clearTimeout(stopTimer);
+        stopTimer = undefined;
+      }
+
+      if (outcome === "timeout") {
+        logger.error(
+          { timeoutMs: stopTimeoutMs },
+          "Refresh-family cleanup pass did not finish in time; continuing shutdown",
+        );
+      }
+    },
+  };
+}
