@@ -39,37 +39,42 @@ export function createRefreshCleanupService({
   let stopTimer: NodeJS.Timeout | undefined;
   let stopped = false;
 
-
   async function runOnce(): Promise<RefreshCleanupSummary> {
     let summary: RefreshCleanupSummary = {
       processedFamilies: 0,
       deletedFamilies: 0,
       deletedGenerations: 0,
+      failedFamilies: 0,
     };
+    // Each batch starts after the last family of the previous batch, so a
+    // full batch of undeleted or failed families cannot be re-selected
+    // within the same pass. A new pass restarts from the beginning.
+    let after: string | undefined;
 
     for (;;) {
-      const batch = await repository.deleteExpiredRefreshFamilies({
+      const result = await repository.deleteExpiredRefreshFamilies({
         batchSize,
         now: now(),
+        after,
       });
 
       summary = {
-        processedFamilies: summary.processedFamilies + batch.processedFamilies,
-        deletedFamilies: summary.deletedFamilies + batch.deletedFamilies,
-        deletedGenerations:
-          summary.deletedGenerations + batch.deletedGenerations,
+        processedFamilies: summary.processedFamilies +
+          result.summary.processedFamilies,
+        deletedFamilies: summary.deletedFamilies +
+          result.summary.deletedFamilies,
+        deletedGenerations: summary.deletedGenerations +
+          result.summary.deletedGenerations,
+        failedFamilies: summary.failedFamilies + result.summary.failedFamilies,
       };
 
-      // A short batch means the candidate set is drained. A full batch that
-      // deleted nothing means every remaining candidate is a family with a
-      // future generation: those stay in the table until they expire, and
-      // re-selecting them in this pass would loop on the same batch forever.
-      if (
-        batch.processedFamilies < batchSize ||
-        batch.deletedFamilies === 0
-      ) {
+      // A short batch means the keyset walk has reached the end of the
+      // candidate set.
+      if (result.summary.processedFamilies < batchSize) {
         break;
       }
+
+      after = result.lastFamilyId ?? undefined;
     }
 
     return summary;
@@ -82,7 +87,11 @@ export function createRefreshCleanupService({
 
     running = runOnce()
       .then((summary) => {
-        if (summary.processedFamilies > 0 || summary.deletedFamilies > 0) {
+        if (
+          summary.processedFamilies > 0 ||
+          summary.deletedFamilies > 0 ||
+          summary.failedFamilies > 0
+        ) {
           logger.info(summary, "Refresh-family cleanup pass completed");
         }
       })

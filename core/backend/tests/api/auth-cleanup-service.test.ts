@@ -10,25 +10,52 @@ import type {
   RefreshCleanupSummary,
 } from "../../src/modules/auth/repository";
 
-interface FakeAuthRepository {
+interface FakeRepository {
   deleteExpiredRefreshFamilies: AuthRepository["deleteExpiredRefreshFamilies"];
-  calls: RefreshCleanupSummary[];
+  calls: Array<{ batchSize: number; after?: string }>;
+}
+
+const emptySummary: RefreshCleanupSummary = {
+  processedFamilies: 0,
+  deletedFamilies: 0,
+  deletedGenerations: 0,
+  failedFamilies: 0,
+};
+
+function summary(
+  processed: number,
+  deleted = 0,
+  failed = 0,
+  deletedGenerations = 0,
+): RefreshCleanupSummary {
+  return {
+    processedFamilies: processed,
+    deletedFamilies: deleted,
+    deletedGenerations,
+    failedFamilies: failed,
+  };
 }
 
 function createFakeRepository(
-  batches: RefreshCleanupSummary[],
-): FakeAuthRepository {
-  const calls: RefreshCleanupSummary[] = [];
+  plan: Array<RefreshCleanupSummary>,
+): FakeRepository {
+  const calls: Array<{ batchSize: number; after?: string }> = [];
 
   return {
     calls,
-    deleteExpiredRefreshFamilies: () => {
-      const batch =
-        batches.length > 0
-          ? (batches.shift() as RefreshCleanupSummary)
-          : { processedFamilies: 0, deletedFamilies: 0, deletedGenerations: 0 };
-      calls.push(batch);
-      return Promise.resolve(batch);
+    deleteExpiredRefreshFamilies: (input) => {
+      calls.push(
+        input.after === undefined
+          ? { batchSize: input.batchSize }
+          : { batchSize: input.batchSize, after: input.after },
+      );
+      const batch = plan.shift() ?? emptySummary;
+
+      return Promise.resolve({
+        summary: batch,
+        lastFamilyId:
+          batch.processedFamilies > 0 ? `cursor-${calls.length}` : null,
+      });
     },
   };
 }
@@ -44,13 +71,11 @@ function asAuthRepository(repository: unknown): AuthRepository {
   return repository as AuthRepository;
 }
 
-test("a full batch that deleted nothing terminates the pass instead of re-selecting forever", async () => {
+test("a pass drains full batches and advances the keyset cursor until the candidate set is exhausted", async () => {
   const repository = createFakeRepository([
-    {
-      processedFamilies: 100,
-      deletedFamilies: 0,
-      deletedGenerations: 0,
-    },
+    summary(100, 100, 0, 200),
+    summary(100, 100, 0, 200),
+    summary(10, 10, 0, 20),
   ]);
   const service = createRefreshCleanupService({
     repository: asAuthRepository(repository),
@@ -64,26 +89,18 @@ test("a full batch that deleted nothing terminates the pass instead of re-select
   await new Promise((resolve) => setTimeout(resolve, 50));
   await service.stop();
 
-  assert.equal(repository.calls.length, 1);
+  assert.deepEqual(repository.calls, [
+    { batchSize: 100 },
+    { batchSize: 100, after: "cursor-1" },
+    { batchSize: 100, after: "cursor-2" },
+  ]);
 });
 
-test("a pass drains full deletion batches until the candidate set is exhausted", async () => {
+test("a full batch of failed families does not stall the pass", async () => {
   const repository = createFakeRepository([
-    {
-      processedFamilies: 100,
-      deletedFamilies: 100,
-      deletedGenerations: 200,
-    },
-    {
-      processedFamilies: 100,
-      deletedFamilies: 100,
-      deletedGenerations: 200,
-    },
-    {
-      processedFamilies: 10,
-      deletedFamilies: 10,
-      deletedGenerations: 20,
-    },
+    summary(100, 0, 100),
+    summary(100, 0, 100),
+    summary(10, 0, 10),
   ]);
   const service = createRefreshCleanupService({
     repository: asAuthRepository(repository),
@@ -97,7 +114,42 @@ test("a pass drains full deletion batches until the candidate set is exhausted",
   await new Promise((resolve) => setTimeout(resolve, 50));
   await service.stop();
 
-  assert.equal(repository.calls.length, 3);
+  assert.deepEqual(repository.calls, [
+    { batchSize: 100 },
+    { batchSize: 100, after: "cursor-1" },
+    { batchSize: 100, after: "cursor-2" },
+  ]);
+});
+
+test("failed families are aggregated and reported in the pass summary", async () => {
+  let logged: { object: unknown; message: string } | undefined;
+  const repository = createFakeRepository([summary(100, 90, 10, 180)]);
+  const service = createRefreshCleanupService({
+    repository: asAuthRepository(repository),
+    intervalSeconds: 3_600,
+    batchSize: 100,
+    enabled: true,
+    logger: {
+      info: (object, message) => {
+        logged = { object, message };
+      },
+      error: () => {},
+    },
+  });
+
+  service.start();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await service.stop();
+
+  assert.deepEqual(logged, {
+    object: {
+      processedFamilies: 100,
+      deletedFamilies: 90,
+      deletedGenerations: 180,
+      failedFamilies: 10,
+    },
+    message: "Refresh-family cleanup pass completed",
+  });
 });
 
 test("stop() does not hang on an in-flight pass that never finishes", async () => {
@@ -138,9 +190,8 @@ test("starting twice does not schedule a second interval", async () => {
         }
 
         return Promise.resolve({
-          processedFamilies: 0,
-          deletedFamilies: 0,
-          deletedGenerations: 0,
+          summary: emptySummary,
+          lastFamilyId: null,
         });
       },
     }),
@@ -166,13 +217,7 @@ test("starting twice does not schedule a second interval", async () => {
 
 test("an empty pass logs nothing", async () => {
   let infoCalls = 0;
-  const repository = createFakeRepository([
-    {
-      processedFamilies: 0,
-      deletedFamilies: 0,
-      deletedGenerations: 0,
-    },
-  ]);
+  const repository = createFakeRepository([emptySummary]);
   const service = createRefreshCleanupService({
     repository: asAuthRepository(repository),
     intervalSeconds: 3_600,
@@ -191,5 +236,5 @@ test("an empty pass logs nothing", async () => {
   await service.stop();
 
   assert.equal(infoCalls, 0);
-  assert.equal(repository.calls.length, 1);
+  assert.deepEqual(repository.calls, [{ batchSize: 100 }]);
 });

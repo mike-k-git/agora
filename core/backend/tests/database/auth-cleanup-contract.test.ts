@@ -244,16 +244,18 @@ test("cleanup deletes expired families as complete units and leaves live familie
     });
     assert.equal(replayRevokedLiveFamily.kind, "rotated");
 
-    const summary = await repository.deleteExpiredRefreshFamilies({
+    const result = await repository.deleteExpiredRefreshFamilies({
       batchSize: 10,
       now: cleanupAt,
     });
 
-    assert.deepEqual(summary, {
+    assert.deepEqual(result.summary, {
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 2,
+      failedFamilies: 0,
     });
+    assert.equal(result.lastFamilyId, expiredFamilyId);
     assert.equal(
       await database.prisma.refreshToken.count({
         where: { familyId: expiredFamilyId },
@@ -302,11 +304,13 @@ test("cleanup observes the strict now >= expiresAt boundary", async () => {
       batchSize: 10,
       now: new Date(expiresAt.getTime() - 1),
     });
-    assert.deepEqual(beforeBoundary, {
+    assert.deepEqual(beforeBoundary.summary, {
       processedFamilies: 0,
       deletedFamilies: 0,
       deletedGenerations: 0,
+      failedFamilies: 0,
     });
+    assert.equal(beforeBoundary.lastFamilyId, null);
     assert.equal(
       await database.prisma.refreshToken.count({ where: { familyId } }),
       1,
@@ -316,11 +320,13 @@ test("cleanup observes the strict now >= expiresAt boundary", async () => {
       batchSize: 10,
       now: expiresAt,
     });
-    assert.deepEqual(atBoundary, {
+    assert.deepEqual(atBoundary.summary, {
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 1,
+      failedFamilies: 0,
     });
+    assert.equal(atBoundary.lastFamilyId, familyId);
     assert.equal(
       await database.prisma.refreshToken.count({ where: { familyId } }),
       0,
@@ -331,7 +337,7 @@ test("cleanup observes the strict now >= expiresAt boundary", async () => {
   }
 });
 
-test("cleanup never deletes an ancestor from a family with a future generation", async () => {
+test("cleanup never selects a family with a future generation", async () => {
   const database = createDatabaseClient(databaseUrl);
   const repository = createAuthRepository(database.prisma);
   const refreshCredentials = createRefreshCredentialService();
@@ -364,16 +370,18 @@ test("cleanup never deletes an ancestor from a family with a future generation",
       },
     });
 
-    const summary = await repository.deleteExpiredRefreshFamilies({
+    const result = await repository.deleteExpiredRefreshFamilies({
       batchSize: 10,
       now: cleanupAt,
     });
 
-    assert.deepEqual(summary, {
-      processedFamilies: 1,
+    assert.deepEqual(result.summary, {
+      processedFamilies: 0,
       deletedFamilies: 0,
       deletedGenerations: 0,
+      failedFamilies: 0,
     });
+    assert.equal(result.lastFamilyId, null);
     assert.equal(
       await database.prisma.refreshToken.count({ where: { familyId } }),
       2,
@@ -433,10 +441,11 @@ test("cleanup waits for rotation and then removes the rotated family", async () 
     heldLock.release();
     assert.equal((await rotation).kind, "rotated");
     await heldLock.done;
-    assert.deepEqual(await cleanup, {
+    assert.deepEqual((await cleanup).summary, {
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 2,
+      failedFamilies: 0,
     });
     assert.equal(
       await database.prisma.refreshToken.count({ where: { familyId } }),
@@ -506,10 +515,11 @@ test("cleanup serializes with logout and never deletes partially", async () => {
     heldLock.release();
     await logout;
     await heldLock.done;
-    assert.deepEqual(await cleanup, {
+    assert.deepEqual((await cleanup).summary, {
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 2,
+      failedFamilies: 0,
     });
     assert.equal(
       await database.prisma.refreshToken.count({ where: { familyId } }),
@@ -581,15 +591,17 @@ test("concurrent cleanup workers cannot double-process a family", async () => {
     ]);
     await heldLock.done;
 
-    assert.deepEqual(firstSummary, {
+    assert.deepEqual(firstSummary.summary, {
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 1,
+      failedFamilies: 0,
     });
-    assert.deepEqual(secondSummary, {
+    assert.deepEqual(secondSummary.summary, {
       processedFamilies: 1,
       deletedFamilies: 0,
       deletedGenerations: 0,
+      failedFamilies: 0,
     });
     assert.equal(
       await database.prisma.refreshToken.count({ where: { familyId } }),
@@ -650,10 +662,11 @@ test("cleanup waits for D11 erasure and then skips the erased family", async () 
 
     erasure.release();
     await erasure.done;
-    assert.deepEqual(await cleanup, {
+    assert.deepEqual((await cleanup).summary, {
       processedFamilies: 1,
       deletedFamilies: 0,
       deletedGenerations: 0,
+      failedFamilies: 0,
     });
     assert.equal(
       await database.prisma.refreshToken.count({ where: { familyId } }),
@@ -673,7 +686,7 @@ test("cleanup waits for D11 erasure and then skips the erased family", async () 
   }
 });
 
-test("cleanup selects candidates in bounded batches", async () => {
+test("cleanup selects candidates in bounded batches and advances the keyset cursor", async () => {
   const database = createDatabaseClient(databaseUrl);
   const repository = createAuthRepository(database.prisma);
   const refreshCredentials = createRefreshCredentialService();
@@ -701,11 +714,13 @@ test("cleanup selects candidates in bounded batches", async () => {
       batchSize: 2,
       now: expiresAt,
     });
-    assert.deepEqual(firstPass, {
+    assert.deepEqual(firstPass.summary, {
       processedFamilies: 2,
       deletedFamilies: 2,
       deletedGenerations: 2,
+      failedFamilies: 0,
     });
+    assert.equal(familyIds.includes(firstPass.lastFamilyId ?? ""), true);
     assert.equal(
       await database.prisma.refreshToken.count({ where: { userId } }),
       1,
@@ -714,11 +729,13 @@ test("cleanup selects candidates in bounded batches", async () => {
     const secondPass = await repository.deleteExpiredRefreshFamilies({
       batchSize: 2,
       now: expiresAt,
+      after: firstPass.lastFamilyId ?? undefined,
     });
-    assert.deepEqual(secondPass, {
+    assert.deepEqual(secondPass.summary, {
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 1,
+      failedFamilies: 0,
     });
     assert.equal(
       await database.prisma.refreshToken.count({ where: { userId } }),
@@ -729,11 +746,13 @@ test("cleanup selects candidates in bounded batches", async () => {
       batchSize: 2,
       now: expiresAt,
     });
-    assert.deepEqual(emptyPass, {
+    assert.deepEqual(emptyPass.summary, {
       processedFamilies: 0,
       deletedFamilies: 0,
       deletedGenerations: 0,
+      failedFamilies: 0,
     });
+    assert.equal(emptyPass.lastFamilyId, null);
   } finally {
     await deleteTestUser(database, userId);
     await database.disconnect();

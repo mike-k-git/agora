@@ -43,12 +43,21 @@ export interface RevokeRefreshFamilyInput {
 export interface DeleteExpiredRefreshFamiliesInput {
   batchSize: number;
   now: Date;
+  /** Keyset cursor: only families with family_id greater than this are considered. */
+  after?: string;
 }
 
 export interface RefreshCleanupSummary {
   processedFamilies: number;
   deletedFamilies: number;
   deletedGenerations: number;
+  failedFamilies: number;
+}
+
+export interface DeleteExpiredRefreshFamiliesResult {
+  summary: RefreshCleanupSummary;
+  /** family_id of the last selected family, or null when no candidates remain. */
+  lastFamilyId: string | null;
 }
 
 export interface AuthRepository {
@@ -64,7 +73,7 @@ export interface AuthRepository {
   revokeRefreshFamily(input: RevokeRefreshFamilyInput): Promise<void>;
   deleteExpiredRefreshFamilies(
     input: DeleteExpiredRefreshFamiliesInput,
-  ): Promise<RefreshCleanupSummary>;
+  ): Promise<DeleteExpiredRefreshFamiliesResult>;
 }
 
 export class EmailAlreadyExistsError extends Error {
@@ -117,6 +126,9 @@ function isEmailUniqueViolation(error: unknown): boolean {
 }
 
 export const REFRESH_FAMILY_LOCK_NAME_PREFIX = "agora-core:refresh-family:v1:";
+
+// The keyset cursor starts below every possible family UUID.
+const ZERO_UUID = "00000000-0000-0000-0000-000000000000";
 
 async function acquireRefreshFamilyLock(
   transaction: Prisma.TransactionClient,
@@ -434,12 +446,19 @@ export function createAuthRepository(
       );
     },
     async deleteExpiredRefreshFamilies(input) {
+      // Candidates are selected in family_id order from a keyset cursor, and
+      // only families where no generation outlives `now` are candidates. The
+      // cursor keeps the drain cost linear instead of re-walking the live
+      // families at the head of the index on every batch, and the HAVING
+      // clause guarantees that every selected family can be deleted.
       const families = await prisma.$queryRaw<
         Array<{ userId: string; familyId: string }>
       >`
-        SELECT DISTINCT user_id AS "userId", family_id AS "familyId"
+        SELECT user_id AS "userId", family_id AS "familyId"
         FROM refresh_tokens
-        WHERE expires_at <= ${input.now}
+        WHERE family_id > ${input.after ?? ZERO_UUID}::uuid
+        GROUP BY family_id, user_id
+        HAVING max(expires_at) <= ${input.now}
         ORDER BY family_id
         LIMIT ${input.batchSize}
       `;
@@ -447,20 +466,33 @@ export function createAuthRepository(
         processedFamilies: 0,
         deletedFamilies: 0,
         deletedGenerations: 0,
+        failedFamilies: 0,
       };
 
       for (const family of families) {
-        const deletedGenerations = await prisma.$transaction(
-          (transaction) =>
-            deleteExpiredRefreshFamily(
-              transaction,
-              family.familyId,
-              input.now,
-            ),
-          { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-        );
-
         summary.processedFamilies += 1;
+
+        let deletedGenerations: number | null;
+
+        try {
+          deletedGenerations = await prisma.$transaction(
+            (transaction) =>
+              deleteExpiredRefreshFamily(
+                transaction,
+                family.familyId,
+                input.now,
+              ),
+            { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+          );
+        } catch (error) {
+          // A failing family (e.g. an advisory-lock wait exceeding
+          // `query_timeout`) must not end the pass: its transaction aborted
+          // atomically and it stays behind the cursor, so the next pass
+          // retries it. The reason is reported through the summary counter;
+          // the repository has no logger.
+          summary.failedFamilies += 1;
+          continue;
+        }
 
         if (deletedGenerations !== null) {
           summary.deletedFamilies += 1;
@@ -468,7 +500,13 @@ export function createAuthRepository(
         }
       }
 
-      return summary;
+      return {
+        summary,
+        lastFamilyId:
+          families.length > 0
+            ? (families[families.length - 1]?.familyId ?? null)
+            : null,
+      };
     },
   };
 }

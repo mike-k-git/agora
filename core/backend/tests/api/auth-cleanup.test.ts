@@ -31,10 +31,16 @@ function createFakeRepository(
 ): {
   repository: AuthRepository;
   resolveDeferred(): void;
-  calls: Array<{ batchSize: number }>;
+  calls: Array<{ batchSize: number; after?: string }>;
 } {
-  const calls: Array<{ batchSize: number }> = [];
+  const calls: Array<{ batchSize: number; after?: string }> = [];
   let deferredResolver: () => void = () => {};
+  const emptySummary: RefreshCleanupSummary = {
+    processedFamilies: 0,
+    deletedFamilies: 0,
+    deletedGenerations: 0,
+    failedFamilies: 0,
+  };
 
   const repository: AuthRepository = {
     async createPasswordUser() {
@@ -56,26 +62,26 @@ function createFakeRepository(
       throw new Error("Not part of the cleanup contract");
     },
     async deleteExpiredRefreshFamilies(input) {
-      calls.push({ batchSize: input.batchSize });
+      calls.push(
+        input.after === undefined
+          ? { batchSize: input.batchSize }
+          : { batchSize: input.batchSize, after: input.after },
+      );
 
-      const entry = plan.shift() ?? {
-        processedFamilies: 0,
-        deletedFamilies: 0,
-        deletedGenerations: 0,
-      };
+      const entry = plan.shift() ?? emptySummary;
 
       if (entry === "deferred") {
         await new Promise<void>((resolve) => {
           deferredResolver = resolve;
         });
-        return {
-          processedFamilies: 0,
-          deletedFamilies: 0,
-          deletedGenerations: 0,
-        };
+        return { summary: emptySummary, lastFamilyId: null };
       }
 
-      return entry;
+      return {
+        summary: entry,
+        lastFamilyId:
+          entry.processedFamilies > 0 ? `cursor-${calls.length}` : null,
+      };
     },
   };
 
@@ -93,6 +99,7 @@ function fullBatch(batchSize: number): RefreshCleanupSummary {
     processedFamilies: batchSize,
     deletedFamilies: batchSize,
     deletedGenerations: batchSize,
+    failedFamilies: 0,
   };
 }
 
@@ -117,7 +124,7 @@ test("cleanup drains all full batches and stops after a short batch", async () =
   const { repository, calls } = createFakeRepository([
     fullBatch(2),
     fullBatch(2),
-    { processedFamilies: 1, deletedFamilies: 1, deletedGenerations: 1 },
+    { processedFamilies: 1, deletedFamilies: 1, deletedGenerations: 1, failedFamilies: 0 },
   ]);
   const cleanup = createRefreshCleanupService({
     repository,
@@ -131,12 +138,17 @@ test("cleanup drains all full batches and stops after a short batch", async () =
     cleanup.start();
     await waitForMessages(messages, 1);
 
-    assert.deepEqual(calls, [{ batchSize: 2 }, { batchSize: 2 }, { batchSize: 2 }]);
+    assert.deepEqual(calls, [
+      { batchSize: 2 },
+      { batchSize: 2, after: "cursor-1" },
+      { batchSize: 2, after: "cursor-2" },
+    ]);
     assert.deepEqual(messages[0], {
       object: {
         processedFamilies: 5,
         deletedFamilies: 5,
         deletedGenerations: 5,
+        failedFamilies: 0,
       },
       message: "Refresh-family cleanup pass completed",
     });

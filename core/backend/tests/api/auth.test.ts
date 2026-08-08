@@ -162,9 +162,13 @@ class MemoryAuthRepository implements AuthRepository {
 
   async deleteExpiredRefreshFamilies() {
     return {
-      processedFamilies: 0,
-      deletedFamilies: 0,
-      deletedGenerations: 0,
+      summary: {
+        processedFamilies: 0,
+        deletedFamilies: 0,
+        deletedGenerations: 0,
+        failedFamilies: 0,
+      },
+      lastFamilyId: null,
     };
   }
 
