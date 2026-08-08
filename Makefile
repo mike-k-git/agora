@@ -53,7 +53,7 @@ dev-vms:
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
 	@echo "\033[33m\n-- STARTING VMS SUBGRAPH (detached) --\033[0m"
-	@$(DC_DEV) up --build -d vms
+	@$(DC_DEV) up --build -d --wait --wait-timeout 60 vms
 	@echo "\033[32m\n ----- vms, vms-db, anvil and anvil-deployer running in background -----\033[0m"
 ############## DEV TARGETS ##############
 
