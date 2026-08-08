@@ -6,9 +6,10 @@ from cryptography.hazmat.primitives.asymmetric.ec import (
     EllipticCurvePublicKey,
 )
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
+from eth_account import Account
 from fastapi import FastAPI
 
-from app.chain import connect
+from app.chain import connect, verify
 from app.config import settings
 from app.routers import erasure, motion
 
@@ -28,6 +29,13 @@ async def lifespan(app: FastAPI):
         settings.rpc_url,
         settings.anchor_contract_address,
         Path(__file__).parent / "Anchors.abi.json",
+    )
+
+    await verify(
+        app.state.w3,
+        app.state.contract,
+        settings.chain_id,
+        Account.from_key(settings.anchor_wallet_private_key).address,
     )
 
     app.state.user_key = load_es256_public_key(settings.user_token.public_key_file)

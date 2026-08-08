@@ -14,6 +14,33 @@ class Kind(enum.IntEnum):
     SEALED_ROOT = 1
 
 
+class ChainVerificationError(RuntimeError): ...
+
+
+async def verify(
+    w3: AsyncWeb3,
+    contract: AsyncContract,
+    expected_chain_id: int,
+    expected_writer: ChecksumAddress,
+) -> None:
+    if not await w3.is_connected():
+        raise ChainVerificationError(f"RPC unreachable at {w3.provider.endpoint_uri}")
+    chain_id = await w3.eth.chain_id
+    if chain_id != expected_chain_id:
+        raise ChainVerificationError(
+            f"connected to chain {chain_id}, expected {expected_chain_id}"
+        )
+    if await w3.eth.get_code(contract.address) == b"":
+        raise ChainVerificationError(
+            f"no contract at {contract.address} on chain {expected_chain_id}"
+        )
+    writer = await contract.functions.writer().call()
+    if writer != expected_writer:
+        raise ChainVerificationError(
+            f"contract authorizes {writer}, this service signs as {expected_writer}"
+        )
+
+
 def to_subject_id(motion_id: uuid.UUID) -> bytes:
     return motion_id.bytes.ljust(32, b"\x00")
 
