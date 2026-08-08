@@ -1,4 +1,3 @@
-import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,8 +7,8 @@ from cryptography.hazmat.primitives.asymmetric.ec import (
 )
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from fastapi import FastAPI
-from web3 import AsyncWeb3, Web3
 
+from app.chain import connect
 from app.config import settings
 from app.routers import erasure, motion
 
@@ -25,13 +24,10 @@ def load_es256_public_key(path: Path) -> EllipticCurvePublicKey:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.w3 = AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(settings.rpc_url))
-
-    abi = json.loads((Path(__file__).parent / "Anchors.abi.json").read_text())["abi"]
-
-    app.state.contract = app.state.w3.eth.contract(
-        address=Web3.to_checksum_address(settings.anchor_contract_address),
-        abi=abi,
+    app.state.w3, app.state.contract = connect(
+        settings.rpc_url,
+        settings.anchor_contract_address,
+        Path(__file__).parent / "Anchors.abi.json",
     )
 
     app.state.user_key = load_es256_public_key(settings.user_token.public_key_file)

@@ -1,6 +1,9 @@
 import enum
+import json
 import uuid
+from pathlib import Path
 
+from eth_typing import ChecksumAddress
 from web3 import Account, AsyncWeb3
 from web3.contract import AsyncContract
 from web3.types import TxReceipt
@@ -44,3 +47,12 @@ async def commit(
             f"on-chain: {on_chain_commitment.hex()}"
         )
     return receipt
+
+
+def connect(
+    rpc_url: str, contract_address: ChecksumAddress, abi_path: Path
+) -> tuple[AsyncWeb3, AsyncContract]:
+    w3 = AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(rpc_url))
+    abi = json.loads(abi_path.read_text())["abi"]
+    contract = w3.eth.contract(address=contract_address, abi=abi)
+    return w3, contract
