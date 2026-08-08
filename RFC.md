@@ -406,16 +406,18 @@ retention cleanup. Cleanup selects candidate families by walking the
 batches of 100, considering only families whose every generation is expired at
 the strict `now >= expiresAt` boundary; a family with any future generation —
 revoked ancestors included — is never selected and is left intact. Per family,
-cleanup takes the shared user lifecycle lock and then the same family advisory
-lock used by rotation and logout, preserving the user-to-family lock order.
-Under those locks it re-reads every generation of the family and deletes all
-rows in one transaction only when every generation is expired. A family whose
-transaction fails (for example through an advisory-lock or query timeout) is
-counted as failed and left behind the cursor for the next pass; a single
-failing family never aborts the pass. The operation is idempotent across
-concurrent workers: the family advisory lock serializes deletions, and a worker
-that re-reads an already-removed family does nothing. Cleanup runs in-process
-on a one-hour interval with a first pass at startup; the interval and batch
+cleanup attempts the shared user lifecycle lock without waiting and then tries
+the same family advisory lock used by rotation and logout, preserving the
+user-to-family lock order. If D11 erasure already holds the lifecycle lock or
+another family mutation holds the advisory lock, cleanup counts the family as
+failed, advances the cursor, and retries it on the next pass. Under acquired
+locks it re-reads every generation of the family and deletes all rows in one
+transaction only when every generation is expired. Any other family-local
+transaction failure is handled the same way; a single failing family never
+aborts the pass. The operation is idempotent across concurrent workers: the
+family advisory lock serializes deletions, and a worker that re-reads an
+already-removed family does nothing. Cleanup runs in-process on a one-hour
+interval with a first pass at startup; the interval and batch
 size are configurable through `REFRESH_CLEANUP_INTERVAL_SECONDS` and
 `REFRESH_CLEANUP_BATCH_SIZE`, and shutdown stops the loop before database
 disconnection. Logs report only processed, deleted, failed, and generation

@@ -7,11 +7,13 @@ import {
   createDatabaseClient,
   type DatabaseClient,
 } from "../../src/database/prisma";
+import { createRefreshCleanupService } from "../../src/modules/auth/cleanup";
 import { createRefreshCredentialService } from "../../src/modules/auth/refresh-credential";
 import {
   createAuthRepository,
   REFRESH_FAMILY_LOCK_NAME_PREFIX,
   type AuthRepository,
+  type RefreshCleanupSummary,
 } from "../../src/modules/auth/repository";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -107,6 +109,38 @@ async function holdRefreshFamilyLock(
   };
 }
 
+async function holdRefreshFamilyRows(
+  database: DatabaseClient,
+  familyId: string,
+): Promise<HeldFamilyLock> {
+  const acquired = Promise.withResolvers<number>();
+  const released = Promise.withResolvers<void>();
+  const done = database.prisma.$transaction(
+    async (transaction) => {
+      const [{ backendPid }] = await transaction.$queryRaw<
+        Array<{ backendPid: number }>
+      >`
+        SELECT pg_backend_pid()::integer AS "backendPid"
+        FROM refresh_tokens
+        WHERE family_id = ${familyId}::uuid
+        FOR UPDATE
+      `;
+      acquired.resolve(backendPid);
+      await released.promise;
+    },
+    { timeout: 10_000 },
+  );
+  void done.catch((error: unknown) => {
+    acquired.reject(error);
+  });
+
+  return {
+    backendPid: await acquired.promise,
+    done,
+    release: () => released.resolve(),
+  };
+}
+
 async function waitForBlockedByBackend(
   database: DatabaseClient,
   backendPid: number,
@@ -132,6 +166,28 @@ async function waitForBlockedByBackend(
   throw new Error(
     `Expected ${expectedCount} operations blocked by backend ${backendPid}`,
   );
+}
+
+async function settlesWithin<T>(
+  operation: Promise<T>,
+  timeoutMs = 1_000,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Operation did not settle within ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    void operation.then(
+      (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 interface ControlledUserErasure {
@@ -392,7 +448,7 @@ test("cleanup never selects a family with a future generation", async () => {
   }
 });
 
-test("cleanup waits for rotation and then removes the rotated family", async () => {
+test("cleanup skips a family busy with rotation and retries it next pass", async () => {
   const database = createDatabaseClient(databaseUrl);
   const rotationDatabase = createDatabaseClient(databaseUrl);
   const controlDatabase = createDatabaseClient(databaseUrl);
@@ -436,12 +492,25 @@ test("cleanup waits for rotation and then removes the rotated family", async () 
       batchSize: 10,
       now: expiresAt,
     });
-    await waitForBlockedByBackend(database, heldLock.backendPid, 2);
+    assert.deepEqual((await settlesWithin(cleanup)).summary, {
+      processedFamilies: 1,
+      deletedFamilies: 0,
+      deletedGenerations: 0,
+      failedFamilies: 1,
+    });
+    assert.equal(
+      await database.prisma.refreshToken.count({ where: { familyId } }),
+      1,
+    );
 
     heldLock.release();
     assert.equal((await rotation).kind, "rotated");
     await heldLock.done;
-    assert.deepEqual((await cleanup).summary, {
+    const retry = await repository.deleteExpiredRefreshFamilies({
+      batchSize: 10,
+      now: expiresAt,
+    });
+    assert.deepEqual(retry.summary, {
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 2,
@@ -467,7 +536,7 @@ test("cleanup waits for rotation and then removes the rotated family", async () 
   }
 });
 
-test("cleanup serializes with logout and never deletes partially", async () => {
+test("cleanup skips a family busy with logout and retries it next pass", async () => {
   const database = createDatabaseClient(databaseUrl);
   const logoutDatabase = createDatabaseClient(databaseUrl);
   const controlDatabase = createDatabaseClient(databaseUrl);
@@ -510,12 +579,25 @@ test("cleanup serializes with logout and never deletes partially", async () => {
       batchSize: 10,
       now: expiresAt,
     });
-    await waitForBlockedByBackend(database, heldLock.backendPid, 2);
+    assert.deepEqual((await settlesWithin(cleanup)).summary, {
+      processedFamilies: 1,
+      deletedFamilies: 0,
+      deletedGenerations: 0,
+      failedFamilies: 1,
+    });
+    assert.equal(
+      await database.prisma.refreshToken.count({ where: { familyId } }),
+      2,
+    );
 
     heldLock.release();
     await logout;
     await heldLock.done;
-    assert.deepEqual((await cleanup).summary, {
+    const retry = await repository.deleteExpiredRefreshFamilies({
+      batchSize: 10,
+      now: expiresAt,
+    });
+    assert.deepEqual(retry.summary, {
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 2,
@@ -541,7 +623,94 @@ test("cleanup serializes with logout and never deletes partially", async () => {
   }
 });
 
-test("concurrent cleanup workers cannot double-process a family", async () => {
+test("cleanup skips a busy family, deletes later candidates, and retries it", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const controlDatabase = createDatabaseClient(databaseUrl);
+  const repository = createAuthRepository(database.prisma);
+  const refreshCredentials = createRefreshCredentialService();
+  const createdAt = new Date("2026-08-03T12:00:00.000Z");
+  const expiresAt = new Date("2026-09-02T12:00:00.000Z");
+  const busyFamilyId = "00000000-0000-0000-0000-000000000001";
+  const laterFamilyId = "00000000-0000-0000-0000-000000000002";
+  const userId = await createTestUser(database, createdAt);
+  const busyToken = refreshCredentials.generate();
+  const laterToken = refreshCredentials.generate();
+  let heldLock: HeldFamilyLock | undefined;
+  let cleanup:
+    | ReturnType<AuthRepository["deleteExpiredRefreshFamilies"]>
+    | undefined;
+
+  try {
+    await createTestRefreshSession(repository, {
+      userId,
+      familyId: busyFamilyId,
+      tokenHash: busyToken.tokenHash,
+      createdAt,
+      expiresAt,
+    });
+    await createTestRefreshSession(repository, {
+      userId,
+      familyId: laterFamilyId,
+      tokenHash: laterToken.tokenHash,
+      createdAt,
+      expiresAt,
+    });
+    heldLock = await holdRefreshFamilyLock(controlDatabase, busyFamilyId);
+
+    cleanup = repository.deleteExpiredRefreshFamilies({
+      batchSize: 10,
+      now: expiresAt,
+    });
+    assert.deepEqual((await settlesWithin(cleanup)).summary, {
+      processedFamilies: 2,
+      deletedFamilies: 1,
+      deletedGenerations: 1,
+      failedFamilies: 1,
+    });
+    assert.equal(
+      await database.prisma.refreshToken.count({
+        where: { familyId: busyFamilyId },
+      }),
+      1,
+    );
+    assert.equal(
+      await database.prisma.refreshToken.count({
+        where: { familyId: laterFamilyId },
+      }),
+      0,
+    );
+
+    heldLock.release();
+    await heldLock.done;
+    const retry = await repository.deleteExpiredRefreshFamilies({
+      batchSize: 10,
+      now: expiresAt,
+    });
+    assert.deepEqual(retry.summary, {
+      processedFamilies: 1,
+      deletedFamilies: 1,
+      deletedGenerations: 1,
+      failedFamilies: 0,
+    });
+    assert.equal(
+      await database.prisma.refreshToken.count({ where: { userId } }),
+      0,
+    );
+  } finally {
+    heldLock?.release();
+    await Promise.all([
+      heldLock?.done.catch(() => {}),
+      cleanup?.catch(() => {}),
+    ]);
+    await deleteTestUser(database, userId);
+    await Promise.all([
+      database.disconnect(),
+      controlDatabase.disconnect(),
+    ]);
+  }
+});
+
+test("concurrent cleanup workers cannot double-delete a family", async () => {
   const database = createDatabaseClient(databaseUrl);
   const secondWorkerDatabase = createDatabaseClient(databaseUrl);
   const controlDatabase = createDatabaseClient(databaseUrl);
@@ -555,7 +724,7 @@ test("concurrent cleanup workers cannot double-process a family", async () => {
   const familyId = randomUUID();
   const userId = await createTestUser(database, createdAt);
   const token = refreshCredentials.generate();
-  let heldLock: HeldFamilyLock | undefined;
+  let heldRows: HeldFamilyLock | undefined;
   let firstWorker:
     | ReturnType<AuthRepository["deleteExpiredRefreshFamilies"]>
     | undefined;
@@ -571,46 +740,42 @@ test("concurrent cleanup workers cannot double-process a family", async () => {
       createdAt,
       expiresAt,
     });
-    heldLock = await holdRefreshFamilyLock(controlDatabase, familyId);
+    // Worker one acquires the advisory lock, then blocks deleting the row.
+    // Worker two must observe the held advisory lock and fail immediately.
+    heldRows = await holdRefreshFamilyRows(controlDatabase, familyId);
     firstWorker = repository.deleteExpiredRefreshFamilies({
       batchSize: 10,
       now: expiresAt,
     });
-    await waitForBlockedByBackend(database, heldLock.backendPid, 1);
+    await waitForBlockedByBackend(database, heldRows.backendPid, 1);
 
     secondWorker = secondWorkerRepository.deleteExpiredRefreshFamilies({
       batchSize: 10,
       now: expiresAt,
     });
-    await waitForBlockedByBackend(database, heldLock.backendPid, 2);
+    assert.deepEqual((await settlesWithin(secondWorker)).summary, {
+      processedFamilies: 1,
+      deletedFamilies: 0,
+      deletedGenerations: 0,
+      failedFamilies: 1,
+    });
 
-    heldLock.release();
-    const [firstSummary, secondSummary] = await Promise.all([
-      firstWorker,
-      secondWorker,
-    ]);
-    await heldLock.done;
-
-    assert.deepEqual(firstSummary.summary, {
+    heldRows.release();
+    assert.deepEqual((await firstWorker).summary, {
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 1,
       failedFamilies: 0,
     });
-    assert.deepEqual(secondSummary.summary, {
-      processedFamilies: 1,
-      deletedFamilies: 0,
-      deletedGenerations: 0,
-      failedFamilies: 0,
-    });
+    await heldRows.done;
     assert.equal(
       await database.prisma.refreshToken.count({ where: { familyId } }),
       0,
     );
   } finally {
-    heldLock?.release();
+    heldRows?.release();
     await Promise.all([
-      heldLock?.done.catch(() => {}),
+      heldRows?.done.catch(() => {}),
       firstWorker?.catch(() => {}),
       secondWorker?.catch(() => {}),
     ]);
@@ -623,7 +788,7 @@ test("concurrent cleanup workers cannot double-process a family", async () => {
   }
 });
 
-test("cleanup waits for D11 erasure and then skips the erased family", async () => {
+test("cleanup does not wait behind D11 erasure", async () => {
   const database = createDatabaseClient(databaseUrl);
   const erasureDatabase = createDatabaseClient(databaseUrl);
   const repository = createAuthRepository(database.prisma);
@@ -658,12 +823,25 @@ test("cleanup waits for D11 erasure and then skips the erased family", async () 
       batchSize: 10,
       now: expiresAt,
     });
-    await waitForBlockedByBackend(database, erasure.backendPid, 1);
+    assert.deepEqual((await settlesWithin(cleanup)).summary, {
+      processedFamilies: 1,
+      deletedFamilies: 0,
+      deletedGenerations: 0,
+      failedFamilies: 1,
+    });
+    assert.equal(
+      await database.prisma.refreshToken.count({ where: { familyId } }),
+      1,
+    );
 
     erasure.release();
     await erasure.done;
-    assert.deepEqual((await cleanup).summary, {
-      processedFamilies: 1,
+    const retry = await repository.deleteExpiredRefreshFamilies({
+      batchSize: 10,
+      now: expiresAt,
+    });
+    assert.deepEqual(retry.summary, {
+      processedFamilies: 0,
       deletedFamilies: 0,
       deletedGenerations: 0,
       failedFamilies: 0,
@@ -682,6 +860,74 @@ test("cleanup waits for D11 erasure and then skips the erased family", async () 
     await Promise.all([
       database.disconnect(),
       erasureDatabase.disconnect(),
+    ]);
+  }
+});
+
+test("cleanup shutdown and disconnect complete while a family lock is busy", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const controlDatabase = createDatabaseClient(databaseUrl);
+  const repository = createAuthRepository(database.prisma);
+  const refreshCredentials = createRefreshCredentialService();
+  const createdAt = new Date("2026-08-03T12:00:00.000Z");
+  const expiresAt = new Date("2026-09-02T12:00:00.000Z");
+  const familyId = randomUUID();
+  const userId = await createTestUser(database, createdAt);
+  const token = refreshCredentials.generate();
+  const completed = Promise.withResolvers<RefreshCleanupSummary>();
+  let heldLock: HeldFamilyLock | undefined;
+  let cleanup: ReturnType<typeof createRefreshCleanupService> | undefined;
+  let shutdown: Promise<void> | undefined;
+
+  try {
+    await createTestRefreshSession(repository, {
+      userId,
+      familyId,
+      tokenHash: token.tokenHash,
+      createdAt,
+      expiresAt,
+    });
+    heldLock = await holdRefreshFamilyLock(controlDatabase, familyId);
+    cleanup = createRefreshCleanupService({
+      repository,
+      now: () => expiresAt,
+      intervalSeconds: 3_600,
+      batchSize: 10,
+      enabled: true,
+      logger: {
+        info(object) {
+          completed.resolve(object as RefreshCleanupSummary);
+        },
+        error(object, message) {
+          completed.reject(new Error(message, { cause: object }));
+        },
+      },
+    });
+
+    cleanup.start();
+    assert.deepEqual(await settlesWithin(completed.promise, 2_000), {
+      processedFamilies: 1,
+      deletedFamilies: 0,
+      deletedGenerations: 0,
+      failedFamilies: 1,
+    });
+
+    shutdown = (async () => {
+      await cleanup?.stop();
+      await database.disconnect();
+    })();
+    await settlesWithin(shutdown, 2_000);
+  } finally {
+    await cleanup?.stop().catch(() => {});
+    heldLock?.release();
+    await Promise.all([
+      heldLock?.done.catch(() => {}),
+      shutdown?.catch(() => {}),
+    ]);
+    await deleteTestUser(controlDatabase, userId);
+    await Promise.all([
+      database.disconnect().catch(() => {}),
+      controlDatabase.disconnect(),
     ]);
   }
 });
