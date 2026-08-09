@@ -39,6 +39,7 @@ function createFakeRepository(
     processedFamilies: 0,
     deletedFamilies: 0,
     deletedGenerations: 0,
+    busyFamilies: 0,
     failedFamilies: 0,
   };
 
@@ -74,11 +75,12 @@ function createFakeRepository(
         await new Promise<void>((resolve) => {
           deferredResolver = resolve;
         });
-        return { summary: emptySummary, lastFamilyId: null };
+        return { summary: emptySummary, failures: [], lastFamilyId: null };
       }
 
       return {
         summary: entry,
+        failures: [],
         lastFamilyId:
           entry.processedFamilies > 0 ? `cursor-${calls.length}` : null,
       };
@@ -99,6 +101,7 @@ function fullBatch(batchSize: number): RefreshCleanupSummary {
     processedFamilies: batchSize,
     deletedFamilies: batchSize,
     deletedGenerations: batchSize,
+    busyFamilies: 0,
     failedFamilies: 0,
   };
 }
@@ -124,7 +127,13 @@ test("cleanup drains all full batches and stops after a short batch", async () =
   const { repository, calls } = createFakeRepository([
     fullBatch(2),
     fullBatch(2),
-    { processedFamilies: 1, deletedFamilies: 1, deletedGenerations: 1, failedFamilies: 0 },
+    {
+      processedFamilies: 1,
+      deletedFamilies: 1,
+      deletedGenerations: 1,
+      busyFamilies: 0,
+      failedFamilies: 0,
+    },
   ]);
   const cleanup = createRefreshCleanupService({
     repository,
@@ -148,6 +157,7 @@ test("cleanup drains all full batches and stops after a short batch", async () =
         processedFamilies: 5,
         deletedFamilies: 5,
         deletedGenerations: 5,
+        busyFamilies: 0,
         failedFamilies: 0,
       },
       message: "Refresh-family cleanup pass completed",
@@ -215,7 +225,7 @@ test("a failed pass is logged as an error", async () => {
   const logger = createRecordingLogger(messages);
   const failingRepository = {
     async deleteExpiredRefreshFamilies() {
-      throw new Error("database exploded");
+      throw new TypeError("postgresql://user:secret@database/internal");
     },
   } as unknown as AuthRepository;
   const cleanup = createRefreshCleanupService({
@@ -231,8 +241,8 @@ test("a failed pass is logged as an error", async () => {
     await waitForMessages(messages, 1);
 
     assert.equal(messages[0].message, "Refresh-family cleanup pass failed");
-    const logged = messages[0].object as { err?: unknown };
-    assert.equal(logged.err instanceof Error, true);
+    assert.deepEqual(messages[0].object, { errorType: "TypeError" });
+    assert.equal(JSON.stringify(messages[0]).includes("secret"), false);
   } finally {
     await cleanup.stop();
   }
