@@ -144,6 +144,19 @@ async function acquireRefreshFamilyLock(
   `;
 }
 
+async function tryAcquireRefreshFamilyLock(
+  transaction: Prisma.TransactionClient,
+  familyId: string,
+): Promise<boolean> {
+  const lockName = `${REFRESH_FAMILY_LOCK_NAME_PREFIX}${familyId}`;
+  const [result] = await transaction.$queryRaw<Array<{ acquired: boolean }>>`
+    SELECT pg_try_advisory_xact_lock(
+      hashtextextended(${lockName}::text, 0::bigint)
+    ) AS "acquired"
+  `;
+  return result?.acquired ?? false;
+}
+
 interface LockedSessionUser {
   email: string | null;
   passwordHash: string | null;
@@ -163,6 +176,21 @@ async function lockSessionUser(
   return users[0] ?? null;
 }
 
+async function lockSessionUserWithoutWaiting(
+  transaction: Prisma.TransactionClient,
+  userId: string,
+): Promise<LockedSessionUser | null> {
+  // Cleanup is best-effort: a D11 transaction already holding the exclusive
+  // user lock must win immediately and cleanup retries on the next pass.
+  const users = await transaction.$queryRaw<LockedSessionUser[]>`
+    SELECT email, password_hash AS "passwordHash"
+    FROM users
+    WHERE id = ${userId}::uuid
+    FOR SHARE NOWAIT
+  `;
+  return users[0] ?? null;
+}
+
 async function revokeActiveRefreshFamily(
   transaction: Prisma.TransactionClient,
   familyId: string,
@@ -174,11 +202,13 @@ async function revokeActiveRefreshFamily(
   });
 }
 
+type DeleteExpiredRefreshFamilyResult = number | null | "busy";
+
 async function deleteExpiredRefreshFamily(
   transaction: Prisma.TransactionClient,
   familyId: string,
   now: Date,
-): Promise<number | null> {
+): Promise<DeleteExpiredRefreshFamilyResult> {
   const resolved = await transaction.$queryRaw<Array<{ userId: string }>>`
     SELECT user_id AS "userId"
     FROM refresh_tokens
@@ -190,13 +220,18 @@ async function deleteExpiredRefreshFamily(
     return null;
   }
 
-  const user = await lockSessionUser(transaction, resolved[0].userId);
+  const user = await lockSessionUserWithoutWaiting(
+    transaction,
+    resolved[0].userId,
+  );
 
   if (user === null) {
     return null;
   }
 
-  await acquireRefreshFamilyLock(transaction, familyId);
+  if (!(await tryAcquireRefreshFamilyLock(transaction, familyId))) {
+    return "busy";
+  }
 
   const generations = await transaction.$queryRaw<
     Array<{ expiresAt: Date }>
@@ -472,10 +507,10 @@ export function createAuthRepository(
       for (const family of families) {
         summary.processedFamilies += 1;
 
-        let deletedGenerations: number | null;
+        let familyResult: DeleteExpiredRefreshFamilyResult;
 
         try {
-          deletedGenerations = await prisma.$transaction(
+          familyResult = await prisma.$transaction(
             (transaction) =>
               deleteExpiredRefreshFamily(
                 transaction,
@@ -484,19 +519,19 @@ export function createAuthRepository(
               ),
             { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
           );
-        } catch (error) {
-          // A failing family (e.g. an advisory-lock wait exceeding
-          // `query_timeout`) must not end the pass: its transaction aborted
-          // atomically and it stays behind the cursor, so the next pass
-          // retries it. The reason is reported through the summary counter;
-          // the repository has no logger.
+        } catch {
+          // FOR SHARE NOWAIT reports a busy D11 user lock as an error. It and
+          // any other family-local transaction failure stay behind the cursor
+          // for the next pass instead of aborting the whole cleanup pass.
           summary.failedFamilies += 1;
           continue;
         }
 
-        if (deletedGenerations !== null) {
+        if (familyResult === "busy") {
+          summary.failedFamilies += 1;
+        } else if (familyResult !== null) {
           summary.deletedFamilies += 1;
-          summary.deletedGenerations += deletedGenerations;
+          summary.deletedGenerations += familyResult;
         }
       }
 
