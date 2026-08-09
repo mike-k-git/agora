@@ -1,6 +1,7 @@
-import type {
-  AuthRepository,
-  RefreshCleanupSummary,
+import {
+  getRefreshCleanupFailure,
+  type AuthRepository,
+  type RefreshCleanupSummary,
 } from "./repository";
 
 export interface RefreshCleanupService {
@@ -44,6 +45,7 @@ export function createRefreshCleanupService({
       processedFamilies: 0,
       deletedFamilies: 0,
       deletedGenerations: 0,
+      busyFamilies: 0,
       failedFamilies: 0,
     };
     // Each batch starts after the last family of the previous batch, so a
@@ -65,8 +67,13 @@ export function createRefreshCleanupService({
           result.summary.deletedFamilies,
         deletedGenerations: summary.deletedGenerations +
           result.summary.deletedGenerations,
+        busyFamilies: summary.busyFamilies + result.summary.busyFamilies,
         failedFamilies: summary.failedFamilies + result.summary.failedFamilies,
       };
+
+      for (const failure of result.failures) {
+        logger.error(failure, "Refresh-family cleanup transaction failed");
+      }
 
       // A short batch means the keyset walk has reached the end of the
       // candidate set.
@@ -90,13 +97,17 @@ export function createRefreshCleanupService({
         if (
           summary.processedFamilies > 0 ||
           summary.deletedFamilies > 0 ||
+          summary.busyFamilies > 0 ||
           summary.failedFamilies > 0
         ) {
           logger.info(summary, "Refresh-family cleanup pass completed");
         }
       })
       .catch((error: unknown) => {
-        logger.error({ err: error }, "Refresh-family cleanup pass failed");
+        logger.error(
+          getRefreshCleanupFailure(error),
+          "Refresh-family cleanup pass failed",
+        );
       })
       .finally(() => {
         running = undefined;

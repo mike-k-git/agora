@@ -166,8 +166,10 @@ class MemoryAuthRepository implements AuthRepository {
         processedFamilies: 0,
         deletedFamilies: 0,
         deletedGenerations: 0,
+        busyFamilies: 0,
         failedFamilies: 0,
       },
+      failures: [],
       lastFamilyId: null,
     };
   }

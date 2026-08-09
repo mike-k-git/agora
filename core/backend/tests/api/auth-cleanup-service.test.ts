@@ -7,6 +7,7 @@ import {
 } from "../../src/modules/auth/cleanup";
 import type {
   AuthRepository,
+  RefreshCleanupFailure,
   RefreshCleanupSummary,
 } from "../../src/modules/auth/repository";
 
@@ -19,6 +20,7 @@ const emptySummary: RefreshCleanupSummary = {
   processedFamilies: 0,
   deletedFamilies: 0,
   deletedGenerations: 0,
+  busyFamilies: 0,
   failedFamilies: 0,
 };
 
@@ -27,17 +29,20 @@ function summary(
   deleted = 0,
   failed = 0,
   deletedGenerations = 0,
+  busy = 0,
 ): RefreshCleanupSummary {
   return {
     processedFamilies: processed,
     deletedFamilies: deleted,
     deletedGenerations,
+    busyFamilies: busy,
     failedFamilies: failed,
   };
 }
 
 function createFakeRepository(
   plan: Array<RefreshCleanupSummary>,
+  failurePlan: RefreshCleanupFailure[][] = [],
 ): FakeRepository {
   const calls: Array<{ batchSize: number; after?: string }> = [];
 
@@ -53,6 +58,7 @@ function createFakeRepository(
 
       return Promise.resolve({
         summary: batch,
+        failures: failurePlan.shift() ?? [],
         lastFamilyId:
           batch.processedFamilies > 0 ? `cursor-${calls.length}` : null,
       });
@@ -121,9 +127,12 @@ test("a full batch of failed families does not stall the pass", async () => {
   ]);
 });
 
-test("failed families are aggregated and reported in the pass summary", async () => {
+test("busy and failed families are aggregated and reported in the pass summary", async () => {
   let logged: { object: unknown; message: string } | undefined;
-  const repository = createFakeRepository([summary(100, 90, 10, 180)]);
+  const repository = createFakeRepository([
+    summary(100, 90, 4, 180, 6),
+    summary(10, 8, 1, 16, 1),
+  ]);
   const service = createRefreshCleanupService({
     repository: asAuthRepository(repository),
     intervalSeconds: 3_600,
@@ -143,13 +152,55 @@ test("failed families are aggregated and reported in the pass summary", async ()
 
   assert.deepEqual(logged, {
     object: {
-      processedFamilies: 100,
-      deletedFamilies: 90,
-      deletedGenerations: 180,
-      failedFamilies: 10,
+      processedFamilies: 110,
+      deletedFamilies: 98,
+      deletedGenerations: 196,
+      busyFamilies: 7,
+      failedFamilies: 5,
     },
     message: "Refresh-family cleanup pass completed",
   });
+});
+
+test("actual family failures log only sanitized metadata", async () => {
+  const errors: Array<{ object: object; message: string }> = [];
+  const repository = createFakeRepository(
+    [summary(1, 0, 1)],
+    [
+      [
+        {
+          errorType: "PrismaClientKnownRequestError",
+          errorCode: "P0001",
+        },
+      ],
+    ],
+  );
+  const service = createRefreshCleanupService({
+    repository: asAuthRepository(repository),
+    intervalSeconds: 3_600,
+    batchSize: 100,
+    enabled: true,
+    logger: {
+      info: () => {},
+      error: (object, message) => {
+        errors.push({ object, message });
+      },
+    },
+  });
+
+  service.start();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await service.stop();
+
+  assert.deepEqual(errors, [
+    {
+      object: {
+        errorType: "PrismaClientKnownRequestError",
+        errorCode: "P0001",
+      },
+      message: "Refresh-family cleanup transaction failed",
+    },
+  ]);
 });
 
 test("stop() does not hang on an in-flight pass that never finishes", async () => {
@@ -191,6 +242,7 @@ test("starting twice does not schedule a second interval", async () => {
 
         return Promise.resolve({
           summary: emptySummary,
+          failures: [],
           lastFamilyId: null,
         });
       },

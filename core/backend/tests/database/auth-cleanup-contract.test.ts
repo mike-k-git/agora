@@ -258,6 +258,51 @@ async function startControlledUserErasure(
   };
 }
 
+const FORCED_CLEANUP_FAILURE_FAMILY_ID =
+  "00000000-0000-0000-0000-0000000000ff";
+const LATER_CLEANUP_FAMILY_ID = "00000000-0000-0000-0000-000000000100";
+
+async function installCleanupFailureTrigger(
+  database: DatabaseClient,
+): Promise<void> {
+  await database.prisma.$executeRaw`
+    DROP TRIGGER IF EXISTS test_fail_refresh_cleanup_delete
+    ON refresh_tokens
+  `;
+  await database.prisma.$executeRaw`
+    CREATE OR REPLACE FUNCTION test_fail_refresh_cleanup_delete()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+    BEGIN
+      IF OLD.family_id = '00000000-0000-0000-0000-0000000000ff'::uuid THEN
+        RAISE EXCEPTION 'forced refresh cleanup failure'
+          USING ERRCODE = '55P03';
+      END IF;
+      RETURN OLD;
+    END;
+    $$
+  `;
+  await database.prisma.$executeRaw`
+    CREATE TRIGGER test_fail_refresh_cleanup_delete
+    BEFORE DELETE ON refresh_tokens
+    FOR EACH ROW
+    EXECUTE FUNCTION test_fail_refresh_cleanup_delete()
+  `;
+}
+
+async function removeCleanupFailureTrigger(
+  database: DatabaseClient,
+): Promise<void> {
+  await database.prisma.$executeRaw`
+    DROP TRIGGER IF EXISTS test_fail_refresh_cleanup_delete
+    ON refresh_tokens
+  `;
+  await database.prisma.$executeRaw`
+    DROP FUNCTION IF EXISTS test_fail_refresh_cleanup_delete()
+  `;
+}
+
 test("cleanup deletes expired families as complete units and leaves live families intact", async () => {
   const database = createDatabaseClient(databaseUrl);
   const repository = createAuthRepository(database.prisma, () => createdAt);
@@ -309,6 +354,7 @@ test("cleanup deletes expired families as complete units and leaves live familie
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 2,
+      busyFamilies: 0,
       failedFamilies: 0,
     });
     assert.equal(result.lastFamilyId, expiredFamilyId);
@@ -364,6 +410,7 @@ test("cleanup observes the strict now >= expiresAt boundary", async () => {
       processedFamilies: 0,
       deletedFamilies: 0,
       deletedGenerations: 0,
+      busyFamilies: 0,
       failedFamilies: 0,
     });
     assert.equal(beforeBoundary.lastFamilyId, null);
@@ -380,6 +427,7 @@ test("cleanup observes the strict now >= expiresAt boundary", async () => {
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 1,
+      busyFamilies: 0,
       failedFamilies: 0,
     });
     assert.equal(atBoundary.lastFamilyId, familyId);
@@ -435,6 +483,7 @@ test("cleanup never selects a family with a future generation", async () => {
       processedFamilies: 0,
       deletedFamilies: 0,
       deletedGenerations: 0,
+      busyFamilies: 0,
       failedFamilies: 0,
     });
     assert.equal(result.lastFamilyId, null);
@@ -443,6 +492,84 @@ test("cleanup never selects a family with a future generation", async () => {
       2,
     );
   } finally {
+    await deleteTestUser(database, userId);
+    await database.disconnect();
+  }
+});
+
+test("cleanup reports transaction failures separately from contention", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createAuthRepository(database.prisma);
+  const refreshCredentials = createRefreshCredentialService();
+  const createdAt = new Date("2026-08-03T12:00:00.000Z");
+  const expiresAt = new Date("2026-09-02T12:00:00.000Z");
+  const userId = await createTestUser(database, createdAt);
+  const failedToken = refreshCredentials.generate();
+  const laterToken = refreshCredentials.generate();
+
+  try {
+    await createTestRefreshSession(repository, {
+      userId,
+      familyId: FORCED_CLEANUP_FAILURE_FAMILY_ID,
+      tokenHash: failedToken.tokenHash,
+      createdAt,
+      expiresAt,
+    });
+    await createTestRefreshSession(repository, {
+      userId,
+      familyId: LATER_CLEANUP_FAMILY_ID,
+      tokenHash: laterToken.tokenHash,
+      createdAt,
+      expiresAt,
+    });
+    await installCleanupFailureTrigger(database);
+
+    const result = await repository.deleteExpiredRefreshFamilies({
+      batchSize: 10,
+      now: expiresAt,
+    });
+
+    assert.deepEqual(result.summary, {
+      processedFamilies: 2,
+      deletedFamilies: 1,
+      deletedGenerations: 1,
+      busyFamilies: 0,
+      failedFamilies: 1,
+    });
+    assert.deepEqual(result.failures, [
+      {
+        errorType: "DatabaseError",
+        errorCode: "55P03",
+      },
+    ]);
+    assert.equal(
+      await database.prisma.refreshToken.count({
+        where: { familyId: FORCED_CLEANUP_FAILURE_FAMILY_ID },
+      }),
+      1,
+    );
+    assert.equal(
+      await database.prisma.refreshToken.count({
+        where: { familyId: LATER_CLEANUP_FAMILY_ID },
+      }),
+      0,
+    );
+
+    await removeCleanupFailureTrigger(database);
+    const retry = await repository.deleteExpiredRefreshFamilies({
+      batchSize: 10,
+      now: expiresAt,
+    });
+    assert.deepEqual(retry.summary, {
+      processedFamilies: 1,
+      deletedFamilies: 1,
+      deletedGenerations: 1,
+      busyFamilies: 0,
+      failedFamilies: 0,
+    });
+    assert.deepEqual(retry.failures, []);
+  } finally {
+    await removeCleanupFailureTrigger(database);
     await deleteTestUser(database, userId);
     await database.disconnect();
   }
@@ -492,12 +619,15 @@ test("cleanup skips a family busy with rotation and retries it next pass", async
       batchSize: 10,
       now: expiresAt,
     });
-    assert.deepEqual((await settlesWithin(cleanup)).summary, {
+    const busyResult = await settlesWithin(cleanup);
+    assert.deepEqual(busyResult.summary, {
       processedFamilies: 1,
       deletedFamilies: 0,
       deletedGenerations: 0,
-      failedFamilies: 1,
+      busyFamilies: 1,
+      failedFamilies: 0,
     });
+    assert.deepEqual(busyResult.failures, []);
     assert.equal(
       await database.prisma.refreshToken.count({ where: { familyId } }),
       1,
@@ -514,6 +644,7 @@ test("cleanup skips a family busy with rotation and retries it next pass", async
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 2,
+      busyFamilies: 0,
       failedFamilies: 0,
     });
     assert.equal(
@@ -579,12 +710,15 @@ test("cleanup skips a family busy with logout and retries it next pass", async (
       batchSize: 10,
       now: expiresAt,
     });
-    assert.deepEqual((await settlesWithin(cleanup)).summary, {
+    const busyResult = await settlesWithin(cleanup);
+    assert.deepEqual(busyResult.summary, {
       processedFamilies: 1,
       deletedFamilies: 0,
       deletedGenerations: 0,
-      failedFamilies: 1,
+      busyFamilies: 1,
+      failedFamilies: 0,
     });
+    assert.deepEqual(busyResult.failures, []);
     assert.equal(
       await database.prisma.refreshToken.count({ where: { familyId } }),
       2,
@@ -601,6 +735,7 @@ test("cleanup skips a family busy with logout and retries it next pass", async (
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 2,
+      busyFamilies: 0,
       failedFamilies: 0,
     });
     assert.equal(
@@ -665,7 +800,8 @@ test("cleanup skips a busy family, deletes later candidates, and retries it", as
       processedFamilies: 2,
       deletedFamilies: 1,
       deletedGenerations: 1,
-      failedFamilies: 1,
+      busyFamilies: 1,
+      failedFamilies: 0,
     });
     assert.equal(
       await database.prisma.refreshToken.count({
@@ -690,6 +826,7 @@ test("cleanup skips a busy family, deletes later candidates, and retries it", as
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 1,
+      busyFamilies: 0,
       failedFamilies: 0,
     });
     assert.equal(
@@ -757,7 +894,8 @@ test("concurrent cleanup workers cannot double-delete a family", async () => {
       processedFamilies: 1,
       deletedFamilies: 0,
       deletedGenerations: 0,
-      failedFamilies: 1,
+      busyFamilies: 1,
+      failedFamilies: 0,
     });
 
     heldRows.release();
@@ -765,6 +903,7 @@ test("concurrent cleanup workers cannot double-delete a family", async () => {
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 1,
+      busyFamilies: 0,
       failedFamilies: 0,
     });
     await heldRows.done;
@@ -823,12 +962,15 @@ test("cleanup does not wait behind D11 erasure", async () => {
       batchSize: 10,
       now: expiresAt,
     });
-    assert.deepEqual((await settlesWithin(cleanup)).summary, {
+    const busyResult = await settlesWithin(cleanup);
+    assert.deepEqual(busyResult.summary, {
       processedFamilies: 1,
       deletedFamilies: 0,
       deletedGenerations: 0,
-      failedFamilies: 1,
+      busyFamilies: 1,
+      failedFamilies: 0,
     });
+    assert.deepEqual(busyResult.failures, []);
     assert.equal(
       await database.prisma.refreshToken.count({ where: { familyId } }),
       1,
@@ -844,6 +986,7 @@ test("cleanup does not wait behind D11 erasure", async () => {
       processedFamilies: 0,
       deletedFamilies: 0,
       deletedGenerations: 0,
+      busyFamilies: 0,
       failedFamilies: 0,
     });
     assert.equal(
@@ -909,7 +1052,8 @@ test("cleanup shutdown and disconnect complete while a family lock is busy", asy
       processedFamilies: 1,
       deletedFamilies: 0,
       deletedGenerations: 0,
-      failedFamilies: 1,
+      busyFamilies: 1,
+      failedFamilies: 0,
     });
 
     shutdown = (async () => {
@@ -964,6 +1108,7 @@ test("cleanup selects candidates in bounded batches and advances the keyset curs
       processedFamilies: 2,
       deletedFamilies: 2,
       deletedGenerations: 2,
+      busyFamilies: 0,
       failedFamilies: 0,
     });
     assert.equal(familyIds.includes(firstPass.lastFamilyId ?? ""), true);
@@ -981,6 +1126,7 @@ test("cleanup selects candidates in bounded batches and advances the keyset curs
       processedFamilies: 1,
       deletedFamilies: 1,
       deletedGenerations: 1,
+      busyFamilies: 0,
       failedFamilies: 0,
     });
     assert.equal(
@@ -996,6 +1142,7 @@ test("cleanup selects candidates in bounded batches and advances the keyset curs
       processedFamilies: 0,
       deletedFamilies: 0,
       deletedGenerations: 0,
+      busyFamilies: 0,
       failedFamilies: 0,
     });
     assert.equal(emptyPass.lastFamilyId, null);

@@ -51,11 +51,29 @@ export interface RefreshCleanupSummary {
   processedFamilies: number;
   deletedFamilies: number;
   deletedGenerations: number;
+  busyFamilies: number;
   failedFamilies: number;
+}
+
+export interface RefreshCleanupFailure {
+  errorType:
+    | "DatabaseError"
+    | "PrismaClientKnownRequestError"
+    | "PrismaClientUnknownRequestError"
+    | "PrismaClientInitializationError"
+    | "PrismaClientValidationError"
+    | "TypeError"
+    | "RangeError"
+    | "ReferenceError"
+    | "SyntaxError"
+    | "Error"
+    | "Unknown";
+  errorCode?: string;
 }
 
 export interface DeleteExpiredRefreshFamiliesResult {
   summary: RefreshCleanupSummary;
+  failures: RefreshCleanupFailure[];
   /** family_id of the last selected family, or null when no candidates remain. */
   lastFamilyId: string | null;
 }
@@ -125,6 +143,81 @@ function isEmailUniqueViolation(error: unknown): boolean {
   );
 }
 
+function getDriverErrorCode(error: unknown): string | undefined {
+  let cause: unknown;
+
+  if (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    isRecord(error.meta)
+  ) {
+    const driverError = error.meta.driverAdapterError;
+    cause = isRecord(driverError) ? driverError.cause : undefined;
+  } else if (isRecord(error)) {
+    cause = error.cause;
+  }
+
+  const originalCode = isRecord(cause) ? cause.originalCode : undefined;
+
+  return typeof originalCode === "string" && /^[0-9A-Z]{5}$/u.test(originalCode)
+    ? originalCode
+    : undefined;
+}
+
+function getSafeErrorCode(error: unknown): string | undefined {
+  const driverErrorCode = getDriverErrorCode(error);
+
+  if (driverErrorCode !== undefined) {
+    return driverErrorCode;
+  }
+
+  if (!isRecord(error) || typeof error.code !== "string") {
+    return undefined;
+  }
+
+  return /^(?:P\d{4}|[0-9A-Z]{5})$/u.test(error.code)
+    ? error.code
+    : undefined;
+}
+
+function getSafeErrorType(
+  error: unknown,
+): RefreshCleanupFailure["errorType"] {
+  if (!(error instanceof Error)) {
+    return "Unknown";
+  }
+
+  switch (error.name) {
+    case "PrismaClientKnownRequestError":
+    case "PrismaClientUnknownRequestError":
+    case "PrismaClientInitializationError":
+    case "PrismaClientValidationError":
+    case "TypeError":
+    case "RangeError":
+    case "ReferenceError":
+    case "SyntaxError":
+      return error.name;
+    default:
+      return "Error";
+  }
+}
+
+export function getRefreshCleanupFailure(
+  error: unknown,
+): RefreshCleanupFailure {
+  const driverErrorCode = getDriverErrorCode(error);
+  const errorType =
+    driverErrorCode !== undefined
+      ? "DatabaseError"
+      : getSafeErrorType(error);
+  const errorCode = driverErrorCode ?? getSafeErrorCode(error);
+
+  return errorCode === undefined ? { errorType } : { errorType, errorCode };
+}
+
+function isLockUnavailable(error: unknown): boolean {
+  return getDriverErrorCode(error) === "55P03";
+}
+
 export const REFRESH_FAMILY_LOCK_NAME_PREFIX = "agora-core:refresh-family:v1:";
 
 // The keyset cursor starts below every possible family UUID.
@@ -180,8 +273,8 @@ async function lockSessionUserWithoutWaiting(
   transaction: Prisma.TransactionClient,
   userId: string,
 ): Promise<LockedSessionUser | null> {
-  // Cleanup is best-effort: a D11 transaction already holding the exclusive
-  // user lock must win immediately and cleanup retries on the next pass.
+  // Cleanup is best-effort: any incompatible user-row lock wins immediately,
+  // and cleanup retries on the next pass. D11 erasure is one such operation.
   const users = await transaction.$queryRaw<LockedSessionUser[]>`
     SELECT email, password_hash AS "passwordHash"
     FROM users
@@ -220,10 +313,18 @@ async function deleteExpiredRefreshFamily(
     return null;
   }
 
-  const user = await lockSessionUserWithoutWaiting(
-    transaction,
-    resolved[0].userId,
-  );
+  let user: LockedSessionUser | null;
+
+  try {
+    user = await lockSessionUserWithoutWaiting(transaction, resolved[0].userId);
+  } catch (error: unknown) {
+    // Only NOWAIT contention is expected. The same SQLSTATE from any later
+    // statement remains a genuine transaction failure.
+    if (isLockUnavailable(error)) {
+      return "busy";
+    }
+    throw error;
+  }
 
   if (user === null) {
     return null;
@@ -501,8 +602,10 @@ export function createAuthRepository(
         processedFamilies: 0,
         deletedFamilies: 0,
         deletedGenerations: 0,
+        busyFamilies: 0,
         failedFamilies: 0,
       };
+      const failures: RefreshCleanupFailure[] = [];
 
       for (const family of families) {
         summary.processedFamilies += 1;
@@ -519,16 +622,14 @@ export function createAuthRepository(
               ),
             { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
           );
-        } catch {
-          // FOR SHARE NOWAIT reports a busy D11 user lock as an error. It and
-          // any other family-local transaction failure stay behind the cursor
-          // for the next pass instead of aborting the whole cleanup pass.
+        } catch (error: unknown) {
           summary.failedFamilies += 1;
+          failures.push(getRefreshCleanupFailure(error));
           continue;
         }
 
         if (familyResult === "busy") {
-          summary.failedFamilies += 1;
+          summary.busyFamilies += 1;
         } else if (familyResult !== null) {
           summary.deletedFamilies += 1;
           summary.deletedGenerations += familyResult;
@@ -537,6 +638,7 @@ export function createAuthRepository(
 
       return {
         summary,
+        failures,
         lastFamilyId:
           families.length > 0
             ? (families[families.length - 1]?.familyId ?? null)
