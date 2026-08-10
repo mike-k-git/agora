@@ -400,6 +400,34 @@ ancestors provide replay detection through the fixed family expiry; scheduled
 cleanup is a separate whole-family operation. D11 erasure is the deliberate
 early-deletion exception.
 
+Expired refresh families are removed as complete units by the scheduled
+retention cleanup. Cleanup selects candidate families by walking the
+`refresh_tokens` table in `family_id` order from a keyset cursor, in bounded
+batches of 100, considering only families whose every generation is expired at
+the strict `now >= expiresAt` boundary; a family with any future generation —
+revoked ancestors included — is never selected and is left intact. Per family,
+cleanup attempts the shared user lifecycle lock without waiting and then tries
+the same family advisory lock used by rotation and logout, preserving the
+user-to-family lock order. If any incompatible user-row lock is already held —
+D11 erasure's exclusive lifecycle lock is one example — or another family
+mutation holds the advisory lock, cleanup counts the family as busy, advances
+the cursor, and retries it on the next pass. Under acquired locks it re-reads
+every generation of the family and deletes all rows in one transaction only
+when every generation is expired. Any other family-local transaction failure
+increments the failed count and emits only a sanitized error type and code; a
+single failing family never aborts the pass. The operation is idempotent across
+concurrent workers: the family advisory lock serializes deletions, and a worker
+that re-reads an already-removed family does nothing. Cleanup runs in-process
+on a one-hour interval with a first pass at startup; the interval and batch
+size are configurable through `REFRESH_CLEANUP_INTERVAL_SECONDS` and
+`REFRESH_CLEANUP_BATCH_SIZE`, and shutdown stops the loop before database
+disconnection. Logs report only processed, deleted, busy, failed, and
+generation counts plus allowlisted failure metadata; raw credentials, token
+hashes, user IDs, family IDs, SQL parameters, and connection strings are never
+logged. Retention is bounded by the fixed 30-day family expiry, and D11 erasure
+remains the deliberate early-deletion exception. Schedule and batch defaults
+are owned by the Core team and overridable per environment by the operator.
+
 Logout accepts only the refresh credential, is idempotent, and revokes only
 its current family. Other login families remain usable. Refresh-family
 revocation prevents future refresh but does not invalidate Core access tokens

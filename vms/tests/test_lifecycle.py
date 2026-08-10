@@ -2,13 +2,14 @@ import uuid
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Decision, Outcome
 from tests.auth_helpers import bearer, service_token, user_token
 from tests.merkle_helpers import fold_path, rebuild_leaf
 
 
-async def test_lifecycle(client, chain, db_session, auth_keys):
+async def test_lifecycle(client, chain, db_session: AsyncSession, auth_keys):
     shared_unit = uuid.UUID("d189490f-4895-4926-8422-16e958ef681c")
     coowner_a = uuid.UUID("8aa0c58e-3f4d-4488-a178-68a855dd17fc")
     coowner_b = uuid.UUID("4c97a9dc-6b29-4e79-9a6e-b4c03adb1045")

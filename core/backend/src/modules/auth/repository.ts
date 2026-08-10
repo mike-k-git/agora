@@ -40,6 +40,44 @@ export interface RevokeRefreshFamilyInput {
   tokenHash: string;
 }
 
+export interface DeleteExpiredRefreshFamiliesInput {
+  batchSize: number;
+  now: Date;
+  /** Keyset cursor: only families with family_id greater than this are considered. */
+  after?: string;
+}
+
+export interface RefreshCleanupSummary {
+  processedFamilies: number;
+  deletedFamilies: number;
+  deletedGenerations: number;
+  busyFamilies: number;
+  failedFamilies: number;
+}
+
+export interface RefreshCleanupFailure {
+  errorType:
+    | "DatabaseError"
+    | "PrismaClientKnownRequestError"
+    | "PrismaClientUnknownRequestError"
+    | "PrismaClientInitializationError"
+    | "PrismaClientValidationError"
+    | "TypeError"
+    | "RangeError"
+    | "ReferenceError"
+    | "SyntaxError"
+    | "Error"
+    | "Unknown";
+  errorCode?: string;
+}
+
+export interface DeleteExpiredRefreshFamiliesResult {
+  summary: RefreshCleanupSummary;
+  failures: RefreshCleanupFailure[];
+  /** family_id of the last selected family, or null when no candidates remain. */
+  lastFamilyId: string | null;
+}
+
 export interface AuthRepository {
   createPasswordUser(email: string, passwordHash: string): Promise<PublicUser>;
   createRefreshSession(
@@ -51,6 +89,9 @@ export interface AuthRepository {
     input: RotateRefreshSessionInput,
   ): Promise<RotateRefreshSessionResult>;
   revokeRefreshFamily(input: RevokeRefreshFamilyInput): Promise<void>;
+  deleteExpiredRefreshFamilies(
+    input: DeleteExpiredRefreshFamiliesInput,
+  ): Promise<DeleteExpiredRefreshFamiliesResult>;
 }
 
 export class EmailAlreadyExistsError extends Error {
@@ -102,11 +143,91 @@ function isEmailUniqueViolation(error: unknown): boolean {
   );
 }
 
+function getDriverErrorCode(error: unknown): string | undefined {
+  let cause: unknown;
+
+  if (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    isRecord(error.meta)
+  ) {
+    const driverError = error.meta.driverAdapterError;
+    cause = isRecord(driverError) ? driverError.cause : undefined;
+  } else if (isRecord(error)) {
+    cause = error.cause;
+  }
+
+  const originalCode = isRecord(cause) ? cause.originalCode : undefined;
+
+  return typeof originalCode === "string" && /^[0-9A-Z]{5}$/u.test(originalCode)
+    ? originalCode
+    : undefined;
+}
+
+function getSafeErrorCode(error: unknown): string | undefined {
+  const driverErrorCode = getDriverErrorCode(error);
+
+  if (driverErrorCode !== undefined) {
+    return driverErrorCode;
+  }
+
+  if (!isRecord(error) || typeof error.code !== "string") {
+    return undefined;
+  }
+
+  return /^(?:P\d{4}|[0-9A-Z]{5})$/u.test(error.code)
+    ? error.code
+    : undefined;
+}
+
+function getSafeErrorType(
+  error: unknown,
+): RefreshCleanupFailure["errorType"] {
+  if (!(error instanceof Error)) {
+    return "Unknown";
+  }
+
+  switch (error.name) {
+    case "PrismaClientKnownRequestError":
+    case "PrismaClientUnknownRequestError":
+    case "PrismaClientInitializationError":
+    case "PrismaClientValidationError":
+    case "TypeError":
+    case "RangeError":
+    case "ReferenceError":
+    case "SyntaxError":
+      return error.name;
+    default:
+      return "Error";
+  }
+}
+
+export function getRefreshCleanupFailure(
+  error: unknown,
+): RefreshCleanupFailure {
+  const driverErrorCode = getDriverErrorCode(error);
+  const errorType =
+    driverErrorCode !== undefined
+      ? "DatabaseError"
+      : getSafeErrorType(error);
+  const errorCode = driverErrorCode ?? getSafeErrorCode(error);
+
+  return errorCode === undefined ? { errorType } : { errorType, errorCode };
+}
+
+function isLockUnavailable(error: unknown): boolean {
+  return getDriverErrorCode(error) === "55P03";
+}
+
+export const REFRESH_FAMILY_LOCK_NAME_PREFIX = "agora-core:refresh-family:v1:";
+
+// The keyset cursor starts below every possible family UUID.
+const ZERO_UUID = "00000000-0000-0000-0000-000000000000";
+
 async function acquireRefreshFamilyLock(
   transaction: Prisma.TransactionClient,
   familyId: string,
 ): Promise<void> {
-  const lockName = `agora-core:refresh-family:v1:${familyId}`;
+  const lockName = `${REFRESH_FAMILY_LOCK_NAME_PREFIX}${familyId}`;
 
   await transaction.$queryRaw<Array<{ acquired: number }>>`
     SELECT 1::integer AS "acquired"
@@ -114,6 +235,19 @@ async function acquireRefreshFamilyLock(
       hashtextextended(${lockName}::text, 0::bigint)
     )
   `;
+}
+
+async function tryAcquireRefreshFamilyLock(
+  transaction: Prisma.TransactionClient,
+  familyId: string,
+): Promise<boolean> {
+  const lockName = `${REFRESH_FAMILY_LOCK_NAME_PREFIX}${familyId}`;
+  const [result] = await transaction.$queryRaw<Array<{ acquired: boolean }>>`
+    SELECT pg_try_advisory_xact_lock(
+      hashtextextended(${lockName}::text, 0::bigint)
+    ) AS "acquired"
+  `;
+  return result?.acquired ?? false;
 }
 
 interface LockedSessionUser {
@@ -135,6 +269,21 @@ async function lockSessionUser(
   return users[0] ?? null;
 }
 
+async function lockSessionUserWithoutWaiting(
+  transaction: Prisma.TransactionClient,
+  userId: string,
+): Promise<LockedSessionUser | null> {
+  // Cleanup is best-effort: any incompatible user-row lock wins immediately,
+  // and cleanup retries on the next pass. D11 erasure is one such operation.
+  const users = await transaction.$queryRaw<LockedSessionUser[]>`
+    SELECT email, password_hash AS "passwordHash"
+    FROM users
+    WHERE id = ${userId}::uuid
+    FOR SHARE NOWAIT
+  `;
+  return users[0] ?? null;
+}
+
 async function revokeActiveRefreshFamily(
   transaction: Prisma.TransactionClient,
   familyId: string,
@@ -144,6 +293,69 @@ async function revokeActiveRefreshFamily(
     where: { familyId, revokedAt: null },
     data: { revokedAt },
   });
+}
+
+type DeleteExpiredRefreshFamilyResult = number | null | "busy";
+
+async function deleteExpiredRefreshFamily(
+  transaction: Prisma.TransactionClient,
+  familyId: string,
+  now: Date,
+): Promise<DeleteExpiredRefreshFamilyResult> {
+  const resolved = await transaction.$queryRaw<Array<{ userId: string }>>`
+    SELECT user_id AS "userId"
+    FROM refresh_tokens
+    WHERE family_id = ${familyId}::uuid
+    LIMIT 1
+  `;
+
+  if (resolved.length === 0) {
+    return null;
+  }
+
+  let user: LockedSessionUser | null;
+
+  try {
+    user = await lockSessionUserWithoutWaiting(transaction, resolved[0].userId);
+  } catch (error: unknown) {
+    // Only NOWAIT contention is expected. The same SQLSTATE from any later
+    // statement remains a genuine transaction failure.
+    if (isLockUnavailable(error)) {
+      return "busy";
+    }
+    throw error;
+  }
+
+  if (user === null) {
+    return null;
+  }
+
+  if (!(await tryAcquireRefreshFamilyLock(transaction, familyId))) {
+    return "busy";
+  }
+
+  const generations = await transaction.$queryRaw<
+    Array<{ expiresAt: Date }>
+  >`
+    SELECT expires_at AS "expiresAt"
+    FROM refresh_tokens
+    WHERE family_id = ${familyId}::uuid
+  `;
+
+  if (
+    generations.length === 0 ||
+    generations.some(
+      (generation) => now.getTime() < generation.expiresAt.getTime(),
+    )
+  ) {
+    return null;
+  }
+
+  const deleted = await transaction.refreshToken.deleteMany({
+    where: { familyId },
+  });
+
+  return deleted.count;
 }
 
 export function createAuthRepository(
@@ -368,6 +580,70 @@ export function createAuthRepository(
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
       );
+    },
+    async deleteExpiredRefreshFamilies(input) {
+      // Candidates are selected in family_id order from a keyset cursor, and
+      // only families where no generation outlives `now` are candidates. The
+      // cursor keeps the drain cost linear instead of re-walking the live
+      // families at the head of the index on every batch, and the HAVING
+      // clause guarantees that every selected family can be deleted.
+      const families = await prisma.$queryRaw<
+        Array<{ userId: string; familyId: string }>
+      >`
+        SELECT user_id AS "userId", family_id AS "familyId"
+        FROM refresh_tokens
+        WHERE family_id > ${input.after ?? ZERO_UUID}::uuid
+        GROUP BY family_id, user_id
+        HAVING max(expires_at) <= ${input.now}
+        ORDER BY family_id
+        LIMIT ${input.batchSize}
+      `;
+      const summary: RefreshCleanupSummary = {
+        processedFamilies: 0,
+        deletedFamilies: 0,
+        deletedGenerations: 0,
+        busyFamilies: 0,
+        failedFamilies: 0,
+      };
+      const failures: RefreshCleanupFailure[] = [];
+
+      for (const family of families) {
+        summary.processedFamilies += 1;
+
+        let familyResult: DeleteExpiredRefreshFamilyResult;
+
+        try {
+          familyResult = await prisma.$transaction(
+            (transaction) =>
+              deleteExpiredRefreshFamily(
+                transaction,
+                family.familyId,
+                input.now,
+              ),
+            { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+          );
+        } catch (error: unknown) {
+          summary.failedFamilies += 1;
+          failures.push(getRefreshCleanupFailure(error));
+          continue;
+        }
+
+        if (familyResult === "busy") {
+          summary.busyFamilies += 1;
+        } else if (familyResult !== null) {
+          summary.deletedFamilies += 1;
+          summary.deletedGenerations += familyResult;
+        }
+      }
+
+      return {
+        summary,
+        failures,
+        lastFamilyId:
+          families.length > 0
+            ? (families[families.length - 1]?.familyId ?? null)
+            : null,
+      };
     },
   };
 }

@@ -9,6 +9,7 @@ are required only when running Core tooling outside containers.
 git clone --recurse-submodules <repo-url> agora
 cd agora
 cp .env.example .env.dev    # fill in any required values
+make hooks
 make dev-detach
 ```
 
@@ -16,6 +17,10 @@ make dev-detach
 # if already cloned without submodules
 git submodule update --init --recursive   # forge-std, for the Foundry suite
 ```
+
+> Note: Git hooks live in `.git/hooks`, which is local to each clone and never
+> checked in. `make hooks` points git at the versioned `.githooks` directory
+> instead, by setting `core.hooksPath`. Run it once per clone.
 
 Services:
 

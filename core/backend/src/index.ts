@@ -1,6 +1,7 @@
 import { buildApp } from "./app";
 import { getEnvironment } from "./config/environment";
 import { createDatabaseClient } from "./database/prisma";
+import { createRefreshCleanupService } from "./modules/auth/cleanup";
 import { createAccessTokenService } from "./modules/auth/access-token";
 import { createPasswordService } from "./modules/auth/password";
 import { createRefreshCredentialService } from "./modules/auth/refresh-credential";
@@ -14,8 +15,9 @@ async function start(): Promise<void> {
   const accessTokens = createAccessTokenService(
     environment.CORE_ACCESS_TOKEN_SECRET,
   );
+  const repository = createAuthRepository(database.prisma);
   const auth = createAuthService({
-    repository: createAuthRepository(database.prisma),
+    repository,
     passwords,
     accessTokens,
     refreshCredentials: createRefreshCredentialService(),
@@ -24,6 +26,13 @@ async function start(): Promise<void> {
     auth,
     database,
     documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
+  });
+  const refreshCleanup = createRefreshCleanupService({
+    repository,
+    intervalSeconds: environment.REFRESH_CLEANUP_INTERVAL_SECONDS,
+    batchSize: environment.REFRESH_CLEANUP_BATCH_SIZE,
+    enabled: environment.REFRESH_CLEANUP_ENABLED,
+    logger: app.log,
   });
   let shutdownStarted = false;
 
@@ -34,6 +43,13 @@ async function start(): Promise<void> {
 
     shutdownStarted = true;
     app.log.info({ signal }, "Shutting down Core backend");
+
+    try {
+      await refreshCleanup.stop();
+    } catch (error) {
+      app.log.error({ err: error }, "Refresh cleanup shutdown failed");
+      process.exitCode = 1;
+    }
 
     try {
       await app.close();
@@ -59,6 +75,7 @@ async function start(): Promise<void> {
 
   try {
     await app.listen({ host: "0.0.0.0", port: environment.PORT });
+    refreshCleanup.start();
   } catch (error) {
     app.log.error({ err: error }, "Core backend startup failed");
     await database.disconnect();

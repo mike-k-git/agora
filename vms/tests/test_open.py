@@ -1,8 +1,14 @@
+import asyncio
 import uuid
+from decimal import Decimal
 
 import pytest
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import chain as real_chain
 from app.main import app
+from app.models import Motion, MotionStatus, QuorumBasis, RosterCommitment, RosterEntry
 from tests.auth_helpers import bearer, service_token
 from tests.merkle_helpers import (
     node,
@@ -112,3 +118,493 @@ async def test_roster_verifies_against_anchored_root(client, weight, chain, auth
 
     assert len(leaves) == 2
     assert node(leaves[0], leaves[1]) == anchored_root
+
+
+async def test_same_open_twice(client, auth_keys, chain):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r2.status_code == 200
+
+    assert r.json() == r2.json()
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    assert len(logs) == 1
+
+
+async def test_re_open_with_different_roster(client, auth_keys, chain):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    payload["roster"][0]["weight"] = 3
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r2.status_code == 409
+    assert r2.json()["detail"] == "motion exists with different roster"
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    assert len(logs) == 1
+
+
+async def test_re_open_with_different_threshold(client, auth_keys, chain):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    payload["threshold"] = 0.1
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r2.status_code == 409
+    assert r2.json()["detail"] == "motion exists with different parameters"
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    assert len(logs) == 1
+
+
+async def test_crash_recovery(client, auth_keys, chain, db_session: AsyncSession):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    user_id2 = uuid.uuid4()
+
+    motion = Motion(
+        id=motion_id,
+        threshold=Decimal("0.5"),
+        quorum_basis=QuorumBasis.headcount,
+        quorum_threshold=Decimal("0.5"),
+    )
+
+    db_session.add(motion)
+    await db_session.flush()
+
+    entry_1 = RosterEntry(
+        motion_id=motion_id,
+        user_id=user_id,
+        unit_id=unit_id,
+        weight=Decimal("2.5"),
+    )
+
+    entry_2 = RosterEntry(
+        motion_id=motion_id,
+        user_id=user_id2,
+        unit_id=unit_id2,
+        weight=Decimal("1.0"),
+    )
+    db_session.add(entry_1)
+    db_session.add(entry_2)
+    await db_session.commit()
+
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{user_id!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{user_id2!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    assert len(logs) == 1
+
+
+async def test_anchor_succeeds_but_receipt_is_lost(
+    client, auth_keys, chain, monkeypatch
+):
+    real_commit = real_chain.commit
+
+    async def anchor_then_die(*args, **kwargs):
+        await real_commit(*args, **kwargs)
+        raise RuntimeError("receipt lost")
+
+    monkeypatch.setattr(real_chain, "commit", anchor_then_die)
+
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    assert len(logs) == 1
+
+    assert r.json()["tx_hash"] == logs[0]["transactionHash"].hex()
+
+
+async def test_broadcast_fails_then_retry_succeeds(
+    client, auth_keys, chain, monkeypatch, db_session: AsyncSession
+):
+    real_commit = real_chain.commit
+
+    async def die_before_broadcast(*args, **kwargs):
+        raise RuntimeError("broadcast fails")
+
+    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 500
+
+    assert r.json()["detail"] == "anchoring failed and nothing is on chain"
+
+    motion = await db_session.get(Motion, motion_id, populate_existing=True)
+    assert motion and motion.motion_status == MotionStatus.anchoring
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    assert len(logs) == 0
+
+    monkeypatch.setattr(real_chain, "commit", real_commit)
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r2.status_code == 200
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+    assert len(logs) == 1
+
+    assert r2.json()["tx_hash"] == logs[0]["transactionHash"].hex()
+
+
+async def test_proof_row_conflict(
+    client, auth_keys, chain, monkeypatch, db_session: AsyncSession
+):
+    real_commit = real_chain.commit
+
+    async def anchor_then_lose_the_race(w3, contract, motion_id, kind, root, key):
+        receipt = await real_commit(w3, contract, motion_id, kind, root, key)
+        db_session.add(
+            RosterCommitment(
+                motion_id=motion_id,
+                merkle_root=root.hex(),
+                signature="",
+                anchored_tx=receipt["transactionHash"].hex(),
+            )
+        )
+        await db_session.execute(
+            update(Motion)
+            .where(Motion.id == motion_id)
+            .values(motion_status=MotionStatus.open)
+        )
+        await db_session.commit()
+        return receipt
+
+    monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
+
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    proofs = (
+        await db_session.scalars(
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+        )
+    ).all()
+
+    assert len(proofs) == 1
+    assert r.json()["tx_hash"] == proofs[0].anchored_tx
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+    assert len(logs) == 1
+
+
+async def test_proof_row_conflict_different_root(
+    client, auth_keys, chain, monkeypatch, db_session: AsyncSession
+):
+    real_commit = real_chain.commit
+
+    async def anchor_then_lose_the_race(w3, contract, motion_id, kind, root, key):
+        receipt = await real_commit(w3, contract, motion_id, kind, root, key)
+        db_session.add(
+            RosterCommitment(
+                motion_id=motion_id,
+                merkle_root=(b"\x00" * 32).hex(),
+                signature="",
+                anchored_tx=receipt["transactionHash"].hex(),
+            )
+        )
+        await db_session.execute(
+            update(Motion)
+            .where(Motion.id == motion_id)
+            .values(motion_status=MotionStatus.open)
+        )
+        await db_session.commit()
+        return receipt
+
+    monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
+
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == "motion already has a proof row with a different root"
+
+
+async def test_concurrent_opens_anchor_once(
+    client, auth_keys, chain, db_session: AsyncSession
+):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r1, r2 = await asyncio.gather(
+        client.post("/motions/open", json=payload, headers=bearer(service_token())),
+        client.post("/motions/open", json=payload, headers=bearer(service_token())),
+    )
+
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert r1.json() == r2.json()
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+    assert len(logs) == 1
+
+    roster_commitments = (
+        await db_session.scalars(
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+        )
+    ).all()
+
+    assert len(roster_commitments) == 1

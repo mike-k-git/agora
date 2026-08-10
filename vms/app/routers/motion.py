@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Response, status
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from app import chain
@@ -17,6 +18,7 @@ from app.deps import (
     SessionDep,
     W3Dep,
 )
+from app.lifecycle import anchor_and_record
 from app.merkle import (
     ballot_leaf,
     canonical_weight,
@@ -46,11 +48,13 @@ from app.schemas import (
     BallotCreate,
     BallotReceipt,
     MotionOpen,
+    MotionState,
     Receipt,
     RosterEntryRead,
     RosterResponce,
     SignedRoot,
     TallyResponce,
+    TxHash,
 )
 from app.signing import sign
 from app.verify import verify_root
@@ -60,7 +64,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/motions", tags=["motions"])
 
 
-@router.post("/open")
+@router.post("/open", response_model=TxHash)
 async def open_motion(
     body: MotionOpen,
     session: SessionDep,
@@ -74,36 +78,45 @@ async def open_motion(
         )
 
     try:
-        units = collapse(body.roster).items()
+        _ = collapse((e.unit_id, e.weight) for e in body.roster)
     except ValueError as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail="weight mismatch"
         ) from exc
 
-    leaves = [roster_leaf(body.id, unit_id, weight) for unit_id, weight in units]
-
-    root = merkle_root(leaves)
-
-    motion = Motion(
-        id=body.id,
-        threshold=body.threshold,
-        quorum_basis=body.quorum_basis,
-        quorum_threshold=body.quorum_threshold,
+    await session.execute(
+        pg_insert(Motion)
+        .values(
+            id=body.id,
+            threshold=body.threshold,
+            quorum_basis=body.quorum_basis,
+            quorum_threshold=body.quorum_threshold,
+        )
+        .on_conflict_do_nothing(index_elements=["id"])
     )
-    session.add(motion)
 
-    try:
-        await session.flush()
-    except IntegrityError as exc:
-        await session.rollback()
-        existing_entries = (
-            await session.scalars(
-                select(RosterEntry).where(RosterEntry.motion_id == body.id)
-            )
-        ).all()
+    motion = await lock_motion(body.id, session)
 
+    if (
+        motion.threshold != body.threshold
+        or motion.quorum_basis != body.quorum_basis
+        or motion.quorum_threshold != body.quorum_threshold
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="motion exists with different parameters",
+        )
+    roster_entries = (
+        await session.scalars(
+            select(RosterEntry).where(RosterEntry.motion_id == body.id)
+        )
+    ).all()
+
+    is_new = not roster_entries
+
+    if not is_new:
         old_roster = {
-            (e.user_id, e.unit_id, canonical_weight(e.weight)) for e in existing_entries
+            (e.user_id, e.unit_id, canonical_weight(e.weight)) for e in roster_entries
         }
         new_roster = {
             (e.user_id, e.unit_id, canonical_weight(e.weight)) for e in body.roster
@@ -111,66 +124,73 @@ async def open_motion(
 
         if old_roster != new_roster:
             raise HTTPException(
-                status.HTTP_409_CONFLICT, detail="motion exist with different roster"
-            ) from exc
+                status.HTTP_409_CONFLICT, detail="motion exists with different roster"
+            )
 
-        existing_commitment = await session.scalar(
-            select(RosterCommitment).where(RosterCommitment.motion_id == body.id)
-        )
+    roster_commitment = await session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == body.id)
+    )
 
-        if existing_commitment:
-            return {"tx_hash": existing_commitment.anchored_tx}
+    if roster_commitment:
+        return {"tx_hash": roster_commitment.anchored_tx}
 
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="motion exists, but not anchored"
-        ) from exc
-
-    for entry in body.roster:
-        roster_entry = RosterEntry(
-            motion_id=motion.id,
-            user_id=entry.user_id,
-            unit_id=entry.unit_id,
-            weight=entry.weight,
-        )
-        session.add(roster_entry)
-
+    if is_new:
+        for entry in body.roster:
+            roster_entry = RosterEntry(
+                motion_id=motion.id,
+                user_id=entry.user_id,
+                unit_id=entry.unit_id,
+                weight=entry.weight,
+            )
+            session.add(roster_entry)
     try:
-        await session.flush()
+        await session.commit()
     except IntegrityError as exc:
         await session.rollback()
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail="duplicate user in roster"
         ) from exc
 
+    roster_entries = (
+        await session.scalars(
+            select(RosterEntry).where(RosterEntry.motion_id == body.id)
+        )
+    ).all()
+    units = collapse((e.unit_id, e.weight) for e in roster_entries).items()
+
+    leaves = [roster_leaf(body.id, unit_id, weight) for unit_id, weight in units]
+
+    root = merkle_root(leaves)
+
     sig = sign(root, settings.anchor_wallet_private_key)
-    try:
-        receipt = await chain.commit(
-            w3,
-            contract,
-            motion.id,
-            chain.Kind.ROSTER_ROOT,
-            root,
-            settings.anchor_wallet_private_key,
+
+    # release the read snapshot before the RPC
+    await session.commit()
+
+    async def load_proof() -> tuple[str, str] | None:
+        proof = await session.scalar(
+            select(RosterCommitment).where(RosterCommitment.motion_id == body.id)
         )
-    except Exception as exc:
-        motion.motion_status = MotionStatus.anchor_failed
-        await session.commit()
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="anchoring failed"
-        ) from exc
-    else:
-        roster_commitment = RosterCommitment(
-            motion_id=motion.id,
-            merkle_root=root.hex(),
-            signature=sig.hex(),
-            anchored_tx=receipt["transactionHash"].hex(),
+        return None if proof is None else (proof.merkle_root, proof.anchored_tx)
+
+    return {
+        "tx_hash": await anchor_and_record(
+            session=session,
+            w3=w3,
+            contract=contract,
+            motion=motion,
+            kind=chain.Kind.ROSTER_ROOT,
+            root=root,
+            terminal_status=MotionStatus.open,
+            build_proof=lambda tx: RosterCommitment(
+                motion_id=body.id,
+                merkle_root=root.hex(),
+                signature=sig.hex(),
+                anchored_tx=tx,
+            ),
+            load_proof=load_proof,
         )
-        session.add(roster_commitment)
-        motion.motion_status = MotionStatus.open
-        await session.commit()
-        return {
-            "tx_hash": receipt["transactionHash"].hex(),
-        }
+    }
 
 
 # Users vote while a motion is open; a vote can be changed any number of times.
@@ -275,7 +295,7 @@ async def withdraw(
 # Voting closes once a motion is sealed; an admin triggers sealing manually.
 
 
-@router.post("/{motion_id}/seal")
+@router.post("/{motion_id}/seal", response_model=TxHash)
 async def seal(
     motion_id: uuid.UUID,
     session: SessionDep,
@@ -286,8 +306,20 @@ async def seal(
 ):
     motion = await lock_motion(motion_id=motion.id, session=session)
 
+    if motion.motion_status == MotionStatus.sealed:
+        decision = await session.scalar(
+            select(Decision).where(Decision.motion_id == motion_id)
+        )
+        if decision is None:
+            raise HTTPException(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="decision does not exist for sealed motion",
+            )
+
+        return {"tx_hash": decision.anchored_tx}
+
     if motion.motion_status not in (MotionStatus.open, MotionStatus.sealing):
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="already sealed")
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
 
     motion.motion_status = MotionStatus.sealing
 
@@ -313,63 +345,46 @@ async def seal(
         live_ballots, collapsed_units, motion.quorum_basis, motion.quorum_threshold
     )
     outcome = decide(yes, no, quorum_met, motion.threshold)
+
     sig = sign(root, settings.anchor_wallet_private_key)
-    try:
-        receipt = await chain.commit(
-            w3,
-            contract,
-            motion.id,
-            chain.Kind.SEALED_ROOT,
-            root,
-            settings.anchor_wallet_private_key,
-        )
-    except Exception as exc:
-        on_chain_commitment = await contract.functions.commitments(
-            chain.to_subject_id(motion.id), chain.Kind.SEALED_ROOT
-        ).call()
-        if on_chain_commitment == root:
-            logs = await contract.events.Committed().get_logs(
-                from_block=0,
-                argument_filters={"subjectId": chain.to_subject_id(motion.id)},
-            )
-            sealed = [
-                log for log in logs if log["args"]["kind"] == chain.Kind.SEALED_ROOT
-            ]
-            if not sealed:
-                raise HTTPException(
-                    status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    "root matches on-chain but no Committed log found",
-                ) from exc
-            tx = sealed[-1]["transactionHash"].hex()
-            motion.motion_status = MotionStatus.closed
-        else:
-            motion.motion_status = MotionStatus.seal_failed
-            await session.commit()
-            raise HTTPException(
-                status.HTTP_500_INTERNAL_SERVER_ERROR, detail="sealing failed"
-            ) from exc
-    else:
-        tx = receipt["transactionHash"].hex()
-        motion.motion_status = MotionStatus.closed
 
     roster_commitment_id = await session.scalar(
         select(RosterCommitment.id).where(RosterCommitment.motion_id == motion.id)
     )
-    decision = Decision(
-        motion_id=motion.id,
-        roster_commitment_id=roster_commitment_id,
-        outcome=outcome,
-        tally_yes=yes,
-        tally_no=no,
-        quorum_met=quorum_met,
-        sealed_root=root.hex(),
-        anchored_tx=tx,
-        sealed_at=datetime.now(UTC),
-        signature=sig.hex(),
-    )
-    session.add(decision)
+
+    # release the read snapshot before the RPC
     await session.commit()
-    return
+
+    async def load_proof() -> tuple[str, str] | None:
+        proof = await session.scalar(
+            select(Decision).where(Decision.motion_id == motion_id)
+        )
+        return None if proof is None else (proof.sealed_root, proof.anchored_tx)
+
+    return {
+        "tx_hash": await anchor_and_record(
+            session=session,
+            w3=w3,
+            contract=contract,
+            motion=motion,
+            kind=chain.Kind.SEALED_ROOT,
+            root=root,
+            terminal_status=MotionStatus.sealed,
+            build_proof=lambda tx: Decision(
+                motion_id=motion_id,
+                roster_commitment_id=roster_commitment_id,
+                outcome=outcome,
+                tally_yes=yes,
+                tally_no=no,
+                quorum_met=quorum_met,
+                sealed_root=root.hex(),
+                anchored_tx=tx,
+                sealed_at=datetime.now(UTC),
+                signature=sig.hex(),
+            ),
+            load_proof=load_proof,
+        )
+    }
 
 
 # Per-voter receipt: contains choice, weight, salt, and the path to the root.
@@ -383,8 +398,8 @@ async def receipt(
     motion: MotionDep,
     service: CurrentServiceDep,
 ):
-    if motion.motion_status != MotionStatus.closed:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not closed")
+    if motion.motion_status != MotionStatus.sealed:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not sealed")
 
     live_ballots = await get_live_ballots(motion.id, session)
 
@@ -406,7 +421,7 @@ async def receipt(
     if not decision:
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="closed motion does not have a decision",
+            detail="decision does not exist for sealed motion",
         )
 
     verify_root(leaves, decision.sealed_root)
@@ -434,8 +449,8 @@ async def published_tally(
     motion: MotionDep,
     service: CurrentServiceDep,
 ):
-    if motion.motion_status != MotionStatus.closed:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not closed")
+    if motion.motion_status != MotionStatus.sealed:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not sealed")
 
     decision = await session.scalar(
         select(Decision).where(Decision.motion_id == motion.id)
@@ -444,7 +459,7 @@ async def published_tally(
     if not decision:
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="closed motion does not have a decision",
+            detail="decision does not exist for sealed motion",
         )
 
     return TallyResponce(
@@ -469,7 +484,7 @@ async def published_roster(
     if motion.motion_status not in (
         MotionStatus.open,
         MotionStatus.sealing,
-        MotionStatus.closed,
+        MotionStatus.sealed,
     ):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion was not opened")
 
@@ -505,4 +520,47 @@ async def published_roster(
             RosterEntryRead(unit_id=unit_id, weight=weight)
             for unit_id, weight in collapsed_units.items()
         ],
+    )
+
+
+@router.get("/{motion_id}", response_model=MotionState)
+async def motion_state(
+    motion_id: uuid.UUID,
+    motion: MotionDep,
+    service: CurrentServiceDep,
+    session: SessionDep,
+    contract: ContractDep,
+):
+    if motion.motion_status in (MotionStatus.sealing, MotionStatus.sealed):
+        anchored_tx = await session.scalar(
+            select(Decision.anchored_tx).where(Decision.motion_id == motion_id)
+        )
+    else:
+        anchored_tx = await session.scalar(
+            select(RosterCommitment.anchored_tx).where(
+                RosterCommitment.motion_id == motion_id
+            )
+        )
+
+    on_chain = None
+    if motion.motion_status in (MotionStatus.anchoring, MotionStatus.sealing):
+        kind = (
+            chain.Kind.ROSTER_ROOT
+            if motion.motion_status is MotionStatus.anchoring
+            else chain.Kind.SEALED_ROOT
+        )
+        try:
+            root = await contract.functions.commitments(
+                chain.to_subject_id(motion_id), kind
+            ).call()
+        except Exception:
+            logger.warning("chain read failed for motion %s", motion_id, exc_info=True)
+        else:
+            on_chain = root != b"\x00" * 32
+
+    return MotionState(
+        motion_id=motion_id,
+        motion_status=motion.motion_status,
+        anchored_tx=anchored_tx,
+        on_chain=on_chain,
     )

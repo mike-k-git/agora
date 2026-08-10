@@ -17,6 +17,7 @@ import {
 import { createRefreshCredentialService } from "../../src/modules/auth/refresh-credential";
 import {
   createAuthRepository,
+  REFRESH_FAMILY_LOCK_NAME_PREFIX,
   type AuthRepository,
 } from "../../src/modules/auth/repository";
 import {
@@ -102,7 +103,7 @@ async function holdRefreshFamilyLock(
 ): Promise<HeldFamilyLock> {
   const acquired = Promise.withResolvers<number>();
   const released = Promise.withResolvers<void>();
-  const lockName = `agora-core:refresh-family:v1:${familyId}`;
+  const lockName = `${REFRESH_FAMILY_LOCK_NAME_PREFIX}${familyId}`;
   const done = database.prisma.$transaction(
     async (transaction) => {
       const [{ backendPid }] = await transaction.$queryRaw<

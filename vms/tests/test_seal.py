@@ -2,13 +2,17 @@ import asyncio
 import json
 import shutil
 import uuid
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Decision, MotionStatus, Outcome
+from app import chain as real_chain
+from app.main import app
+from app.models import Decision, Motion, MotionStatus, Outcome, RosterCommitment
 from app.queries import get_live_ballots, lock_motion
 from tests.auth_helpers import bearer, service_token, user_token
 from tests.merkle_helpers import fold_path, rebuild_leaf
@@ -433,3 +437,410 @@ async def test_interleave_seal(
         assert receipt.json()["choice"] == "yes"
 
         assert len(await get_live_ballots(motion_id, db_session)) == 2
+
+
+async def test_seal_twice(client, auth_keys, chain):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    r2 = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+    assert r2.status_code == 200
+
+    r3 = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+    assert r3.status_code == 200
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    assert r2.json() == r3.json()
+    assert len(logs) == 2
+    assert sorted([logs[0]["args"]["kind"], logs[1]["args"]["kind"]]) == [
+        real_chain.Kind.ROSTER_ROOT,
+        real_chain.Kind.SEALED_ROOT,
+    ]
+
+
+async def test_crash_between_sealing_and_anchor(
+    client, auth_keys, chain, db_session: AsyncSession
+):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    await db_session.execute(
+        update(Motion)
+        .where(Motion.id == motion_id)
+        .values(motion_status=MotionStatus.sealing)
+    )
+    await db_session.commit()
+
+    r2 = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+    assert r2.status_code == 200
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    assert len(logs) == 2
+    assert sorted([logs[0]["args"]["kind"], logs[1]["args"]["kind"]]) == [
+        real_chain.Kind.ROSTER_ROOT,
+        real_chain.Kind.SEALED_ROOT,
+    ]
+
+    r3 = await client.get(
+        f"/motions/{motion_id!s}/tally", headers=bearer(service_token())
+    )
+
+    assert r3.status_code == 200
+    assert r3.json()["motion_id"] == str(motion_id)
+    assert r3.json()["outcome"] == Outcome.no_quorum
+    assert r2.json()["tx_hash"] == r3.json()["anchored_tx"]
+
+
+async def test_anchor_succeeds_but_receipt_is_lost(
+    client, chain, monkeypatch, auth_keys
+):
+    real_commit = real_chain.commit
+
+    async def anchor_then_die(*args, **kwargs):
+        await real_commit(*args, **kwargs)
+        raise RuntimeError("receipt lost")
+
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    monkeypatch.setattr(real_chain, "commit", anchor_then_die)
+
+    r2 = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+    assert r2.status_code == 200
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    assert len(logs) == 2
+    assert sorted([logs[0]["args"]["kind"], logs[1]["args"]["kind"]]) == [
+        real_chain.Kind.ROSTER_ROOT,
+        real_chain.Kind.SEALED_ROOT,
+    ]
+
+    sealed_log = next(
+        log for log in logs if log["args"]["kind"] == real_chain.Kind.SEALED_ROOT
+    )
+    assert r2.json()["tx_hash"] == sealed_log["transactionHash"].hex()
+
+
+async def test_broadcast_fails_then_retry_succeeds(
+    client, auth_keys, chain, monkeypatch, db_session
+):
+    real_commit = real_chain.commit
+
+    async def die_before_broadcast(*args, **kwargs):
+        raise RuntimeError("broadcast fails")
+
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+
+    r2 = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+    assert r2.status_code == 500
+    assert r2.json()["detail"] == "anchoring failed and nothing is on chain"
+
+    motion = await db_session.get(Motion, motion_id, populate_existing=True)
+    assert motion.motion_status == MotionStatus.sealing
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    assert len(logs) == 1
+    assert logs[0]["args"]["kind"] == real_chain.Kind.ROSTER_ROOT
+
+    monkeypatch.setattr(real_chain, "commit", real_commit)
+
+    r3 = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+    assert r3.status_code == 200
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    assert len(logs) == 2
+    assert sorted([logs[0]["args"]["kind"], logs[1]["args"]["kind"]]) == [
+        real_chain.Kind.ROSTER_ROOT,
+        real_chain.Kind.SEALED_ROOT,
+    ]
+
+    sealed_log = next(
+        log for log in logs if log["args"]["kind"] == real_chain.Kind.SEALED_ROOT
+    )
+    assert r3.json()["tx_hash"] == sealed_log["transactionHash"].hex()
+
+
+async def test_proof_row_conflict(
+    client, auth_keys, chain, monkeypatch, db_session: AsyncSession
+):
+    real_commit = real_chain.commit
+
+    async def anchor_then_lose_the_race(w3, contract, motion_id, kind, root, key):
+        receipt = await real_commit(w3, contract, motion_id, kind, root, key)
+        roster_commitment_id = await db_session.scalar(
+            select(RosterCommitment.id).where(RosterCommitment.motion_id == motion_id)
+        )
+        db_session.add(
+            Decision(
+                motion_id=motion_id,
+                roster_commitment_id=roster_commitment_id,
+                outcome=Outcome.passed,
+                tally_yes=Decimal("12"),
+                tally_no=Decimal("31"),
+                quorum_met=True,
+                sealed_root=root.hex(),
+                anchored_tx=receipt["transactionHash"].hex(),
+                sealed_at=datetime.now(UTC),
+                signature="",
+            )
+        )
+        await db_session.execute(
+            update(Motion)
+            .where(Motion.id == motion_id)
+            .values(motion_status=MotionStatus.sealed)
+        )
+        await db_session.commit()
+        return receipt
+
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == 200
+
+    monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
+
+    r2 = await client.post(
+        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+    )
+    assert r2.status_code == 200
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    assert len(logs) == 2
+    assert sorted([logs[0]["args"]["kind"], logs[1]["args"]["kind"]]) == [
+        real_chain.Kind.ROSTER_ROOT,
+        real_chain.Kind.SEALED_ROOT,
+    ]
+
+    sealed_log = next(
+        log for log in logs if log["args"]["kind"] == real_chain.Kind.SEALED_ROOT
+    )
+    assert r2.json()["tx_hash"] == sealed_log["transactionHash"].hex()
+
+    decisions = (
+        await db_session.scalars(
+            select(Decision).where(Decision.motion_id == motion_id)
+        )
+    ).all()
+
+    assert len(decisions) == 1
+    assert decisions[0].outcome == Outcome.passed
+    assert decisions[0].tally_yes == Decimal("12")
+
+
+async def test_concurrent_seals_anchor_once(
+    client, auth_keys, chain, db_session: AsyncSession
+):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 200
+
+    r2, r3 = await asyncio.gather(
+        client.post(f"/motions/{motion_id!s}/seal", headers=bearer(service_token())),
+        client.post(f"/motions/{motion_id!s}/seal", headers=bearer(service_token())),
+    )
+
+    assert r2.status_code == r3.status_code == 200
+    assert r2.json() == r3.json()
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
+    )
+
+    sealed_logs = [
+        log for log in logs if log["args"]["kind"] == real_chain.Kind.SEALED_ROOT
+    ]
+    assert len(sealed_logs) == 1
+
+    decisions = (
+        await db_session.scalars(
+            select(Decision).where(Decision.motion_id == motion_id)
+        )
+    ).all()
+
+    assert len(decisions) == 1
