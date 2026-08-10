@@ -1,0 +1,45 @@
+name: Work item
+description: A single, scoped piece of work (bug, feature slice, chore).
+title: "[SERVICE] "
+labels: []
+body:
+  - type: dropdown
+    id: service
+    attributes:
+      label: Service
+      description: Which part of the system does this touch?
+      options:
+        - CORE
+        - VMS
+        - FRONT
+        - INFRA
+        - DB
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What
+      description: What needs to happen, and why. Link related contracts/issues if relevant.
+    validations:
+      required: true
+
+  - type: textarea
+    id: implementation
+    attributes:
+      label: Implementation
+      description: Notes on approach, files/endpoints touched, known constraints.
+    validations:
+      required: false
+
+  - type: textarea
+    id: dod
+    attributes:
+      label: Definition of done
+      description: Checklist of concrete, verifiable conditions.
+      value: |
+        - [ ]
+        - [ ]
+    validations:
+      required: true

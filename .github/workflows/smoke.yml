@@ -1,0 +1,53 @@
+name: smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Synthesize gitignored dev prerequisites
+        run: |
+          cp .env.example .env.dev
+          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/u.pem
+          openssl ec -in /tmp/u.pem -pubout -out infra/keys/user_pub.pem
+          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/s.pem
+          openssl ec -in /tmp/s.pem -pubout -out infra/keys/service_pub.pem
+
+      - name: Start the full dev environment
+        run: make dev-detach
+
+      - name: Wait for services to report healthy
+        run: |
+          for i in $(seq 1 30); do
+            make test-smoke && exit 0
+            echo "Not ready yet, retrying ($i/30)..."
+            sleep 10
+          done
+          echo "Services never became healthy"
+          exit 1
+
+      - name: Run full test suite
+        run: make test
+
+      - name: Show logs on failure
+        if: failure()
+        run: make logs > docker-logs.txt 2>&1 || true
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-logs
+          path: docker-logs.txt
+
+      - name: Tear down
+        if: always()
+        run: make clean
