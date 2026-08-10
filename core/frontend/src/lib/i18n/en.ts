@@ -442,15 +442,16 @@ export const en = {
     twoFactorEnable: "Set up two-factor authentication",
     twoFactorDisable: "Disable two-factor authentication",
     dataTitle: "Your data",
-    deleteAccount: "Request account deletion",
+    deleteAccount: "Delete account",
     deleteDescription:
-      "Deletion anonymizes your account. What is erased and what is retained is listed below.",
+      "Deletion removes your Core sign-in data and pseudonymizes the retained account record. It is not complete erasure of every related data store.",
     deleteErasedTitle: "Erased",
-    deleteErased: "Email, display name, sign-in identifiers and two-factor secret.",
+    deleteErased:
+      "Email, display name, password hash, OAuth identifiers, two-factor secret, refresh sessions and current admin assignments.",
     deleteRetainedTitle: "Retained",
     deleteRetained:
-      "Your unit's voting history, anonymized to the unit identifier. No personal data is attached to a vote record.",
-    deleteConfirm: "Request deletion",
+      "Your pseudonymous account record, historical memberships and governance history. Current memberships end. Unlinked invites, free text, VMS roster identity and issued voting capabilities are not removed.",
+    deleteConfirm: "Delete account",
     backendPending: "This action needs the backend and is not available in this preview.",
   },
 

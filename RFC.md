@@ -271,9 +271,9 @@ have no formal voting mechanism.
 
 **D10 — Organization onboarding**
 
-A platform operator (super-admin) creates organization records manually
-and assigns the first admin account. The building admin then creates
-units and assigns owner and tenant accounts.
+A separate platform operator approves new organizations and assigns the first
+admin account. The building admin then creates units and assigns owner and
+tenant accounts.
 
 - Units without an owner account are inactive and excluded from rosters.
 - Tenant assignment is optional.
@@ -284,13 +284,92 @@ units and assigns owner and tenant accounts.
 
 ---
 
-**D11 — GDPR / account deletion**
+**D11 — GDPR / Core account erasure**
 
-Deleting or anonymizing an account nulls the personal identifiers and login
-credentials on the account row. Vote records reference `unit_id` only (I2)
-and are not modified. What is erased: account email, name, password hash,
-OAuth identifiers, TOTP secret, and all refresh-token rows. What is retained:
-the unit's voting history, anonymized to the unit identifier.
+Core account erasure is synchronous self-service credential erasure and
+account pseudonymization, not hard deletion or complete data-subject erasure.
+`POST /auth/account-erasure` requires a valid Core access token and the current
+password in the strict JSON body `{ "password": string }`. The target is always
+the access-token subject; the request accepts no account identifier and grants
+no administrative erasure authority. This slice supports password-backed
+accounts. OAuth-only self-service erasure requires provider reauthentication
+and must be implemented before OAuth accounts are enabled.
+
+A valid-format wrong password or an account that cannot complete password
+step-up returns the same generic
+`401 { "detail": "Account erasure could not be authorized." }` without a
+bearer challenge. Malformed input uses the normal generic `400`. Successful
+erasure returns `204` with no body and `Cache-Control: no-store`. After commit,
+the former access token is rejected as an invalid token, so a retry after a
+lost successful response receives the generic access `401`.
+
+Password verification uses a credential snapshot without holding a database
+lock during Argon2. The erasure transaction then locks the user row `FOR
+UPDATE` and proceeds only if the account is still active and the stored hash
+still equals the verified snapshot. A changed hash or a concurrent completed
+erasure returns the same generic authorization failure. This prevents an old
+password from authorizing erasure after a concurrent password change and makes
+two concurrent erasure requests produce at most one `204`.
+
+`users.anonymized_at IS NULL` is the active-account predicate. Erasure takes
+the user row `FOR UPDATE` and, in one transaction, nulls email, first and last
+name, password hash, OAuth provider and subject, and TOTP secret; sets
+`anonymized_at` and `updated_at`; deletes every refresh-token row; and removes
+every current organization-admin assignment for the account. It also closes
+each active membership by setting `valid_to` and `updated_at` to the erasure
+timestamp while retaining the membership row. No separate admin-erasure
+history is stored. An organization may temporarily have no administrator; a
+platform operator can assign a replacement. The transaction acquires no family
+locks. If a user row is hard-deleted through another workflow, its refresh rows
+cascade as defense in depth while other user-linked foreign keys keep their
+explicit relationship policies.
+
+The `anonymized_at` migration conservatively maps the current runtime's
+implicit state: existing rows with a null email are backfilled with
+`updated_at`, then `created_at`, then the migration timestamp, while
+non-null-email rows remain active. The current application already treats
+email-null rows as inactive. In the same migration transaction, each mapped
+row is normalized to the complete erased state: all other D11 personal and
+credential fields are nulled, refresh rows and organization-admin assignments
+are deleted, and active memberships are closed at the mapped timestamp. After
+migration, a future OAuth flow may deliberately create an active email-null
+account only by leaving `anonymized_at` null.
+
+The pseudonymous account ID, creation and erasure timestamps, memberships, and
+governance relationships are retained as pseudonymous data. Closed membership
+rows preserve unit and governance history but no longer affect future roster
+snapshots or voting fallback. The retained records grant no Core authentication
+or organization-administration authority. A nulled email may be registered by
+a new account. The transaction does not search unlinked invite addresses or
+arbitrary free text. Core also does not remove VMS roster identity or revoke
+issued VMS capabilities; issue #35 addresses only part of that separate VMS
+work. User-facing and legal claims must preserve these boundaries.
+
+Already-committed VMS rosters remain frozen under I4 and are not rewritten.
+A future Core roster-snapshot transaction must hold shared lifecycle locks for
+every included account, acquired in UUID order, while it durably commits the
+snapshot and an idempotent VMS command or outbox record. The locks are released
+before network delivery to VMS. If erasure acquires its exclusive lock first,
+the closed membership is excluded; if the durable Core snapshot commits first,
+erasure waits and that motion keeps its frozen roster even if VMS processes the
+command later. Core erasure still does not revoke capabilities already issued
+for that roster.
+
+The `super_user` table represents a separate platform-operator entity, not a
+Core `users` account or role assignment. Its lifecycle and authentication are
+outside D11; Core account erasure does not affect operator authority.
+
+Every protected Core request rechecks the active-account predicate after JWT
+verification. Any transaction that authorizes a mutation through a Core
+account must hold that actor's shared user lifecycle lock from the active and
+authority checks through commit. A role or session grant targeting an account
+must lock the target user and recheck active state before insertion; operations
+locking multiple users acquire those rows in UUID order. These rules prevent
+administrative authority from committing or being recreated after erasure.
+They make existing Core access JWTs unusable after erasure without adding a
+token denylist; ordinary logout remains distinct and does not invalidate
+issued access JWTs. Processing real personal data is additionally gated by
+`DATA_RETENTION.md`.
 
 ---
 
@@ -459,8 +538,10 @@ Voting engine and CRUD endpoints.
 Request and response bodies are JSON.
 All endpoints require authentication unless noted. Errors follow `{ "detail": "..." }` FastAPI convention.
 
-Core registers the following paths without a proxy prefix. Through Nginx they
-are exposed below `/api/core`, for example `/api/core/auth/refresh`.
+Core paths use no proxy prefix when registered. Through Nginx they are exposed
+below `/api/core`, for example `/api/core/auth/refresh`. The table contains
+implemented paths and accepted contracts for upcoming paths; account erasure
+remains planned until issue #60's HTTP slice lands.
 
 | Method | Path | Authentication | Contract |
 |---|---|---|---|
@@ -469,10 +550,13 @@ are exposed below `/api/core`, for example `/api/core/auth/refresh`.
 | `POST` | `/auth/refresh` | Refresh credential in strict JSON body | Atomically rotates one generation and returns the same token bundle with the unchanged family expiry and `Cache-Control: no-store`; invalid credentials return a generic `401` |
 | `POST` | `/auth/logout` | Refresh credential in strict JSON body | Idempotently revokes the identified family and returns `204`; other login families and issued access tokens are unchanged |
 | `GET` | `/auth/me` | Core access token | Returns the token subject's current `{ id, email }` |
+| `POST` | `/auth/account-erasure` | Core access token and current password in strict JSON body | **Planned:** for a password-backed account, synchronously pseudonymizes the token subject, closes active memberships, removes refresh sessions and current admin assignments, and returns `204` with `Cache-Control: no-store` |
 
 Missing access bearer credentials use the `Bearer realm="agora-core"`
 challenge. Unreadable, expired, or otherwise invalid access tokens add
 `error="invalid_token"`. Refresh failures do not return a bearer challenge.
+An account-erasure password failure also returns no bearer challenge because
+the accepted access token is not the failed credential.
 Rate limiting is required before public internet exposure but is a separate
 operational slice.
 

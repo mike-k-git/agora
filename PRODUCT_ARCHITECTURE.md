@@ -34,7 +34,7 @@ every resident can see exactly what was decided and why.
 
 | Role | Description |
 |---|---|
-| **Platform operator** | Creates organizations and assigns the first admin. Not visible to residents. |
+| **Platform operator** | Separate non-resident entity that approves organizations and assigns the first admin. It is not a Core user account. |
 | **Building admin** | Manages units, assigns owners and tenants, publishes motions, moderates proposals, manages bylaws. One or more per building. |
 | **Owner** | Holds at least one unit. Votes on `OWNER_VOTING` motions. Falls back to tenant-eligible voting on `TENANT_VOTING` motions if their unit has no active tenant. |
 | **Tenant** | Occupies a unit. Votes on `TENANT_VOTING` motions. |
@@ -352,12 +352,21 @@ Personal account management.
 - Display name and email (email read-only if account uses OAuth)
 - Change password
 - TOTP 2FA setup / disable
-- **GDPR — Request account deletion:** triggers the anonymization flow.
-  A confirmation screen explains exactly what will and will not be
-  deleted:
-  - **Erased:** email, display name, OAuth identifiers, TOTP secret
-  - **Retained:** the unit's voting history, anonymized to the unit
-    identifier (no personal data is attached to vote records — see I2)
+- **GDPR — Delete Core account:** confirms the current password and immediately
+  erases Core credentials and pseudonymizes the retained account. Password
+  step-up supports password-backed accounts; provider reauthentication must be
+  added before OAuth accounts are enabled. The confirmation screen explains
+  exactly what will and will not be deleted:
+  - **Erased:** email, display name, password hash, OAuth identifiers, TOTP
+    secret, all refresh sessions, and current organization-admin assignments.
+  - **Retained:** the pseudonymous account ID and lifecycle timestamps,
+    historical memberships, and governance history, including the unit's
+    voting history. Active memberships end at the erasure timestamp.
+  No separate record of the erased admin assignments is kept. An organization
+  may temporarily have no admin until a platform operator assigns one. This
+  Core operation does not remove VMS roster identity, revoke issued VMS
+  capabilities, or search unlinked invites and free text. Those retained copies
+  are not represented as erased by this flow.
 
 ---
 
