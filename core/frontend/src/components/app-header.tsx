@@ -127,7 +127,7 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
   async function onSignOut() {
     await logout();
     queryClient.clear();
-    router.replace(routes.login);
+    router.replace(routes.home);
     router.refresh();
   }
 
