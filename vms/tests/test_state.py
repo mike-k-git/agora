@@ -124,6 +124,8 @@ async def test_anchoring_motion_without_proof_row(
         real_chain.Kind.ROSTER_ROOT,
         secrets.token_bytes(32),
         settings.anchor_wallet_private_key,
+        settings.chain_id,
+        nonce_lock=app.state.nonce_lock,
     )
 
     r2 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))

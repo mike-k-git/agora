@@ -701,8 +701,12 @@ async def test_proof_row_conflict(
 ):
     real_commit = real_chain.commit
 
-    async def anchor_then_lose_the_race(w3, contract, motion_id, kind, root, key):
-        receipt = await real_commit(w3, contract, motion_id, kind, root, key)
+    async def anchor_then_lose_the_race(
+        w3, contract, motion_id, kind, root, key, chain_id, nonce_lock
+    ):
+        receipt = await real_commit(
+            w3, contract, motion_id, kind, root, key, chain_id, nonce_lock=nonce_lock
+        )
         roster_commitment_id = await db_session.scalar(
             select(RosterCommitment.id).where(RosterCommitment.motion_id == motion_id)
         )

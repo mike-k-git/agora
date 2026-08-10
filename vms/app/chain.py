@@ -1,3 +1,14 @@
+"""
+The wallet nonce is a shared local resource, so access to it is
+serialized with an in-memory lock. The lock prevents concurrent
+requests within the same service instance from using the same nonce.
+
+This service assumes a single instance per wallet. Multiple instances
+are not coordinated with a distributed lock; each instance must use its
+own wallet and therefore maintains an independent nonce sequence.
+"""
+
+import asyncio
 import enum
 import json
 import uuid
@@ -65,19 +76,23 @@ async def commit(
     kind: Kind,
     root: bytes,
     private_key: str,
+    chain_id: int,
+    *,
+    nonce_lock: asyncio.Lock,
 ) -> TxReceipt:
     account = Account.from_key(private_key)
     subject_id = to_subject_id(motion_id)
-    tx = await contract.functions.commit(subject_id, kind, root).build_transaction(
-        {
-            "from": account.address,
-            "nonce": await w3.eth.get_transaction_count(account.address),
-            "chainId": await w3.eth.chain_id,
-        }
-    )
-    signed = Account.sign_transaction(tx, private_key)
-    tx_hash = await w3.eth.send_raw_transaction(signed.raw_transaction)
-    receipt = await w3.eth.wait_for_transaction_receipt(tx_hash)
+    async with nonce_lock:
+        tx = await contract.functions.commit(subject_id, kind, root).build_transaction(
+            {
+                "from": account.address,
+                "nonce": await w3.eth.get_transaction_count(account.address, "pending"),
+                "chainId": chain_id,
+            }
+        )
+        signed = Account.sign_transaction(tx, private_key)
+        tx_hash = await w3.eth.send_raw_transaction(signed.raw_transaction)
+    receipt = await w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
     if receipt["status"] != 1:
         raise RuntimeError(f"anchor tx reverted: {receipt['transactionHash'].hex()}")
     on_chain_commitment = await contract.functions.commitments(subject_id, kind).call()

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Awaitable, Callable
 
@@ -26,6 +27,7 @@ async def anchor_and_record(
     terminal_status: MotionStatus,
     build_proof: Callable[[str], Base],
     load_proof: Callable[[], Awaitable[tuple[str, str] | None]],
+    nonce_lock: asyncio.Lock,
 ) -> str:
 
     motion_id = motion.id
@@ -65,7 +67,14 @@ async def anchor_and_record(
     if tx is None:
         try:
             receipt = await chain.commit(
-                w3, contract, motion_id, kind, root, settings.anchor_wallet_private_key
+                w3,
+                contract,
+                motion_id,
+                kind,
+                root,
+                settings.anchor_wallet_private_key,
+                settings.chain_id,
+                nonce_lock=nonce_lock,
             )
             tx = receipt["transactionHash"].hex()
         except Exception as exc:
