@@ -76,10 +76,12 @@ from seeing a different version than those who read it later.
 ---
 
 **I4 — Roster frozen before voting opens**
-The eligible voter set and unit weights for a motion are computed and
-committed (as a Merkle root anchored on-chain) at the moment the motion
-transitions to `OPEN`, before any ballot is accepted. No eligibility
-change after that point affects the current motion's tally.
+The eligible unit set and unit weights for a motion are computed and committed
+(as a Merkle root anchored on-chain) at the moment the motion transitions to
+`OPEN`, before any ballot is accepted. No eligibility change after that point
+affects the current motion's tally. A Core-user link may authorize someone to
+act for a frozen unit, but it is not part of the roster commitment and may be
+cleared without changing eligibility, weight, or proofs.
 
 ---
 
@@ -177,6 +179,13 @@ motion resolves as `CANCELLED_NO_QUORUM` regardless of the YES/NO
 split. Quorum threshold is set by the admin at motion creation and is
 immutable after publication (I3).
 
+Core's MVP contract uses headcount quorum: each frozen unit contributes one to
+the denominator. VMS also implements a weight-basis engine mode; if a later Core
+contract selects it, the numerator is participating ballot weight and the
+denominator is total frozen roster weight. Identity erasure changes neither
+denominator: the retained frozen unit contributes one under headcount or its
+frozen weight under weight basis.
+
 ---
 
 **D5 — Ballot choices**
@@ -191,8 +200,9 @@ Two valid cast choices: `YES`, `NO`. Plus `WITHDRAWN`
 
 **D6 — Merkle commitment strategy**
 
-At open time, one Merkle tree is built. Each leaf is derived from one
-roster commitment row:
+At open time, one Merkle tree is built with exactly one leaf per unique frozen
+unit. Multiple account-authorization rows for a co-owned unit are first
+collapsed after verifying that they all carry the same weight. Each leaf is:
 
 ```leaf = hash(prefix + motion_id + unit_id + weight)```
 
@@ -299,9 +309,11 @@ A valid-format wrong password or an account that cannot complete password
 step-up returns the same generic
 `401 { "detail": "Account erasure could not be authorized." }` without a
 bearer challenge. Malformed input uses the normal generic `400`. Successful
-erasure returns `204` with no body and `Cache-Control: no-store`. After commit,
-the former access token is rejected as an invalid token, so a retry after a
-lost successful response receives the generic access `401`.
+erasure returns `204` with no body and `Cache-Control: no-store` after the Core
+transaction commits. The `204` confirms that VMS erasure was durably queued,
+not that VMS has already converged. After commit, the former Core access token
+is rejected as an invalid token, so a retry after a lost successful response
+receives the generic access `401`.
 
 Password verification uses a credential snapshot without holding a database
 lock during Argon2. The erasure transaction then locks the user row `FOR
@@ -317,12 +329,25 @@ name, password hash, OAuth provider and subject, and TOTP secret; sets
 `anonymized_at` and `updated_at`; deletes every refresh-token row; and removes
 every current organization-admin assignment for the account. It also closes
 each active membership by setting `valid_to` and `updated_at` to the erasure
-timestamp while retaining the membership row. No separate admin-erasure
-history is stored. An organization may temporarily have no administrator; a
-platform operator can assign a replacement. The transaction acquires no family
-locks. If a user row is hard-deleted through another workflow, its refresh rows
-cascade as defense in depth while other user-linked foreign keys keep their
-explicit relationship policies.
+timestamp while retaining the membership row, and inserts one immutable
+`core.account-erased.v1` outbox event. The event contains only a stable event
+UUID, schema version, retained Core subject UUID, and erasure timestamp. If the
+event cannot be inserted, the whole transaction rolls back. No separate
+admin-erasure history is stored. An organization may temporarily have no
+administrator; a platform operator can assign a replacement. The transaction
+acquires no family locks and performs no network call.
+
+The Core implementation tracked by issue #60 owns the erasure-event schema,
+atomic enqueue, replayable journal, and at-least-once dispatcher. The VMS
+endpoint, tombstone, roster/ballot migration, VMS locking, and capability
+policy are tracked separately by issue #81.
+
+The issue #60 persistence migration must change
+`refresh_tokens.user_id -> users.id` from `ON DELETE NO ACTION` to `ON DELETE
+CASCADE` as defense in depth. Until that migration lands, the current schema
+correctly rejects a hard delete with PostgreSQL `23503`; normal D11 erasure
+retains the user row and explicitly deletes refresh rows in either case. Other
+user-linked foreign keys keep their explicit relationship policies.
 
 The `anonymized_at` migration conservatively maps the current runtime's
 implicit state: existing rows with a null email are backfilled with
@@ -331,9 +356,10 @@ non-null-email rows remain active. The current application already treats
 email-null rows as inactive. In the same migration transaction, each mapped
 row is normalized to the complete erased state: all other D11 personal and
 credential fields are nulled, refresh rows and organization-admin assignments
-are deleted, and active memberships are closed at the mapped timestamp. After
-migration, a future OAuth flow may deliberately create an active email-null
-account only by leaving `anonymized_at` null.
+are deleted, active memberships are closed at the mapped timestamp, and a
+corresponding erasure event is inserted. After migration, a future OAuth flow
+may deliberately create an active email-null account only by leaving
+`anonymized_at` null.
 
 The pseudonymous account ID, creation and erasure timestamps, memberships, and
 governance relationships are retained as pseudonymous data. Closed membership
@@ -341,19 +367,109 @@ rows preserve unit and governance history but no longer affect future roster
 snapshots or voting fallback. The retained records grant no Core authentication
 or organization-administration authority. A nulled email may be registered by
 a new account. The transaction does not search unlinked invite addresses or
-arbitrary free text. Core also does not remove VMS roster identity or revoke
-issued VMS capabilities; issue #35 addresses only part of that separate VMS
-work. User-facing and legal claims must preserve these boundaries.
+arbitrary free text. User-facing and legal claims must preserve these
+boundaries and the asynchronous Core-to-VMS convergence described below.
 
-Already-committed VMS rosters remain frozen under I4 and are not rewritten.
+I4 freezes a motion's eligible units and weights, not the Core-user identity
+copied into VMS for authorization. Already-committed VMS roster roots remain
+unchanged when that identity link is cleared because roster leaves contain only
+motion ID, unit ID, and weight. Likewise, ballot leaves, proofs, receipts,
+tallies, and decisions contain no Core-user identity; issue #35 removes the
+unused `ballot_event.user_id` column without changing those artifacts.
+
 A future Core roster-snapshot transaction must hold shared lifecycle locks for
 every included account, acquired in UUID order, while it durably commits the
 snapshot and an idempotent VMS command or outbox record. The locks are released
 before network delivery to VMS. If erasure acquires its exclusive lock first,
 the closed membership is excluded; if the durable Core snapshot commits first,
 erasure waits and that motion keeps its frozen roster even if VMS processes the
-command later. Core erasure still does not revoke capabilities already issued
-for that roster.
+command later.
+
+The frozen roster outcome is explicit. If erasure commits before the Core
+snapshot, an owner-less unit is excluded from that and later motions. If the
+snapshot commits first, the unit remains in that motion's headcount denominator
+after erasure; if the weight-basis engine mode applies, its frozen weight
+remains in that denominator instead. Erasure itself does not delete historical
+ballot events or change the unit's current live ballot. Another authorized
+co-owner may still replace or withdraw that ballot before sealing under D3.
+Without a live ballot the unit contributes only to the applicable denominator.
+This can make quorum harder to reach, but changing the denominator would
+violate I4. Erasure does not assign a replacement voter for the unit.
+
+Core delivers each `core.account-erased.v1` event at least once, always reusing
+its event ID, to the planned service-authenticated VMS command
+`PUT /internal/v1/account-erasures/{event_id}`. Delivery remains pending until
+VMS returns success; connection failures, timeouts, and `5xx` responses retry,
+while a conflicting `4xx` is retained and alerted rather than discarded. No
+subject UUID or event payload is written to application logs. The command uses
+a dedicated ES256 service profile with `aud=account-erasure` and
+`typ=voting-service+jwt`; the existing `aud=open-seal` capability is not valid
+for this operation.
+
+The path event ID is a lowercase UUID. The request body is strict JSON with no
+additional fields and exactly this versioned shape:
+
+```json
+{
+  "type": "core.account-erased.v1",
+  "schemaVersion": 1,
+  "subjectId": "00000000-0000-0000-0000-000000000000",
+  "erasedAt": "2026-08-11T10:00:00.000Z"
+}
+```
+
+`subjectId` is a lowercase UUID and `erasedAt` is UTC with exactly millisecond
+precision in the format emitted by `Date.toISOString()`. VMS persists and
+compares the normalized tuple `(type, schemaVersion, subjectId, erasedAt)`, not
+the original JSON bytes. Repeating the same event ID and tuple returns `204`.
+The same event ID with a different tuple, or a new event ID for an already
+tombstoned subject, returns `409` and requires operator investigation. Core
+must preserve event IDs during retries and restore replay.
+
+VMS processes the command idempotently in one transaction. It records a
+durable erased-subject tombstone, clears every matching
+`roster_entry.user_id`, and retains each row's motion ID, unit ID, and weight.
+The prerequisite VMS migration makes that identity column nullable, adds a
+subject lookup index, and drops `ballot_event.user_id` under issue #35. Exact
+event replay returns `204`; reuse of an event ID with a different canonical
+payload returns `409`. The tombstone also normalizes later or retried
+motion-open commands so an older roster command cannot reintroduce the erased
+subject. An open-command idempotency comparison treats a tombstoned incoming
+subject as null while still comparing the frozen unit and weight.
+
+VMS serializes motion opening, cast, withdraw, and erasure with stable database
+locks. Operations needing both acquire the motion lock before subject locks;
+multiple subject locks use UUID order. Cast and withdraw re-read roster
+authorization after locking, revalidate the capability's temporal claims at
+that locked point using the configured verification leeway, and hold the
+subject lock through ballot commit. A request whose `exp` plus leeway passed
+while waiting cannot commit. If a ballot transaction wins, it may commit before
+erasure clears identity; if erasure wins, later ballot operations fail with the
+existing generic `403`. Once VMS acknowledges the erasure event, no later
+ballot from that subject can commit.
+
+VMS capability JWTs are verify-only and are never cryptographically revoked.
+Core stops issuing new user capabilities after account erasure. Existing JWTs
+remain cryptographically valid until `exp` plus verification leeway, but after
+the VMS tombstone is applied they no longer resolve a roster authorization and
+therefore fail generically. Before VMS convergence, exposure is bounded by the
+user-capability profile: it must require `iat` and reject `exp - iat` greater
+than 300 seconds.
+
+Issuing a VMS user capability is an authority-bearing operation even though
+signing does not write application data. The issuer holds the subject's shared
+Core lifecycle lock through active-state and authority checks and through JWT
+signing. If issuance wins that lock race, erasure waits and the already-issued
+token follows the bounded convergence behavior above; if erasure wins, signing
+does not occur.
+
+The Core erasure event is both an outbox item and an immutable replay journal;
+delivery metadata may change, but its event ID and payload never do. Delivered
+events remain requeueable after a VMS restore. Under the pre-MVP policy, Core
+events and VMS tombstones are retained indefinitely because delayed-command and
+restore horizons are not yet bounded. Before any backup or PITR is enabled, an
+authoritative erasure journal must be retained outside the rollback domain
+shared by Core and VMS so a coordinated restore cannot resurrect identities.
 
 The `super_user` table represents a separate platform-operator entity, not a
 Core `users` account or role assignment. Its lifecycle and authentication are
@@ -466,11 +582,16 @@ never stored or logged. Registration remains sessionless.
 
 Refresh credentials are one-time values. A successful refresh atomically
 revokes the presented generation and creates one successor with the family's
-original expiry. Session creation and family mutations take a shared lock on
-the user lifecycle; family mutations then serialize on one stable PostgreSQL
-lock. Shared user locks keep independent families concurrent. D11 erasure
-takes the exclusive user lock, nulls account credentials, and deletes every
-refresh row without waiting for family expiry.
+original expiry. Every transaction that writes `refresh_tokens` first takes the
+relevant user lifecycle lock. If it also needs an existing family lock, that
+lock is always acquired second; no future writer may skip or reverse the
+user-to-family order. Session creation needs only the shared user lock. Rotation
+and logout take shared user then family locks, and cleanup's read-only candidate
+scan takes no lock before each selected family follows the same order. Shared
+user locks keep independent families concurrent. D11 erasure takes only the
+exclusive user lock, nulls account credentials, and deletes every refresh row
+without waiting for family expiry. This global rule applies whether or not the
+operation was authorized through a Core access token.
 
 Presenting a revoked generation is replay: Core commits revocation of every
 active generation in that family before returning the same generic `401` used
@@ -501,11 +622,14 @@ on a one-hour interval with a first pass at startup; the interval and batch
 size are configurable through `REFRESH_CLEANUP_INTERVAL_SECONDS` and
 `REFRESH_CLEANUP_BATCH_SIZE`, and shutdown stops the loop before database
 disconnection. Logs report only processed, deleted, busy, failed, and
-generation counts plus allowlisted failure metadata; raw credentials, token
-hashes, user IDs, family IDs, SQL parameters, and connection strings are never
-logged. Retention is bounded by the fixed 30-day family expiry, and D11 erasure
-remains the deliberate early-deletion exception. Schedule and batch defaults
-are owned by the Core team and overridable per environment by the operator.
+generation counts plus allowlisted failure metadata; cleanup never logs raw
+credentials, token hashes, user IDs, family IDs, SQL parameters, or connection
+strings. A separate confirmed-replay security event may include only the opaque
+refresh-family ID for local diagnostics under `DATA_RETENTION.md`; it is never
+enriched with user identity or credential data. Retention is bounded by the
+fixed 30-day family expiry, and D11 erasure remains the deliberate
+early-deletion exception. Schedule and batch defaults are owned by the Core
+team and overridable per environment by the operator.
 
 Logout accepts only the refresh credential, is idempotent, and revokes only
 its current family. Other login families remain usable. Refresh-family
@@ -527,7 +651,9 @@ capability.
 VMS accepts neither Core access tokens nor Core refresh credentials.
 Core-to-VMS calls use the separate ES256 user and service capability-token
 contracts enforced by VMS. Core family revocation does not revoke an already
-issued VMS capability. Google OAuth2 and TOTP may reuse the Core account and
+issued VMS capability, and VMS has no JWT denylist or revocation endpoint.
+User capabilities require the bounded lifetime and post-erasure authorization
+semantics defined by D11. Google OAuth2 and TOTP may reuse the Core account and
 session model when implemented, but neither is part of this slice.
 
 ---
@@ -550,7 +676,7 @@ remains planned until issue #60's HTTP slice lands.
 | `POST` | `/auth/refresh` | Refresh credential in strict JSON body | Atomically rotates one generation and returns the same token bundle with the unchanged family expiry and `Cache-Control: no-store`; invalid credentials return a generic `401` |
 | `POST` | `/auth/logout` | Refresh credential in strict JSON body | Idempotently revokes the identified family and returns `204`; other login families and issued access tokens are unchanged |
 | `GET` | `/auth/me` | Core access token | Returns the token subject's current `{ id, email }` |
-| `POST` | `/auth/account-erasure` | Core access token and current password in strict JSON body | **Planned:** for a password-backed account, synchronously pseudonymizes the token subject, closes active memberships, removes refresh sessions and current admin assignments, and returns `204` with `Cache-Control: no-store` |
+| `POST` | `/auth/account-erasure` | Core access token and current password in strict JSON body | **Planned:** for a password-backed account, synchronously pseudonymizes the token subject, closes active memberships, removes refresh sessions and current admin assignments, durably queues VMS erasure, and returns `204` with `Cache-Control: no-store` |
 
 Missing access bearer credentials use the `Bearer realm="agora-core"`
 challenge. Unreadable, expired, or otherwise invalid access tokens add
@@ -559,6 +685,13 @@ An account-erasure password failure also returns no bearer challenge because
 the accepted access token is not the failed credential.
 Rate limiting is required before public internet exposure but is a separate
 operational slice.
+
+VMS also has this accepted internal command contract, planned separately under
+issue #81:
+
+| Method | Path | Authentication | Contract |
+|---|---|---|---|
+| `PUT` | `/internal/v1/account-erasures/{event_id}` | VMS service capability with `aud=account-erasure` | Idempotently records the erased-subject tombstone, clears matching roster identity links without changing units or weights, and returns `204`; conflicting reuse of an event ID returns `409` |
 
 _Endpoint list to be completed as implementation progresses._
 
@@ -616,16 +749,18 @@ open/close timestamps, status, and all content fields (immutable after
 
 ```
 roster_entry(
+id,
 motion_id,
 unit_id,
-eligible_account_id,
-weight,
-roster_commitment_id
+user_id,             -- nullable, mutable authorization link; not committed
+weight
 )
 ```
 
-Written at `OPEN` transition. `roster_commitment` carries the Merkle
-root over roster entries and its `anchored_tx`.
+Written at the `OPEN` transition. `roster_commitment` is stored separately and
+carries the Merkle root over `(motion_id, unit_id, weight)` leaves and its
+`anchored_tx`. The roster's units and weights are frozen; `user_id` may be
+cleared by account erasure without recomputing the commitment.
 
 ---
 
@@ -810,8 +945,8 @@ explicit admin confirmation.
 |---|---|
 | **motion** | A formal proposal put to a vote. Equivalent to "poll" in the codebase. |
 | **unit** | A single property (flat, lot) within an organization. The atomic voting unit. |
-| **roster** | The frozen set of eligible voters and their weights for a specific motion. |
-| **roster_commitment** | A Merkle root over the roster entries, anchored on-chain before voting opens. Proves eligibility was fixed before any ballot was cast. |
+| **roster** | The frozen set of eligible units and their weights for a specific motion. A mutable account link may authorize a person to act for a unit but is not part of the frozen roster. |
+| **roster_commitment** | A Merkle root over motion, unit, and weight roster leaves, anchored on-chain before voting opens. Proves unit eligibility and weight were fixed before any ballot was cast. |
 | **ballot_event** | An append-only record of a single vote action (cast, change, withdrawal) by a unit on a motion. |
 | **leaf** | A single node at the bottom of the Merkle tree, derived from one ballot_event. |
 | **salt** | 32 random bytes generated server-side at ballot submission. Included in the leaf formula to prevent brute-forcing the vote choice from the public leaf hash. |

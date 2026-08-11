@@ -450,7 +450,7 @@ export const en = {
       "Email, display name, password hash, OAuth identifiers, two-factor secret, refresh sessions and current admin assignments.",
     deleteRetainedTitle: "Retained",
     deleteRetained:
-      "Your pseudonymous account record, historical memberships and governance history. Current memberships end. Unlinked invites, free text, VMS roster identity and issued voting capabilities are not removed.",
+      "Your pseudonymous account record, historical memberships and governance history remain. Under the pre-MVP policy, Core and VMS retain an erasure record and tombstone indefinitely to prevent identity restoration. Current memberships end. Frozen unit eligibility remains, and erasure itself does not change a unit's current ballot. VMS removes your roster identity asynchronously; an issued voting capability may work until that update or its short verification window ends. Unlinked invites and free text are not searched.",
     deleteConfirm: "Delete account",
     backendPending: "This action needs the backend and is not available in this preview.",
   },

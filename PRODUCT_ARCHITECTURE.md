@@ -361,12 +361,22 @@ Personal account management.
     secret, all refresh sessions, and current organization-admin assignments.
   - **Retained:** the pseudonymous account ID and lifecycle timestamps,
     historical memberships, and governance history, including the unit's
-    voting history. Active memberships end at the erasure timestamp.
+    voting history. Active memberships end at the erasure timestamp. An
+    immutable Core erasure event and VMS tombstone retain the pseudonymous
+    account ID indefinitely under the pre-MVP policy to prevent delayed commands
+    or restored backups from recreating identity links.
   No separate record of the erased admin assignments is kept. An organization
   may temporarily have no admin until a platform operator assigns one. This
-  Core operation does not remove VMS roster identity, revoke issued VMS
-  capabilities, or search unlinked invites and free text. Those retained copies
-  are not represented as erased by this flow.
+  flow does not search unlinked invites or free text. Core durably queues VMS
+  identity removal but does not wait for delivery before returning success.
+  VMS clears only the person link: frozen unit eligibility and weight remain,
+  and erasure itself does not change the unit's current ballot. Another
+  authorized co-owner may still change that ballot before sealing. An
+  owner-less unit therefore remains in an already-frozen motion's headcount
+  denominator, or contributes its frozen weight under weight-basis quorum, but
+  is excluded from future rosters. VMS cannot revoke an issued capability JWT;
+  it may remain usable until VMS applies the erasure command or its short
+  expiration-plus-leeway verification window ends.
 
 ---
 

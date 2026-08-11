@@ -15,20 +15,30 @@ current development stack is suitable for real personal data.
   development and production volumes or enforce these restrictions, and
   `make prod` is not an approved real-personal-data deployment path.
 
-## Required Live Core Erasure
+## Required Live Erasure
 
 - RFC D11 defines a Core erasure operation that is not implemented yet. Its
-  backend, active-account barrier, migration, and contract tests must land
-  before the real-data deployment gate can be replaced.
+  backend, active-account barrier, migration, durable outbox delivery, VMS
+  consumer, capability lifetime bound, and contract tests must land before the
+  real-data deployment gate can be replaced.
 - Once implemented, Core erasure removes the documented personal and sign-in
   fields from the account row, credentials, refresh sessions, and current admin
   assignments immediately from the live database transaction and closes active
-  memberships. It does not search unlinked invites or arbitrary free text.
+  memberships. The same transaction queues an immutable VMS erasure event; a
+  successful Core response does not mean VMS has already processed it. The
+  operation does not search unlinked invites or arbitrary free text.
 - The pseudonymous account row and documented historical governance
   relationships remain and may still be personal data when combined with
   organization or unit records.
-- VMS identity and capability retention is separate work and must not be
-  represented as completed by Core erasure.
+- VMS must retain an erased-subject tombstone so delayed commands cannot
+  recreate the identity link. It clears copied roster identity but preserves
+  frozen unit eligibility, ballot data, proofs, and decisions. Capability JWTs
+  are not revoked; authorization converges when VMS applies the tombstone, and
+  the enforced expiration-plus-leeway window bounds pre-convergence use.
+- Under this temporary policy, delivered Core erasure events and VMS tombstones
+  are retained indefinitely and remain replayable because command and restore
+  horizons are not yet bounded. They contain pseudonymous subject identifiers
+  and are used only to prevent identity resurrection.
 
 ## Logs and Elasticsearch
 
@@ -37,6 +47,9 @@ current development stack is suitable for real personal data.
 - Opaque request IDs and refresh-family IDs may be used only for local security
   diagnostics. They must not be enriched with account identity or shipped to a
   persistent production log store under this policy.
+- Account-erasure outbox payloads, subject UUIDs, and VMS tombstones must not be
+  emitted to application logs. Delivery logs use only event IDs and sanitized
+  status or error codes.
 - Application-log ingestion into Logstash or Elasticsearch is prohibited for
   environments containing real personal data.
 - The existing Elasticsearch volume and `agora-logs-*` indices are for
@@ -65,11 +78,16 @@ The replacement policy must define and enforce:
 - WAL and point-in-time-recovery retention, including replication-slot limits;
 - isolated production project names, volumes, secrets, and authenticated
   Elasticsearch access so development data cannot be promoted accidentally;
+- monitoring and alerting for pending Core-to-VMS erasure delivery and the
+  enforced maximum lifetime of VMS user capabilities;
 - a restore quarantine in which all account erasures newer than the restored
   state are reapplied before the system can serve traffic;
-- the durable erasure record or equivalent mechanism used for that replay;
+- an authoritative erasure journal outside the Core/VMS backup rollback domain,
+  with stable event IDs, and VMS tombstones used for replay;
+- bounded delayed-command and restore horizons before any erasure journal or
+  tombstone retention can be shortened;
 - matching Privacy Policy and Terms of Service disclosures.
 
-The Core and infrastructure maintainers jointly own replacement of this policy.
-Any change must be reviewed as an architecture decision and reflected in the
-RFC before a real-data deployment is approved.
+The Core, VMS, and infrastructure maintainers jointly own replacement of this
+policy. Any change must be reviewed as an architecture decision and reflected
+in the RFC before a real-data deployment is approved.
