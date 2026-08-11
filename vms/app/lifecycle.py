@@ -81,12 +81,24 @@ async def anchor_and_record(
             logger.exception("anchoring failed for motion %s", motion_id)
             tx = await look_at_chain()
             if tx is None:
+                if isinstance(exc, chain.AnchorRevertedError):
+                    logger.error(
+                        "anchor transaction reverted for motion %s",
+                        motion_id,
+                    )
+                    raise HTTPException(
+                        status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        detail="anchor transaction reverted",
+                    ) from exc
                 logger.error(
-                    "anchoring failed and nothing is on chain for motion %s", motion_id
+                    "anchoring did not complete, motion %s is in '%s'",
+                    motion_id,
+                    motion.motion_status.value,
                 )
                 raise HTTPException(
-                    status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    "anchoring failed and nothing is on chain",
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    f"anchoring did not complete, motion is "
+                    f"in '{motion.motion_status.value}'",
                 ) from exc
             logger.warning(
                 "adopted on-chain anchor for motion %s, tx %s", motion_id, tx

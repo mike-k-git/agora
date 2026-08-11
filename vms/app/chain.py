@@ -29,6 +29,9 @@ class Kind(enum.IntEnum):
 class ChainVerificationError(RuntimeError): ...
 
 
+class AnchorRevertedError(RuntimeError): ...
+
+
 def _redact_rpc_endpoint(uri: str) -> str:
     parts = urlsplit(uri)
     hostname = parts.hostname or ""
@@ -94,7 +97,9 @@ async def commit(
         tx_hash = await w3.eth.send_raw_transaction(signed.raw_transaction)
     receipt = await w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
     if receipt["status"] != 1:
-        raise RuntimeError(f"anchor tx reverted: {receipt['transactionHash'].hex()}")
+        raise AnchorRevertedError(
+            f"anchor tx reverted: {receipt['transactionHash'].hex()}"
+        )
     on_chain_commitment = await contract.functions.commitments(subject_id, kind).call()
     if on_chain_commitment != root:
         raise RuntimeError(

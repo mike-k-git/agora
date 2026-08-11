@@ -406,9 +406,9 @@ async def test_broadcast_fails_then_retry_succeeds(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
 
-    assert r.status_code == 500
+    assert r.status_code == 503
 
-    assert r.json()["detail"] == "anchoring failed and nothing is on chain"
+    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
 
     motion = await db_session.get(Motion, motion_id, populate_existing=True)
     assert motion and motion.motion_status == MotionStatus.anchoring

@@ -658,8 +658,8 @@ async def test_broadcast_fails_then_retry_succeeds(
     r2 = await client.post(
         f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
     )
-    assert r2.status_code == 500
-    assert r2.json()["detail"] == "anchoring failed and nothing is on chain"
+    assert r2.status_code == 503
+    assert r2.json()["detail"] == "anchoring did not complete, motion is in 'sealing'"
 
     motion = await db_session.get(Motion, motion_id, populate_existing=True)
     assert motion.motion_status == MotionStatus.sealing
