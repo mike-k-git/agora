@@ -442,15 +442,16 @@ export const en = {
     twoFactorEnable: "Set up two-factor authentication",
     twoFactorDisable: "Disable two-factor authentication",
     dataTitle: "Your data",
-    deleteAccount: "Request account deletion",
+    deleteAccount: "Delete account",
     deleteDescription:
-      "Deletion anonymizes your account. What is erased and what is retained is listed below.",
+      "Deletion is irreversible. It removes your Core sign-in data and pseudonymizes the retained account record. Registering the same email later creates an unrelated account. This is not complete erasure of every related data store.",
     deleteErasedTitle: "Erased",
-    deleteErased: "Email, display name, sign-in identifiers and two-factor secret.",
+    deleteErased:
+      "Email, display name, password hash, OAuth identifiers, two-factor secret, refresh sessions and current admin assignments.",
     deleteRetainedTitle: "Retained",
     deleteRetained:
-      "Your unit's voting history, anonymized to the unit identifier. No personal data is attached to a vote record.",
-    deleteConfirm: "Request deletion",
+      "Your pseudonymous account record, historical memberships and governance history remain. Under the pre-MVP policy, Core and VMS retain an erasure record and tombstone indefinitely to prevent identity restoration. Current memberships end. Frozen unit eligibility remains, and erasure itself does not change a unit's current ballot. VMS removes your roster identity asynchronously; an issued voting capability may work until that update or for at most 330 seconds from issuance. Unlinked invites and free text are not searched.",
+    deleteConfirm: "Delete account",
     backendPending: "This action needs the backend and is not available in this preview.",
   },
 

@@ -34,7 +34,7 @@ every resident can see exactly what was decided and why.
 
 | Role | Description |
 |---|---|
-| **Platform operator** | Creates organizations and assigns the first admin. Not visible to residents. |
+| **Platform operator** | Separate non-resident entity that manually approves organizations and assigns the first admin out of band until an operator interface exists. It is not a Core user account. |
 | **Building admin** | Manages units, assigns owners and tenants, publishes motions, moderates proposals, manages bylaws. One or more per building. |
 | **Owner** | Holds at least one unit. Votes on `OWNER_VOTING` motions. Falls back to tenant-eligible voting on `TENANT_VOTING` motions if their unit has no active tenant. |
 | **Tenant** | Occupies a unit. Votes on `TENANT_VOTING` motions. |
@@ -352,12 +352,34 @@ Personal account management.
 - Display name and email (email read-only if account uses OAuth)
 - Change password
 - TOTP 2FA setup / disable
-- **GDPR — Request account deletion:** triggers the anonymization flow.
-  A confirmation screen explains exactly what will and will not be
-  deleted:
-  - **Erased:** email, display name, OAuth identifiers, TOTP secret
-  - **Retained:** the unit's voting history, anonymized to the unit
-    identifier (no personal data is attached to vote records — see I2)
+- **GDPR — Delete Core account:** confirms the current password and immediately
+  erases Core credentials and pseudonymizes the retained account. Password
+  step-up supports password-backed accounts; provider reauthentication must be
+  added before OAuth accounts are enabled. The confirmation screen explains
+  that erasure is irreversible: registering the same email later creates an
+  unrelated account with no inherited history or authority. It also explains
+  exactly what will and will not be deleted:
+  - **Erased:** email, display name, password hash, OAuth identifiers, TOTP
+    secret, all refresh sessions, and current organization-admin assignments.
+  - **Retained:** the pseudonymous account ID and lifecycle timestamps,
+    historical memberships, and governance history, including the unit's
+    voting history. Active memberships end at the erasure timestamp. An
+    immutable Core erasure event and VMS tombstone retain the pseudonymous
+    account ID indefinitely under the pre-MVP policy to prevent delayed commands
+    or restored backups from recreating identity links.
+  No separate record of the erased admin assignments is kept. An organization
+  may remain without an admin indefinitely until a platform operator manually
+  assigns one out of band. This flow does not search unlinked invites or free
+  text. Core durably queues VMS identity removal but does not wait for delivery
+  before returning success.
+  VMS clears only the person link: frozen unit eligibility and weight remain,
+  and erasure itself does not change the unit's current ballot. Another
+  authorized co-owner may still change that ballot before sealing. An
+  owner-less unit therefore remains in an already-frozen motion's headcount
+  denominator, or contributes its frozen weight under weight-basis quorum, but
+  is excluded from future rosters. VMS cannot revoke an issued capability JWT;
+  it may remain usable until VMS applies the erasure command or its effective
+  acceptance window ends, at most 330 seconds from issuance.
 
 ---
 

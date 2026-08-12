@@ -5,7 +5,8 @@ A condo governance and voting platform built for the 42 Transcendence project.
 Residents vote on building decisions. Results are cryptographically anchored
 on-chain. Bylaws are versioned and append-only. Nobody rewrites history.
 
-Full design decisions and architecture: see `RFC.md` and `PRODUCT_SHAPE.md`.
+Full design decisions and architecture: see `RFC.md`,
+`PRODUCT_ARCHITECTURE.md`, and `DATA_RETENTION.md`.
 
 ---
 
@@ -132,7 +133,8 @@ agora/
 ├── pnpm-workspace.yaml
 ├── Makefile
 ├── RFC.md # Invariants, decisions, schema notes, risks
-├── PRODUCT_SHAPE.md # Pages, flows, UX decisions
+├── PRODUCT_ARCHITECTURE.md # Pages, flows, UX decisions
+├── DATA_RETENTION.md # Pre-MVP personal-data deployment gate
 └── CONTRIBUTING.md # Branch naming, commits, PR rules, code style
 ```
 
