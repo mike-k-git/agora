@@ -90,6 +90,17 @@ async def anchor_and_record(
                         status.HTTP_500_INTERNAL_SERVER_ERROR,
                         detail="anchor transaction reverted",
                     ) from exc
+                if isinstance(exc, chain.InsufficientFundsError):
+                    logger.critical(
+                        "anchor wallet is out of funds, motion %s is in '%s'",
+                        motion_id,
+                        motion.motion_status.value,
+                    )
+                    raise HTTPException(
+                        status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail=f"anchor wallet is out of funds, motion is "
+                        f"in '{motion.motion_status.value}'",
+                    ) from exc
                 logger.error(
                     "anchoring did not complete, motion %s is in '%s'",
                     motion_id,
@@ -97,7 +108,7 @@ async def anchor_and_record(
                 )
                 raise HTTPException(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
-                    f"anchoring did not complete, motion is "
+                    detail=f"anchoring did not complete, motion is "
                     f"in '{motion.motion_status.value}'",
                 ) from exc
             logger.warning(

@@ -32,6 +32,9 @@ class ChainVerificationError(RuntimeError): ...
 class AnchorRevertedError(RuntimeError): ...
 
 
+class InsufficientFundsError(RuntimeError): ...
+
+
 def _redact_rpc_endpoint(uri: str) -> str:
     parts = urlsplit(uri)
     hostname = parts.hostname or ""
@@ -85,16 +88,25 @@ async def commit(
 ) -> TxReceipt:
     account = Account.from_key(private_key)
     subject_id = to_subject_id(motion_id)
-    async with nonce_lock:
-        tx = await contract.functions.commit(subject_id, kind, root).build_transaction(
-            {
-                "from": account.address,
-                "nonce": await w3.eth.get_transaction_count(account.address, "pending"),
-                "chainId": chain_id,
-            }
-        )
-        signed = Account.sign_transaction(tx, private_key)
-        tx_hash = await w3.eth.send_raw_transaction(signed.raw_transaction)
+    try:
+        async with nonce_lock:
+            tx = await contract.functions.commit(
+                subject_id, kind, root
+            ).build_transaction(
+                {
+                    "from": account.address,
+                    "nonce": await w3.eth.get_transaction_count(
+                        account.address, "pending"
+                    ),
+                    "chainId": chain_id,
+                }
+            )
+            signed = Account.sign_transaction(tx, private_key)
+            tx_hash = await w3.eth.send_raw_transaction(signed.raw_transaction)
+    except Exception as exc:
+        if "insufficient funds" in str(exc).lower():
+            raise InsufficientFundsError("anchor wallet is out of funds") from exc
+        raise
     receipt = await w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
     if receipt["status"] != 1:
         raise AnchorRevertedError(

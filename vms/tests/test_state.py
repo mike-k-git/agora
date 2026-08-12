@@ -1,7 +1,10 @@
+import logging
 import secrets
 import uuid
 from typing import Any, NoReturn
 
+import pytest_asyncio
+from eth_account import Account
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -58,6 +61,19 @@ def _payload(motion_id: uuid.UUID) -> dict[str, Any]:
             },
         ],
     }
+
+
+@pytest_asyncio.fixture
+async def drained_wallet(chain):
+    acc = Account.from_key(settings.anchor_wallet_private_key)
+    before = await chain.eth.get_balance(acc.address)
+    await chain.provider.make_request("anvil_setBalance", [acc.address, "0x0"])
+    try:
+        yield
+    finally:
+        await chain.provider.make_request(
+            "anvil_setBalance", [acc.address, hex(before)]
+        )
 
 
 async def test_sealed_motion_on_chain_null(
@@ -256,6 +272,30 @@ async def test_anchor_transaction_reverted(
     )
     assert r1.status_code == 500
     assert r1.json()["detail"] == "anchor transaction reverted"
+
+    motion = await db_session.get(Motion, motion_id, populate_existing=True)
+    assert motion and motion.motion_status == MotionStatus.anchoring
+
+
+async def test_anchor_insufficient_funds(
+    chain, client, auth_keys, drained_wallet, caplog, db_session: AsyncSession
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == 503
+    assert (
+        r.json()["detail"] == "anchor wallet is out of funds, motion is in 'anchoring'"
+    )
+    critical = [rec for rec in caplog.records if rec.levelno == logging.CRITICAL]
+    assert len(critical) == 1
+    assert (
+        critical[0].getMessage()
+        == f"anchor wallet is out of funds, motion {motion_id} is in 'anchoring'"
+    )
 
     motion = await db_session.get(Motion, motion_id, populate_existing=True)
     assert motion and motion.motion_status == MotionStatus.anchoring
