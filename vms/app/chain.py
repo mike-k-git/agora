@@ -1,11 +1,22 @@
-"""
-The wallet nonce is a shared local resource, so access to it is
-serialized with an in-memory lock. The lock prevents concurrent
-requests within the same service instance from using the same nonce.
+"""Connects to the chain, verifies the deployment at startup, and anchors.
 
-This service assumes a single instance per wallet. Multiple instances
-are not coordinated with a distributed lock; each instance must use its
-own wallet and therefore maintains an independent nonce sequence.
+The wallet nonce is a shared local resource, so an in-memory lock serializes
+access to it. The lock covers the nonce read through broadcast. The
+receipt wait runs outside it.
+
+This service assumes one instance per wallet. It does not coordinate
+instances: each must use its own wallet, and separate wallets have
+independent nonce sequences.
+
+`verify` runs at startup and checks chain id, then deployed code, then
+`writer()`. A wrong chain explains an empty address, and calling `writer()`
+against an address with no code raises a web3 error naming two possible
+causes at once.
+
+This module classifies failures and never retries them. `commit` raises
+`InsufficientFundsError` when the node reports insufficient funds, and
+`AnchorRevertedError` on a status-0 receipt; the caller picks the status
+code. No attempt count, backoff or nonce is stored anywhere.
 """
 
 import asyncio
