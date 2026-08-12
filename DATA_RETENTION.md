@@ -34,7 +34,7 @@ current development stack is suitable for real personal data.
   recreate the identity link. It clears copied roster identity but preserves
   frozen unit eligibility, ballot data, proofs, and decisions. Capability JWTs
   are not revoked; authorization converges when VMS applies the tombstone, and
-  the enforced expiration-plus-leeway window bounds pre-convergence use.
+  the enforced 330-second maximum acceptance window bounds pre-convergence use.
 - Under this temporary policy, delivered Core erasure events and VMS tombstones
   are retained indefinitely and remain replayable because command and restore
   horizons are not yet bounded. They contain pseudonymous subject identifiers
@@ -49,7 +49,9 @@ current development stack is suitable for real personal data.
   persistent production log store under this policy.
 - Account-erasure outbox payloads, subject UUIDs, and VMS tombstones must not be
   emitted to application logs. Delivery logs use only event IDs and sanitized
-  status or error codes.
+  status or error codes. Monitoring separates retryable pending events,
+  terminal duplicates, and blocked conflicts so one subject never parks the
+  queue for another.
 - Application-log ingestion into Logstash or Elasticsearch is prohibited for
   environments containing real personal data.
 - The existing Elasticsearch volume and `agora-logs-*` indices are for
@@ -79,7 +81,10 @@ The replacement policy must define and enforce:
 - isolated production project names, volumes, secrets, and authenticated
   Elasticsearch access so development data cannot be promoted accidentally;
 - monitoring and alerting for pending Core-to-VMS erasure delivery and the
-  enforced maximum lifetime of VMS user capabilities;
+  enforced 300-second capability lifetime and 330-second effective acceptance
+  window;
+- server-side lock and statement timeouts below every client-side query timeout,
+  with rollback and retry behavior tested under lifecycle-lock contention;
 - a restore quarantine in which all account erasures newer than the restored
   state are reapplied before the system can serve traffic;
 - an authoritative erasure journal outside the Core/VMS backup rollback domain,

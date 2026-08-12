@@ -282,8 +282,10 @@ have no formal voting mechanism.
 **D10 — Organization onboarding**
 
 A separate platform operator approves new organizations and assigns the first
-admin account. The building admin then creates units and assigns owner and
-tenant accounts.
+admin account. Until an operator interface and authentication contract exist,
+approval, creation of the approved organization record, and first-admin
+assignment are manual out-of-band operations. The building admin then creates
+units and assigns owner and tenant accounts.
 
 - Units without an owner account are inactive and excluded from rosters.
 - Tenant assignment is optional.
@@ -323,6 +325,15 @@ erasure returns the same generic authorization failure. This prevents an old
 password from authorizing erasure after a concurrent password change and makes
 two concurrent erasure requests produce at most one `204`.
 
+Every Core transaction that acquires user lifecycle locks sets server-side
+transaction-local timeouts before the first lock. Defaults are
+`lock_timeout = 3000ms` and `statement_timeout = 4000ms`, both below the
+adapter's 5000ms client-side `query_timeout`; deployments may lower but not
+remove them. A lock or statement timeout rolls the whole transaction back and
+returns a generic retryable `503`, with no partial erasure, roster snapshot, or
+outbox event. This applies to erasure and to future roster-snapshot transactions
+that lock multiple users.
+
 `users.anonymized_at IS NULL` is the active-account predicate. Erasure takes
 the user row `FOR UPDATE` and, in one transaction, nulls email, first and last
 name, password hash, OAuth provider and subject, and TOTP secret; sets
@@ -333,9 +344,11 @@ timestamp while retaining the membership row, and inserts one immutable
 `core.account-erased.v1` outbox event. The event contains only a stable event
 UUID, schema version, retained Core subject UUID, and erasure timestamp. If the
 event cannot be inserted, the whole transaction rolls back. No separate
-admin-erasure history is stored. An organization may temporarily have no
-administrator; a platform operator can assign a replacement. The transaction
-acquires no family locks and performs no network call.
+admin-erasure history is stored. An organization may have no administrator.
+Erasure is not blocked on replacement; the organization can
+remain unadministered indefinitely until a platform operator performs the same
+manual out-of-band assignment described by D10. The transaction acquires no
+family locks and performs no network call.
 
 The Core implementation tracked by issue #60 owns the erasure-event schema,
 atomic enqueue, replayable journal, and at-least-once dispatcher. The VMS
@@ -370,6 +383,12 @@ a new account. The transaction does not search unlinked invite addresses or
 arbitrary free text. User-facing and legal claims must preserve these
 boundaries and the asynchronous Core-to-VMS convergence described below.
 
+Core account erasure is irreversible. Core never clears `anonymized_at` or
+reactivates the retained row. Registering the former email creates an unrelated
+account with a new UUID and no link to the retained memberships or governance
+history; the new account does not inherit the erased account's identity,
+authority, or voting relationships.
+
 I4 freezes a motion's eligible units and weights, not the Core-user identity
 copied into VMS for authorization. Already-committed VMS roster roots remain
 unchanged when that identity link is cleared because roster leaves contain only
@@ -398,13 +417,20 @@ violate I4. Erasure does not assign a replacement voter for the unit.
 
 Core delivers each `core.account-erased.v1` event at least once, always reusing
 its event ID, to the planned service-authenticated VMS command
-`PUT /internal/v1/account-erasures/{event_id}`. Delivery remains pending until
-VMS returns success; connection failures, timeouts, and `5xx` responses retry,
-while a conflicting `4xx` is retained and alerted rather than discarded. No
-subject UUID or event payload is written to application logs. The command uses
-a dedicated ES256 service profile with `aud=account-erasure` and
-`typ=voting-service+jwt`; the existing `aud=open-seal` capability is not valid
-for this operation.
+`PUT /internal/v1/account-erasures/{event_id}`. Each event is scheduled and
+claimed independently; a blocked event never prevents later subjects from
+being delivered. `pending` contains only deliveries eligible for retry.
+Connection failures, timeouts, and `5xx` responses remain pending with bounded
+backoff. A `204` becomes terminal `delivered`; `409 subject_already_erased`
+becomes terminal `duplicate` and alerts once; `409 event_id_conflict` and other
+non-retryable `4xx` responses become `blocked`, alert separately, and require
+operator resolution before explicit requeue. Terminal rows are excluded from
+normal claims, and monitoring reports pending, duplicate, and blocked counts
+separately. No subject UUID or event payload is written to application logs.
+
+The command uses the existing ES256 service signing key and `typ=voting-service+jwt`
+with a separate `aud=account-erasure` policy. No second signing key is added;
+the existing `aud=open-seal` capability is not valid for this operation.
 
 The path event ID is a lowercase UUID. The request body is strict JSON with no
 additional fields and exactly this versioned shape:
@@ -418,43 +444,48 @@ additional fields and exactly this versioned shape:
 }
 ```
 
-`subjectId` is a lowercase UUID and `erasedAt` is UTC with exactly millisecond
-precision in the format emitted by `Date.toISOString()`. VMS persists and
-compares the normalized tuple `(type, schemaVersion, subjectId, erasedAt)`, not
-the original JSON bytes. Repeating the same event ID and tuple returns `204`.
-The same event ID with a different tuple, or a new event ID for an already
-tombstoned subject, returns `409` and requires operator investigation. Core
-must preserve event IDs during retries and restore replay.
+`subjectId` is a lowercase UUID. `erasedAt` must be a valid UTC timestamp
+matching `YYYY-MM-DDTHH:MM:SS.sssZ` exactly; other offsets, precision, or
+representations are rejected rather than coerced. VMS persists the validated
+`erasedAt` string unchanged and compares the semantic tuple
+`(type, schemaVersion, subjectId, erasedAtString)`, not parsed or reserialized
+timestamps and not the original JSON bytes. Repeating the same event ID and
+tuple returns `204`. The same event ID with a different tuple returns
+`409 { "detail": "event_id_conflict" }`. A new event ID for an already
+tombstoned subject returns
+`409 { "detail": "subject_already_erased" }`. Core must preserve event IDs
+during retries and restore replay.
 
 VMS processes the command idempotently in one transaction. It records a
 durable erased-subject tombstone, clears every matching
 `roster_entry.user_id`, and retains each row's motion ID, unit ID, and weight.
 The prerequisite VMS migration makes that identity column nullable, adds a
 subject lookup index, and drops `ballot_event.user_id` under issue #35. Exact
-event replay returns `204`; reuse of an event ID with a different canonical
-payload returns `409`. The tombstone also normalizes later or retried
-motion-open commands so an older roster command cannot reintroduce the erased
-subject. An open-command idempotency comparison treats a tombstoned incoming
-subject as null while still comparing the frozen unit and weight.
+event replay returns `204`; conflicts return the machine-readable `409` reasons
+defined above. The tombstone also normalizes later or retried motion-open
+commands so an older roster command cannot reintroduce the erased subject. An
+open-command idempotency comparison treats a tombstoned incoming subject as
+null while still comparing the frozen unit and weight.
 
-VMS serializes motion opening, cast, withdraw, and erasure with stable database
-locks. Operations needing both acquire the motion lock before subject locks;
-multiple subject locks use UUID order. Cast and withdraw re-read roster
-authorization after locking, revalidate the capability's temporal claims at
-that locked point using the configured verification leeway, and hold the
-subject lock through ballot commit. A request whose `exp` plus leeway passed
-while waiting cannot commit. If a ballot transaction wins, it may commit before
-erasure clears identity; if erasure wins, later ballot operations fail with the
-existing generic `403`. Once VMS acknowledges the erasure event, no later
-ballot from that subject can commit.
+VMS must provide two observable serialization guarantees: once it acknowledges
+the erasure event, no later ballot from that subject can commit; and a cast or
+withdraw request whose `exp` plus verification leeway passed while waiting
+cannot commit. It therefore revalidates roster authority and temporal claims at
+its serialization point, not only when parsing the request. Motion-before-subject
+locks and holding the subject lock through ballot commit are the current
+proposal for issue #81, not a settled implementation requirement; the VMS
+developer may use another design that proves the same guarantees and avoids
+deadlocks.
 
 VMS capability JWTs are verify-only and are never cryptographically revoked.
 Core stops issuing new user capabilities after account erasure. Existing JWTs
 remain cryptographically valid until `exp` plus verification leeway, but after
 the VMS tombstone is applied they no longer resolve a roster authorization and
 therefore fail generically. Before VMS convergence, exposure is bounded by the
-user-capability profile: it must require `iat` and reject `exp - iat` greater
-than 300 seconds.
+user-capability profile. Core requires `iat`, issues `exp - iat` of at most 300
+seconds, and refuses to sign a longer token. VMS independently requires `iat`
+and rejects `exp - iat` greater than 300 seconds. With the existing 30-second
+verification leeway, the maximum effective acceptance window is 330 seconds.
 
 Issuing a VMS user capability is an authority-bearing operation even though
 signing does not write application data. The issuer holds the subject's shared
