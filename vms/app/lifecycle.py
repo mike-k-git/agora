@@ -92,13 +92,13 @@ async def anchor_and_record(
                     ) from exc
                 if isinstance(exc, chain.InsufficientFundsError):
                     logger.critical(
-                        "anchor wallet is out of funds, motion %s is in '%s'",
+                        "anchor wallet has insufficient funds, motion %s is in '%s'",
                         motion_id,
                         motion.motion_status.value,
                     )
                     raise HTTPException(
                         status.HTTP_503_SERVICE_UNAVAILABLE,
-                        detail=f"anchor wallet is out of funds, motion is "
+                        detail=f"anchor wallet has insufficient funds, motion is "
                         f"in '{motion.motion_status.value}'",
                     ) from exc
                 logger.error(

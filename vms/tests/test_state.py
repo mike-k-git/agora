@@ -288,13 +288,14 @@ async def test_anchor_insufficient_funds(
     )
     assert r.status_code == 503
     assert (
-        r.json()["detail"] == "anchor wallet is out of funds, motion is in 'anchoring'"
+        r.json()["detail"]
+        == "anchor wallet has insufficient funds, motion is in 'anchoring'"
     )
     critical = [rec for rec in caplog.records if rec.levelno == logging.CRITICAL]
     assert len(critical) == 1
     assert (
         critical[0].getMessage()
-        == f"anchor wallet is out of funds, motion {motion_id} is in 'anchoring'"
+        == f"anchor wallet has insufficient funds, motion {motion_id} is in 'anchoring'"
     )
 
     motion = await db_session.get(Motion, motion_id, populate_existing=True)

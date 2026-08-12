@@ -116,7 +116,9 @@ async def commit(
             tx_hash = await w3.eth.send_raw_transaction(signed.raw_transaction)
     except Exception as exc:
         if "insufficient funds" in str(exc).lower():
-            raise InsufficientFundsError("anchor wallet is out of funds") from exc
+            raise InsufficientFundsError(
+                "anchor wallet has insufficient funds"
+            ) from exc
         raise
     receipt = await w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
     if receipt["status"] != 1:
