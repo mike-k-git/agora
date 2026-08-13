@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { after, test } from "node:test";
 
 import { Pool } from "pg";
@@ -39,6 +40,45 @@ function quoteIdentifier(identifier: string): string {
 
 async function loadMigration(name: (typeof migrationNames)[number]) {
   return readFile(resolve(migrationsRoot, name, "migration.sql"), "utf8");
+}
+
+function withMigrationLockTimeout(
+  migration: string,
+  lockTimeout: string,
+): string {
+  const defaultSetting = "SET LOCAL lock_timeout = '5s';";
+  const occurrences = migration.split(defaultSetting).length - 1;
+  assert.equal(occurrences, 1, "expected one migration lock timeout setting");
+  return migration.replace(
+    defaultSetting,
+    `SET LOCAL lock_timeout = '${lockTimeout}';`,
+  );
+}
+
+async function waitForMigrationLockRetry(
+  pool: Pool,
+  backendPid: number,
+): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const activity = await pool.query<{
+      state: string;
+      waitEvent: string | null;
+    }>(
+      `SELECT state, wait_event AS "waitEvent"
+       FROM pg_stat_activity
+       WHERE pid = $1`,
+      [backendPid],
+    );
+    const row = activity.rows[0];
+
+    if (row?.state === "active" && row.waitEvent === "PgSleep") {
+      return;
+    }
+
+    await delay(10);
+  }
+
+  throw new Error("Migration never retried its complete table lock set");
 }
 
 async function withUpgradeDatabase(
@@ -334,7 +374,7 @@ test("D11 migration failure rolls back schema and data normalization", async () 
   });
 });
 
-test("D11 migration retries its full lock set behind refresh-first runtime work", async () => {
+test("D11 migration waits for temporary contention without deadlocking refresh-first work", async () => {
   await withUpgradeDatabase(async (pool, migration) => {
     const userId = randomUUID();
     const tokenHash = "e".repeat(64);
@@ -361,13 +401,22 @@ test("D11 migration retries its full lock set behind refresh-first runtime work"
     const lifecycleClient = await pool.connect();
     const migrationClient = await pool.connect();
     try {
+      const migrationBackend = await migrationClient.query<{ pid: number }>(
+        `SELECT pg_backend_pid()::integer AS pid`,
+      );
+      const migrationBackendPid = migrationBackend.rows[0]?.pid;
+      assert.notEqual(migrationBackendPid, undefined);
       await lifecycleClient.query("BEGIN");
       await lifecycleClient.query(
         `SELECT user_id FROM refresh_tokens WHERE token_hash = $1`,
         [tokenHash],
       );
+      // Bound the test if a regression retains a partial table lock and
+      // deadlocks the refresh-first transaction below.
+      await migrationClient.query(`SET statement_timeout = '2s'`);
       const migrationResult = migrationClient.query(migration);
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      void migrationResult.catch(() => {});
+      await waitForMigrationLockRetry(pool, migrationBackendPid!);
       await lifecycleClient.query(
         `SELECT id FROM users WHERE id = $1 FOR SHARE`,
         [userId],
@@ -389,7 +438,128 @@ test("D11 migration retries its full lock set behind refresh-first runtime work"
       assert.equal(applied.rowCount, 1);
     } finally {
       await lifecycleClient.query("ROLLBACK").catch(() => {});
+      await migrationClient.query("ROLLBACK").catch(() => {});
       lifecycleClient.release();
+      migrationClient.release();
+    }
+  });
+});
+
+test("D11 migration lock timeout fails cleanly without partial schema or data changes", async () => {
+  await withUpgradeDatabase(async (pool, migration) => {
+    const userId = randomUUID();
+    const refreshId = randomUUID();
+    const membershipId = randomUUID();
+    const createdAt = new Date("2026-08-10T10:20:30.000Z");
+    await pool.query(
+      `INSERT INTO users
+         (id, email, first_name, password_hash, created_at, updated_at)
+       VALUES ($1, NULL, 'Legacy', 'hash', $2, $2)`,
+      [userId, createdAt],
+    );
+    await pool.query(
+      `INSERT INTO refresh_tokens
+         (id, user_id, family_id, token_hash, expires_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        refreshId,
+        userId,
+        randomUUID(),
+        "f".repeat(64),
+        new Date(createdAt.getTime() + 60_000),
+        createdAt,
+      ],
+    );
+    await pool.query(
+      `INSERT INTO memberships (id, user_id, valid_to, updated_at)
+       VALUES ($1, $2, NULL, NULL)`,
+      [membershipId, userId],
+    );
+
+    const blockingClient = await pool.connect();
+    const migrationClient = await pool.connect();
+    try {
+      await blockingClient.query("BEGIN");
+      await blockingClient.query(
+        `SELECT id FROM users WHERE id = $1 FOR SHARE`,
+        [userId],
+      );
+      // Keep this test bounded even if the migration regresses to an
+      // unbounded loop. The expected migration error occurs first at 250ms.
+      await migrationClient.query(`SET statement_timeout = '1s'`);
+
+      const boundedMigration = withMigrationLockTimeout(migration, "250ms");
+      const migrationResult = migrationClient.query(boundedMigration);
+      void migrationResult.catch(() => {});
+      await assert.rejects(
+        migrationResult,
+        (error: unknown) =>
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          error.code === "55P03" &&
+          "message" in error &&
+          typeof error.message === "string" &&
+          error.message.includes("complete table lock set"),
+      );
+      await migrationClient.query("ROLLBACK");
+      await blockingClient.query("ROLLBACK");
+
+      const schemaArtifacts = await pool.query<{ count: number }>(
+        `SELECT count(*)::integer AS count
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'users'
+           AND column_name = 'anonymized_at'`,
+      );
+      assert.equal(schemaArtifacts.rows[0]?.count, 0);
+      const erasureTables = await pool.query<{ count: number }>(
+        `SELECT count(*)::integer AS count
+         FROM information_schema.tables
+         WHERE table_schema = 'public'
+           AND table_name IN (
+             'account_erasure_events',
+             'account_erasure_deliveries'
+           )`,
+      );
+      assert.equal(erasureTables.rows[0]?.count, 0);
+
+      const user = await pool.query<{
+        firstName: string | null;
+        passwordHash: string | null;
+      }>(
+        `SELECT first_name AS "firstName", password_hash AS "passwordHash"
+         FROM users
+         WHERE id = $1`,
+        [userId],
+      );
+      assert.deepEqual(user.rows[0], {
+        firstName: "Legacy",
+        passwordHash: "hash",
+      });
+      assert.equal(
+        await pool.query(`SELECT 1 FROM refresh_tokens WHERE id = $1`, [
+          refreshId,
+        ]).then((result) => result.rowCount),
+        1,
+      );
+      const membership = await pool.query<{
+        updatedAt: Date | null;
+        validTo: Date | null;
+      }>(
+        `SELECT valid_to AS "validTo", updated_at AS "updatedAt"
+         FROM memberships
+         WHERE id = $1`,
+        [membershipId],
+      );
+      assert.deepEqual(membership.rows[0], {
+        validTo: null,
+        updatedAt: null,
+      });
+    } finally {
+      await migrationClient.query("ROLLBACK").catch(() => {});
+      await blockingClient.query("ROLLBACK").catch(() => {});
+      blockingClient.release();
       migrationClient.release();
     }
   });

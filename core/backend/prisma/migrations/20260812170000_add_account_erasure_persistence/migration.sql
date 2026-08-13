@@ -3,8 +3,15 @@ BEGIN;
 
 -- Runtime paths reach these tables in different orders before taking their
 -- lifecycle locks. Retry the complete NOWAIT lock set in a subtransaction so
--- no partial table locks are retained while active requests finish.
+-- no partial table locks are retained while active requests finish. The
+-- migration-local lock_timeout is the total retry budget; expiry aborts and
+-- rolls back the migration so deployment tooling can retry it.
+SET LOCAL lock_timeout = '5s';
+
 DO $$
+DECLARE
+    lock_deadline TIMESTAMPTZ :=
+        clock_timestamp() + current_setting('lock_timeout')::interval;
 BEGIN
     LOOP
         BEGIN
@@ -13,7 +20,23 @@ BEGIN
             EXIT;
         EXCEPTION
             WHEN lock_not_available THEN
-                PERFORM pg_sleep(0.05);
+                IF clock_timestamp() >= lock_deadline THEN
+                    RAISE EXCEPTION
+                        'account erasure migration could not acquire its complete table lock set within %',
+                        current_setting('lock_timeout')
+                        USING ERRCODE = '55P03',
+                              HINT = 'End the blocking transaction and retry deployment. If Prisma recorded this migration as failed, run prisma migrate resolve --rolled-back 20260812170000_add_account_erasure_persistence before prisma migrate deploy.';
+                END IF;
+
+                PERFORM pg_sleep(
+                    LEAST(
+                        0.05,
+                        GREATEST(
+                            0,
+                            EXTRACT(EPOCH FROM lock_deadline - clock_timestamp())
+                        )
+                    )
+                );
         END;
     END LOOP;
 END $$;
