@@ -178,6 +178,7 @@ services:
   filebeat:
     image: docker.elastic.co/beats/filebeat:8.12.0
     user: root
+    command: ["--strict.perms=false"]
     volumes:
       - ./infra/elk/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
