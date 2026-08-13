@@ -367,8 +367,10 @@ test("migration defines the authentication lookup indexes", async () => {
     "account_erasure_deliveries_status_event_id_idx",
     "account_erasure_events_subject_id_key",
     "invites_email_idx",
+    "invites_organization_id_email_pending_key",
     "invites_organization_id_status_idx",
     "invites_token_hash_key",
+    "memberships_user_id_unit_id_active_key",
     "memberships_user_id_valid_to_idx",
     "organization_admins_user_id_idx",
     "organization_requests_pending_requester_key",
@@ -437,6 +439,11 @@ test("migration defines the authentication lookup indexes", async () => {
         isUnique: false,
         tableName: "invites",
       },
+      invites_organization_id_email_pending_key: {
+        columns: ["organization_id", "email"],
+        isUnique: true,
+        tableName: "invites",
+      },
       invites_organization_id_status_idx: {
         columns: ["organization_id", "status"],
         isUnique: false,
@@ -446,6 +453,11 @@ test("migration defines the authentication lookup indexes", async () => {
         columns: ["token_hash"],
         isUnique: true,
         tableName: "invites",
+      },
+memberships_user_id_unit_id_active_key: {
+        columns: ["user_id", "unit_id"],
+        isUnique: true,
+        tableName: "memberships",
       },
       memberships_user_id_valid_to_idx: {
         columns: ["user_id", "valid_to"],
@@ -715,6 +727,8 @@ test("membership unit and organization must be consistent", async () => {
       [organizationId, otherOrganizationId],
     );
     await client.query("INSERT INTO users (id) VALUES ($1)", [userId]);
+    const otherUserId = randomUUID();
+    await client.query("INSERT INTO users (id) VALUES ($1)", [otherUserId]);
     await client.query(
       `INSERT INTO units (id, organization_id, number)
        VALUES ($1, $2, '3B')`,
@@ -732,7 +746,7 @@ test("membership unit and organization must be consistent", async () => {
       client.query(
         `INSERT INTO memberships (id, user_id, organization_id, unit_id)
          VALUES ($1, $2, $3, $4)`,
-        [randomUUID(), userId, otherOrganizationId, unitId],
+        [randomUUID(), otherUserId, otherOrganizationId, unitId],
       ),
       (error: unknown) =>
         isDatabaseError(error, {

@@ -49,6 +49,11 @@ export function registerOpenApi(app: FastifyInstance): void {
           description:
             "Organizations, the building directory, and unit administration.",
         },
+        {
+          name: "Invitations",
+          description:
+            "Inviting residents, claiming invitations, and membership administration.",
+        },
       ],
     },
     transform: jsonSchemaTransform,

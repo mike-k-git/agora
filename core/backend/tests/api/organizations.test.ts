@@ -9,6 +9,7 @@ import {
   createAccessTokenService,
 } from "../../src/modules/auth/access-token";
 import type { AuthService } from "../../src/modules/auth/service";
+import type { InvitationsService } from "../../src/modules/invitations/service";
 import {
   UnitNumberExistsError,
   type CreateUnitInput,
@@ -217,6 +218,24 @@ throw new UnitNumberExistsError();
   }
 }
 
+const unusedInvitations: InvitationsService = {
+  async createInvite() {
+    throw new Error("Invitations should not be used by organizations tests");
+  },
+  async listInvites() {
+    throw new Error("Invitations should not be used by organizations tests");
+  },
+  async revokeInvite() {
+    throw new Error("Invitations should not be used by organizations tests");
+  },
+  async claimInvite() {
+    throw new Error("Invitations should not be used by organizations tests");
+  },
+  async listMemberships() {
+    throw new Error("Invitations should not be used by organizations tests");
+  },
+};
+
 const unusedAuth: AuthService = {
   async register() {
     throw new Error("Auth should not be used by organizations tests");
@@ -247,6 +266,7 @@ async function withTestApp(
   const app = buildApp({
     auth: unusedAuth,
     organizations,
+    invitations: unusedInvitations,
     database: { async ping(): Promise<void> {} },
     documentationEnabled,
     logger: false,

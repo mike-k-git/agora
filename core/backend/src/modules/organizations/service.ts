@@ -87,7 +87,7 @@ function unitReferenced(): ApplicationError {
   });
 }
 
-async function requireOrganizationAdmin(
+export async function requireOrganizationAdmin(
   repository: OrganizationsRepository,
   userId: string,
   organizationId: string,

@@ -7,7 +7,26 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "../../src/app";
 import type { DatabaseHealthClient } from "../../src/database/prisma";
 import type { AuthService } from "../../src/modules/auth/service";
+import type { InvitationsService } from "../../src/modules/invitations/service";
 import type { OrganizationsService } from "../../src/modules/organizations/service";
+
+const unusedInvitations: InvitationsService = {
+  async createInvite() {
+    throw new Error("Invitations should not be used by health tests");
+  },
+  async listInvites() {
+    throw new Error("Invitations should not be used by health tests");
+  },
+  async revokeInvite() {
+    throw new Error("Invitations should not be used by health tests");
+  },
+  async claimInvite() {
+    throw new Error("Invitations should not be used by health tests");
+  },
+  async listMemberships() {
+    throw new Error("Invitations should not be used by health tests");
+  },
+};
 
 const unusedAuth: AuthService = {
   async register() {
@@ -62,6 +81,7 @@ async function withTestApp(
   const app = buildApp({
     auth: unusedAuth,
     organizations: unusedOrganizations,
+    invitations: unusedInvitations,
     database,
     documentationEnabled,
     logger: false,
@@ -177,6 +197,7 @@ test("database failures do not expose credentials in logs", async () => {
   const app = buildApp({
     auth: unusedAuth,
     organizations: unusedOrganizations,
+    invitations: unusedInvitations,
     database: {
       async ping(): Promise<void> {
         throw new Error("postgresql://user:secret@database/internal");

@@ -36,6 +36,25 @@ import {
   REFRESH_FAMILY_TTL_SECONDS,
 } from "../../src/modules/auth/service";
 import type { OrganizationsService } from "../../src/modules/organizations/service";
+import type { InvitationsService } from "../../src/modules/invitations/service";
+
+const unusedInvitations: InvitationsService = {
+  async createInvite() {
+    throw new Error("Invitations should not be used by auth tests");
+  },
+  async listInvites() {
+    throw new Error("Invitations should not be used by auth tests");
+  },
+  async revokeInvite() {
+    throw new Error("Invitations should not be used by auth tests");
+  },
+  async claimInvite() {
+    throw new Error("Invitations should not be used by auth tests");
+  },
+  async listMemberships() {
+    throw new Error("Invitations should not be used by auth tests");
+  },
+};
 
 const unusedOrganizations: OrganizationsService = {
   async listVisibleOrganizations() {
@@ -320,6 +339,7 @@ async function withTestApp(
   const app = buildApp({
     auth,
     organizations: unusedOrganizations,
+    invitations: unusedInvitations,
     database: { async ping(): Promise<void> {} },
     documentationEnabled: options.documentationEnabled ?? false,
     logger: options.logger ?? false,

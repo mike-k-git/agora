@@ -7,6 +7,9 @@ import { createPasswordService } from "./modules/auth/password";
 import { createRefreshCredentialService } from "./modules/auth/refresh-credential";
 import { createAuthRepository } from "./modules/auth/repository";
 import { createAuthService } from "./modules/auth/service";
+import { createInvitationTokenService } from "./modules/invitations/invitation-token";
+import { createInvitationsRepository } from "./modules/invitations/repository";
+import { createInvitationsService } from "./modules/invitations/service";
 import { createOrganizationsRepository } from "./modules/organizations/repository";
 import { createOrganizationsService } from "./modules/organizations/service";
 
@@ -27,12 +30,19 @@ async function start(): Promise<void> {
     accessTokens,
     refreshCredentials: createRefreshCredentialService(),
   });
+  const organizationsRepository = createOrganizationsRepository(database.prisma);
   const organizations = createOrganizationsService({
-    repository: createOrganizationsRepository(database.prisma),
+    repository: organizationsRepository,
+  });
+  const invitations = createInvitationsService({
+    repository: createInvitationsRepository(database.prisma),
+    organizations: organizationsRepository,
+    tokens: createInvitationTokenService(),
   });
   const app = buildApp({
     auth,
     organizations,
+    invitations,
     database,
     documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
   });
