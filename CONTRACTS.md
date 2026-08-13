@@ -333,7 +333,7 @@ Register and login are triggered back-to-back on the frontend to avoid asking fo
 **Open questions / TODOs**:
 - [ ] `status` (active/inactive) and `votingWeight` — **neither exists** on the `Unit` model in the current schema (`Unit` has only `id`, `organizationId`, `name`, `number`, timestamps). Need real decisions:
   - `status`: derive from something (e.g. has an active `Membership`?) or add an explicit column?
-  - `votingWeight`: this looks VMS-relevant (voting), not Core-native — may need the same cross-service resolution as motions data on bylaws.
+  - `votingWeight`: Core owns it. The voting engine receives a roster it did not author and holds no rule about weight. `roster_entry.weight` is a copy frozen when Core opens a motion, sent in that command. The open question is where Core keeps the value: an explicit `Unit` column, or a derivation such as ownership share.
 - [ ] `ownerName`/`tenantName`: derived by joining `Unit` → `Membership` → `User`, filtered by `Membership.type`. Needs the same `unitRole` derivation logic already specified for `/me`'s `memberships` field — should reuse, not reimplement.
 - [ ] Should this support pagination? Not addressed; likely fine to defer given expected org sizes, but worth an explicit "not needed for MVP" note rather than silence.
 
@@ -566,7 +566,7 @@ Register and login are triggered back-to-back on the frontend to avoid asking fo
 
 **Open questions / TODOs**:
 - [ ] `Motion` exists in Core's schema — confirms this is a pure Core read, no VMS call needed for the milestone's read-only scope.
-- [ ] `isEligible` — determining "is this viewer's unit on the eligible roster" is normally a VMS/roster concept (per the VMS migration — `roster_entry` table). Does Core have its own eligibility concept for display purposes, or should `isEligible` be hardcoded/omitted until roster logic exists? **Recommend omitting or hardcoding `true`** for this milestone, explicitly flagged as temporary, rather than half-implementing real eligibility logic prematurely.
+- [ ] `isEligible` — Core owns eligibility. The field answers from Core's own data, with no call to the voting engine: the engine receives the eligible unit set when Core opens a motion and never decides it. Core has no eligibility rule yet, so **omit the field or hardcode `true`** for this milestone, flagged as temporary.
 - [ ] Confirm this endpoint is genuinely out of scope for vote/cancel/seal in this milestone (per "nothing is voteable yet") — if so, don't build those route handlers yet even if `routes.ts`-style scaffolding tempts adding them early.
 
 ---
