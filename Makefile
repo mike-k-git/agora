@@ -127,6 +127,9 @@ migrate: migrate-core migrate-vms
 logs:
 	@$(DC_DEV) logs -f
 
+logs-dump:
+	@$(DC_DEV) logs --no-color --tail=all
+
 logs-core:
 	@$(DC_DEV) logs -f core-backend
 

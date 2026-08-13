@@ -40,7 +40,8 @@ jobs:
 
       - name: Show logs on failure
         if: failure()
-        run: make logs > docker-logs.txt 2>&1 || true
+        timeout-minutes: 2
+        run: make logs-dump > docker-logs.txt 2>&1 || true
 
       - name: Upload logs
         if: failure()
