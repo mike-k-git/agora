@@ -1,6 +1,9 @@
 import { z } from "zod";
 
+import { mockDataEnabled } from "@/lib/api/data-mode";
 import { parseBody, withScope } from "@/lib/api/handler";
+import type { MotionSummary } from "@/lib/api/types";
+import { proxyJson, upstreamAuth } from "@/lib/api/upstream";
 import { createMotion, listMotions } from "@/lib/mock/store";
 
 /**
@@ -39,12 +42,29 @@ const createMotionSchema = z.object({
 export async function GET(request: Request) {
   const scope =
     new URL(request.url).searchParams.get("scope") === "past" ? "past" : "active";
-  return withScope((viewer) => listMotions(viewer, scope));
+
+  return withScope(async (viewer) => {
+    if (mockDataEnabled()) return listMotions(viewer, scope);
+
+    return proxyJson<MotionSummary[]>(
+      `/motions?scope=${scope}`,
+      await upstreamAuth(viewer),
+    );
+  });
 }
 
 export async function POST(request: Request) {
   return withScope(async (viewer) => {
     const { publish, ...input } = await parseBody(request, createMotionSchema);
-    return createMotion(viewer, input, publish);
+    if (mockDataEnabled()) return createMotion(viewer, input, publish);
+
+    // `publish` decides whether the motion is created as a draft or announced
+    // immediately, so it travels with the body rather than as a second call —
+    // a created-then-published motion would be visible in between.
+    return proxyJson<MotionSummary>("/motions", {
+      ...(await upstreamAuth(viewer)),
+      method: "POST",
+      body: JSON.stringify({ ...input, publish }),
+    });
   });
 }

@@ -3,10 +3,17 @@
 Written from the frontend side, for whoever builds the endpoints — or for us,
 if we end up serving them from Next.js instead.
 
-Every route below already exists as a Route Handler under
-`src/app/api/**`, answered from an in-memory store. Each one flips to the
-backend by adding its domain to `AGORA_LIVE_DOMAINS`; nothing else changes.
-`src/app/api/bylaws/route.ts` is the worked example.
+Every route below already exists as a Route Handler under `src/app/api/**`, and
+every one of them **already calls the backend**. There is no per-domain opt-in:
+the single switch is `USE_MOCK_DATA`, and unless it is `true` each handler
+forwards upstream and reports what came back. An endpoint that does not exist
+yet therefore surfaces as a `501` naming the method and path, not as a screen
+that quietly shows invented data. `src/app/api/bylaws/route.ts` is the worked
+example of the shape.
+
+That is what makes this document a to-do list rather than a wish: anything
+below that is still unbuilt is already visible in the running app and in its
+logs.
 
 **Payload shapes are not repeated here.** `src/lib/api/types.ts` is the source
 of truth and is kept exhaustive. This document covers what each endpoint is
@@ -19,9 +26,9 @@ of truth and is kept exhaustive. This document covers what each endpoint is
 | | |
 |---|---|
 | Implemented | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `GET /auth/me`, `GET /health`, `GET /ready` |
-| Frontend connector | login only — `AGORA_AUTH_PROVIDER=core`. Refresh and logout are shipped on the backend and not yet consumed here (§1.2, §1.3) |
+| Frontend connector | login only. Refresh and logout are shipped on the backend and **not** consumed here — see §1.2 and §1.3, which is now the highest-value gap |
 | Blocking | `GET /auth/me` returns `{id, email}` and nothing else |
-| Data endpoints | none |
+| Data endpoints | none — every call in §2 currently answers `501` |
 
 The frontend can already authenticate against the real backend. It cannot yet
 learn *which buildings* an account belongs to, so `AGORA_AUTH_BRIDGE=1`
@@ -102,12 +109,17 @@ raw SQL.
 |---|---|---|
 | `GET /organizations` | the building switcher | only buildings the caller belongs to |
 | `POST /organizations` | creating the first building | who is allowed? see §5 |
-| `GET /organizations/{id}/units` | `getUnits` → residents list | caller administers this building |
+| `GET /units` | `getUnits` → residents list | scope from the session; spans buildings when the panel does |
 | `POST /organizations/{id}/units` | building setup | |
 | `GET /units/{unitId}` | `getUnit` → unit detail | |
 | `PUT /units/{unitId}/{role}` | `assignResident(unitId, role, email)` | `role` is `owner` \| `tenant`; assigning to an email with no account should invite, not fail |
 | `DELETE /units/{unitId}/{role}` | `removeResident` | |
 | `POST /organizations/{id}/admins` | granting administrator rights | |
+
+The residents list is `GET /units` rather than a path under one organization:
+the building comes from the session (§3.2), and an administrator viewing "all
+buildings" needs the units of every building the panel covers, which no
+single-org path can express.
 
 Voting weight per unit is read by the residents screen. If it is not a stored
 column, say how it is derived.
@@ -135,9 +147,7 @@ Two rules the frontend already assumes:
 - `CANCELLED_BY_ADMIN` and `CANCELLED_NO_QUORUM` are separate because they have
   different authors — one is the rules, one is a person.
 
-### 2.3 Bylaws — already wired end to end
-
-The only domain whose Route Handlers already have the proxy branch.
+### 2.3 Bylaws — the worked example
 
 | Endpoint | Serves | Must enforce |
 |---|---|---|
@@ -192,6 +202,15 @@ validation failures.
 
 The message goes to the user unchanged, so it should say what to do, not what
 broke.
+
+The envelope carries a second job: it is how the frontend tells "no such
+record" apart from "no such route". A `404` **with** `detail` is treated as the
+backend's answer and passed through; a `404` **without** it is read as a route
+the backend does not serve, and reported as `501 … is not implemented on the
+backend yet`. A framework's default not-found reply does not use `detail`, so
+this works out of the box — but an endpoint that answers `404` for a missing
+record must include `detail`, or a working access rule will be reported as a
+missing endpoint.
 
 ### 3.2 The building is never a request parameter
 

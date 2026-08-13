@@ -30,8 +30,10 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files — every one of them is ignored except the template, which is the
+# only one that must be in the repository and the only one with no secrets in it
 .env*
+!.env.example
 
 # vercel
 .vercel

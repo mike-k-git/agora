@@ -10,6 +10,7 @@ import {
   switchOrganization,
   switchPanel,
 } from "@/lib/mock/store";
+import { mockDataEnabled } from "@/lib/api/data-mode";
 
 /**
  * The result of signing in: who the viewer is, and the credential this app
@@ -82,8 +83,18 @@ const mockAuthProvider: AuthProvider = {
  * not the backend's. That is deliberate — in this mode every domain endpoint
  * is still answered by the store, and a backend id there would break every
  * lookup for the sake of a field nothing reads. When `GET /auth/me` grows
- * memberships (see `docs/BACKEND-CONTRACT.md`), this flag and the branch below
- * go away together.
+ * memberships (see `docs/BACKEND-CONTRACT.md` §1.1), this flag and the branch
+ * below go away together.
+ *
+ * DEMO SCAFFOLDING — must not reach a deployment that accepts public sign-ups.
+ * The bridge matches a store identity **by email**, and `POST /auth/register`
+ * on Core is public and unverified. Against a fresh Core database, registering
+ * a seeded demo address and signing in therefore hands over that demo account's
+ * memberships and administrator rights. What makes it acceptable today is only
+ * that the flag is off by default and no such deployment exists. Two ways out,
+ * whichever comes first: bind bridge identities to pre-provisioned Core user
+ * ids instead of emails, or close public registration wherever the bridge is
+ * on. Delete the whole mechanism once §1.1 ships.
  */
 function bridgeEnabled(): boolean {
   return process.env.AGORA_AUTH_BRIDGE === "1";
@@ -133,12 +144,18 @@ const coreAuthProvider: AuthProvider = {
 };
 
 /**
- * Auth is deliberately all-or-nothing rather than per-domain like the data
- * endpoints: a half-migrated login would mean two sources of truth about who
- * the viewer is.
+ * Who decides whether a password is right.
  *
- * `AGORA_AUTH_PROVIDER=core` also needs `AGORA_API_URL`, since that is where
- * `proxyJson` sends the login.
+ * Tied to the same switch as the data endpoints, and all-or-nothing on purpose:
+ * a half-migrated login would mean two sources of truth about who the viewer
+ * is, which is not a partial migration but a bug with two answers.
+ *
+ * The default direction is the safety property. Selecting the backend unless
+ * mock data was explicitly asked for means a missing or misspelled variable
+ * produces a login that *fails*, not one that quietly accepts the demo accounts
+ * — those are published on the sign-in page, so falling back to them on a
+ * misconfigured deployment would be an open door, not a fallback.
  */
-export const authProvider: AuthProvider =
-  process.env.AGORA_AUTH_PROVIDER === "core" ? coreAuthProvider : mockAuthProvider;
+export const authProvider: AuthProvider = mockDataEnabled()
+  ? mockAuthProvider
+  : coreAuthProvider;

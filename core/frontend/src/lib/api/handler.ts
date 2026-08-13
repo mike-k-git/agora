@@ -14,6 +14,14 @@ import { ApiError } from "@/lib/mock/store";
 
 function toErrorResponse(error: unknown): NextResponse {
   if (error instanceof ApiError) {
+    // A 4xx is the caller's problem and the response already says so. A 5xx is
+    // this deployment's problem — an unreachable backend, a missing endpoint, a
+    // configuration nobody set — and whoever runs the stack has to see it in
+    // the log rather than hear about it from the one person whose request
+    // happened to hit it.
+    if (error.status >= 500) {
+      console.error(`[api] ${error.status} — ${error.message}`);
+    }
     return NextResponse.json({ detail: error.message }, { status: error.status });
   }
   console.error("Unhandled route handler error:", error);
