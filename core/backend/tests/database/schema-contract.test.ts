@@ -46,6 +46,10 @@ after(async () => {
 });
 
 const expectedColumnSpecs: Record<string, string> = {
+  account_erasure_deliveries:
+    "event_id:uuid status:account_erasure_delivery_status",
+  account_erasure_events:
+    "id:uuid type:varchar schema_version:int4 subject_id:uuid erased_at:timestamptz",
   attachments:
     "id:uuid filename:varchar mime_type:varchar storage_key:varchar " +
     "created_at:timestamptz",
@@ -90,7 +94,8 @@ const expectedColumnSpecs: Record<string, string> = {
   users:
     "id:uuid email:varchar first_name:varchar last_name:varchar " +
     "password_hash:varchar oauth_provider:varchar oauth_subject:varchar " +
-    "totp_secret:varchar created_at:timestamptz updated_at:timestamptz",
+    "totp_secret:varchar anonymized_at:timestamptz created_at:timestamptz " +
+    "updated_at:timestamptz",
 };
 
 const expectedColumns = Object.entries(expectedColumnSpecs)
@@ -99,13 +104,25 @@ const expectedColumns = Object.entries(expectedColumnSpecs)
   )
   .sort();
 
+const expectedPrimaryKeys: Record<string, string> = Object.fromEntries(
+  Object.keys(expectedColumnSpecs).map((table) => [table, "id"]),
+);
+expectedPrimaryKeys.account_erasure_deliveries = "event_id";
+
 const requiredColumns = new Set([
-  ...Object.keys(expectedColumnSpecs).map((table) => `${table}.id`),
+  ...Object.entries(expectedPrimaryKeys).map(
+    ([table, column]) => `${table}.${column}`,
+  ),
   "refresh_tokens.user_id",
   "refresh_tokens.family_id",
   "refresh_tokens.token_hash",
   "refresh_tokens.expires_at",
   "refresh_tokens.created_at",
+  "account_erasure_deliveries.status",
+  "account_erasure_events.type",
+  "account_erasure_events.schema_version",
+  "account_erasure_events.subject_id",
+  "account_erasure_events.erased_at",
 ]);
 
 test("migration matches the approved tables, columns, keys, and types", async () => {
@@ -159,7 +176,10 @@ test("migration matches the approved tables, columns, keys, and types", async ()
       assert.equal(column.characterMaximumLength, 255);
     }
     if (column.typeName === "timestamptz") {
-      assert.equal(column.datetimePrecision, 6);
+      assert.equal(
+        column.datetimePrecision,
+        columnKey === "account_erasure_events.erased_at" ? 3 : 6,
+      );
     }
     if (column.typeName === "numeric") {
       assert.equal(column.numericPrecision, null);
@@ -187,9 +207,9 @@ test("migration matches the approved tables, columns, keys, and types", async ()
 
   assert.deepEqual(
     primaryKeys.rows.map((row) => `${row.tableName}.${row.columnName}`),
-    Object.keys(expectedColumnSpecs)
+    Object.entries(expectedPrimaryKeys)
       .sort()
-      .map((table) => `${table}.id`),
+      .map(([table, column]) => `${table}.${column}`),
   );
 });
 
@@ -200,7 +220,15 @@ test("migration defines the required enum values", async () => {
        JOIN pg_type ON pg_type.oid = pg_enum.enumtypid
       WHERE pg_type.typname = ANY($1::text[])
       ORDER BY pg_type.typname, pg_enum.enumsortorder`,
-    [["clause_status", "motion_status", "proposal_status", "vote_type"]],
+    [
+      [
+        "account_erasure_delivery_status",
+        "clause_status",
+        "motion_status",
+        "proposal_status",
+        "vote_type",
+      ],
+    ],
   );
   const actualEnums: Record<string, string[]> = {};
 
@@ -209,6 +237,12 @@ test("migration defines the required enum values", async () => {
   }
 
   assert.deepEqual(actualEnums, {
+    account_erasure_delivery_status: [
+      "pending",
+      "delivered",
+      "duplicate",
+      "blocked",
+    ],
     clause_status: ["ACTIVE", "SUPERSEDED", "REPEALED"],
     motion_status: [
       "DRAFT",
@@ -246,6 +280,10 @@ test("migration defines the approved foreign-key relationships", async () => {
   assert.deepEqual(
     Object.fromEntries(result.rows.map((row) => [row.name, row.definition])),
     {
+      account_erasure_deliveries_event_id_fkey:
+        "FOREIGN KEY (event_id) REFERENCES account_erasure_events(id)",
+      account_erasure_events_subject_id_fkey:
+        "FOREIGN KEY (subject_id) REFERENCES users(id)",
       clauses_created_by_motion_id_fkey:
         "FOREIGN KEY (created_by_motion_id) REFERENCES motions(id)",
       clauses_organization_id_fkey:
@@ -288,7 +326,7 @@ test("migration defines the approved foreign-key relationships", async () => {
       proposals_submitted_by_membership_id_fkey:
         "FOREIGN KEY (submitted_by_membership_id) REFERENCES memberships(id)",
       refresh_tokens_user_id_fkey:
-        "FOREIGN KEY (user_id) REFERENCES users(id)",
+        "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
       units_organization_id_fkey:
         "FOREIGN KEY (organization_id) REFERENCES organizations(id)",
     },
@@ -297,6 +335,10 @@ test("migration defines the approved foreign-key relationships", async () => {
 
 test("migration defines the authentication lookup indexes", async () => {
   const expectedIndexNames = [
+    "account_erasure_deliveries_status_event_id_idx",
+    "account_erasure_events_subject_id_key",
+    "memberships_user_id_valid_to_idx",
+    "organization_admins_user_id_idx",
     "refresh_tokens_expires_at_idx",
     "refresh_tokens_family_id_revoked_at_idx",
     "refresh_tokens_token_hash_key",
@@ -344,6 +386,26 @@ test("migration defines the authentication lookup indexes", async () => {
       ]),
     ),
     {
+      account_erasure_deliveries_status_event_id_idx: {
+        columns: ["status", "event_id"],
+        isUnique: false,
+        tableName: "account_erasure_deliveries",
+      },
+      account_erasure_events_subject_id_key: {
+        columns: ["subject_id"],
+        isUnique: true,
+        tableName: "account_erasure_events",
+      },
+      memberships_user_id_valid_to_idx: {
+        columns: ["user_id", "valid_to"],
+        isUnique: false,
+        tableName: "memberships",
+      },
+      organization_admins_user_id_idx: {
+        columns: ["user_id"],
+        isUnique: false,
+        tableName: "organization_admins",
+      },
       refresh_tokens_expires_at_idx: {
         columns: ["expires_at"],
         isUnique: false,
@@ -486,6 +548,78 @@ test("authentication persistence enforces identity and token invariants", async 
         }),
     );
     await client.query("ROLLBACK TO SAVEPOINT missing_user");
+  } finally {
+    try {
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+    }
+  }
+});
+
+test("hard deletion cascades only refresh credentials", async () => {
+  const client = await pool.connect();
+  const credentialOnlyUserId = randomUUID();
+  const retainedUserId = randomUUID();
+  const createdAt = new Date();
+  const organizationId = randomUUID();
+
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `INSERT INTO users (id, email)
+       VALUES ($1, $2), ($3, $4)`,
+      [
+        credentialOnlyUserId,
+        `cascade-${credentialOnlyUserId}@example.com`,
+        retainedUserId,
+        `retained-${retainedUserId}@example.com`,
+      ],
+    );
+    await client.query(
+      `INSERT INTO refresh_tokens
+         (id, user_id, family_id, token_hash, expires_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        randomUUID(),
+        credentialOnlyUserId,
+        randomUUID(),
+        "d".repeat(64),
+        new Date(createdAt.getTime() + 60_000),
+        createdAt,
+      ],
+    );
+    await client.query(
+      `INSERT INTO organizations (id, name) VALUES ($1, 'Retained fixture')`,
+      [organizationId],
+    );
+    await client.query(
+      `INSERT INTO memberships (id, user_id, organization_id)
+       VALUES ($1, $2, $3)`,
+      [randomUUID(), retainedUserId, organizationId],
+    );
+
+    await client.query("DELETE FROM users WHERE id = $1", [
+      credentialOnlyUserId,
+    ]);
+    const remainingTokens = await client.query<{ count: number }>(
+      `SELECT count(*)::integer AS count
+       FROM refresh_tokens
+       WHERE user_id = $1`,
+      [credentialOnlyUserId],
+    );
+    assert.equal(remainingTokens.rows[0].count, 0);
+
+    await client.query("SAVEPOINT retained_relationship");
+    await assert.rejects(
+      client.query("DELETE FROM users WHERE id = $1", [retainedUserId]),
+      (error: unknown) =>
+        isDatabaseError(error, {
+          code: "23503",
+          constraint: "memberships_user_id_fkey",
+        }),
+    );
+    await client.query("ROLLBACK TO SAVEPOINT retained_relationship");
   } finally {
     try {
       await client.query("ROLLBACK");

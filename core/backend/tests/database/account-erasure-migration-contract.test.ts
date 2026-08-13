@@ -1,0 +1,396 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { after, test } from "node:test";
+
+import { Pool } from "pg";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+if (databaseUrl === undefined) {
+  throw new Error("TEST_DATABASE_URL is required for database tests");
+}
+
+const parsedDatabaseUrl = new URL(databaseUrl);
+const databaseName = decodeURIComponent(parsedDatabaseUrl.pathname.slice(1));
+
+if (!databaseName.endsWith("_test")) {
+  throw new Error("Database tests require a database name ending in _test");
+}
+
+const adminUrl = new URL(parsedDatabaseUrl);
+adminUrl.pathname = "/postgres";
+const adminPool = new Pool({ connectionString: adminUrl.toString() });
+const migrationsRoot = resolve(__dirname, "../../prisma/migrations");
+const migrationNames = [
+  "20260726150000_init",
+  "20260730100000_harden_auth_persistence",
+  "20260812170000_add_account_erasure_persistence",
+] as const;
+
+after(async () => {
+  await adminPool.end();
+});
+
+function quoteIdentifier(identifier: string): string {
+  return `"${identifier.replaceAll('"', '""')}"`;
+}
+
+async function loadMigration(name: (typeof migrationNames)[number]) {
+  return readFile(resolve(migrationsRoot, name, "migration.sql"), "utf8");
+}
+
+async function withUpgradeDatabase(
+  callback: (pool: Pool, migration: string) => Promise<void>,
+): Promise<void> {
+  const temporaryName = `agora_erasure_test_${randomUUID().replaceAll("-", "")}`;
+  const temporaryUrl = new URL(parsedDatabaseUrl);
+  temporaryUrl.pathname = `/${temporaryName}`;
+  const quotedName = quoteIdentifier(temporaryName);
+  await adminPool.query(`CREATE DATABASE ${quotedName}`);
+  const pool = new Pool({ connectionString: temporaryUrl.toString(), max: 3 });
+
+  try {
+    await pool.query(await loadMigration(migrationNames[0]));
+    await pool.query(await loadMigration(migrationNames[1]));
+    await callback(pool, await loadMigration(migrationNames[2]));
+  } finally {
+    await pool.end();
+    await adminPool.query(
+      `SELECT pg_terminate_backend(pid)
+       FROM pg_stat_activity
+       WHERE datname = $1 AND pid <> pg_backend_pid()`,
+      [temporaryName],
+    );
+    await adminPool.query(`DROP DATABASE IF EXISTS ${quotedName}`);
+  }
+}
+
+test("D11 migration normalizes every legacy email-null account", async () => {
+  await withUpgradeDatabase(async (pool, migration) => {
+    const updatedUserId = randomUUID();
+    const createdUserId = randomUUID();
+    const fallbackUserId = randomUUID();
+    const activeUserId = randomUUID();
+    const organizationId = randomUUID();
+    const unitId = randomUUID();
+    const updatedAt = new Date("2026-08-10T10:20:30.456789Z");
+    const createdAt = new Date("2026-08-09T09:08:07.654321Z");
+    const alreadyClosedAt = new Date("2026-08-11T11:11:11.111Z");
+    const activeRefreshId = randomUUID();
+
+    await pool.query(
+      `INSERT INTO organizations (id, name) VALUES ($1, 'Upgrade fixture')`,
+      [organizationId],
+    );
+    await pool.query(
+      `INSERT INTO units (id, organization_id, number) VALUES ($1, $2, 'U1')`,
+      [unitId, organizationId],
+    );
+    await pool.query(
+      `INSERT INTO users
+         (id, email, first_name, last_name, password_hash, oauth_provider,
+          oauth_subject, totp_secret, created_at, updated_at)
+       VALUES
+         ($1, NULL, 'Legacy', 'Updated', 'hash-1', 'provider', 'subject-1',
+          'totp-1', $2, $3),
+         ($4, NULL, 'Legacy', 'Created', 'hash-2', 'provider', 'subject-2',
+          'totp-2', $5, NULL),
+         ($6, NULL, 'Legacy', 'Fallback', 'hash-3', 'provider', 'subject-3',
+          'totp-3', NULL, NULL),
+         ($7, 'active@example.com', 'Active', 'Resident', 'hash-4', NULL,
+          NULL, NULL, $5, $3)`,
+      [
+        updatedUserId,
+        createdAt,
+        updatedAt,
+        createdUserId,
+        createdAt,
+        fallbackUserId,
+        activeUserId,
+      ],
+    );
+    await pool.query(
+      `INSERT INTO refresh_tokens
+         (id, user_id, family_id, token_hash, expires_at, created_at)
+       VALUES
+         ($1, $2, $3, $4, $5, $6),
+         ($7, $8, $9, $10, $5, $6)`,
+      [
+        randomUUID(),
+        updatedUserId,
+        randomUUID(),
+        "a".repeat(64),
+        new Date("2026-09-01T00:00:00.000Z"),
+        createdAt,
+        activeRefreshId,
+        activeUserId,
+        randomUUID(),
+        "b".repeat(64),
+      ],
+    );
+    await pool.query(
+      `INSERT INTO organization_admins (id, user_id, organization_id)
+       VALUES ($1, $2, $3), ($4, $5, $3)`,
+      [randomUUID(), updatedUserId, organizationId, randomUUID(), activeUserId],
+    );
+    await pool.query(
+      `INSERT INTO memberships
+         (id, user_id, organization_id, unit_id, valid_to, updated_at)
+       VALUES
+         ($1, $2, $3, $4, NULL, NULL),
+         ($5, $2, $3, $4, $6, $6),
+         ($7, $8, $3, $4, NULL, NULL)`,
+      [
+        randomUUID(),
+        updatedUserId,
+        organizationId,
+        unitId,
+        randomUUID(),
+        alreadyClosedAt,
+        randomUUID(),
+        activeUserId,
+      ],
+    );
+
+    const beforeMigration = Date.now();
+    await pool.query(migration);
+    const afterMigration = Date.now();
+
+    const users = await pool.query<{
+      anonymizedAt: Date | null;
+      email: string | null;
+      firstName: string | null;
+      id: string;
+      passwordHash: string | null;
+      updatedAt: Date | null;
+    }>(
+      `SELECT id,
+              email,
+              first_name AS "firstName",
+              password_hash AS "passwordHash",
+              anonymized_at AS "anonymizedAt",
+              updated_at AS "updatedAt"
+       FROM users
+       ORDER BY id`,
+    );
+    const byId = new Map(users.rows.map((user) => [user.id, user]));
+    const expectedUpdatedAt = new Date(
+      Math.floor(updatedAt.getTime()),
+    ).getTime();
+    const expectedCreatedAt = new Date(
+      Math.floor(createdAt.getTime()),
+    ).getTime();
+    assert.equal(byId.get(updatedUserId)?.anonymizedAt?.getTime(), expectedUpdatedAt);
+    assert.equal(byId.get(createdUserId)?.anonymizedAt?.getTime(), expectedCreatedAt);
+    const fallbackTimestamp = byId.get(fallbackUserId)?.anonymizedAt?.getTime();
+    assert.notEqual(fallbackTimestamp, undefined);
+    assert.equal(fallbackTimestamp! >= beforeMigration, true);
+    assert.equal(fallbackTimestamp! <= afterMigration, true);
+
+    for (const userId of [updatedUserId, createdUserId, fallbackUserId]) {
+      const user = byId.get(userId);
+      assert.equal(user?.email, null);
+      assert.equal(user?.firstName, null);
+      assert.equal(user?.passwordHash, null);
+      assert.equal(user?.updatedAt?.getTime(), user?.anonymizedAt?.getTime());
+    }
+    assert.equal(byId.get(activeUserId)?.email, "active@example.com");
+    assert.equal(byId.get(activeUserId)?.anonymizedAt, null);
+
+    const refreshRows = await pool.query<{ id: string }>(
+      "SELECT id FROM refresh_tokens ORDER BY id",
+    );
+    assert.deepEqual(refreshRows.rows.map((row) => row.id), [activeRefreshId]);
+    const adminRows = await pool.query<{ userId: string }>(
+      `SELECT user_id AS "userId" FROM organization_admins`,
+    );
+    assert.deepEqual(adminRows.rows.map((row) => row.userId), [activeUserId]);
+
+    const memberships = await pool.query<{
+      updatedAt: Date | null;
+      userId: string;
+      validTo: Date | null;
+    }>(
+      `SELECT user_id AS "userId",
+              valid_to AS "validTo",
+              updated_at AS "updatedAt"
+       FROM memberships
+       WHERE user_id = $1
+       ORDER BY valid_to NULLS FIRST`,
+      [updatedUserId],
+    );
+    assert.equal(memberships.rows.length, 2);
+    assert.equal(
+      memberships.rows.some(
+        (row) => row.validTo?.getTime() === alreadyClosedAt.getTime(),
+      ),
+      true,
+    );
+    assert.equal(
+      memberships.rows.some(
+        (row) =>
+          row.validTo?.getTime() === expectedUpdatedAt &&
+          row.updatedAt?.getTime() === expectedUpdatedAt,
+      ),
+      true,
+    );
+
+    const events = await pool.query<{
+      erasedAt: Date;
+      schemaVersion: number;
+      status: string;
+      subjectId: string;
+      type: string;
+    }>(
+      `SELECT events.type,
+              events.schema_version AS "schemaVersion",
+              events.subject_id AS "subjectId",
+              events.erased_at AS "erasedAt",
+              deliveries.status::text
+       FROM account_erasure_events AS events
+       JOIN account_erasure_deliveries AS deliveries
+         ON deliveries.event_id = events.id
+       ORDER BY events.subject_id`,
+    );
+    assert.equal(events.rows.length, 3);
+    assert.equal(
+      events.rows.every(
+        (event) =>
+          event.type === "core.account-erased.v1" &&
+          event.schemaVersion === 1 &&
+          event.status === "pending" &&
+          event.erasedAt.getMilliseconds() ===
+            (byId.get(event.subjectId)?.anonymizedAt?.getMilliseconds() ?? -1),
+      ),
+      true,
+    );
+  });
+});
+
+test("D11 migration failure rolls back schema and data normalization", async () => {
+  await withUpgradeDatabase(async (pool, migration) => {
+    const userId = randomUUID();
+    const firstMembershipId = randomUUID();
+    const secondMembershipId = randomUUID();
+    const updatedAt = new Date("2026-08-10T10:20:30.000Z");
+    await pool.query(
+      `INSERT INTO users
+         (id, email, first_name, password_hash, updated_at)
+       VALUES ($1, NULL, 'Legacy', 'hash', $2)`,
+      [userId, updatedAt],
+    );
+    await pool.query(
+      `INSERT INTO memberships (id, user_id, valid_to)
+       VALUES ($1, $3, NULL), ($2, $3, NULL)`,
+      [firstMembershipId, secondMembershipId, userId],
+    );
+    await pool.query(
+      `CREATE UNIQUE INDEX test_one_membership_update_per_user
+       ON memberships (user_id, updated_at)`,
+    );
+
+    const migrationClient = await pool.connect();
+    try {
+      await assert.rejects(migrationClient.query(migration));
+      await migrationClient.query("ROLLBACK");
+    } finally {
+      migrationClient.release();
+    }
+
+    const schemaColumn = await pool.query(
+      `SELECT 1
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'users'
+         AND column_name = 'anonymized_at'`,
+    );
+    assert.equal(schemaColumn.rowCount, 0);
+    const user = await pool.query<{
+      firstName: string | null;
+      passwordHash: string | null;
+      updatedAt: Date | null;
+    }>(
+      `SELECT first_name AS "firstName",
+              password_hash AS "passwordHash",
+              updated_at AS "updatedAt"
+       FROM users
+       WHERE id = $1`,
+      [userId],
+    );
+    assert.deepEqual(user.rows[0], {
+      firstName: "Legacy",
+      passwordHash: "hash",
+      updatedAt,
+    });
+    const memberships = await pool.query<{ updatedAt: Date | null }>(
+      `SELECT updated_at AS "updatedAt"
+       FROM memberships
+       WHERE user_id = $1`,
+      [userId],
+    );
+    assert.equal(memberships.rows.every((row) => row.updatedAt === null), true);
+  });
+});
+
+test("D11 migration retries its full lock set behind refresh-first runtime work", async () => {
+  await withUpgradeDatabase(async (pool, migration) => {
+    const userId = randomUUID();
+    const tokenHash = "e".repeat(64);
+    const createdAt = new Date("2026-08-10T10:20:30.000Z");
+    await pool.query(
+      `INSERT INTO users (id, email, password_hash, created_at, updated_at)
+       VALUES ($1, $2, 'hash', $3, $3)`,
+      [userId, `lock-${userId}@example.com`, createdAt],
+    );
+    await pool.query(
+      `INSERT INTO refresh_tokens
+         (id, user_id, family_id, token_hash, expires_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        randomUUID(),
+        userId,
+        randomUUID(),
+        tokenHash,
+        new Date(createdAt.getTime() + 60_000),
+        createdAt,
+      ],
+    );
+
+    const lifecycleClient = await pool.connect();
+    const migrationClient = await pool.connect();
+    try {
+      await lifecycleClient.query("BEGIN");
+      await lifecycleClient.query(
+        `SELECT user_id FROM refresh_tokens WHERE token_hash = $1`,
+        [tokenHash],
+      );
+      const migrationResult = migrationClient.query(migration);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await lifecycleClient.query(
+        `SELECT id FROM users WHERE id = $1 FOR SHARE`,
+        [userId],
+      );
+      await lifecycleClient.query(
+        `UPDATE refresh_tokens SET revoked_at = $1 WHERE token_hash = $2`,
+        [createdAt, tokenHash],
+      );
+      await lifecycleClient.query("COMMIT");
+
+      await migrationResult;
+      const applied = await pool.query(
+        `SELECT 1
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'users'
+           AND column_name = 'anonymized_at'`,
+      );
+      assert.equal(applied.rowCount, 1);
+    } finally {
+      await lifecycleClient.query("ROLLBACK").catch(() => {});
+      lifecycleClient.release();
+      migrationClient.release();
+    }
+  });
+});

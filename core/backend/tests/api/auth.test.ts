@@ -21,6 +21,7 @@ import {
   type AuthRepository,
   type CreateRefreshSessionInput,
   type CredentialUser,
+  type EraseAccountInput,
   type PublicUser,
   type RevokeRefreshFamilyInput,
   type RotateRefreshSessionInput,
@@ -36,6 +37,7 @@ import {
 } from "../../src/modules/auth/service";
 
 interface StoredUser {
+  anonymizedAt: Date | null;
   id: string;
   email: string | null;
   passwordHash: string | null;
@@ -61,7 +63,12 @@ class MemoryAuthRepository implements AuthRepository {
       throw new EmailAlreadyExistsError();
     }
 
-    const user = { id: randomUUID(), email, passwordHash };
+    const user = {
+      id: randomUUID(),
+      email,
+      passwordHash,
+      anonymizedAt: null,
+    };
     this.users.set(user.id, user);
     return { id: user.id, email: user.email };
   }
@@ -96,9 +103,43 @@ class MemoryAuthRepository implements AuthRepository {
       : { id: user.id, passwordHash: user.passwordHash };
   }
 
+  async findAccountErasureCredentials(
+    userId: string,
+  ): Promise<CredentialUser | null> {
+    const user = this.users.get(userId);
+    return user === undefined || user.anonymizedAt !== null
+      ? null
+      : { id: user.id, passwordHash: user.passwordHash };
+  }
+
+  async eraseAccount(
+    input: EraseAccountInput,
+  ): Promise<"erased" | "not-authorized"> {
+    const user = this.users.get(input.userId);
+
+    if (
+      user === undefined ||
+      user.anonymizedAt !== null ||
+      user.passwordHash !== input.passwordHash
+    ) {
+      return "not-authorized";
+    }
+
+    this.users.set(input.userId, {
+      ...user,
+      email: null,
+      passwordHash: null,
+      anonymizedAt: this.now(),
+    });
+    this.deleteRefreshSessions(input.userId);
+    return "erased";
+  }
+
   async findPublicUserById(userId: string): Promise<PublicUser | null> {
     const user = this.users.get(userId);
-    return user === undefined ? null : { id: user.id, email: user.email };
+    return user === undefined || user.anonymizedAt !== null
+      ? null
+      : { id: user.id, email: user.email };
   }
 
   async rotateRefreshSession(
@@ -185,12 +226,22 @@ class MemoryAuthRepository implements AuthRepository {
       throw new Error("Cannot anonymize a missing test user");
     }
 
-    this.users.set(userId, { ...user, email: null, passwordHash: null });
+    this.users.set(userId, {
+      ...user,
+      email: null,
+      passwordHash: null,
+      anonymizedAt: this.now(),
+    });
+    this.deleteRefreshSessions(userId);
   }
 
   delete(userId: string): void {
     this.users.delete(userId);
 
+    this.deleteRefreshSessions(userId);
+  }
+
+  private deleteRefreshSessions(userId: string): void {
     for (const [tokenHash, session] of this.refreshSessions) {
       if (session.userId === userId) {
         this.refreshSessions.delete(tokenHash);
@@ -741,6 +792,7 @@ test("credential failures share one response for unknown, wrong, and null hashes
       payload: { email: "known@example.com", password: "correct-password" },
     });
     repository.add({
+      anonymizedAt: null,
       id: randomUUID(),
       email: "oauth-only@example.com",
       passwordHash: null,
@@ -811,6 +863,7 @@ test("bearer middleware distinguishes missing and invalid credentials", async ()
 
     const userId = randomUUID();
     repository.add({
+      anonymizedAt: null,
       id: userId,
       email: "deleted@example.com",
       passwordHash: null,

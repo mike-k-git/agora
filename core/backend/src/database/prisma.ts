@@ -11,11 +11,13 @@ export interface DatabaseClient extends DatabaseHealthClient {
   disconnect(): Promise<void>;
 }
 
+export const DATABASE_QUERY_TIMEOUT_MS = 5_000;
+
 export function createDatabaseClient(databaseUrl: string): DatabaseClient {
   const adapter = new PrismaPg({
     connectionString: databaseUrl,
-    connectionTimeoutMillis: 5_000,
-    query_timeout: 5_000,
+    connectionTimeoutMillis: DATABASE_QUERY_TIMEOUT_MS,
+    query_timeout: DATABASE_QUERY_TIMEOUT_MS,
   });
   const prisma = new PrismaClient({ adapter });
 

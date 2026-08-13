@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { ApplicationError } from "../../errors/application-error";
 import type { AccessTokenService } from "./access-token";
+import { createAccountErasureService } from "./account-erasure";
 import type { PasswordService } from "./password";
 import type { RefreshCredentialService } from "./refresh-credential";
 import {
@@ -27,6 +28,7 @@ export interface AuthService {
   login(email: string, password: string): Promise<TokenBundleResult>;
   refresh(refreshToken: string): Promise<TokenBundleResult>;
   logout(refreshToken: string): Promise<void>;
+  eraseAccount(userId: string, password: string): Promise<void>;
   verifyAccessToken(token: string): Promise<string>;
   getCurrentUser(userId: string): Promise<RegisteredUser | null>;
 }
@@ -88,6 +90,12 @@ export function createAuthService({
   createId = randomUUID,
   now = () => new Date(),
 }: AuthServiceDependencies): AuthService {
+  const accountErasure = createAccountErasureService({
+    repository,
+    passwords,
+    createId,
+  });
+
   return {
     async register(inputEmail, password) {
       const email = canonicalizeEmail(inputEmail);
@@ -196,6 +204,9 @@ export function createAuthService({
       }
 
       await repository.revokeRefreshFamily({ tokenHash });
+    },
+    eraseAccount(userId, password) {
+      return accountErasure.erase(userId, password);
     },
     verifyAccessToken(token) {
       return accessTokens.verify(token);
