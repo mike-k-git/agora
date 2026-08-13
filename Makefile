@@ -127,6 +127,9 @@ migrate: migrate-core migrate-vms
 logs:
 	@$(DC_DEV) logs -f
 
+logs-dump:
+	@$(DC_DEV) logs --no-color --tail=all
+
 logs-core:
 	@$(DC_DEV) logs -f core-backend
 
@@ -201,35 +204,43 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/6] Core backend readiness...\033[0m"
+	@echo "\n\033[33m[1/7] Core backend readiness...\033[0m"
 	@curl -sf http://localhost:81/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/6] VMS health...\033[0m"
+	@echo "\n\033[33m[2/7] VMS health...\033[0m"
 	@curl -sf http://localhost:81/api/vms/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/6] Elasticsearch cluster health...\033[0m"
+	@echo "\n\033[33m[3/7] Elasticsearch cluster health...\033[0m"
 	@curl -sf http://localhost:9200/_cluster/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — elasticsearch unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/6] Kibana status...\033[0m"
+	@echo "\n\033[33m[4/7] Kibana status...\033[0m"
 	@curl -sf http://localhost:5601/api/status > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — kibana unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/6] Core DB connection...\033[0m"
+	@echo "\n\033[33m[5/7] Core DB connection...\033[0m"
 	@docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[6/6] VMS DB connection...\033[0m"
+	@echo "\n\033[33m[6/7] VMS DB connection...\033[0m"
 	@docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
+
+	@echo "\n\033[33m[7/7] Shipped logs in Elasticsearch...\033[0m"
+	@count=$$(curl -sf 'http://localhost:9200/agora-logs-*/_count' \
+		| python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])' 2>/dev/null \
+		|| echo 0); \
+		[ "$$count" -gt 0 ] \
+		&& echo "\033[32m  PASS — $$count documents\033[0m" \
+		|| (echo "\033[31m  FAIL — agora-logs-* holds no documents\033[0m" && exit 1)
 
 	@echo "\033[32m\n ----- All smoke tests passed! -----\033[0m"
 

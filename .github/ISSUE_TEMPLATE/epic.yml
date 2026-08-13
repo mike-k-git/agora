@@ -1,0 +1,46 @@
+name: Epic
+description: A larger milestone-level goal broken into multiple work items.
+title: "[EPIC] "
+labels: ["epic"]
+body:
+  - type: dropdown
+    id: service
+    attributes:
+      label: Primary service
+      description: Which part of the system does this epic mostly touch? (pick the dominant one if it spans several)
+      options:
+        - CORE
+        - VMS
+        - FRONT
+        - INFRA
+        - DB
+        - MULTIPLE
+    validations:
+      required: true
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: The outcome this epic is working toward — tie back to the milestone if applicable.
+    validations:
+      required: true
+
+  - type: textarea
+    id: workitems
+    attributes:
+      label: Work items
+      description: Linked/child issues that make up this epic.
+      value: |
+        - [ ] #
+        - [ ] #
+    validations:
+      required: false
+
+  - type: textarea
+    id: dod
+    attributes:
+      label: Definition of done
+      description: When is this epic actually complete?
+    validations:
+      required: true

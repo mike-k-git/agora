@@ -23,8 +23,8 @@ services:
       - ./core/frontend:/app
       - /app/node_modules
     ports:
-      - "5173:5173"               # Vite dev server direct access
-    command: npm run dev
+      - "3000:3000"
+    command: npm run dev -- -H 0.0.0.0
 
   vms:
     build:
@@ -92,4 +92,3 @@ services:
   kibana:
     ports:
       - "5601:5601"               # Kibana UI direct access in dev
- 
