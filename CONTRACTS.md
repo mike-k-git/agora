@@ -2,6 +2,7 @@
 
 This file collects all contracts between frontend and backend.
 **Open questions must be addressed before frontend or backend engineers change anything.**
+Paths are as the backend registers them. nginx serves Core under `api/core`, so a browser calls `/api/core/auth/login`.
 
 ## Template
 
@@ -20,7 +21,7 @@ This file collects all contracts between frontend and backend.
 
 ## Auth
 
-### [CORE] [POST] `/login`
+### [CORE] [POST] `/auth/login`
 
 **Auth required**: no
 
@@ -48,15 +49,15 @@ This file collects all contracts between frontend and backend.
 
 **Notes**:
 - 401 intentionally does **not** distinguish "no such user" from "wrong password" — timing-safe by design (see `password.ts`'s `verifyDummy`). Frontend error handling must not attempt to infer which case occurred, and no future change should split this into two codes/messages.
-- **Token storage**: `accessToken` and `refreshToken` are embedded directly in the same signed httpOnly cookie as `AuthIdentity` (`session.ts`'s `SignJWT` payload extended with both token fields), rather than stored in a separate cookie. Chosen for simplicity — reuses the existing single-cookie mechanism rather than introducing a second cookie with its own lifecycle. Tradeoff accepted: every `/refresh` rotation re-signs and rewrites the full identity+token payload, not just the token — acceptable at this scale; revisit if cookie size or rewrite frequency ever becomes a real concern.
+- **Token storage**: `accessToken` and `refreshToken` are embedded directly in the same signed httpOnly cookie as `AuthIdentity` (`session.ts`'s `SignJWT` payload extended with both token fields), rather than stored in a separate cookie. Chosen for simplicity — reuses the existing single-cookie mechanism rather than introducing a second cookie with its own lifecycle. Tradeoff accepted: every `/auth/refresh` rotation re-signs and rewrites the full identity+token payload, not just the token — acceptable at this scale; revisit if cookie size or rewrite frequency ever becomes a real concern.
 
 **TODOs**:
-- [ ] Frontend needs a second request after login to load dashboard-ready identity/membership data — see `/me` below.
+- [ ] Frontend needs a second request after login to load dashboard-ready identity/membership data — see `/auth/me` below.
 - [ ] Frontend needs to persist **both** `accessToken` and `refreshToken` (not just one token) for future requests.
 
 ---
 
-### [CORE] [GET] `/me`
+### [CORE] [GET] `/auth/me`
 
 **Auth required**: yes — valid access token
 
@@ -95,7 +96,7 @@ This file collects all contracts between frontend and backend.
 
 ---
 
-### Implementation note — how `/login` and `/me` combine into one session
+### Implementation note — how `/auth/login` and `/auth/me` combine into one session
 
 The frontend's session cookie holds a single `AuthIdentity` object (`userId`, `name`, `email`, `panel`, `activeOrgId`, `memberships`). `signSession()`/`getSession()` — see `src/lib/auth/session.ts` and `src/lib/api/types.ts` — both need to be extended to include `accessToken` and `refreshToken` alongside the existing identity fields — a schema change to the signed payload, not just a new call site.
 
@@ -112,7 +113,7 @@ The real `AuthProvider` implementation (replacing `mockAuthProvider` in `src/lib
 
 ---
 
-### [CORE] [POST] `/refresh`
+### [CORE] [POST] `/auth/refresh`
 
 **Auth required**: no (the refresh token itself is the credential)
 
@@ -121,7 +122,7 @@ The real `AuthProvider` implementation (replacing `mockAuthProvider` in `src/lib
 { "refreshToken": "string" }
 ```
 
-**Success response (200)**: same token bundle shape as `/login` (`accessToken`, `refreshToken`, `tokenType`, `expiresIn`, `refreshExpiresAt`) — `refreshToken` is a **new** value, replacing the one submitted (rotation).
+**Success response (200)**: same token bundle shape as `/auth/login` (`accessToken`, `refreshToken`, `tokenType`, `expiresIn`, `refreshExpiresAt`) — `refreshToken` is a **new** value, replacing the one submitted (rotation).
 
 **Error responses**:
 | Code | Condition |
@@ -131,12 +132,12 @@ The real `AuthProvider` implementation (replacing `mockAuthProvider` in `src/lib
 
 **Open questions / TODOs — none of this exists on the frontend yet**:
 - [ ] No code currently decides *when* to call this endpoint. Two standard strategies exist: reactive (retry-after-401) or proactive (refresh shortly before the known expiry). Needs a decision — likely belongs in `client.ts`'s `request()` and `upstream.ts`'s `proxyJson()`, per that file's own comment flagging this as unbuilt.
-- [ ] On a successful `/refresh` call, the new `accessToken` and `refreshToken` must be re-signed into the same session cookie as identity (per storage decision in `/login`'s Notes) — i.e. a `/refresh` call requires calling `signSession()` again with the existing identity plus the new token values, not just updating a separate token store.
+- [ ] On a successful `/auth/refresh` call, the new `accessToken` and `refreshToken` must be re-signed into the same session cookie as identity (per storage decision in `/auth/login`'s Notes) — i.e. a `/auth/refresh` call requires calling `signSession()` again with the existing identity plus the new token values, not just updating a separate token store.
 - [ ] Replay detection (401 + family revocation) means a refresh failure should probably force a full logout/re-login on the frontend, not just a silent retry — worth deciding explicitly rather than leaving default error handling to catch this ambiguously.
 
 ---
 
-### [CORE] [POST] `/register`
+### [CORE] [POST] `/auth/register`
 
 **Auth required**: no
 
@@ -169,9 +170,9 @@ Register and login are triggered back-to-back on the frontend to avoid asking fo
 
 ---
 
-### [CORE] [POST] `/logout`
+### [CORE] [POST] `/auth/logout`
 
-**Auth required**: no (the refresh token itself is the credential being acted on — same pattern as `/refresh`)
+**Auth required**: no (the refresh token itself is the credential being acted on — same pattern as `/auth/refresh`)
 
 **Request body**:
 ```json
@@ -188,16 +189,16 @@ Register and login are triggered back-to-back on the frontend to avoid asking fo
 **Notes**:
 - Idempotent — logging out twice with the same (already-revoked) token does not error; it's a no-op the second time (per the route's own description).
 - POST rather than DELETE: the resource being revoked isn't URL-addressable (identified only by the token itself), so it doesn't fit REST's usual DELETE-a-resource-by-URL shape. Deliberate choice, not an inconsistency.
-- Revokes the entire refresh token family (see `/refresh` contract's notes on families) — not just the single token, though in the ordinary logout case there's normally only one active token in the family anyway.
+- Revokes the entire refresh token family (see `/auth/refresh` contract's notes on families) — not just the single token, though in the ordinary logout case there's normally only one active token in the family anyway.
 
 **Frontend flow**:
 1. User triggers logout (button in `app-header.tsx`).
-2. Frontend reads the `refreshToken` out of the session cookie (via `getSession()` or equivalent — same cookie identity is read from, per `/login`'s storage decision).
+2. Frontend reads the `refreshToken` out of the session cookie (via `getSession()` or equivalent — same cookie identity is read from, per `/auth/login`'s storage decision).
 3. Calls `POST /logout` with that token.
 4. Regardless of response — clears the session cookie, clears TanStack Query's cache (`queryClient.clear()` — avoids leaking cached data to a different user logging in next on the same browser), and redirects to **[home page — confirm final target: `/home` vs `/login`, open product decision, not yet settled]**.
 
 **Open questions**:
-- [ ] Should a failed `/logout` call (network error, 400) still proceed to clear the local session and redirect? Recommend yes — a user should always be able to leave their logged-in state locally even if server-side revocation fails, though this does mean the refresh token could remain valid server-side in a rare failure case. Worth explicit sign-off rather than defaulting silently either way.
+- [ ] Should a failed `/auth/logout` call (network error, 400) still proceed to clear the local session and redirect? Recommend yes — a user should always be able to leave their logged-in state locally even if server-side revocation fails, though this does mean the refresh token could remain valid server-side in a rare failure case. Worth explicit sign-off rather than defaulting silently either way.
 
 ---
 
@@ -261,14 +262,14 @@ Register and login are triggered back-to-back on the frontend to avoid asking fo
 
 ### [CORE] [GET] `/organization`
 
-**Reconsidered**: `Organization` currently has only `id`/`name`/timestamps — everything already returned by `/me` per membership (`orgName`, `orgAddress`). A settings page can likely render entirely from session data (already available client-side via `useAuth()`) without a dedicated fetch. **Recommend deferring this GET contract** until `Organization` gains fields `/me` doesn't already carry (e.g. address, once that gap is resolved) — building it now would just duplicate data already available.
+**Reconsidered**: `Organization` currently has only `id`/`name`/timestamps — everything already returned by `/auth/me` per membership (`orgName`, `orgAddress`). A settings page can likely render entirely from session data (already available client-side via `useAuth()`) without a dedicated fetch. **Recommend deferring this GET contract** until `Organization` gains fields `/auth/me` doesn't already carry (e.g. address, once that gap is resolved) — building it now would just duplicate data already available.
 
 **Auth required (if built)**: yes — any authenticated member of the org (admin or resident), **not** admin-only — residents also need org name/address for building-switcher UI etc.
 
 **Scope**: single-org — derived from session's `activeOrgId`, never a path param.
 
 **Open questions / TODOs**:
-- [ ] `Organization` model has no address field. Bylaws/`/me` contracts both expect `orgAddress`. Needs a decision: add address to `Organization`, or drop the field from frontend expectations.
+- [ ] `Organization` model has no address field. Bylaws/`/auth/me` contracts both expect `orgAddress`. Needs a decision: add address to `Organization`, or drop the field from frontend expectations.
 
 ---
 
@@ -334,7 +335,7 @@ Register and login are triggered back-to-back on the frontend to avoid asking fo
 - [ ] `status` (active/inactive) and `votingWeight` — **neither exists** on the `Unit` model in the current schema (`Unit` has only `id`, `organizationId`, `name`, `number`, timestamps). Need real decisions:
   - `status`: derive from something (e.g. has an active `Membership`?) or add an explicit column?
   - `votingWeight`: Core owns it. The voting engine receives a roster it did not author and holds no rule about weight. `roster_entry.weight` is a copy frozen when Core opens a motion, sent in that command. The open question is where Core keeps the value: an explicit `Unit` column, or a derivation such as ownership share.
-- [ ] `ownerName`/`tenantName`: derived by joining `Unit` → `Membership` → `User`, filtered by `Membership.type`. Needs the same `unitRole` derivation logic already specified for `/me`'s `memberships` field — should reuse, not reimplement.
+- [ ] `ownerName`/`tenantName`: derived by joining `Unit` → `Membership` → `User`, filtered by `Membership.type`. Needs the same `unitRole` derivation logic already specified for `/auth/me`'s `memberships` field — should reuse, not reimplement.
 - [ ] Should this support pagination? Not addressed; likely fine to defer given expected org sizes, but worth an explicit "not needed for MVP" note rather than silence.
 
 ---
