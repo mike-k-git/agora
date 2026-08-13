@@ -158,7 +158,7 @@ The real `AuthProvider` implementation (replacing `mockAuthProvider` in `src/lib
 | 409 | Account with this email already exists |
 
 **Notes**:
-- Backend creates a `User` row. As a final step, checks `Invite` for rows matching this email — if found, creates the corresponding `Membership` row(s) immediately and consumes the matching invites.
+- Backend creates a `User` row. The implemented route describes itself as creating "a Core user without creating memberships or starting a session" (`core/backend/src/modules/auth/routes.ts:105`), so nothing consumes `Invite` rows on this path today. Core side decides whether the contract or the route states the intent.
 - Frontend, on success, immediately triggers the login flow using the same credentials (see Implementation note below) rather than redirecting to a standalone `/login` page — avoids asking the user to retype their password.
 
 **Implementation note — registration, login, and session assembly**:
