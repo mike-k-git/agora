@@ -10,6 +10,8 @@ import { createAuthService } from "./modules/auth/service";
 import { createInvitationTokenService } from "./modules/invitations/invitation-token";
 import { createInvitationsRepository } from "./modules/invitations/repository";
 import { createInvitationsService } from "./modules/invitations/service";
+import { createMembershipsRepository } from "./modules/memberships/repository";
+import { createMembershipsService } from "./modules/memberships/service";
 import { createOrganizationsRepository } from "./modules/organizations/repository";
 import { createOrganizationsService } from "./modules/organizations/service";
 
@@ -39,10 +41,15 @@ async function start(): Promise<void> {
     organizations: organizationsRepository,
     tokens: createInvitationTokenService(),
   });
+  const memberships = createMembershipsService({
+    repository: createMembershipsRepository(database.prisma),
+    organizations: organizationsRepository,
+  });
   const app = buildApp({
     auth,
     organizations,
     invitations,
+    memberships,
     database,
     documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
   });

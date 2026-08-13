@@ -10,6 +10,7 @@ import {
 } from "../../src/modules/auth/access-token";
 import type { AuthService } from "../../src/modules/auth/service";
 import type { InvitationsService } from "../../src/modules/invitations/service";
+import type { MembershipsService } from "../../src/modules/memberships/service";
 import {
   UnitNumberExistsError,
   type CreateUnitInput,
@@ -236,6 +237,15 @@ const unusedInvitations: InvitationsService = {
   },
 };
 
+const unusedMemberships: MembershipsService = {
+  async assignMembership() {
+    throw new Error("Memberships should not be used by organizations tests");
+  },
+  async updateMembership() {
+    throw new Error("Memberships should not be used by organizations tests");
+  },
+};
+
 const unusedAuth: AuthService = {
   async register() {
     throw new Error("Auth should not be used by organizations tests");
@@ -267,6 +277,7 @@ async function withTestApp(
     auth: unusedAuth,
     organizations,
     invitations: unusedInvitations,
+    memberships: unusedMemberships,
     database: { async ping(): Promise<void> {} },
     documentationEnabled,
     logger: false,

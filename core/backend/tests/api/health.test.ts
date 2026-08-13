@@ -8,7 +8,17 @@ import { buildApp } from "../../src/app";
 import type { DatabaseHealthClient } from "../../src/database/prisma";
 import type { AuthService } from "../../src/modules/auth/service";
 import type { InvitationsService } from "../../src/modules/invitations/service";
+import type { MembershipsService } from "../../src/modules/memberships/service";
 import type { OrganizationsService } from "../../src/modules/organizations/service";
+
+const unusedMemberships: MembershipsService = {
+  async assignMembership() {
+    throw new Error("Memberships should not be used by health tests");
+  },
+  async updateMembership() {
+    throw new Error("Memberships should not be used by health tests");
+  },
+};
 
 const unusedInvitations: InvitationsService = {
   async createInvite() {
@@ -82,6 +92,7 @@ async function withTestApp(
     auth: unusedAuth,
     organizations: unusedOrganizations,
     invitations: unusedInvitations,
+    memberships: unusedMemberships,
     database,
     documentationEnabled,
     logger: false,
@@ -198,6 +209,7 @@ test("database failures do not expose credentials in logs", async () => {
     auth: unusedAuth,
     organizations: unusedOrganizations,
     invitations: unusedInvitations,
+    memberships: unusedMemberships,
     database: {
       async ping(): Promise<void> {
         throw new Error("postgresql://user:secret@database/internal");

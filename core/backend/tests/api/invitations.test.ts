@@ -7,6 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "../../src/app";
 import type { AuthService } from "../../src/modules/auth/service";
 import { createInvitationTokenService } from "../../src/modules/invitations/invitation-token";
+import type { MembershipsService } from "../../src/modules/memberships/service";
 import {
   PendingInviteExistsError,
   type ClaimInviteInput,
@@ -42,6 +43,15 @@ const unusedOrganizations: OrganizationsService = {
   },
   async deleteUnit() {
     throw new Error("Organizations should not be used by invitations tests");
+  },
+};
+
+const unusedMemberships: MembershipsService = {
+  async assignMembership() {
+    throw new Error("Memberships should not be used by invitations tests");
+  },
+  async updateMembership() {
+    throw new Error("Memberships should not be used by invitations tests");
   },
 };
 
@@ -281,6 +291,7 @@ async function withTestApp(
       organizations,
       tokens: createInvitationTokenService(),
     }),
+    memberships: unusedMemberships,
     database: { async ping(): Promise<void> {} },
     documentationEnabled: false,
     logger: false,
@@ -584,6 +595,7 @@ test("OpenAPI documents the invitation surface", async () => {
     auth: unusedAuth,
     organizations: unusedOrganizations,
     invitations,
+    memberships: unusedMemberships,
     database: { async ping(): Promise<void> {} },
     documentationEnabled: true,
     logger: false,
