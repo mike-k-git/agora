@@ -76,7 +76,7 @@ make help
 |---|---|---|
 | Core backend | via NGINX at `/api/core/` | Node/TypeScript Fastify REST API |
 | VMS | via NGINX at `/api/vms/` | Python/FastAPI voting engine |
-| Frontend | http://localhost:5173 | React/TypeScript |
+| Frontend | http://localhost:3000 | React/TypeScript |
 | NGINX | http://localhost:81 | Entry point, routes to services |
 | Kibana | http://localhost:5601 | Log search and dashboards |
 | Elasticsearch | http://localhost:9200 | Log storage (also used by Kibana) |
