@@ -1,0 +1,223 @@
+import { Prisma, type PrismaClient } from "../../generated/prisma/client";
+
+export type OrganizationRequestStatusValue = "PENDING" | "APPROVED" | "REJECTED";
+
+export interface OrganizationRequestRecord {
+  id: string;
+  requesterUserId: string;
+  organizationName: string;
+  address: string | null;
+  status: OrganizationRequestStatusValue | null;
+  reviewedByUserId: string | null;
+  reviewedAt: Date | null;
+  rejectionReason: string | null;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+}
+
+export interface CreateOrganizationRequestInput {
+  id: string;
+  requesterUserId: string;
+  organizationName: string;
+  address: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ReviewOrganizationRequestInput {
+  status: "APPROVED" | "REJECTED";
+  reviewedByUserId: string;
+  reviewedAt: Date;
+  rejectionReason: string | null;
+  organizationId: string | null;
+  adminId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type ReviewOrganizationRequestResult =
+  | { kind: "reviewed"; request: OrganizationRequestRecord }
+  | { kind: "not-found" }
+  | { kind: "already-reviewed" };
+
+export class PendingOrganizationRequestExistsError extends Error {
+  constructor(options?: ErrorOptions) {
+    super(
+      "A pending organization request already exists for this user",
+      options,
+    );
+    this.name = "PendingOrganizationRequestExistsError";
+  }
+}
+
+export interface OrganizationRequestsRepository {
+  createRequest(
+    input: CreateOrganizationRequestInput,
+  ): Promise<OrganizationRequestRecord>;
+  findRequestById(requestId: string): Promise<OrganizationRequestRecord | null>;
+  listRequests(
+    status: OrganizationRequestStatusValue,
+  ): Promise<OrganizationRequestRecord[]>;
+  reviewRequest(
+    requestId: string,
+    input: ReviewOrganizationRequestInput,
+  ): Promise<ReviewOrganizationRequestResult>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isPendingRequestViolation(error: unknown): boolean {
+  if (
+    !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+    error.code !== "P2002" ||
+    !isRecord(error.meta)
+  ) {
+    return false;
+  }
+
+  const driverError = error.meta.driverAdapterError;
+  const cause = isRecord(driverError) ? driverError.cause : undefined;
+  const constraint = isRecord(cause) ? cause.constraint : undefined;
+
+  if (isRecord(constraint) && typeof constraint.name === "string") {
+    return constraint.name === "organization_requests_pending_requester_key";
+  }
+
+  const fields = isRecord(constraint) ? constraint.fields : undefined;
+
+  return (
+    Array.isArray(fields) &&
+    fields.length === 1 &&
+    fields[0] === "requester_user_id"
+  );
+}
+
+const requestSelect = {
+  id: true,
+  requesterUserId: true,
+  organizationName: true,
+  address: true,
+  status: true,
+  reviewedByUserId: true,
+  reviewedAt: true,
+  rejectionReason: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+export function createOrganizationRequestsRepository(
+  prisma: PrismaClient,
+): OrganizationRequestsRepository {
+  return {
+    async createRequest(input) {
+      try {
+        return await prisma.organizationRequest.create({
+          data: {
+            id: input.id,
+            requesterUserId: input.requesterUserId,
+            organizationName: input.organizationName,
+            address: input.address,
+            status: "PENDING",
+            createdAt: input.createdAt,
+            updatedAt: input.updatedAt,
+          },
+          select: requestSelect,
+        });
+      } catch (error) {
+        if (isPendingRequestViolation(error)) {
+          throw new PendingOrganizationRequestExistsError({ cause: error });
+        }
+
+        throw error;
+      }
+    },
+    findRequestById(requestId) {
+      return prisma.organizationRequest.findUnique({
+        where: { id: requestId },
+        select: requestSelect,
+      });
+    },
+    listRequests(status) {
+      return prisma.organizationRequest.findMany({
+        where: { status },
+        select: requestSelect,
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      });
+    },
+    async reviewRequest(requestId, input) {
+      return prisma.$transaction(async (transaction) => {
+        const claimed = await transaction.organizationRequest.updateMany({
+          where: { id: requestId, status: "PENDING" },
+          data: {
+            status: input.status,
+            reviewedByUserId: input.reviewedByUserId,
+            reviewedAt: input.reviewedAt,
+            rejectionReason: input.rejectionReason,
+            updatedAt: input.updatedAt,
+          },
+        });
+
+        if (claimed.count !== 1) {
+          const request = await transaction.organizationRequest.findUnique({
+            where: { id: requestId },
+            select: { id: true },
+          });
+
+          return {
+            kind: request === null ? ("not-found" as const) : ("already-reviewed" as const),
+          };
+        }
+
+        if (input.status === "APPROVED" && input.organizationId !== null && input.adminId !== null) {
+          await transaction.superUser.upsert({
+            where: { id: input.reviewedByUserId },
+            create: { id: input.reviewedByUserId },
+            update: {},
+          });
+
+          const request = await transaction.organizationRequest.findUnique({
+            where: { id: requestId },
+            select: requestSelect,
+          });
+
+          if (request === null) {
+            return { kind: "not-found" as const };
+          }
+
+          await transaction.organization.create({
+            data: {
+              id: input.organizationId,
+              name: request.organizationName,
+              address: request.address,
+              createdAt: input.createdAt,
+              updatedAt: input.updatedAt,
+            },
+          });
+          await transaction.organizationAdmin.create({
+            data: {
+              id: input.adminId,
+              userId: request.requesterUserId,
+              organizationId: input.organizationId,
+              createdAt: input.createdAt,
+            },
+          });
+
+          return { kind: "reviewed" as const, request };
+        }
+
+        const reviewed = await transaction.organizationRequest.findUnique({
+          where: { id: requestId },
+          select: requestSelect,
+        });
+
+        if (reviewed === null) {
+          return { kind: "not-found" as const };
+        }
+
+        return { kind: "reviewed" as const, request: reviewed };
+      });
+    },
+  };
+}

@@ -11,6 +11,8 @@ import {
 import type { AuthService } from "../../src/modules/auth/service";
 import type { InvitationsService } from "../../src/modules/invitations/service";
 import type { MembershipsService } from "../../src/modules/memberships/service";
+import type { OrganizationRequestsService } from "../../src/modules/organization-requests/service";
+
 import {
   UnitNumberExistsError,
   type CreateUnitInput,
@@ -237,6 +239,18 @@ const unusedInvitations: InvitationsService = {
   },
 };
 
+const unusedOrganizationRequests: OrganizationRequestsService = {
+  async createRequest() {
+    throw new Error("OrganizationRequests should not be used by organizations tests");
+  },
+  async listRequests() {
+    throw new Error("OrganizationRequests should not be used by organizations tests");
+  },
+  async reviewRequest() {
+    throw new Error("OrganizationRequests should not be used by organizations tests");
+  },
+};
+
 const unusedMemberships: MembershipsService = {
   async assignMembership() {
     throw new Error("Memberships should not be used by organizations tests");
@@ -278,6 +292,7 @@ async function withTestApp(
     organizations,
     invitations: unusedInvitations,
     memberships: unusedMemberships,
+    organizationRequests: unusedOrganizationRequests,
     database: { async ping(): Promise<void> {} },
     documentationEnabled,
     logger: false,

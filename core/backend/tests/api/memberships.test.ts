@@ -15,10 +15,24 @@ import {
   type UpdateMembershipResult,
 } from "../../src/modules/memberships/repository";
 import { createMembershipsService } from "../../src/modules/memberships/service";
+import type { OrganizationRequestsService } from "../../src/modules/organization-requests/service";
+
 import type { OrganizationsRepository } from "../../src/modules/organizations/repository";
 import type { OrganizationsService } from "../../src/modules/organizations/service";
 
 const FIXED_NOW = new Date("2026-06-01T12:00:00.000Z");
+
+const unusedOrganizationRequests: OrganizationRequestsService = {
+  async createRequest() {
+    throw new Error("OrganizationRequests should not be used by memberships tests");
+  },
+  async listRequests() {
+    throw new Error("OrganizationRequests should not be used by memberships tests");
+  },
+  async reviewRequest() {
+    throw new Error("OrganizationRequests should not be used by memberships tests");
+  },
+};
 
 const unusedAuth: AuthService = {
   async register() {
@@ -244,6 +258,7 @@ async function withTestApp(
       organizations,
       now: () => FIXED_NOW,
     }),
+    organizationRequests: unusedOrganizationRequests,
     database: { async ping(): Promise<void> {} },
     documentationEnabled: false,
     logger: false,
@@ -464,6 +479,7 @@ test("OpenAPI documents the membership surface", async () => {
       organizations,
       now: () => FIXED_NOW,
     }),
+    organizationRequests: unusedOrganizationRequests,
     database: { async ping(): Promise<void> {} },
     documentationEnabled: true,
     logger: false,

@@ -12,6 +12,8 @@ import { createInvitationsRepository } from "./modules/invitations/repository";
 import { createInvitationsService } from "./modules/invitations/service";
 import { createMembershipsRepository } from "./modules/memberships/repository";
 import { createMembershipsService } from "./modules/memberships/service";
+import { createOrganizationRequestsRepository } from "./modules/organization-requests/repository";
+import { createOrganizationRequestsService } from "./modules/organization-requests/service";
 import { createOrganizationsRepository } from "./modules/organizations/repository";
 import { createOrganizationsService } from "./modules/organizations/service";
 
@@ -45,11 +47,16 @@ async function start(): Promise<void> {
     repository: createMembershipsRepository(database.prisma),
     organizations: organizationsRepository,
   });
+  const organizationRequests = createOrganizationRequestsService({
+    repository: createOrganizationRequestsRepository(database.prisma),
+    superUserIds: new Set(environment.SUPERUSER_USER_IDS),
+  });
   const app = buildApp({
     auth,
     organizations,
     invitations,
     memberships,
+    organizationRequests,
     database,
     documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
   });

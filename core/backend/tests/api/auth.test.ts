@@ -38,6 +38,8 @@ import {
 import type { OrganizationsService } from "../../src/modules/organizations/service";
 import type { InvitationsService } from "../../src/modules/invitations/service";
 import type { MembershipsService } from "../../src/modules/memberships/service";
+import type { OrganizationRequestsService } from "../../src/modules/organization-requests/service";
+
 
 const unusedInvitations: InvitationsService = {
   async createInvite() {
@@ -75,6 +77,18 @@ const unusedOrganizations: OrganizationsService = {
   },
   async deleteUnit() {
     throw new Error("Organizations should not be used by auth tests");
+  },
+};
+
+const unusedOrganizationRequests: OrganizationRequestsService = {
+  async createRequest() {
+    throw new Error("OrganizationRequests should not be used by auth tests");
+  },
+  async listRequests() {
+    throw new Error("OrganizationRequests should not be used by auth tests");
+  },
+  async reviewRequest() {
+    throw new Error("OrganizationRequests should not be used by auth tests");
   },
 };
 
@@ -351,6 +365,7 @@ async function withTestApp(
     organizations: unusedOrganizations,
     invitations: unusedInvitations,
     memberships: unusedMemberships,
+    organizationRequests: unusedOrganizationRequests,
     database: { async ping(): Promise<void> {} },
     documentationEnabled: options.documentationEnabled ?? false,
     logger: options.logger ?? false,

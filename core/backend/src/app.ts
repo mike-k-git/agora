@@ -22,6 +22,8 @@ import { invitationsRoutes } from "./modules/invitations/routes";
 import type { InvitationsService } from "./modules/invitations/service";
 import { membershipsRoutes } from "./modules/memberships/routes";
 import type { MembershipsService } from "./modules/memberships/service";
+import { organizationRequestsRoutes } from "./modules/organization-requests/routes";
+import type { OrganizationRequestsService } from "./modules/organization-requests/service";
 import { organizationsRoutes } from "./modules/organizations/routes";
 import type { OrganizationsService } from "./modules/organizations/service";
 import { registerOpenApi } from "./openapi";
@@ -32,6 +34,7 @@ export interface BuildAppOptions {
   organizations: OrganizationsService;
   invitations: InvitationsService;
   memberships: MembershipsService;
+  organizationRequests: OrganizationRequestsService;
   documentationEnabled?: boolean;
   logger?: FastifyServerOptions["logger"];
 }
@@ -159,6 +162,10 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   app.register(membershipsRoutes, {
     auth: options.auth,
     memberships: options.memberships,
+  });
+  app.register(organizationRequestsRoutes, {
+    auth: options.auth,
+    organizationRequests: options.organizationRequests,
   });
 
   app.setNotFoundHandler(async () => {
