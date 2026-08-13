@@ -2,7 +2,13 @@ filebeat.autodiscover:
   providers:
     - type: docker
       templates:
-        - condition: ~
+        - condition:
+            not:
+              or:
+                - contains:
+                    docker.container.name: logstash
+                - contains:
+                    docker.container.name: filebeat
           config:
             - type: container
               paths:
