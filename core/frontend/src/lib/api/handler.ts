@@ -24,8 +24,18 @@ function toErrorResponse(error: unknown): NextResponse {
     }
     return NextResponse.json({ detail: error.message }, { status: error.status });
   }
-  console.error("Unhandled route handler error:", error);
-  return NextResponse.json({ detail: "Unexpected server error." }, { status: 500 });
+
+  // Anything that is not an ApiError escaped without being described, so its
+  // text is not fit to show: it can carry a query, a path or a stack. The
+  // console gets the whole thing, the response gets a sentence.
+  console.error("[api] unhandled route handler error:", error);
+  return NextResponse.json(
+    {
+      detail:
+        "Something went wrong on our side. Nothing you did caused it — try again in a moment.",
+    },
+    { status: 500 },
+  );
 }
 
 /**

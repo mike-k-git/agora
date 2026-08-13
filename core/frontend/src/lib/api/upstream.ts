@@ -10,11 +10,19 @@ import { ApiError } from "@/lib/mock/store";
  * `src/app/api/**` forwards here, so there is no CORS, no cross-site cookie and
  * no call site that has to know where the backend lives.
  *
- * Every failure below is logged before it is thrown. A request that fails only
- * in someone's browser is a bug report nobody can act on; the point of these
- * lines is that the person running the stack sees which URL was called and what
- * came back, without asking the person who hit it.
+ * Two audiences, and they are told different things. The person in front of the
+ * screen gets a sentence about what happened to them and what to do next, with
+ * no hostnames, no variable names and no stack traces. Whoever is building gets
+ * the URL and the underlying cause, on the console, in development only.
  */
+
+/**
+ * Whether to include diagnostics meant for the person writing the code.
+ *
+ * `NODE_ENV` is inlined at build time, so in a production bundle every branch
+ * guarded by this collapses and the detail cannot be printed by accident.
+ */
+const inDevelopment = process.env.NODE_ENV !== "production";
 
 function upstreamBase(): string | null {
   const raw = process.env.AGORA_API_URL?.trim();
@@ -23,40 +31,110 @@ function upstreamBase(): string | null {
 }
 
 /**
- * One log line per upstream failure.
+ * Digs the useful part out of what `fetch` throws.
  *
- * Deliberately narrow: the method, the URL and what came back. Never the
- * `Authorization` header, the access token or a request body — this stream ends
- * up in container logs, and a credential written there outlives every session
- * it was issued for.
+ * Node reports every network failure as `TypeError: fetch failed`, which says
+ * nothing. The part worth reading — `ECONNREFUSED`, `ENOTFOUND`,
+ * `UND_ERR_CONNECT_TIMEOUT` — is buried on `cause`, and when a hostname
+ * resolves to several addresses it is buried one level deeper still, inside an
+ * `AggregateError.errors`. Walking both is the difference between "something
+ * went wrong" and "nothing is listening on that port".
  */
-function logUpstreamFailure(method: string, url: string, outcome: string): void {
-  console.error(`[upstream] ${method} ${url} — ${outcome}`);
+function describeCause(cause: unknown): string {
+  const seen = new Set<unknown>();
+  let current: unknown = cause;
+
+  while (current !== null && current !== undefined && !seen.has(current)) {
+    seen.add(current);
+
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string") {
+      const message = current instanceof Error ? current.message : String(current);
+      return `${code} (${message})`;
+    }
+
+    // An AggregateError holds one failure per address that was tried; the first
+    // is representative, and listing all of them buries the answer.
+    const errors = (current as { errors?: unknown }).errors;
+    if (Array.isArray(errors) && errors.length > 0) {
+      current = errors[0];
+      continue;
+    }
+
+    current = (current as { cause?: unknown }).cause;
+  }
+
+  return cause instanceof Error ? cause.message : String(cause);
 }
 
 /**
- * FastAPI returns `{"detail": "..."}` for raised errors but
- * `{"detail": [{loc, msg, type}, ...]}` for request-validation failures.
- * Both are flattened to one human-readable string so the client only ever
- * deals with `{ detail: string }`.
+ * One line per upstream failure.
+ *
+ * In production it is a summary: method, path, what went wrong. In development
+ * it also carries the full URL and the underlying cause, which is what turns
+ * "the backend did not respond" into "nothing is listening on that port".
+ *
+ * Never the `Authorization` header, the access token or a request body — this
+ * stream ends up in container logs, and a credential written there outlives
+ * every session it was issued for.
  */
-function readDetail(body: unknown, status: number): string {
-  if (typeof body === "object" && body !== null && "detail" in body) {
-    const detail = (body as { detail: unknown }).detail;
+function logUpstreamFailure(
+  method: string,
+  path: string,
+  summary: string,
+  diagnostics?: { url?: string; cause?: unknown },
+): void {
+  if (!inDevelopment) {
+    console.error(`[upstream] ${method} ${path} — ${summary}`);
+    return;
+  }
 
-    if (typeof detail === "string") return detail;
+  const where = diagnostics?.url ?? path;
+  const why =
+    diagnostics && "cause" in diagnostics ? `: ${describeCause(diagnostics.cause)}` : "";
+  console.error(`[upstream] ${method} ${where} — ${summary}${why}`);
+}
 
-    if (Array.isArray(detail)) {
-      const first = detail[0];
-      if (typeof first === "object" && first !== null) {
-        const { loc, msg } = first as { loc?: unknown; msg?: unknown };
-        const field = Array.isArray(loc) ? loc.filter((p) => p !== "body").join(".") : "";
-        const message = typeof msg === "string" ? msg : "is invalid";
-        return field ? `${field}: ${message}` : message;
-      }
+/**
+ * The backend's own explanation, or null when it did not give one.
+ *
+ * Two shapes are accepted because the two services differ: Core answers
+ * `{"detail": "..."}`, and FastAPI — which VMS uses — answers
+ * `{"detail": [{loc, msg, type}, ...]}` for request-validation failures. Both
+ * flatten to one sentence.
+ *
+ * Null matters: it is how the caller knows the reply came from a framework
+ * rather than from an endpoint, and it must not be turned into a placeholder
+ * sentence here.
+ */
+function readDetail(body: unknown): string | null {
+  if (typeof body !== "object" || body === null || !("detail" in body)) return null;
+
+  const detail = (body as { detail: unknown }).detail;
+  if (typeof detail === "string") return detail;
+
+  if (Array.isArray(detail)) {
+    const first = detail[0];
+    if (typeof first === "object" && first !== null) {
+      const { loc, msg } = first as { loc?: unknown; msg?: unknown };
+      const field = Array.isArray(loc) ? loc.filter((p) => p !== "body").join(".") : "";
+      const message = typeof msg === "string" ? msg : "is invalid";
+      return field ? `${field}: ${message}` : message;
     }
   }
-  return `Request failed with status ${status}.`;
+  return null;
+}
+
+/**
+ * Appends a hint only a developer can act on, and only where one is reading.
+ *
+ * Exported because the same rule applies to every message that can reach a
+ * screen: environment variable names, hostnames and internal endpoint paths are
+ * useful while building and are noise — occasionally worse than noise — to the
+ * person trying to sign in.
+ */
+export function withDeveloperHint(message: string, hint: string): string {
+  return inDevelopment ? `${message} (${hint})` : message;
 }
 
 /**
@@ -94,9 +172,32 @@ export async function upstreamAuth(
  * this app talks to answers `{detail}` (§3.1), while a framework's own
  * route-not-found reply does not.
  */
-function isRouteMissing(status: number, body: unknown): boolean {
-  if (status !== 404) return false;
-  return !(typeof body === "object" && body !== null && "detail" in body);
+function isRouteMissing(status: number, detail: string | null): boolean {
+  return status === 404 && detail === null;
+}
+
+/**
+ * What to tell someone when the backend refused without explaining itself.
+ *
+ * Only reached when `detail` is absent, which for a well-behaved endpoint does
+ * not happen — §3.1 of the contract requires it. So these are the sentences for
+ * a reply that came from a framework or a proxy rather than from Agora, and
+ * they say what the person can do rather than which layer produced them.
+ */
+function unexplainedFailure(status: number): string {
+  if (status === 401 || status === 403) {
+    return "You are not allowed to do that.";
+  }
+  if (status === 409) {
+    return "That conflicts with something that already exists.";
+  }
+  if (status === 429) {
+    return "Too many requests. Wait a moment and try again.";
+  }
+  if (status >= 500) {
+    return "The backend failed while handling that request. Try again in a moment.";
+  }
+  return "That request could not be completed.";
 }
 
 /**
@@ -120,11 +221,14 @@ export async function proxyJson<T>(
 
   const base = upstreamBase();
   if (!base) {
-    logUpstreamFailure(method, path, "AGORA_API_URL is not set");
+    logUpstreamFailure(method, path, "no backend address: AGORA_API_URL is not set");
     throw new ApiError(
       500,
-      "This deployment has no backend address. Set AGORA_API_URL, " +
-        "or set USE_MOCK_DATA=true to answer from the demo store.",
+      withDeveloperHint(
+        "Agora is not set up to reach its backend. Nothing you did caused this — " +
+          "it needs an administrator.",
+        "set AGORA_API_URL, or USE_MOCK_DATA=true for the demo store",
+      ),
     );
   }
 
@@ -144,15 +248,23 @@ export async function proxyJson<T>(
       cache: "no-store",
     });
   } catch (cause) {
-    // The cause carries the only detail that distinguishes a refused
-    // connection from an unresolved hostname from a timeout, and it is
-    // discarded by the throw below — so it is logged before that happens.
-    logUpstreamFailure(
-      method,
-      url,
-      `no response: ${cause instanceof Error ? cause.message : String(cause)}`,
+    // Nothing answered: the port is closed, the host does not resolve, or the
+    // connection timed out. The cause is the only thing that tells those apart
+    // and the throw below discards it, so it goes to the log first.
+    //
+    // 503 and not 501: the endpoint may well exist and work — the service is
+    // simply not reachable right now, which is a temporary condition worth
+    // retrying. Reporting it as "not implemented" would send whoever reads the
+    // status looking for missing code instead of a stopped container.
+    logUpstreamFailure(method, path, "no response from the backend", { url, cause });
+    throw new ApiError(
+      503,
+      withDeveloperHint(
+        "Agora cannot reach its backend right now. This is usually temporary — " +
+          "try again in a moment.",
+        `nothing answered at ${url}`,
+      ),
     );
-    throw new ApiError(502, "The backend did not respond.");
   }
 
   if (response.status === 204) return undefined as T;
@@ -161,8 +273,10 @@ export async function proxyJson<T>(
   try {
     body = await response.json();
   } catch {
-    // Non-JSON response — readDetail falls back to the status line.
+    // Non-JSON reply — `detail` stays null, which is itself informative below.
   }
+
+  const detail = readDetail(body);
 
   if (response.status === 401 && accessToken) {
     // Only when this app actually presented a token: then a 401 is not the
@@ -174,23 +288,30 @@ export async function proxyJson<T>(
     // for them a 401 means the password was wrong, and rewriting that into
     // "your session has expired" would tell someone who never had a session
     // that theirs ran out.
-    logUpstreamFailure(method, url, "401 — the access token was rejected");
+    logUpstreamFailure(method, path, "401: the access token was rejected", { url });
     throw new ApiError(401, "Your session has expired. Sign in again.");
   }
 
-  if (isRouteMissing(response.status, body)) {
-    logUpstreamFailure(method, url, "404 — the backend serves no such route");
+  if (isRouteMissing(response.status, detail)) {
+    // The backend is up and answering — it simply serves no such route. Said
+    // plainly, because "not built yet" and "broken" call for different people.
+    logUpstreamFailure(method, path, "404: the backend serves no such route", { url });
     throw new ApiError(
       501,
-      `${method} ${path} is not implemented on the backend yet. ` +
-        "Set USE_MOCK_DATA=true to answer it from the demo store.",
+      withDeveloperHint(
+        "This part of Agora is not available yet. The service is running, but " +
+          "this feature has not been built on it.",
+        `${method} ${path} is not implemented upstream`,
+      ),
     );
   }
 
   if (!response.ok) {
-    const detail = readDetail(body, response.status);
-    logUpstreamFailure(method, url, `${response.status} — ${detail}`);
-    throw new ApiError(response.status, detail);
+    // A `detail` is the backend's own words, written for the person who will
+    // read them (§3.1), so it is passed through untouched.
+    const message = detail ?? unexplainedFailure(response.status);
+    logUpstreamFailure(method, path, `${response.status}: ${message}`, { url });
+    throw new ApiError(response.status, message);
   }
 
   return body as T;

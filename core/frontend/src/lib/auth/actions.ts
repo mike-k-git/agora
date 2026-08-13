@@ -3,7 +3,12 @@
 import type { Panel } from "@/lib/api/types";
 import { ApiError } from "@/lib/mock/store";
 import { authProvider } from "@/lib/auth/provider";
-import { loginSchema, type LoginInput } from "@/lib/auth/schemas";
+import {
+  loginSchema,
+  registerSchema,
+  type LoginInput,
+  type RegisterInput,
+} from "@/lib/auth/schemas";
 import {
   clearSessionCookie,
   getSession,
@@ -36,6 +41,46 @@ export async function login(input: LoginInput): Promise<ActionResult> {
   }
 
   await setSessionCookie(await signSession(result.identity, result.upstream));
+  return { ok: true };
+}
+
+/**
+ * Creates an account and leaves the viewer signed out.
+ *
+ * That is the whole flow on purpose: a new account belongs to no building, and
+ * an administrator has to place it in one before there is anything to see. The
+ * form says so rather than dropping someone into an empty shell.
+ */
+export async function register(input: RegisterInput): Promise<ActionResult> {
+  const parsed = registerSchema.safeParse(input);
+  if (!parsed.success) {
+    // The client already validated with the same schema, so reaching this means
+    // the form was bypassed. One sentence is enough — field-level messages are
+    // the form's job, and repeating them here would let a crafted request
+    // enumerate the rules.
+    return { ok: false, message: "Check the form and try again." };
+  }
+
+  // Accepted by the form, refused here, and deliberately not sent upstream:
+  // `POST /auth/register` takes `{email, password}` and nothing else, so a code
+  // would either be rejected as an unknown field or — worse — silently dropped,
+  // leaving someone convinced they had joined a building they had not.
+  if (parsed.data.inviteCode) {
+    return {
+      ok: false,
+      message:
+        "Invite codes are not accepted yet. Leave the field empty to create the " +
+        "account, and ask your administrator to add you to the building.",
+    };
+  }
+
+  try {
+    await authProvider.register(parsed.data.email, parsed.data.password);
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+
   return { ok: true };
 }
 

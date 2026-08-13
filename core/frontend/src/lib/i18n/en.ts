@@ -122,6 +122,18 @@ export const en = {
     registerTitle: "Create your account",
     registerSubtitle:
       "Your administrator assigns your unit after the account exists.",
+    newPassword: "Password",
+    newPasswordHint: "At least 8 characters.",
+    passwordConfirmation: "Repeat password",
+    inviteCode: "Invitation code",
+    inviteCodeOptional: "Optional",
+    inviteCodeHint: "If your administrator sent you one. Leave empty otherwise.",
+    createAccount: "Create account",
+    creatingAccount: "Creating account…",
+    registerDoneTitle: "Account created",
+    registerDoneBody:
+      "You are not in a building yet. Ask your administrator to add your unit, then sign in.",
+    registerDoneAction: "Go to sign in",
     demoAccountsTitle: "Demo accounts",
     demoAccountsHint: "Click a row to fill the form.",
     demoRoleAdmin: "Administrator · owner of 2A",

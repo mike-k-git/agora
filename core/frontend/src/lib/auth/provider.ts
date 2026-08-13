@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { AuthIdentity, Panel } from "@/lib/api/types";
-import { coreLogin, coreMe } from "@/lib/auth/core-client";
+import { coreLogin, coreMe, coreRegister } from "@/lib/auth/core-client";
 import type { UpstreamCredential } from "@/lib/auth/session";
 import {
   ApiError,
@@ -11,6 +11,7 @@ import {
   switchPanel,
 } from "@/lib/mock/store";
 import { mockDataEnabled } from "@/lib/api/data-mode";
+import { withDeveloperHint } from "@/lib/api/upstream";
 
 /**
  * The result of signing in: who the viewer is, and the credential this app
@@ -37,6 +38,14 @@ export type AuthProvider = {
   login(email: string, password: string): Promise<Authenticated | null>;
 
   /**
+   * Creates an account. Deliberately returns nothing: registration does not
+   * start a session, because the new account has no building yet and would
+   * arrive at a shell with nothing in it. The person is sent to sign in once
+   * an administrator has given them a unit.
+   */
+  register(email: string, password: string): Promise<void>;
+
+  /**
    * Re-resolves the identity against a different building. Must reject
    * buildings the account does not belong to — the switcher is a client
    * control and cannot be trusted.
@@ -59,6 +68,21 @@ const mockAuthProvider: AuthProvider = {
   async login(email, password) {
     const identity = authenticate(email, password);
     return identity ? { identity, upstream: null } : null;
+  },
+
+  async register() {
+    // The demo store is a fixed cast of residents with fixed units, and an
+    // account it cannot place in a building would be an account that can sign
+    // in and see nothing. Refusing says that; inventing a seventh resident
+    // would make the demo lie about what registration does.
+    throw new ApiError(
+      501,
+      withDeveloperHint(
+        "Accounts cannot be created in the demo. Sign in with one of the " +
+          "accounts listed on the sign-in page.",
+        "registration needs the Core backend: unset USE_MOCK_DATA",
+      ),
+    );
   },
 
   async setActiveOrganization(identity, orgId) {
@@ -115,8 +139,11 @@ const coreAuthProvider: AuthProvider = {
     if (!bridgeEnabled()) {
       throw new ApiError(
         501,
-        "The backend cannot yet report which buildings an account belongs to. " +
-          "Set AGORA_AUTH_BRIDGE=1 to resolve memberships from the demo store.",
+        withDeveloperHint(
+          "Signing in is not finished on this deployment: your password was " +
+            "accepted, but nothing can say which building you belong to yet.",
+          "set AGORA_AUTH_BRIDGE=1 to resolve memberships from the demo store",
+        ),
       );
     }
 
@@ -129,6 +156,14 @@ const coreAuthProvider: AuthProvider = {
     }
 
     return { identity, upstream };
+  },
+
+  async register(email, password) {
+    // No session follows. `POST /auth/register` creates a user with no
+    // membership, so signing them in would land them in a shell with no
+    // building — see `docs/BACKEND-CONTRACT.md` §1.4, which is a product
+    // decision rather than a missing endpoint.
+    await coreRegister(email, password);
   },
 
   // Both switches re-read memberships, and memberships come from the store for
