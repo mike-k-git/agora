@@ -7,6 +7,8 @@ import { createPasswordService } from "./modules/auth/password";
 import { createRefreshCredentialService } from "./modules/auth/refresh-credential";
 import { createAuthRepository } from "./modules/auth/repository";
 import { createAuthService } from "./modules/auth/service";
+import { createOrganizationsRepository } from "./modules/organizations/repository";
+import { createOrganizationsService } from "./modules/organizations/service";
 
 async function start(): Promise<void> {
   const environment = getEnvironment();
@@ -25,8 +27,12 @@ async function start(): Promise<void> {
     accessTokens,
     refreshCredentials: createRefreshCredentialService(),
   });
+  const organizations = createOrganizationsService({
+    repository: createOrganizationsRepository(database.prisma),
+  });
   const app = buildApp({
     auth,
+    organizations,
     database,
     documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
   });

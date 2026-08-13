@@ -35,6 +35,28 @@ import {
   createAuthService,
   REFRESH_FAMILY_TTL_SECONDS,
 } from "../../src/modules/auth/service";
+import type { OrganizationsService } from "../../src/modules/organizations/service";
+
+const unusedOrganizations: OrganizationsService = {
+  async listVisibleOrganizations() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
+  async getVisibleOrganization() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
+  async updateOrganization() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
+  async createUnit() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
+  async updateUnit() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
+  async deleteUnit() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
+};
 
 interface StoredUser {
   anonymizedAt: Date | null;
@@ -297,6 +319,7 @@ async function withTestApp(
   });
   const app = buildApp({
     auth,
+    organizations: unusedOrganizations,
     database: { async ping(): Promise<void> {} },
     documentationEnabled: options.documentationEnabled ?? false,
     logger: options.logger ?? false,

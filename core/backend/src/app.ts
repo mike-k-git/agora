@@ -18,11 +18,14 @@ import {
 import { authRoutes } from "./modules/auth/routes";
 import type { AuthService } from "./modules/auth/service";
 import { healthRoutes } from "./modules/health";
+import { organizationsRoutes } from "./modules/organizations/routes";
+import type { OrganizationsService } from "./modules/organizations/service";
 import { registerOpenApi } from "./openapi";
 
 export interface BuildAppOptions {
   auth: AuthService;
   database: DatabaseHealthClient;
+  organizations: OrganizationsService;
   documentationEnabled?: boolean;
   logger?: FastifyServerOptions["logger"];
 }
@@ -139,6 +142,10 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
   app.register(healthRoutes, { database: options.database });
   app.register(authRoutes, { auth: options.auth });
+  app.register(organizationsRoutes, {
+    auth: options.auth,
+    organizations: options.organizations,
+  });
 
   app.setNotFoundHandler(async () => {
     throw new ApplicationError({

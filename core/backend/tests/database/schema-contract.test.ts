@@ -378,6 +378,7 @@ test("migration defines the authentication lookup indexes", async () => {
     "refresh_tokens_family_id_revoked_at_idx",
     "refresh_tokens_token_hash_key",
     "refresh_tokens_user_id_idx",
+    "units_organization_id_number_key",
     "users_email_key",
   ];
   const result = await pool.query<{
@@ -490,6 +491,11 @@ test("migration defines the authentication lookup indexes", async () => {
         columns: ["user_id"],
         isUnique: false,
         tableName: "refresh_tokens",
+      },
+      units_organization_id_number_key: {
+        columns: ["organization_id", "number"],
+        isUnique: true,
+        tableName: "units",
       },
       users_email_key: {
         columns: ["email"],

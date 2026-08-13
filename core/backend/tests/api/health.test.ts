@@ -7,6 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "../../src/app";
 import type { DatabaseHealthClient } from "../../src/database/prisma";
 import type { AuthService } from "../../src/modules/auth/service";
+import type { OrganizationsService } from "../../src/modules/organizations/service";
 
 const unusedAuth: AuthService = {
   async register() {
@@ -32,6 +33,27 @@ const unusedAuth: AuthService = {
   },
 };
 
+const unusedOrganizations: OrganizationsService = {
+  async listVisibleOrganizations() {
+    throw new Error("Organizations should not be used by health tests");
+  },
+  async getVisibleOrganization() {
+    throw new Error("Organizations should not be used by health tests");
+  },
+  async updateOrganization() {
+    throw new Error("Organizations should not be used by health tests");
+  },
+  async createUnit() {
+    throw new Error("Organizations should not be used by health tests");
+  },
+  async updateUnit() {
+    throw new Error("Organizations should not be used by health tests");
+  },
+  async deleteUnit() {
+    throw new Error("Organizations should not be used by health tests");
+  },
+};
+
 async function withTestApp(
   database: DatabaseHealthClient,
   callback: (app: FastifyInstance) => Promise<void>,
@@ -39,6 +61,7 @@ async function withTestApp(
 ): Promise<void> {
   const app = buildApp({
     auth: unusedAuth,
+    organizations: unusedOrganizations,
     database,
     documentationEnabled,
     logger: false,
@@ -153,6 +176,7 @@ test("database failures do not expose credentials in logs", async () => {
   });
   const app = buildApp({
     auth: unusedAuth,
+    organizations: unusedOrganizations,
     database: {
       async ping(): Promise<void> {
         throw new Error("postgresql://user:secret@database/internal");

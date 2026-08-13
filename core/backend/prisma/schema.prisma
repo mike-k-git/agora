@@ -170,6 +170,7 @@ model Unit {
   organizationMemberships Membership[]  @relation("MembershipOrganizationUnit")
 
   @@unique([organizationId, id], map: "units_organization_id_id_key")
+  @@unique([organizationId, number], map: "units_organization_id_number_key")
   @@map("units")
 }
 
