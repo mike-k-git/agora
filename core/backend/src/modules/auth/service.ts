@@ -8,6 +8,7 @@ import type { RefreshCredentialService } from "./refresh-credential";
 import {
   EmailAlreadyExistsError,
   type AuthRepository,
+  type UserMembershipRecord,
 } from "./repository";
 
 export const REFRESH_FAMILY_TTL_SECONDS = 2_592_000;
@@ -15,6 +16,23 @@ export const REFRESH_FAMILY_TTL_SECONDS = 2_592_000;
 export interface RegisteredUser {
   id: string;
   email: string;
+}
+
+export interface CurrentUserMembership {
+  orgId: string;
+  orgName: string | null;
+  orgAddress: string | null;
+  isAdmin: boolean;
+  unitRole: "OWNER" | "TENANT" | null;
+  unit: string | null;
+  unitId: string | null;
+}
+
+export interface CurrentUser {
+  id: string;
+  name: string | null;
+  email: string;
+  memberships: CurrentUserMembership[];
 }
 
 export interface TokenBundleResult {
@@ -30,7 +48,7 @@ export interface AuthService {
   logout(refreshToken: string): Promise<void>;
   eraseAccount(userId: string, password: string): Promise<void>;
   verifyAccessToken(token: string): Promise<string>;
-  getCurrentUser(userId: string): Promise<RegisteredUser | null>;
+  getCurrentUser(userId: string): Promise<CurrentUser | null>;
 }
 
 interface AuthServiceDependencies {
@@ -218,7 +236,90 @@ export function createAuthService({
         return null;
       }
 
-      return { id: user.id, email: user.email };
+      const access = await repository.findUserOrganizationAccess(
+        userId,
+        now(),
+      );
+
+      const primaryOrder = (
+        left: UserMembershipRecord,
+        right: UserMembershipRecord,
+      ): number => {
+        const leftEnds =
+          left.validTo === null
+            ? Number.MAX_SAFE_INTEGER
+            : left.validTo.getTime();
+        const rightEnds =
+          right.validTo === null
+            ? Number.MAX_SAFE_INTEGER
+            : right.validTo.getTime();
+
+        return (
+          rightEnds - leftEnds ||
+          (left.unitNumber ?? "").localeCompare(right.unitNumber ?? "") ||
+          (left.unitId ?? "").localeCompare(right.unitId ?? "")
+        );
+      };
+
+      const memberships = new Map<string, CurrentUserMembership>();
+
+      for (const membership of [...access.memberships].sort(primaryOrder)) {
+        const orgId = membership.organizationId;
+
+        if (orgId === null || memberships.has(orgId)) {
+          continue;
+        }
+
+        memberships.set(orgId, {
+          orgId,
+          orgName: membership.organizationName,
+          orgAddress: membership.organizationAddress,
+          isAdmin: false,
+          unitRole: membership.type,
+          unit: membership.unitNumber,
+          unitId: membership.unitId,
+        });
+      }
+
+      for (const admin of access.admins) {
+        const orgId = admin.organizationId;
+
+        if (orgId === null) {
+          continue;
+        }
+
+        const existing = memberships.get(orgId);
+
+        if (existing === undefined) {
+          memberships.set(orgId, {
+            orgId,
+            orgName: admin.organizationName,
+            orgAddress: admin.organizationAddress,
+            isAdmin: true,
+            unitRole: null,
+            unit: null,
+            unitId: null,
+          });
+        } else {
+          existing.isAdmin = true;
+        }
+      }
+
+      const nameParts = [user.firstName, user.lastName].filter(
+        (part) => part !== null && part !== "",
+      );
+      const name = nameParts.length === 0 ? null : nameParts.join(" ");
+
+      return {
+        id: user.id,
+        name,
+        email: user.email,
+        memberships: [...memberships.values()].sort(
+          (left, right) =>
+            (left.orgName ?? "").localeCompare(right.orgName ?? "") ||
+            (left.unit ?? "").localeCompare(right.unit ?? ""),
+        ),
+      };
     },
   };
 }

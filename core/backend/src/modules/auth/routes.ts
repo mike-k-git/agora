@@ -44,6 +44,27 @@ const userResponseSchema = z
   })
   .strict();
 
+const currentUserMembershipResponseSchema = z
+  .object({
+    orgId: z.string().uuid(),
+    orgName: z.string().max(255).nullable(),
+    orgAddress: z.string().max(255).nullable(),
+    isAdmin: z.boolean(),
+    unitRole: z.enum(["OWNER", "TENANT"]).nullable(),
+    unit: z.string().max(255).nullable(),
+    unitId: z.string().uuid().nullable(),
+  })
+  .strict();
+
+const currentUserResponseSchema = z
+  .object({
+    id: z.string().uuid(),
+    name: z.string().max(511).nullable(),
+    email: z.string().email(),
+    memberships: z.array(currentUserMembershipResponseSchema),
+  })
+  .strict();
+
 const refreshCredentialSchema = z
   .string()
   .length(REFRESH_CREDENTIAL_LENGTH)
@@ -222,7 +243,7 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
         tags: ["Authentication"],
         security: [{ CoreAccessToken: [] }],
         response: {
-          200: userResponseSchema,
+          200: currentUserResponseSchema,
           401: detailErrorSchema,
         },
       },
