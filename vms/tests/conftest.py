@@ -92,9 +92,11 @@ async def chain():
 async def auth_keys():
     app.state.user_key = public_key(USER_PRIVATE_KEY)
     app.state.service_key = public_key(SERVICE_PRIVATE_KEY)
+    app.state.erasure_key = public_key(SERVICE_PRIVATE_KEY)
     yield
     app.state.user_key = ""
     app.state.service_key = ""
+    app.state.erasure_key = ""
 
 
 @pytest_asyncio.fixture

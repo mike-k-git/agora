@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     issuer: str = Field(default=...)
     user_token: TokenPolicy = Field(default=...)
     service_token: TokenPolicy = Field(default=...)
+    erasure_token: TokenPolicy = Field(default=...)
 
 
 settings = Settings()

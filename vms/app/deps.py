@@ -110,5 +110,11 @@ async def current_service(request: Request, creds: Creds) -> str:
     return claims["sub"]
 
 
+async def current_erasure_caller(request: Request, creds: Creds) -> str:
+    claims = _verify_token(creds, settings.erasure_token, request.app.state.erasure_key)
+    return claims["sub"]
+
+
 CurrentUserDep = Annotated[uuid.UUID, Depends(current_user_id)]
 CurrentServiceDep = Annotated[str, Depends(current_service)]
+ErasureCallerDep = Annotated[str, Depends(current_erasure_caller)]

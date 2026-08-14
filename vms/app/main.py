@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from web3 import AsyncWeb3, Web3
 
 from app.config import settings
-from app.routers import motion
+from app.routers import erasure, motion
 
 
 def load_es256_public_key(path: Path) -> EllipticCurvePublicKey:
@@ -38,6 +38,10 @@ async def lifespan(app: FastAPI):
 
     app.state.service_key = load_es256_public_key(
         settings.service_token.public_key_file
+    )
+
+    app.state.erasure_key = load_es256_public_key(
+        settings.erasure_token.public_key_file
     )
 
     try:
@@ -70,6 +74,7 @@ app = FastAPI(
 )
 
 app.include_router(motion.router)
+app.include_router(erasure.router)
 
 
 @app.get("/health")

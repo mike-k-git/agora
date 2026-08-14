@@ -75,3 +75,13 @@ def service_token() -> str:
         typ="voting-service+jwt",
         sub="core",
     )
+
+
+def erasure_token() -> str:
+    return mint(
+        SERVICE_PRIVATE_KEY,
+        iss="core",
+        aud="account-erasure",
+        typ="voting-service+jwt",
+        sub="core",
+    )

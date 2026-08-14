@@ -117,6 +117,9 @@ services:
       - SERVICE_TOKEN__PUBLIC_KEY_FILE=/run/keys/service_pub.pem
       - SERVICE_TOKEN__AUDIENCE_KEY=${SERVICE_TOKEN__AUDIENCE_KEY}
       - SERVICE_TOKEN__TYP=${SERVICE_TOKEN__TYP}
+      - ERASURE_TOKEN__PUBLIC_KEY_FILE=/run/keys/service_pub.pem
+      - ERASURE_TOKEN__AUDIENCE_KEY=${ERASURE_TOKEN__AUDIENCE_KEY}
+      - ERASURE_TOKEN__TYP=${ERASURE_TOKEN__TYP}
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
       interval: 10s
