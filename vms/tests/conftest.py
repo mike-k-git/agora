@@ -16,7 +16,7 @@ from app.db import Base
 from app.deps import get_session
 from app.fixtures import FIXTURE_ROSTER
 from app.main import app
-from app.models import Motion, MotionStatus, QuorumBasis, RosterEntry
+from app.models import ErasedSubject, Motion, MotionStatus, QuorumBasis, RosterEntry
 from tests.auth_helpers import SERVICE_PRIVATE_KEY, USER_PRIVATE_KEY, public_key
 
 TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
@@ -133,3 +133,22 @@ async def make_motion(db_session):
         return motion
 
     return _make_motion
+
+
+@pytest_asyncio.fixture
+async def make_tombstone(db_session):
+    async def _make_tombstone(
+        *, event_id, subject_id, erased_at="2026-08-11T10:00:00.000Z"
+    ):
+        db_session.add(
+            ErasedSubject(
+                subject_id=subject_id,
+                erased_at=erased_at,
+                event_id=event_id,
+                type="core.account-erased.v1",
+                schema_version=1,
+            )
+        )
+        await db_session.commit()
+
+    return _make_tombstone

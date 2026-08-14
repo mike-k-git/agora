@@ -150,3 +150,56 @@ async def test_reject_invalid_erased_at(client, auth_keys):
         headers=bearer(erasure_token()),
     )
     assert r.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+
+async def test_identical_replay_returns_204(make_tombstone, client, auth_keys):
+    event_id = uuid.uuid4()
+    subject_id = uuid.uuid4()
+    await make_tombstone(event_id=event_id, subject_id=subject_id)
+
+    account_erased_payload = _account_erased_payload(subject_id=subject_id)
+
+    r = await client.put(
+        f"/internal/v1/account-erasures/{event_id}",
+        json=account_erased_payload,
+        headers=bearer(erasure_token()),
+    )
+    assert r.status_code == status.HTTP_204_NO_CONTENT
+
+
+async def test_same_event_id_different_tuple_returns_409(
+    make_tombstone, client, auth_keys
+):
+    event_id = uuid.uuid4()
+    subject_id = uuid.uuid4()
+    await make_tombstone(event_id=event_id, subject_id=subject_id)
+
+    account_erased_payload = _account_erased_payload(
+        subject_id=subject_id, erased_at="2026-08-11T10:00:00.001Z"
+    )
+
+    r = await client.put(
+        f"/internal/v1/account-erasures/{event_id}",
+        json=account_erased_payload,
+        headers=bearer(erasure_token()),
+    )
+    assert r.status_code == status.HTTP_409_CONFLICT
+    assert r.json()["detail"] == "event_id_conflict"
+
+
+async def test_new_event_id_for_tombstoned_subject_returns_409(
+    make_tombstone, client, auth_keys
+):
+    event_id = uuid.uuid4()
+    subject_id = uuid.uuid4()
+    await make_tombstone(event_id=event_id, subject_id=subject_id)
+
+    account_erased_payload = _account_erased_payload(subject_id=subject_id)
+
+    r = await client.put(
+        f"/internal/v1/account-erasures/{uuid.uuid4()}",
+        json=account_erased_payload,
+        headers=bearer(erasure_token()),
+    )
+    assert r.status_code == status.HTTP_409_CONFLICT
+    assert r.json()["detail"] == "subject_already_erased"
