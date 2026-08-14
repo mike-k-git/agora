@@ -26,6 +26,7 @@ import {
   type RevokeRefreshFamilyInput,
   type RotateRefreshSessionInput,
   type RotateRefreshSessionResult,
+  type UserOrganizationAccess,
 } from "../../src/modules/auth/repository";
 import {
   createRefreshCredentialService,
@@ -106,6 +107,24 @@ interface StoredUser {
   id: string;
   email: string | null;
   passwordHash: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+}
+
+interface StoredMembership {
+  organizationId: string;
+  organizationName: string | null;
+  organizationAddress: string | null;
+  unitId: string | null;
+  unitNumber: string | null;
+  type: "OWNER" | "TENANT" | null;
+  validTo: Date | null;
+}
+
+interface StoredAdmin {
+  organizationId: string;
+  organizationName: string | null;
+  organizationAddress: string | null;
 }
 
 interface StoredRefreshSession extends CreateRefreshSessionInput {
@@ -115,6 +134,8 @@ interface StoredRefreshSession extends CreateRefreshSessionInput {
 class MemoryAuthRepository implements AuthRepository {
   readonly users = new Map<string, StoredUser>();
   readonly refreshSessions = new Map<string, StoredRefreshSession>();
+  readonly memberships = new Map<string, StoredMembership>();
+  readonly admins = new Map<string, StoredAdmin>();
   rotateCallCount = 0;
   revokeCallCount = 0;
 
@@ -133,9 +154,16 @@ class MemoryAuthRepository implements AuthRepository {
       email,
       passwordHash,
       anonymizedAt: null,
+      firstName: null,
+      lastName: null,
     };
     this.users.set(user.id, user);
-    return { id: user.id, email: user.email };
+    return {
+      id: user.id,
+      email: user.email,
+      firstName: null,
+      lastName: null,
+    };
   }
 
   async createRefreshSession(
@@ -204,7 +232,56 @@ class MemoryAuthRepository implements AuthRepository {
     const user = this.users.get(userId);
     return user === undefined || user.anonymizedAt !== null
       ? null
-      : { id: user.id, email: user.email };
+      : {
+          id: user.id,
+          email: user.email,
+          firstName: user.firstName ?? null,
+          lastName: user.lastName ?? null,
+        };
+  }
+
+  async findUserOrganizationAccess(
+    userId: string,
+    now: Date,
+  ): Promise<UserOrganizationAccess> {
+    const matches = (key: string): boolean => key.startsWith(`${userId}:`);
+
+    return {
+      memberships: [...this.memberships.entries()]
+        .filter(
+          ([key, membership]) =>
+            matches(key) &&
+            (membership.validTo === null ||
+              now.getTime() < membership.validTo.getTime()),
+        )
+        .map(([, membership]) => ({
+          organizationId: membership.organizationId,
+          organizationName: membership.organizationName,
+          organizationAddress: membership.organizationAddress,
+          unitId: membership.unitId,
+          unitNumber: membership.unitNumber,
+          type: membership.type,
+          validTo: membership.validTo,
+        })),
+      admins: [...this.admins.entries()]
+        .filter(([key]) => matches(key))
+        .map(([, admin]) => ({
+          organizationId: admin.organizationId,
+          organizationName: admin.organizationName,
+          organizationAddress: admin.organizationAddress,
+        })),
+    };
+  }
+
+  seedMembership(userId: string, membership: StoredMembership): void {
+    this.memberships.set(
+      `${userId}:${membership.organizationId}:${membership.unitId ?? ""}:${membership.unitNumber ?? ""}`,
+      membership,
+    );
+  }
+
+  seedAdmin(userId: string, admin: StoredAdmin): void {
+    this.admins.set(`${userId}:${admin.organizationId}`, admin);
   }
 
   async rotateRefreshSession(
@@ -580,7 +657,11 @@ test("login creates a fixed refresh family and returns the exact no-store token 
       headers: { authorization: `bearer ${body.accessToken}` },
     });
     assert.equal(meResponse.statusCode, 200);
-    assert.deepEqual(meResponse.json(), registeredUser);
+    assert.deepEqual(meResponse.json(), {
+      ...registeredUser,
+      name: null,
+      memberships: [],
+    });
   });
 });
 
@@ -801,7 +882,11 @@ test("logout is idempotent, family-scoped, and leaves issued access tokens valid
     assert.equal(firstFamilyRefresh.statusCode, 401);
     assert.equal(secondFamilyRefresh.statusCode, 200);
     assert.equal(existingAccessToken.statusCode, 200);
-    assert.deepEqual(existingAccessToken.json(), user);
+    assert.deepEqual(existingAccessToken.json(), {
+      ...user,
+      name: null,
+      memberships: [],
+    });
     assert.equal(unknownLogout.statusCode, 204);
     assert.equal(activeLogout.statusCode, 204);
 
@@ -988,6 +1073,302 @@ test("GET /auth/me rejects a valid token after account anonymization", async () 
       response.headers["www-authenticate"],
       'Bearer realm="agora-core", error="invalid_token"',
     );
+  });
+});
+
+test("GET /auth/me merges memberships and admin rights across organizations", async () => {
+  await withTestApp(async ({ app, repository }) => {
+    const registration = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: { email: "owner.admin@example.com", password: "password-123" },
+    });
+    const userId = registration.json<{ id: string }>().id;
+    const login = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: {
+        email: "owner.admin@example.com",
+        password: "password-123",
+      },
+    });
+    const { accessToken } = login.json<{ accessToken: string }>();
+
+    repository.add({
+      id: userId,
+      email: "owner.admin@example.com",
+      passwordHash: null,
+      firstName: "Ada",
+      lastName: "Lovelace",
+    });
+    repository.seedMembership(userId, {
+      organizationId: "11111111-1111-4111-8111-111111111111",
+      organizationName: "Alpha Tower",
+      organizationAddress: "1 Main St",
+      unitId: "22222222-2222-4222-8222-222222222222",
+      unitNumber: "3B",
+      type: "OWNER",
+      validTo: null,
+    });
+    repository.seedAdmin(userId, {
+      organizationId: "11111111-1111-4111-8111-111111111111",
+      organizationName: "Alpha Tower",
+      organizationAddress: "1 Main St",
+    });
+    repository.seedMembership(userId, {
+      organizationId: "33333333-3333-4333-8333-333333333333",
+      organizationName: "Beta Gardens",
+      organizationAddress: "9 Elm Ave",
+      unitId: "44444444-4444-4444-8444-444444444444",
+      unitNumber: "1A",
+      type: "TENANT",
+      validTo: null,
+    });
+    repository.seedAdmin(userId, {
+      organizationId: "55555555-5555-4555-8555-555555555555",
+      organizationName: "Gamma Lofts",
+      organizationAddress: "5 Oak Rd",
+    });
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/auth/me",
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), {
+      id: userId,
+      name: "Ada Lovelace",
+      email: "owner.admin@example.com",
+      memberships: [
+        {
+          orgId: "11111111-1111-4111-8111-111111111111",
+          orgName: "Alpha Tower",
+          orgAddress: "1 Main St",
+          isAdmin: true,
+          unitRole: "OWNER",
+          unit: "3B",
+          unitId: "22222222-2222-4222-8222-222222222222",
+        },
+        {
+          orgId: "33333333-3333-4333-8333-333333333333",
+          orgName: "Beta Gardens",
+          orgAddress: "9 Elm Ave",
+          isAdmin: false,
+          unitRole: "TENANT",
+          unit: "1A",
+          unitId: "44444444-4444-4444-8444-444444444444",
+        },
+        {
+          orgId: "55555555-5555-4555-8555-555555555555",
+          orgName: "Gamma Lofts",
+          orgAddress: "5 Oak Rd",
+          isAdmin: true,
+          unitRole: null,
+          unit: null,
+          unitId: null,
+        },
+      ],
+    });
+  });
+});
+
+test("GET /auth/me excludes ended memberships and keeps future ones until they end", async () => {
+  await withTestApp(async ({ app, repository, setCurrentDate }) => {
+    const registration = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: { email: "timed@example.com", password: "password-123" },
+    });
+    const userId = registration.json<{ id: string }>().id;
+    const login = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: "timed@example.com", password: "password-123" },
+    });
+    const { accessToken } = login.json<{ accessToken: string }>();
+
+    repository.seedMembership(userId, {
+      organizationId: "11111111-1111-4111-8111-111111111111",
+      organizationName: "Ended Co",
+      organizationAddress: null,
+      unitId: null,
+      unitNumber: null,
+      type: "OWNER",
+      validTo: new Date("2026-01-01T00:00:00.000Z"),
+    });
+    repository.seedMembership(userId, {
+      organizationId: "22222222-2222-4222-8222-222222222222",
+      organizationName: "Future Co",
+      organizationAddress: null,
+      unitId: null,
+      unitNumber: null,
+      type: "TENANT",
+      validTo: new Date("2027-01-01T00:00:00.000Z"),
+    });
+
+    async function membershipsFor(token: string): Promise<unknown> {
+      const response = await app.inject({
+        method: "GET",
+        url: "/auth/me",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(response.statusCode, 200);
+      return response.json();
+    }
+
+    assert.deepEqual(await membershipsFor(accessToken), {
+      id: userId,
+      name: null,
+      email: "timed@example.com",
+      memberships: [
+        {
+          orgId: "22222222-2222-4222-8222-222222222222",
+          orgName: "Future Co",
+          orgAddress: null,
+          isAdmin: false,
+          unitRole: "TENANT",
+          unit: null,
+          unitId: null,
+        },
+      ],
+    });
+
+    setCurrentDate(new Date("2027-01-02T00:00:00.000Z"));
+
+    const laterLogin = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: "timed@example.com", password: "password-123" },
+    });
+    const laterAccessToken = laterLogin.json<{ accessToken: string }>()
+      .accessToken;
+
+    assert.deepEqual(await membershipsFor(laterAccessToken), {
+      id: userId,
+      name: null,
+      email: "timed@example.com",
+      memberships: [],
+    });
+  });
+});
+
+test("GET /auth/me composes the display name from stored name parts", async () => {
+  await withTestApp(async ({ app, repository }) => {
+    async function meFor(
+      email: string,
+      name: {
+        firstName?: string | null;
+        lastName?: string | null;
+      },
+    ): Promise<unknown> {
+      const registration = await app.inject({
+        method: "POST",
+        url: "/auth/register",
+        payload: { email, password: "password-123" },
+      });
+      const userId = registration.json<{ id: string }>().id;
+      const login = await app.inject({
+        method: "POST",
+        url: "/auth/login",
+        payload: { email, password: "password-123" },
+      });
+      const { accessToken } = login.json<{ accessToken: string }>();
+      repository.add({
+        id: userId,
+        email,
+        passwordHash: null,
+        firstName: name.firstName ?? null,
+        lastName: name.lastName ?? null,
+      });
+      const response = await app.inject({
+        method: "GET",
+        url: "/auth/me",
+        headers: { authorization: `Bearer ${accessToken}` },
+      });
+      assert.equal(response.statusCode, 200);
+      return response.json();
+    }
+
+    const both = (await meFor("both@example.com", {
+      firstName: "Ada",
+      lastName: "Lovelace",
+    })) as { name: string | null };
+    const firstOnly = (await meFor("first@example.com", {
+      firstName: "Katherine",
+    })) as { name: string | null };
+    const lastOnly = (await meFor("last@example.com", {
+      lastName: "Johnson",
+    })) as { name: string | null };
+    const neither = (await meFor("neither@example.com", {})) as {
+      name: string | null;
+    };
+
+    assert.equal(both.name, "Ada Lovelace");
+    assert.equal(firstOnly.name, "Katherine");
+    assert.equal(lastOnly.name, "Johnson");
+    assert.equal(neither.name, null);
+  });
+});
+
+test("GET /auth/me keeps one entry per organization with the primary unit", async () => {
+  await withTestApp(async ({ app, repository }) => {
+    const registration = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: { email: "multiunit@example.com", password: "password-123" },
+    });
+    const userId = registration.json<{ id: string }>().id;
+    const login = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: "multiunit@example.com", password: "password-123" },
+    });
+    const { accessToken } = login.json<{ accessToken: string }>();
+
+    repository.seedMembership(userId, {
+      organizationId: "11111111-1111-4111-8111-111111111111",
+      organizationName: "Delta Works",
+      organizationAddress: null,
+      unitId: "44444444-4444-4444-8444-444444444444",
+      unitNumber: "10",
+      type: "OWNER",
+      validTo: null,
+    });
+    repository.seedMembership(userId, {
+      organizationId: "11111111-1111-4111-8111-111111111111",
+      organizationName: "Delta Works",
+      organizationAddress: null,
+      unitId: "22222222-2222-4222-8222-222222222222",
+      unitNumber: "1A",
+      type: "TENANT",
+      validTo: null,
+    });
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/auth/me",
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), {
+      id: userId,
+      name: null,
+      email: "multiunit@example.com",
+      memberships: [
+        {
+          orgId: "11111111-1111-4111-8111-111111111111",
+          orgName: "Delta Works",
+          orgAddress: null,
+          isAdmin: false,
+          unitRole: "OWNER",
+          unit: "10",
+          unitId: "44444444-4444-4444-8444-444444444444",
+        },
+      ],
+    });
   });
 });
 
