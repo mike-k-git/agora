@@ -499,7 +499,9 @@ async def published_roster(
 
     entries = (
         await session.scalars(
-            select(RosterEntry).where(RosterEntry.motion_id == motion.id)
+            select(RosterEntry)
+            .where(RosterEntry.motion_id == motion.id)
+            .order_by(RosterEntry.unit_id)
         )
     ).all()
 
