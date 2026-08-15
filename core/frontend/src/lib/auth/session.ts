@@ -7,8 +7,9 @@ import { isAuthIdentity, type AuthIdentity } from "@/lib/api/types";
 import { coreRefresh } from "@/lib/auth/core-client";
 import {
   SESSION_COOKIE,
-  SESSION_MAX_AGE_SECONDS,
+  SESSION_RENEW_AFTER_FRACTION,
   getSessionSecret,
+  sessionIdleSeconds,
 } from "@/lib/auth/secret";
 
 export { SESSION_COOKIE };
@@ -20,11 +21,12 @@ export { SESSION_COOKIE };
  * the browser: the browser never calls the backend directly, so a token in
  * client-side JavaScript would be a credential with no use and every risk.
  *
- * Both timestamps are millisecond epochs. `expiresAt` is soon — fifteen
- * minutes, against the session's eight hours — and is renewed by spending
- * `refreshToken`. `refreshExpiresAt` is the family's fixed ceiling and does not
- * move when a credential rotates, so it is the real limit on how long a session
- * can be kept alive without signing in again.
+ * Both timestamps are millisecond epochs, and they answer different questions.
+ * `expiresAt` is fifteen minutes away and is renewed by spending
+ * `refreshToken`; nothing outside this file ever notices it move.
+ * `refreshExpiresAt` is the family's ceiling — thirty days, fixed at login and
+ * unmoved by rotation — and is the real limit on how long this session can be
+ * kept alive without signing in again. `sessionDeadline` reads it.
  */
 export type UpstreamCredential = {
   accessToken: string;
@@ -44,26 +46,67 @@ export type UpstreamCredential = {
  */
 type SessionPayload = AuthIdentity & { upstream?: UpstreamCredential };
 
-export async function signSession(
+/**
+ * When a session signed right now would expire.
+ *
+ * Two limits, and the earlier wins:
+ *
+ * - the **idle window** (`sessionIdleSeconds`), which activity pushes forward
+ * - the **refresh family's** expiry, which nothing can push forward
+ *
+ * The second is the real ceiling and is Core's to state, not ours to guess: it
+ * arrives as `refreshExpiresAt` on every login and refresh. Once it passes, the
+ * session cannot act upstream no matter what this cookie says, so a cookie that
+ * outlived it would only be a promise this app cannot keep.
+ *
+ * With no credential — the demo store — there is no ceiling and the idle window
+ * is the whole rule.
+ */
+function sessionDeadline(upstream?: UpstreamCredential | null): number {
+  const idleDeadline = Date.now() + sessionIdleSeconds() * 1000;
+  if (!upstream) return idleDeadline;
+
+  return Math.min(idleDeadline, upstream.refreshExpiresAt);
+}
+
+/**
+ * Signs a session and writes the cookie, both expiring at the same moment.
+ *
+ * One function rather than two because the two values have to agree: a cookie
+ * that outlives its token leaves the browser sending something the server will
+ * refuse, and a token that outlives its cookie is simply never seen again.
+ */
+export async function issueSession(
   identity: AuthIdentity,
   upstream?: UpstreamCredential | null,
-): Promise<string> {
+): Promise<void> {
+  const deadline = sessionDeadline(upstream);
   const payload: SessionPayload = upstream
     ? { ...identity, upstream }
     : { ...identity };
 
-  return new SignJWT({ ...payload })
+  const token = await new SignJWT({ ...payload })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime(`${SESSION_MAX_AGE_SECONDS}s`)
+    .setExpirationTime(Math.floor(deadline / 1000))
     .sign(getSessionSecret());
+
+  const maxAge = Math.max(0, Math.floor((deadline - Date.now()) / 1000));
+
+  (await cookies()).set(SESSION_COOKIE, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge,
+  });
 }
 
 /**
  * Whether the credential block is one this build knows how to use.
  *
- * A cookie outlives a deploy — eight hours of them — so a session signed before
- * `refreshToken` was added still verifies and still looks complete. Without
+ * A cookie outlives a deploy, so a session signed before `refreshToken` was
+ * added still verifies and still looks complete. Without
  * this check it would produce the worst possible state: signed in, unable to
  * act, and unable to reach the sign-in page because the proxy redirects anyone
  * holding a session away from it.
@@ -192,7 +235,7 @@ async function refreshUpstreamCredential(
       refreshExpiresAt: Date.parse(bundle.refreshExpiresAt),
     };
 
-    await setSessionCookie(await signSession(identity, next));
+    await issueSession(identity, next);
     return next;
   })();
 
@@ -205,6 +248,55 @@ async function refreshUpstreamCredential(
 }
 
 /**
+ * Pushes an active session's idle window forward.
+ *
+ * This is what makes the window *idle* rather than absolute: without it a
+ * session would expire on a fixed schedule regardless of whether anyone was
+ * using it, which is the behaviour that interrupts people mid-sentence.
+ *
+ * Called from `withSession` and `withScope`, so "activity" means an
+ * authenticated API call. That is the right signal: every screen in the app
+ * fetches through TanStack Query, so anyone actually doing something produces
+ * several per minute, while a tab left open on a rendered page produces none.
+ *
+ * Cheap by design. It re-signs only once the session is past half its window
+ * (`SESSION_RENEW_AFTER_FRACTION`), so a burst of parallel requests writes one
+ * cookie between them rather than one each.
+ *
+ * Never extends past the ceiling: `issueSession` caps every deadline at
+ * `refreshExpiresAt`, so this can postpone a sign-in but not abolish one.
+ */
+export async function touchSession(): Promise<void> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return;
+
+  let claims;
+  try {
+    claims = await jwtVerify(token, getSessionSecret());
+  } catch {
+    return;
+  }
+
+  const issuedAt = claims.payload.iat;
+  if (typeof issuedAt !== "number") return;
+  if (!isAuthIdentity(claims.payload)) return;
+
+  const window = sessionIdleSeconds() * 1000;
+  const age = Date.now() - issuedAt * 1000;
+  if (age < window * SESSION_RENEW_AFTER_FRACTION) return;
+
+  const session = claims.payload as SessionPayload;
+  const upstream = isUsableCredential(session.upstream) ? session.upstream : null;
+
+  // A session that can no longer act upstream is not one to extend — the next
+  // call will ask it to sign in anyway, and renewing would only delay that.
+  if (upstream && upstream.refreshExpiresAt <= Date.now()) return;
+
+  const { upstream: _upstream, ...identity } = session;
+  await issueSession(identity, upstream);
+}
+
+/**
  * The refresh credential as stored, without refreshing it.
  *
  * Only sign-out needs this: it revokes the family and then discards the cookie,
@@ -213,16 +305,6 @@ async function refreshUpstreamCredential(
 export async function peekRefreshToken(): Promise<string | null> {
   const payload = await readPayload();
   return payload?.upstream?.refreshToken ?? null;
-}
-
-export async function setSessionCookie(token: string): Promise<void> {
-  (await cookies()).set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: SESSION_MAX_AGE_SECONDS,
-  });
 }
 
 export async function clearSessionCookie(): Promise<void> {

@@ -71,26 +71,26 @@ and offers a way out.
 **Anyone who wants a working app without a backend has `USE_MOCK_DATA=true`.**
 That mode was always the right tool for it, and it needs no Core account.
 
-### 1.4 Sessions cannot be revoked and do not roll — **design gap**
+### 1.4 Sessions cannot be revoked directly — **mostly closed**
 
-The session is a self-contained signed JWT in a cookie. There is no server-side
-record, so:
+*Was:* a self-contained signed JWT valid for a fixed eight hours, with no idle
+timeout, no server-side record and no way to end one early.
 
-- a stolen cookie is valid for its full 8 hours, and nothing can end it early
-- there is no idle timeout — 8 hours of inactivity is still a live session
-- rotating `JWT_SECRET` is the only mass-revocation tool, and it signs
-  everyone out
+*Now:* the cookie is still self-contained, but two things changed what that
+costs.
 
-For a governance product where an administrator can seal a vote, 8 hours with
-no revocation is generous.
+**It rolls.** The lifetime is an *idle* window
+(`AGORA_SESSION_IDLE_MINUTES`, default 60) that activity pushes forward, capped
+by the refresh family's expiry. An abandoned machine signs itself out within the
+hour; someone working is never interrupted. A fixed lifetime could not do both.
 
-**Half of this closed with 1.1.** The cookie is still unrevocable, but it is no
-longer *useful* on its own: every fifteen minutes it has to spend a refresh
-credential, and Core can refuse that. Revoking the family upstream now ends a
-stolen session within one access-token lifetime.
+**It is no longer self-sufficient.** Every fifteen minutes the session must
+spend a refresh credential, and Core can refuse. Revoking the family upstream
+therefore ends a stolen session within one access-token lifetime, without this
+app holding any session state.
 
-What remains: no idle timeout, and no way for a viewer to see or end their own
-other sessions.
+What remains: no way for a viewer to *see* their own other sessions, or end one
+from another device. That needs a server-side list and is a feature, not a gap.
 
 ### 1.5 No rate limiting anywhere — **verified, both sides**
 

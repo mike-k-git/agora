@@ -14,9 +14,8 @@ import {
   clearSessionCookie,
   getSession,
   getUpstreamCredential,
+  issueSession,
   peekRefreshToken,
-  setSessionCookie,
-  signSession,
 } from "@/lib/auth/session";
 
 export type ActionResult = { ok: true } | { ok: false; message: string };
@@ -42,7 +41,7 @@ export async function login(input: LoginInput): Promise<ActionResult> {
     return { ok: false, message: "Email or password is incorrect." };
   }
 
-  await setSessionCookie(await signSession(result.identity, result.upstream));
+  await issueSession(result.identity, result.upstream);
   return { ok: true };
 }
 
@@ -132,7 +131,7 @@ export async function setActiveOrganization(orgId: string): Promise<ActionResult
   try {
     const next = await authProvider.setActiveOrganization(session, orgId);
     // Re-issuing the cookie must not drop the backend credential with it.
-    await setSessionCookie(await signSession(next, await getUpstreamCredential()));
+    await issueSession(next, await getUpstreamCredential());
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return { ok: false, message: error.message };
@@ -158,7 +157,7 @@ export async function setPanel(panel: Panel): Promise<ActionResult> {
 
   try {
     const next = await authProvider.setPanel(session, panel);
-    await setSessionCookie(await signSession(next, await getUpstreamCredential()));
+    await issueSession(next, await getUpstreamCredential());
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return { ok: false, message: error.message };

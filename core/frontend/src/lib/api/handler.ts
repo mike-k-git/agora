@@ -3,7 +3,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import type { ZodType } from "zod";
 
-import { getSession } from "@/lib/auth/session";
+import { getSession, touchSession } from "@/lib/auth/session";
 import {
   toScopedViewer,
   toViewer,
@@ -56,6 +56,12 @@ export async function withSession<T>(
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   }
 
+  // An authenticated API call is the app's definition of "still working", and
+  // this is where the idle window is pushed forward. It costs nothing until the
+  // session is past halfway, and it is why someone mid-task is never signed out
+  // from under themselves.
+  await touchSession();
+
   try {
     return NextResponse.json(await fn(toViewer(identity)));
   } catch (error) {
@@ -88,6 +94,8 @@ export async function withScope<T>(
   if (!identity) {
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   }
+
+  await touchSession();
 
   try {
     return NextResponse.json(await fn(toScopedViewer(identity)));

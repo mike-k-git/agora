@@ -121,6 +121,7 @@ unbuilt), then bylaws, proposals, notifications and search — see
 | Registration | ✅ creates an account |
 | Login | ✅ password verified by Core |
 | Session refresh | ✅ rotates every 15 minutes, invisibly |
+| Staying signed in while working | ✅ idle window slides on activity, capped by Core's refresh family |
 | Sign-out | ✅ revokes the refresh family upstream |
 | Everything else | needs `memberships` — see #91 |
 
@@ -144,7 +145,16 @@ rm -rf core/frontend/.next
 docker restart agora-core-frontend-1
 ```
 
-**A session cookie outlives a deploy.** It is signed for eight hours, so a
+**`Export X doesn't exist in target module` after editing a module.** Next's
+dev cache lives in the `.next` volume and survives a container restart, so an
+export added while the container was cycling can stay invisible. Same recovery:
+
+```sh
+docker exec agora-core-frontend-1 sh -c 'rm -rf /app/.next/*'
+docker restart agora-core-frontend-1
+```
+
+**A session cookie outlives a deploy.** It lives up to an idle hour, so a
 change to what the session carries can leave an old cookie verifying but
 useless. The app now detects that and asks you to sign in again; if you are ever
 stuck signed-in-but-broken, clear the `session` cookie.

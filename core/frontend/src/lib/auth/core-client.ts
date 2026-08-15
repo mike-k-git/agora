@@ -30,10 +30,11 @@ import { ApiError } from "@/lib/mock/store";
  * `core/backend/src/modules/auth/access-token.ts`.
  *
  * Read from the login response rather than trusted from here — this constant
- * only exists so the gap against `SESSION_MAX_AGE_SECONDS` (eight hours) is
- * visible in one place. That gap is bridged by rotating the refresh credential
- * (`getUpstreamCredential` in `src/lib/auth/session.ts`), so a session outlives
- * any single access token by design rather than by accident.
+ * only exists so the number is visible in one place. Nothing outside
+ * `src/lib/auth/session.ts` sees it: the credential is rotated before it
+ * expires, so a session outlives any single access token by design. How long a
+ * session itself lasts is a separate question with two answers, both in
+ * `src/lib/auth/secret.ts`.
  */
 export const CORE_ACCESS_TOKEN_TTL_SECONDS = 900;
 

@@ -220,8 +220,8 @@ every real endpoint answers `{detail}`, a framework's own 404 does not.
 
 ### The credential cycle, which is invisible on purpose
 
-Two clocks run at different speeds: the session cookie lives **8 hours**, the
-Core access token inside it **15 minutes**. Nothing in a Route Handler deals
+Two clocks run at different speeds: the session survives up to an idle hour,
+the Core access token inside it **15 minutes**. Nothing in a Route Handler deals
 with the difference.
 
 `upstreamAuth` → `getUpstreamCredential` refreshes when the access token is
@@ -241,6 +241,31 @@ Two things there are load-bearing:
 
 Signing out revokes the family upstream before clearing the cookie — best
 effort, because the cookie must be cleared even when Core is unreachable.
+
+### How long a session lasts
+
+Two limits, and the earlier one wins. Neither is a fixed lifetime from login,
+because a fixed lifetime is wrong in both directions at once — long enough that
+an abandoned laptop stays signed in, short enough to interrupt someone
+mid-sentence.
+
+| Limit | Value | Who decides |
+|---|---|---|
+| **idle window** | `AGORA_SESSION_IDLE_MINUTES`, default 60 | this app — it is a product decision |
+| **absolute ceiling** | `refreshExpiresAt`, 30 days today | **Core**, stated on every login and refresh |
+
+The ceiling is deliberately *not* an environment variable here. Core already
+says when the refresh family dies, and a second copy of that number would be a
+second source of truth about when a session ends — one that drifts silently the
+day either side changes.
+
+The idle window slides. `touchSession` in `withSession`/`withScope` re-issues
+the cookie once a session is past halfway through its window, so an
+authenticated API call is what counts as "still working". Every screen fetches
+through TanStack Query, so anyone doing anything produces several a minute,
+while a tab left open on a rendered page produces none. `issueSession` caps
+every deadline at the ceiling, so activity can postpone a sign-in but never
+abolish one.
 
 ---
 
@@ -273,6 +298,7 @@ npm run check                     # lint + typecheck. Run before every commit
 |---|---|
 | `AGORA_API_URL` | Where Core lives. Unset → every data call fails with a `500` saying so |
 | `USE_MOCK_DATA` | `"true"` and nothing else enables the demo store |
+| `AGORA_SESSION_IDLE_MINUTES` | How long a session survives **without activity**. Default 60, accepted range 5–1440. A value outside it fails loudly rather than defaulting |
 | `JWT_SECRET` | Signs the session cookie. **Required in production** — the app refuses to start without it rather than fall back to the published dev secret |
 
 
