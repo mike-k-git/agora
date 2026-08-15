@@ -1,9 +1,13 @@
 import uuid
+from decimal import Decimal
 from typing import Any
 
 from fastapi import status
+from sqlalchemy import select
 
-from tests.auth_helpers import bearer, erasure_token, service_token
+from app.merkle import WEIGHT_QUANT
+from app.models import RosterEntry
+from tests.auth_helpers import bearer, erasure_token, service_token, user_token
 
 
 def _open_motion_payload(motion_id: uuid.UUID) -> dict[str, Any]:
@@ -203,3 +207,106 @@ async def test_new_event_id_for_tombstoned_subject_returns_409(
     )
     assert r.status_code == status.HTTP_409_CONFLICT
     assert r.json()["detail"] == "subject_already_erased"
+
+
+async def test_erasure_touches_only_roster_user_id(
+    client, auth_keys, sessionmaker_factory, chain
+):
+    motion_id = uuid.uuid4()
+    open_motion_payload = _open_motion_payload(motion_id)
+    user = uuid.UUID(open_motion_payload["roster"][0]["user_id"])
+
+    r1 = await client.post(
+        "/motions/open", json=open_motion_payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == status.HTTP_200_OK
+
+    r2 = await client.post(
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes"},
+        headers=bearer(user_token(user)),
+    )
+    assert r2.status_code == status.HTTP_201_CREATED
+
+    r3 = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert r3.status_code == status.HTTP_200_OK
+
+    tally_before = await client.get(
+        f"/motions/{motion_id}/tally", headers=bearer(service_token())
+    )
+    assert tally_before.status_code == status.HTTP_200_OK
+
+    roster_before = await client.get(
+        f"/motions/{motion_id}/roster", headers=bearer(service_token())
+    )
+    assert roster_before.status_code == status.HTTP_200_OK
+
+    receipt_before = await client.get(
+        f"/motions/{motion_id}/receipt/{open_motion_payload["roster"][0]["unit_id"]}",
+        headers=bearer(service_token()),
+    )
+    assert receipt_before.status_code == status.HTTP_200_OK
+
+    account_erased_payload = _account_erased_payload(subject_id=user)
+    r4 = await client.put(
+        f"/internal/v1/account-erasures/{uuid.uuid4()}",
+        json=account_erased_payload,
+        headers=bearer(erasure_token()),
+    )
+    assert r4.status_code == status.HTTP_204_NO_CONTENT
+
+    tally_after = (
+        await client.get(f"/motions/{motion_id}/tally", headers=bearer(service_token()))
+    ).json()
+
+    roster_after = (
+        await client.get(
+            f"/motions/{motion_id}/roster", headers=bearer(service_token())
+        )
+    ).json()
+
+    receipt_after = (
+        await client.get(
+            f"/motions/{motion_id}/receipt/{open_motion_payload["roster"][0]["unit_id"]}",
+            headers=bearer(service_token()),
+        )
+    ).json()
+
+    assert tally_after == tally_before.json()
+    assert roster_after == roster_before.json()
+    assert receipt_after == receipt_before.json()
+
+    async with sessionmaker_factory() as s:
+        erased_user_rows = (
+            await s.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.motion_id == motion_id,
+                    RosterEntry.unit_id
+                    == uuid.UUID(open_motion_payload["roster"][0]["unit_id"]),
+                )
+            )
+        ).all()
+        assert len(erased_user_rows) == 1
+        assert erased_user_rows[0].user_id is None
+        assert erased_user_rows[0].weight == Decimal(
+            open_motion_payload["roster"][0]["weight"]
+        ).quantize(WEIGHT_QUANT)
+
+        kept_user_rows = (
+            await s.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.motion_id == motion_id,
+                    RosterEntry.unit_id
+                    == uuid.UUID(open_motion_payload["roster"][1]["unit_id"]),
+                )
+            )
+        ).all()
+        assert len(kept_user_rows) == 1
+        assert kept_user_rows[0].user_id == uuid.UUID(
+            open_motion_payload["roster"][1]["user_id"]
+        )
+        assert kept_user_rows[0].weight == Decimal(
+            open_motion_payload["roster"][1]["weight"]
+        ).quantize(WEIGHT_QUANT)

@@ -1,11 +1,45 @@
+import uuid
+
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deps import ErasureCallerDep, SessionDep
-from app.models import ErasedSubject
+from app.models import ErasedSubject, RosterEntry
 from app.schemas import AccountErased, LowercaseUUID
 
 router = APIRouter(prefix="/internal/v1/account-erasures", tags=["internal"])
+
+
+async def _already_recorded(
+    event_id: uuid.UUID, body: AccountErased, session: AsyncSession
+) -> bool:
+    row = await session.scalar(
+        select(ErasedSubject).where(ErasedSubject.event_id == event_id)
+    )
+
+    if row is None:
+        subject = await session.scalar(
+            select(ErasedSubject).where(ErasedSubject.subject_id == body.subject_id)
+        )
+
+        if subject:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="subject_already_erased"
+            )
+
+        return False
+
+    stored = (row.type, row.schema_version, row.subject_id, row.erased_at)
+    sent = (body.type, body.schema_version, body.subject_id, body.erased_at)
+
+    if stored != sent:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="event_id_conflict"
+        )
+
+    return True
 
 
 @router.put("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -15,29 +49,29 @@ async def record_erasure(
     caller: ErasureCallerDep,
     session: SessionDep,
 ):
-    row = await session.scalar(
-        select(ErasedSubject).where(ErasedSubject.event_id == event_id)
+    if await _already_recorded(event_id, body, session):
+        return
+
+    erasure = ErasedSubject(
+        subject_id=body.subject_id,
+        erased_at=body.erased_at,
+        event_id=event_id,
+        type=body.type,
+        schema_version=body.schema_version,
+    )
+    session.add(erasure)
+
+    await session.execute(
+        update(RosterEntry)
+        .where(RosterEntry.user_id == body.subject_id)
+        .values(user_id=None)
     )
 
-    if row:
-        stored = (row.type, row.schema_version, row.subject_id, row.erased_at)
-        sent = (body.type, body.schema_version, body.subject_id, body.erased_at)
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
 
-        if stored == sent:
+        if await _already_recorded(event_id, body, session):
             return
-
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="event_id_conflict"
-        )
-
-    subject = await session.scalar(
-        select(ErasedSubject).where(ErasedSubject.subject_id == body.subject_id)
-    )
-
-    if subject:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="subject_already_erased"
-        )
-
-    # insert, clear roster links
-    return
+        raise
