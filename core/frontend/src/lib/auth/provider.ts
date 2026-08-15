@@ -6,7 +6,6 @@ import type { UpstreamCredential } from "@/lib/auth/session";
 import {
   ApiError,
   authenticate,
-  bridgeIdentityForEmail,
   switchOrganization,
   switchPanel,
 } from "@/lib/mock/store";
@@ -95,35 +94,23 @@ const mockAuthProvider: AuthProvider = {
 };
 
 /**
- * Whether memberships are still answered by the in-memory store.
+ * Backed by the Core backend, and by nothing else.
  *
- * The backend authenticates but cannot yet say which buildings an account
- * belongs to — `GET /auth/me` returns an id and an email and nothing else. So
- * the bridge splits the identity in two: the backend decides *whether* the
- * password is right and issues the token, and the store supplies the
- * memberships, the display name and the panels.
+ * The identity is exactly what Core will vouch for. Today that is an id and an
+ * email — `GET /auth/me` returns no name and no memberships — so every account
+ * that signs in here arrives belonging to no building, and `src/proxy.ts` sends
+ * it to `routes.welcome`.
  *
- * The consequence worth knowing: `userId` in the session is then the store's,
- * not the backend's. That is deliberate — in this mode every domain endpoint
- * is still answered by the store, and a backend id there would break every
- * lookup for the sake of a field nothing reads. When `GET /auth/me` grows
- * memberships (see `docs/BACKEND-CONTRACT.md` §1.1), this flag and the branch
- * below go away together.
+ * That is the honest state of the product, not a defect to work around. An
+ * earlier version filled the gap from the demo store, matched by email; since
+ * `POST /auth/register` on Core is public and unverified, registering a seeded
+ * demo address was enough to be handed that account's administrator rights.
+ * Guessing an email is not authorisation, so the mechanism is gone. Memberships
+ * now come from Core or they do not come at all.
  *
- * DEMO SCAFFOLDING — must not reach a deployment that accepts public sign-ups.
- * The bridge matches a store identity **by email**, and `POST /auth/register`
- * on Core is public and unverified. Against a fresh Core database, registering
- * a seeded demo address and signing in therefore hands over that demo account's
- * memberships and administrator rights. What makes it acceptable today is only
- * that the flag is off by default and no such deployment exists. Two ways out,
- * whichever comes first: bind bridge identities to pre-provisioned Core user
- * ids instead of emails, or close public registration wherever the bridge is
- * on. Delete the whole mechanism once §1.1 ships.
+ * `docs/BACKEND-CONTRACT.md` §1.1 is what makes this provider return a session
+ * that can reach the app.
  */
-function bridgeEnabled(): boolean {
-  return process.env.AGORA_AUTH_BRIDGE === "1";
-}
-
 const coreAuthProvider: AuthProvider = {
   async login(email, password) {
     // A wrong password surfaces as ApiError(401) from the backend, which
@@ -134,47 +121,54 @@ const coreAuthProvider: AuthProvider = {
     const upstream: UpstreamCredential = {
       accessToken: credential.accessToken,
       expiresAt: Date.now() + credential.expiresIn * 1000,
+      refreshToken: credential.refreshToken,
+      refreshExpiresAt: Date.parse(credential.refreshExpiresAt),
     };
 
-    if (!bridgeEnabled()) {
-      throw new ApiError(
-        501,
-        withDeveloperHint(
-          "Signing in is not finished on this deployment: your password was " +
-            "accepted, but nothing can say which building you belong to yet.",
-          "set AGORA_AUTH_BRIDGE=1 to resolve memberships from the demo store",
-        ),
-      );
-    }
-
-    const identity = bridgeIdentityForEmail(user.email);
-    if (!identity) {
-      throw new ApiError(
-        403,
-        "This account signed in, but the demo store has no buildings for it.",
-      );
-    }
+    // `panel` has to be one of two values even when neither applies yet.
+    // "resident" is the harmless default: it grants nothing on its own, since
+    // every capability is resolved against a membership and there are none.
+    const identity: AuthIdentity = {
+      userId: user.id,
+      name: null,
+      email: user.email,
+      panel: "resident",
+      activeOrgId: null,
+      memberships: [],
+    };
 
     return { identity, upstream };
   },
 
   async register(email, password) {
     // No session follows. `POST /auth/register` creates a user with no
-    // membership, so signing them in would land them in a shell with no
-    // building — see `docs/BACKEND-CONTRACT.md` §1.4, which is a product
-    // decision rather than a missing endpoint.
+    // membership; signing them straight in would land them on the welcome page
+    // having never asked for an account they cannot yet use. They sign in when
+    // they choose to — see `docs/BACKEND-CONTRACT.md` §1.4.
     await coreRegister(email, password);
   },
 
-  // Both switches re-read memberships, and memberships come from the store for
-  // as long as the bridge is on. They will point at the backend in the same
-  // commit that removes the bridge.
-  async setActiveOrganization(identity, orgId) {
-    return switchOrganization(identity, orgId);
+  // Both switches re-resolve against memberships, which only Core can supply.
+  // Until it does, there is nothing to switch between and saying so plainly
+  // beats re-issuing a cookie that changes nothing.
+  async setActiveOrganization() {
+    throw new ApiError(
+      501,
+      withDeveloperHint(
+        "Switching buildings is not available yet.",
+        "GET /auth/me returns no memberships — see docs/BACKEND-CONTRACT.md §1.1",
+      ),
+    );
   },
 
-  async setPanel(identity, panel) {
-    return switchPanel(identity, panel);
+  async setPanel() {
+    throw new ApiError(
+      501,
+      withDeveloperHint(
+        "Switching panels is not available yet.",
+        "GET /auth/me returns no memberships — see docs/BACKEND-CONTRACT.md §1.1",
+      ),
+    );
   },
 };
 

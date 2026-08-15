@@ -99,7 +99,7 @@ export default function UnitDetailPage({
   const totalWeight =
     units
       ?.filter((u) => u.status === "active" && u.org.id === data?.org.id)
-      .reduce((sum, u) => sum + u.votingWeight, 0) ?? 0;
+      .reduce((sum, u) => sum + (u.votingWeight ?? 0), 0) ?? 0;
 
   if (!canView) {
     return (
@@ -156,7 +156,7 @@ export default function UnitDetailPage({
               <div>
                 <dt className="text-xs text-muted-foreground">{t.residents.weight}</dt>
                 <dd className="mt-0.5 text-sm tabular-nums">
-                  {data.status === "inactive"
+                  {data.status === "inactive" || data.votingWeight === null
                     ? t.common.notAvailable
                     : fill(t.residents.weightShare, {
                         value: percentage(data.votingWeight, totalWeight),

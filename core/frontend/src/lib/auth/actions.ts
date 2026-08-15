@@ -2,6 +2,7 @@
 
 import type { Panel } from "@/lib/api/types";
 import { ApiError } from "@/lib/mock/store";
+import { coreLogout } from "@/lib/auth/core-client";
 import { authProvider } from "@/lib/auth/provider";
 import {
   loginSchema,
@@ -13,6 +14,7 @@ import {
   clearSessionCookie,
   getSession,
   getUpstreamCredential,
+  peekRefreshToken,
   setSessionCookie,
   signSession,
 } from "@/lib/auth/session";
@@ -84,7 +86,29 @@ export async function register(input: RegisterInput): Promise<ActionResult> {
   return { ok: true };
 }
 
+/**
+ * Ends the session here and, when there is one, upstream.
+ *
+ * Order matters: the refresh credential has to be read before the cookie is
+ * cleared, and the cookie has to be cleared whether or not Core answers. A
+ * viewer who cannot sign out because the backend is unreachable is worse off
+ * than one whose refresh family outlives the click — so the upstream call is
+ * best-effort and its failure is swallowed rather than shown.
+ *
+ * Without this, the refresh family stays valid for its full life after someone
+ * believes they have signed out, which is the whole point of having revocation.
+ */
 export async function logout(): Promise<ActionResult> {
+  const refreshToken = await peekRefreshToken();
+
+  if (refreshToken) {
+    try {
+      await coreLogout(refreshToken);
+    } catch {
+      // Logged upstream already. Signing out locally still has to happen.
+    }
+  }
+
   await clearSessionCookie();
   return { ok: true };
 }

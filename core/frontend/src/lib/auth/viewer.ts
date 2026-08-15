@@ -26,7 +26,8 @@ import { ApiError } from "@/lib/mock/store";
  */
 export type Viewer = {
   userId: string;
-  name: string;
+  /** Null until Core serves a name; screens fall back to the email. */
+  name: string | null;
   email: string;
   panel: Panel;
   role: Role;
@@ -43,7 +44,8 @@ export type Viewer = {
  */
 export type ScopedViewer = {
   userId: string;
-  name: string;
+  /** Null until Core serves a name; screens fall back to the email. */
+  name: string | null;
   email: string;
   panel: Panel;
   role: Role;

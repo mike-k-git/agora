@@ -39,6 +39,7 @@ import type {
   VoteChoice,
 } from "@/lib/api/types";
 import { ALL_BUILDINGS, canUsePanel, panelMemberships } from "@/lib/api/types";
+import { byBuildingThen, compareRecordNumber } from "@/lib/api/ordering";
 import { can, denialMessage, roleOf, type Capability } from "@/lib/auth/permissions";
 import type { ScopedViewer, Viewer } from "@/lib/auth/viewer";
 import * as seed from "@/lib/mock/seed";
@@ -206,6 +207,18 @@ export function buildIdentity(
   };
 }
 
+/**
+ * Who an administrative log entry names.
+ *
+ * The log records what a person did, so it needs something that identifies
+ * them. `name` is null until Core serves one; the email is the only other
+ * thing that does, and an entry attributed to nobody is worse than one
+ * attributed to an address.
+ */
+function actorName(viewer: Viewer): string {
+  return viewer.name ?? viewer.email;
+}
+
 /** Returns the identity for valid credentials, or null. */
 export function authenticate(email: string, password: string): AuthIdentity | null {
   const account = findAccountByEmail(email);
@@ -217,19 +230,6 @@ function findAccountByEmail(email: string): seed.AccountRecord | undefined {
   return db.accounts.find(
     (a) => a.email.toLowerCase() === email.trim().toLowerCase(),
   );
-}
-
-/**
- * The memberships this store holds for an email, with no password check.
- *
- * Exists for the bridge in `src/lib/auth/provider.ts`: the backend proves who
- * the viewer is, and until it can also say which buildings they belong to,
- * that half of the identity is answered from here. Deliberately not exported
- * as a way to sign in — it verifies nothing.
- */
-export function bridgeIdentityForEmail(email: string): AuthIdentity | null {
-  const account = findAccountByEmail(email);
-  return account ? buildIdentity(account) : null;
 }
 
 /**
@@ -280,7 +280,10 @@ export function switchPanel(identity: AuthIdentity, panel: Panel): AuthIdentity 
     );
   }
 
-  return buildIdentity(account, { panel, activeOrgId: identity.activeOrgId });
+  return buildIdentity(account, {
+    panel,
+    activeOrgId: identity.activeOrgId ?? undefined,
+  });
 }
 
 /**
@@ -623,7 +626,7 @@ function createMotionIn(
     db.adminLog.unshift({
       id: newId("l"),
       organizationId: viewer.orgId,
-      actor: viewer.name,
+      actor: actorName(viewer),
       action: `Published motion “${input.title}”`,
       createdAt: now,
     });
@@ -653,7 +656,7 @@ function cancelMotionIn(
   db.adminLog.unshift({
     id: newId("l"),
     organizationId: viewer.orgId,
-    actor: viewer.name,
+    actor: actorName(viewer),
     action: `Cancelled motion “${motion.title}”`,
     createdAt: now,
   });
@@ -719,7 +722,7 @@ function sealMotionIn(viewer: Viewer, motionId: string): MotionDetail {
   db.adminLog.unshift({
     id: newId("l"),
     organizationId: viewer.orgId,
-    actor: viewer.name,
+    actor: actorName(viewer),
     action: `${retrying ? "Re-sealed" : "Sealed"} motion “${motion.title}”`,
     createdAt: now,
   });
@@ -844,10 +847,6 @@ function toClauseSummary(clause: seed.ClauseRecord): ClauseSummary {
   };
 }
 
-function compareClauseNumber(a: string, b: string): number {
-  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
-}
-
 function listClausesIn(
   viewer: Viewer,
   includeRepealed: boolean,
@@ -855,7 +854,7 @@ function listClausesIn(
   return db.clauses
     .filter((c) => c.organizationId === viewer.orgId)
     .filter((c) => c.status === "active" || (includeRepealed && c.status === "repealed"))
-    .sort((a, b) => compareClauseNumber(a.clauseNumber, b.clauseNumber))
+    .sort((a, b) => compareRecordNumber(a.clauseNumber, b.clauseNumber))
     .map(toClauseSummary);
 }
 
@@ -1017,7 +1016,7 @@ function archiveProposalIn(
   db.adminLog.unshift({
     id: newId("l"),
     organizationId: viewer.orgId,
-    actor: viewer.name,
+    actor: actorName(viewer),
     action: `Archived proposal “${record.title}”`,
     createdAt: now,
   });
@@ -1056,7 +1055,7 @@ function listUnitsIn(viewer: Viewer): UnitSummary[] {
   requireCan(viewer, "resident:view");
   return db.units
     .filter((u) => u.organizationId === viewer.orgId)
-    .sort((a, b) => compareClauseNumber(a.unitNumber, b.unitNumber))
+    .sort((a, b) => compareRecordNumber(a.unitNumber, b.unitNumber))
     .map(toUnitSummary);
 }
 
@@ -1250,7 +1249,7 @@ function recordUnitChange(
   db.adminLog.unshift({
     id: newId("l"),
     organizationId: unit.organizationId,
-    actor: viewer.name,
+    actor: actorName(viewer),
     action,
     createdAt: now,
   });
@@ -1369,24 +1368,6 @@ function acrossScope<T>(scoped: ScopedViewer, fn: (viewer: Viewer) => T[]): T[] 
   return scoped.memberships.flatMap((membership) => fn(viewerFor(scoped, membership)));
 }
 
-/**
- * Orders records that came from several buildings.
- *
- * Motions and proposals interleave: "closing soonest" and "most supported" mean
- * the same thing everywhere, so mixing them is what the reader wants. Clauses
- * and units do not: `4.2` and `1A` exist in every building, and interleaving
- * them would produce a list where neighbouring rows are unrelated. Those group
- * by building first and let the badge on each card mark the seam.
- */
-function byBuildingThen<T extends { org: OrgRef }>(
-  records: T[],
-  within: (a: T, b: T) => number,
-): T[] {
-  return records.sort(
-    (a, b) => a.org.name.localeCompare(b.org.name) || within(a, b),
-  );
-}
-
 /* ------------------------------------------------------------------ */
 /* Motions — scope layer                                               */
 /* ------------------------------------------------------------------ */
@@ -1470,7 +1451,7 @@ export function listClauses(
 ): ClauseSummary[] {
   return byBuildingThen(
     acrossScope(scoped, (viewer) => listClausesIn(viewer, includeRepealed)),
-    (a, b) => compareClauseNumber(a.clauseNumber, b.clauseNumber),
+    (a, b) => compareRecordNumber(a.clauseNumber, b.clauseNumber),
   );
 }
 
@@ -1565,7 +1546,7 @@ export function archiveProposal(
 export function listUnits(scoped: ScopedViewer): UnitSummary[] {
   return byBuildingThen(
     acrossScope(scoped, listUnitsIn),
-    (a, b) => compareClauseNumber(a.unitNumber, b.unitNumber),
+    (a, b) => compareRecordNumber(a.unitNumber, b.unitNumber),
   );
 }
 
@@ -1796,6 +1777,6 @@ function listActiveClauseOptionsIn(
 ): { id: string; label: string }[] {
   return db.clauses
     .filter((c) => c.organizationId === viewer.orgId && c.status === "active")
-    .sort((a, b) => compareClauseNumber(a.clauseNumber, b.clauseNumber))
+    .sort((a, b) => compareRecordNumber(a.clauseNumber, b.clauseNumber))
     .map((c) => ({ id: c.id, label: `${c.clauseNumber} — ${c.title}` }));
 }

@@ -64,13 +64,22 @@ export async function withSession<T>(
 }
 
 /**
- * The aggregate counterpart of `withSession`, for the two endpoints that read
- * across buildings — the dashboard and notifications.
+ * The counterpart of `withSession` for everything the "all buildings" switch
+ * can be pointed at — which, in practice, is most of the app: the dashboard,
+ * notifications, motions, proposals, bylaws and the resident directory all have
+ * a list the viewer expects to span their buildings.
  *
- * Everything else keeps `withSession`, which refuses the aggregate scope. That
- * split is the whole guarantee: an endpoint cannot accidentally leak a second
- * building's data by forgetting to filter, because it never receives more than
- * one building to begin with.
+ * `withSession` is the narrower of the two and is kept for the handful of
+ * endpoints that are meaningless without one building — chat, settings, the
+ * session itself. It refuses the aggregate scope outright.
+ *
+ * **A `ScopedViewer` is not a licence to read everything.** Its `role` is the
+ * panel's coarse role: in the aggregate scope `roleOf` sees no membership and
+ * answers "admin" for the admin panel. Rights are held per building, so a
+ * handler that needs a capability must resolve it against each membership —
+ * `roleOf(viewer.panel, membership)` — the way `src/app/api/residents/route.ts`
+ * does. Checking `viewer.role` once would wave through buildings where the
+ * account administers nothing.
  */
 export async function withScope<T>(
   fn: (viewer: ScopedViewer) => T | Promise<T>,

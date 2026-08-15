@@ -3,6 +3,13 @@ export const routes = {
     login: '/login',
     register: '/register',
 
+    /**
+     * Where a signed-in account with no building lands. Every other signed-in
+     * route is scoped to one, so this is the whole app until an administrator
+     * adds them to a building.
+     */
+    welcome: '/welcome',
+
     dashboard: '/dashboard',
     
     motions: '/motions',

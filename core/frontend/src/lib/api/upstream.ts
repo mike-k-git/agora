@@ -144,21 +144,40 @@ export function withDeveloperHint(message: string, hint: string): string {
  * httpOnly cookie (see `src/lib/auth/session.ts`), so every proxied route
  * picks it up by calling this and nothing else has to know it exists.
  *
- * Returns nothing when the provider is still the in-memory store, or when the
- * token has outlived its fifteen minutes. In the second case the request goes
- * out unauthenticated and comes back `401`, which `proxyJson` turns into a
- * message about the session rather than a bare status line.
+ * The access token is renewed here when it is close to expiring:
+ * `getUpstreamCredential` spends the refresh credential, re-issues the session
+ * cookie and hands back the successor, so a Route Handler never has to know
+ * that any of it happened.
  *
- * Nothing renews it *yet*. The backend does ship `POST /auth/refresh`, but this
- * app neither stores the refresh credential nor rotates it, so an eight-hour
- * session outlives its fifteen-minute token by most of its length — see
- * `docs/BACKEND-CONTRACT.md` §1.2 for what wiring it up requires.
+ * Returns nothing when the provider is still the in-memory store, or when the
+ * session can no longer act upstream at all — the refresh family expired, or
+ * Core refused it. In that case the request goes out unauthenticated, comes
+ * back `401`, and `proxyJson` turns it into "sign in again".
  */
 export async function upstreamAuth(
   _viewer: { userId: string },
 ): Promise<{ accessToken?: string }> {
   const credential = await getUpstreamCredential();
   return credential ? { accessToken: credential.accessToken } : {};
+}
+
+/**
+ * The Core routes this app calls **without** a credential, because they are how
+ * one is obtained or discarded.
+ *
+ * Kept as a list rather than inferred from the absence of a token: after the
+ * refresh family expires, a normal data call also goes out with no token, and
+ * inferring would then misread its `401` as a wrong password.
+ */
+const UNAUTHENTICATED_ROUTES = [
+  "/auth/login",
+  "/auth/register",
+  "/auth/refresh",
+  "/auth/logout",
+];
+
+function isUnauthenticatedRoute(path: string): boolean {
+  return UNAUTHENTICATED_ROUTES.includes(path.split("?")[0]);
 }
 
 /**
@@ -278,17 +297,17 @@ export async function proxyJson<T>(
 
   const detail = readDetail(body);
 
-  if (response.status === 401 && accessToken) {
-    // Only when this app actually presented a token: then a 401 is not the
-    // caller's mistake but a credential that expired or was rejected, and
-    // "sign in again" is the honest instruction.
+  if (response.status === 401 && !isUnauthenticatedRoute(path)) {
+    // A 401 on any route that expects a credential means the session can no
+    // longer act, whether this app sent a dead token or sent none because the
+    // refresh family had run out. Both end the same way and "sign in again" is
+    // the honest instruction for both.
     //
-    // The `accessToken` guard matters because the login and register calls in
-    // `src/lib/auth/core-client.ts` go through here carrying no credential —
-    // for them a 401 means the password was wrong, and rewriting that into
-    // "your session has expired" would tell someone who never had a session
-    // that theirs ran out.
-    logUpstreamFailure(method, path, "401: the access token was rejected", { url });
+    // The exception is the handful of routes that are *supposed* to be called
+    // without a credential — they are how one is obtained. There a 401 means
+    // the password was wrong, and rewriting that into "your session has
+    // expired" would tell someone who never had a session that theirs ran out.
+    logUpstreamFailure(method, path, "401: the session cannot act upstream", { url });
     throw new ApiError(401, "Your session has expired. Sign in again.");
   }
 

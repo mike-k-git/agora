@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
 
 import { routes } from "@/lib/routes";
-import { isAuthIdentity } from "@/lib/api/types";
+import { hasBuilding, isAuthIdentity } from "@/lib/api/types";
 import { SESSION_COOKIE, getSessionSecret } from "@/lib/auth/secret";
 
 /** Everything under `(app)` requires a session. */
@@ -51,12 +51,27 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const session = await readSession(request);
 
+  // Signed in already, so there is nothing to sign in *to* — but where they
+  // belong depends on whether they have a building. Sending everyone to the
+  // dashboard would bounce a building-less account twice and, if the welcome
+  // page ever stopped catching it, into a redirect loop.
   if (session && AUTH_PAGES.includes(pathname)) {
-    return NextResponse.redirect(new URL(routes.dashboard, request.url));
+    const destination = hasBuilding(session) ? routes.dashboard : routes.welcome;
+    return NextResponse.redirect(new URL(destination, request.url));
   }
 
   if (startsWithPath(pathname, RETIRED_ADMIN_PATH)) {
     return NextResponse.redirect(new URL(routes.dashboard, request.url));
+  }
+
+  // The welcome page is for accounts that belong to no building yet, and only
+  // for them. Anyone with a building has an app to be in, and anyone without a
+  // session has nothing to be welcomed to.
+  if (pathname === routes.welcome) {
+    if (!session) return NextResponse.redirect(new URL(routes.login, request.url));
+    return hasBuilding(session)
+      ? NextResponse.redirect(new URL(routes.dashboard, request.url))
+      : NextResponse.next();
   }
 
   const isProtected = PROTECTED_PREFIXES.some((p) => startsWithPath(pathname, p));
@@ -68,6 +83,14 @@ export async function proxy(request: NextRequest) {
     const loginUrl = new URL(routes.login, request.url);
     loginUrl.searchParams.set("next", pathname);
     return NextResponse.redirect(loginUrl);
+  }
+
+  // Signed in, but belonging to nowhere. Every route below this line is scoped
+  // to a building, so there is nothing here to render — not an empty list, but
+  // no question to ask. Sending them on rather than 404-ing keeps the reason
+  // visible: the account is fine, it is waiting to be added to a building.
+  if (!hasBuilding(session)) {
+    return NextResponse.redirect(new URL(routes.welcome, request.url));
   }
 
   // Asking about the panel is enough, and asking about it is also stricter than
@@ -98,5 +121,6 @@ export const config = {
     "/notifications/:path*",
     "/settings/:path*",
     "/admin/:path*",
+    "/welcome",
   ],
 };

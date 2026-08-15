@@ -197,7 +197,12 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
                   already stated by the sidebar and the switcher above it;
                   repeating them here made the name hard to read. */}
               <DropdownMenuLabel className="text-foreground">
-                <span className="block truncate text-sm font-medium">{session.name}</span>
+                {/* Core serves no name yet, and a blank line where a person's
+                    name belongs reads as a broken menu. The email identifies
+                    them just as well until it does. */}
+                <span className="block truncate text-sm font-medium">
+                  {session.name ?? session.email}
+                </span>
               </DropdownMenuLabel>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />

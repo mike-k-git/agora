@@ -1,0 +1,35 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+
+import { Button } from "@/components/ui/button";
+import { logout } from "@/lib/auth/actions";
+import { routes } from "@/lib/routes";
+import { t } from "@/lib/i18n";
+
+/**
+ * Sign-out on its own, for pages outside the app shell.
+ *
+ * The shell's header has its own, wired to the query cache it owns. The welcome
+ * page has neither a header nor a cache, and it is the one page where being
+ * unable to sign out would trap someone: everything else redirects there, so
+ * without this the only way out is clearing a cookie by hand.
+ */
+export function SignOutButton() {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+
+  async function onSignOut() {
+    setPending(true);
+    await logout();
+    router.replace(routes.login);
+    router.refresh();
+  }
+
+  return (
+    <Button variant="outline" size="sm" onClick={onSignOut} disabled={pending}>
+      {t.auth.welcomeSignOut}
+    </Button>
+  );
+}
