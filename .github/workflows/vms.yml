@@ -37,6 +37,9 @@ jobs:
       - name: Run the vms suite
         run: make test-vms
 
+      - name: Run the migration check
+        run: make migrate-check-vms
+
       - name: Lint
         run: make lint-vms
 

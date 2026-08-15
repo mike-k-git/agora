@@ -120,6 +120,17 @@ migrate-vms:
 	@$(DC_DEV) exec vms alembic upgrade head
 	@echo "\033[32m\n ----- VMS migrations complete! -----\033[0m"
 
+migrate-check-vms:
+	@echo "\033[33m\n-- CHECKING VMS MIGRATION --\033[0m"
+	@$(DC_DEV) exec vms sh -c 'export DATABASE_URL="$$CHECK_DATABASE_URL" \
+		&& alembic upgrade head \
+		&& alembic check \
+		&& psql "$$(echo "$$CHECK_DATABASE_URL" | sed "s/+asyncpg//")" \
+			-v ON_ERROR_STOP=1 -1 -f alembic/check_seed.sql \
+		&& alembic downgrade base \
+		&& alembic upgrade head'
+	@echo "\033[32m\n ----- VMS migration check complete! -----\033[0m"
+
 migrate: migrate-core migrate-vms
 ############## MIGRATION TARGETS ##############
 
@@ -321,6 +332,7 @@ help:
 	@echo "  \033[32mmigrate\033[0m           Run all migrations (core + vms)"
 	@echo "  \033[32mmigrate-core\033[0m      Run Core DB migrations only"
 	@echo "  \033[32mmigrate-vms\033[0m       Run VMS DB migrations (alembic)"
+	@echo "  \033[32mmigrate-check-vms\033[0m Run VMS DB migrations check"
 	@echo ""
 	@echo "\033[33mLogs:\033[0m"
 	@echo "  \033[32mlogs\033[0m              Stream all service logs"
@@ -402,9 +414,9 @@ hooks:
 ############## HOOK TARGETS ##############
 
 .PHONY: dev dev-detach dev-vms prod \
-				stop clean clean-volumes fclean prune-all\
+				stop clean clean-volumes fclean prune-all \
 				re re-hard \
-				migrate migrate-core migrate-vms \
+				migrate migrate-core migrate-vms migrate-check-vms \
 				logs logs-core logs-frontend logs-vms logs-core-db \
 				logs-vms-db logs-nginx logs-elk logs-blockchain \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
