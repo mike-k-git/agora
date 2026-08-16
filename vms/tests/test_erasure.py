@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.merkle import WEIGHT_QUANT
 from app.models import ErasedSubject, RosterEntry
+from app.routers import erasure as erasure_router
 from tests.auth_helpers import bearer, erasure_token, service_token, user_token
 
 
@@ -351,3 +352,69 @@ async def test_erased_stores_the_validated_payload(put_erasure, sessionmaker_fac
         assert read_erased.type == "core.account-erased.v1"
         assert read_erased.erased_at == "2026-08-11T10:00:00.000Z"
         assert read_erased.subject_id == subject_id
+
+
+@pytest_asyncio.fixture
+async def racing_erasure(monkeypatch, sessionmaker_factory, put_erasure):
+    real = erasure_router._already_recorded
+    calls = []
+
+    async def spy(*args, **kwargs):
+        calls.append(1)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(erasure_router, "_already_recorded", spy)
+
+    async def _race(
+        *,
+        subject_id: uuid.UUID,
+        event_id: uuid.UUID,
+        other_event_id: uuid.UUID | None = None,
+    ):
+        async with sessionmaker_factory() as competitor:
+            competitor.add(
+                ErasedSubject(
+                    subject_id=subject_id,
+                    event_id=event_id,
+                    type="core.account-erased.v1",
+                    schema_version=1,
+                    erased_at="2026-08-11T10:00:00.000Z",
+                )
+            )
+            await competitor.flush()
+            task = asyncio.create_task(
+                put_erasure(
+                    subject_id=subject_id,
+                    event_id=other_event_id if other_event_id is not None else event_id,
+                    type="core.account-erased.v1",
+                    schema_version=1,
+                    erased_at="2026-08-11T10:00:00.000Z",
+                )
+            )
+            await asyncio.sleep(0.2)
+            await competitor.commit()
+            return await task, calls
+
+    return _race
+
+
+async def test_racing_erasures_with_different_event_ids_return_409(racing_erasure):
+    subject_id = uuid.uuid4()
+    event_id = uuid.uuid4()
+    other_event_id = uuid.uuid4()
+
+    r, calls = await racing_erasure(
+        subject_id=subject_id, event_id=event_id, other_event_id=other_event_id
+    )
+    assert len(calls) == 2
+    assert r.status_code == status.HTTP_409_CONFLICT
+    assert r.json()["detail"] == "subject_already_erased"
+
+
+async def test_racing_erasures_for_the_same_request_do_not_error(racing_erasure):
+    subject_id = uuid.uuid4()
+    event_id = uuid.uuid4()
+
+    r, calls = await racing_erasure(subject_id=subject_id, event_id=event_id)
+    assert len(calls) == 2
+    assert r.status_code == status.HTTP_204_NO_CONTENT

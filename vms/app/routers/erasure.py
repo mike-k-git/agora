@@ -59,15 +59,14 @@ async def record_erasure(
         type=body.type,
         schema_version=body.schema_version,
     )
-    session.add(erasure)
-
-    await session.execute(
-        update(RosterEntry)
-        .where(RosterEntry.user_id == body.subject_id)
-        .values(user_id=None)
-    )
 
     try:
+        session.add(erasure)
+        await session.execute(
+            update(RosterEntry)
+            .where(RosterEntry.user_id == body.subject_id)
+            .values(user_id=None)
+        )
         await session.commit()
     except IntegrityError:
         await session.rollback()
