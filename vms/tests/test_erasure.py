@@ -1,13 +1,50 @@
+import asyncio
 import uuid
 from decimal import Decimal
-from typing import Any
+from typing import Any, Callable
 
+import pytest_asyncio
 from fastapi import status
 from sqlalchemy import select
 
 from app.merkle import WEIGHT_QUANT
-from app.models import RosterEntry
+from app.models import ErasedSubject, RosterEntry
 from tests.auth_helpers import bearer, erasure_token, service_token, user_token
+
+
+@pytest_asyncio.fixture
+async def put_erasure(client, auth_keys):
+    async def _put(
+        *,
+        subject_id: uuid.UUID | str = "6b773d03-0649-4309-8b49-6c99034d0d29",
+        event_id: uuid.UUID | str = "8bea62a2-cc3f-4b5a-a24f-b5f69226583b",
+        token: Callable[[], str] = erasure_token,
+        has_payload: bool = True,
+        has_token: bool = True,
+        erased_at: str = "2026-08-11T10:00:00.000Z",
+        type: str = "core.account-erased.v1",
+        schema_version: int = 1,
+    ):
+        payload = (
+            {}
+            if not has_payload
+            else {
+                "type": type,
+                "schemaVersion": schema_version,
+                "subjectId": f"{subject_id}",
+                "erasedAt": erased_at,
+            }
+        )
+
+        headers = bearer(token()) if has_token else {}
+
+        return await client.put(
+            f"/internal/v1/account-erasures/{event_id}",
+            json=payload,
+            headers=headers,
+        )
+
+    return _put
 
 
 def _open_motion_payload(motion_id: uuid.UUID) -> dict[str, Any]:
@@ -33,47 +70,18 @@ def _open_motion_payload(motion_id: uuid.UUID) -> dict[str, Any]:
     }
 
 
-def _account_erased_payload(
-    *,
-    subject_id: uuid.UUID,
-    erased_at: str = "2026-08-11T10:00:00.000Z",
-    type: str = "core.account-erased.v1",
-    schema_version: int = 1,
-) -> dict[str, Any]:
-    return {
-        "type": type,
-        "schemaVersion": schema_version,
-        "subjectId": str(subject_id),
-        "erasedAt": erased_at,
-    }
-
-
-async def test_service_token_returns_401(client, auth_keys):
-    account_erased_payload = _account_erased_payload(subject_id=uuid.uuid4())
-    r = await client.put(
-        f"/internal/v1/account-erasures/{uuid.uuid4()}",
-        json=account_erased_payload,
-        headers=bearer(service_token()),
-    )
+async def test_service_token_returns_401(put_erasure):
+    r = await put_erasure(token=service_token)
     assert r.status_code == status.HTTP_401_UNAUTHORIZED
 
 
-async def test_erasure_token_returns_204(client, auth_keys):
-    account_erased_payload = _account_erased_payload(subject_id=uuid.uuid4())
-    r = await client.put(
-        f"/internal/v1/account-erasures/{uuid.uuid4()}",
-        json=account_erased_payload,
-        headers=bearer(erasure_token()),
-    )
+async def test_erasure_token_returns_204(put_erasure):
+    r = await put_erasure()
     assert r.status_code == status.HTTP_204_NO_CONTENT
 
 
-async def test_record_erasure_auth_checked_first(client):
-    r = await client.put(
-        f"/internal/v1/account-erasures/{uuid.uuid4()}",
-        json={},
-    )
-
+async def test_record_erasure_auth_checked_first(put_erasure):
+    r = await put_erasure(has_payload=False, has_token=False)
     assert r.status_code == status.HTTP_401_UNAUTHORIZED
     assert r.headers["WWW-Authenticate"] == 'Bearer realm="voting-engine"'
 
@@ -98,13 +106,11 @@ async def test_erasure_token_is_not_valid_for_motion_open_and_seal(
     r2 = await client.post(
         "/motions/open", json=open_motion_payload, headers=bearer(service_token())
     )
-
     assert r2.status_code == status.HTTP_200_OK
 
     r3 = await client.post(
         f"/motions/{motion_id}/seal", headers=bearer(erasure_token())
     )
-
     assert r3.status_code == status.HTTP_401_UNAUTHORIZED
     assert (
         r3.headers["WWW-Authenticate"]
@@ -113,104 +119,125 @@ async def test_erasure_token_is_not_valid_for_motion_open_and_seal(
     )
 
 
-async def test_reject_uppercase_subject_id(client, auth_keys):
-    account_erased_payload = _account_erased_payload(subject_id=uuid.uuid4())
-    account_erased_payload["subjectId"] = account_erased_payload["subjectId"].upper()
-    r = await client.put(
-        f"/internal/v1/account-erasures/{uuid.uuid4()}",
-        json=account_erased_payload,
-        headers=bearer(erasure_token()),
-    )
+async def test_reject_uppercase_subject_id(put_erasure):
+    r = await put_erasure(subject_id=str(uuid.uuid4()).upper())
     assert r.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
-async def test_reject_uppercase_event_id(client, auth_keys):
-    account_erased_payload = _account_erased_payload(subject_id=uuid.uuid4())
-    r = await client.put(
-        f"/internal/v1/account-erasures/{str(uuid.uuid4()).upper()}",
-        json=account_erased_payload,
-        headers=bearer(erasure_token()),
-    )
+async def test_reject_uppercase_event_id(put_erasure):
+    r = await put_erasure(event_id=str(uuid.uuid4()).upper())
     assert r.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
-async def test_reject_malformatted_erased_at(client, auth_keys):
-    account_erased_payload = _account_erased_payload(subject_id=uuid.uuid4())
-    account_erased_payload["erasedAt"] = "2026-08-11T10:00:00Z"
-    r = await client.put(
-        f"/internal/v1/account-erasures/{uuid.uuid4()}",
-        json=account_erased_payload,
-        headers=bearer(erasure_token()),
-    )
+async def test_reject_malformatted_erased_at(put_erasure):
+    r = await put_erasure(erased_at="2026-08-11T10:00:00Z")
     assert r.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
-async def test_reject_invalid_erased_at(client, auth_keys):
-    account_erased_payload = _account_erased_payload(subject_id=uuid.uuid4())
-    account_erased_payload["erasedAt"] = "2026-13-45T99:99:99.999Z"
-    r = await client.put(
-        f"/internal/v1/account-erasures/{uuid.uuid4()}",
-        json=account_erased_payload,
-        headers=bearer(erasure_token()),
-    )
+async def test_reject_invalid_erased_at(put_erasure):
+    r = await put_erasure(erased_at="2026-13-45T99:99:99.999Z")
     assert r.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
-async def test_identical_replay_returns_204(make_tombstone, client, auth_keys):
+async def test_identical_replay_returns_204(put_erasure):
     event_id = uuid.uuid4()
     subject_id = uuid.uuid4()
-    await make_tombstone(event_id=event_id, subject_id=subject_id)
 
-    account_erased_payload = _account_erased_payload(subject_id=subject_id)
+    r1 = await put_erasure(subject_id=subject_id, event_id=event_id)
+    assert r1.status_code == status.HTTP_204_NO_CONTENT
 
-    r = await client.put(
-        f"/internal/v1/account-erasures/{event_id}",
-        json=account_erased_payload,
-        headers=bearer(erasure_token()),
-    )
-    assert r.status_code == status.HTTP_204_NO_CONTENT
+    r2 = await put_erasure(subject_id=subject_id, event_id=event_id)
+    assert r2.status_code == status.HTTP_204_NO_CONTENT
 
 
-async def test_same_event_id_different_tuple_returns_409(
-    make_tombstone, client, auth_keys
+async def test_same_event_id_different_erased_at_returns_409(
+    put_erasure, sessionmaker_factory
 ):
     event_id = uuid.uuid4()
     subject_id = uuid.uuid4()
-    await make_tombstone(event_id=event_id, subject_id=subject_id)
 
-    account_erased_payload = _account_erased_payload(
-        subject_id=subject_id, erased_at="2026-08-11T10:00:00.001Z"
+    r1 = await put_erasure(
+        subject_id=subject_id,
+        event_id=event_id,
+        erased_at="2026-08-11T10:00:00.000Z",
     )
+    assert r1.status_code == status.HTTP_204_NO_CONTENT
 
-    r = await client.put(
-        f"/internal/v1/account-erasures/{event_id}",
-        json=account_erased_payload,
-        headers=bearer(erasure_token()),
+    r2 = await put_erasure(
+        subject_id=subject_id,
+        event_id=event_id,
+        erased_at="2026-08-11T10:00:00.001Z",
     )
-    assert r.status_code == status.HTTP_409_CONFLICT
-    assert r.json()["detail"] == "event_id_conflict"
+    assert r2.status_code == status.HTTP_409_CONFLICT
+    assert r2.json()["detail"] == "event_id_conflict"
+
+    async with sessionmaker_factory() as s:
+        read_erased = await s.scalar(
+            select(ErasedSubject).where(ErasedSubject.event_id == event_id)
+        )
+        assert read_erased is not None
+        assert read_erased.erased_at == "2026-08-11T10:00:00.000Z"
+
+
+async def test_same_event_id_different_subject_id_returns_409(
+    put_erasure, sessionmaker_factory
+):
+    event_id = uuid.uuid4()
+    subject_id = uuid.uuid4()
+    new_subject_id = uuid.uuid4()
+
+    r1 = await put_erasure(
+        subject_id=subject_id,
+        event_id=event_id,
+    )
+    assert r1.status_code == status.HTTP_204_NO_CONTENT
+
+    r2 = await put_erasure(
+        subject_id=new_subject_id,
+        event_id=event_id,
+    )
+    assert r2.status_code == status.HTTP_409_CONFLICT
+    assert r2.json()["detail"] == "event_id_conflict"
+
+    async with sessionmaker_factory() as s:
+        read_erased = await s.scalar(
+            select(ErasedSubject).where(ErasedSubject.event_id == event_id)
+        )
+        assert read_erased is not None
+        assert read_erased.subject_id == subject_id
+
+        assert (
+            await s.scalar(
+                select(ErasedSubject).where(ErasedSubject.subject_id == new_subject_id)
+            )
+            is None
+        )
 
 
 async def test_new_event_id_for_tombstoned_subject_returns_409(
-    make_tombstone, client, auth_keys
+    put_erasure, sessionmaker_factory
 ):
     event_id = uuid.uuid4()
+    new_event_id = uuid.uuid4()
     subject_id = uuid.uuid4()
-    await make_tombstone(event_id=event_id, subject_id=subject_id)
 
-    account_erased_payload = _account_erased_payload(subject_id=subject_id)
+    r1 = await put_erasure(subject_id=subject_id, event_id=event_id)
+    assert r1.status_code == status.HTTP_204_NO_CONTENT
 
-    r = await client.put(
-        f"/internal/v1/account-erasures/{uuid.uuid4()}",
-        json=account_erased_payload,
-        headers=bearer(erasure_token()),
-    )
-    assert r.status_code == status.HTTP_409_CONFLICT
-    assert r.json()["detail"] == "subject_already_erased"
+    r2 = await put_erasure(subject_id=subject_id, event_id=new_event_id)
+    assert r2.status_code == status.HTTP_409_CONFLICT
+    assert r2.json()["detail"] == "subject_already_erased"
+
+    async with sessionmaker_factory() as s:
+        read_erased = await s.scalar(
+            select(ErasedSubject).where(ErasedSubject.subject_id == subject_id)
+        )
+        assert read_erased is not None
+        assert read_erased.event_id == event_id
 
 
 async def test_erasure_touches_only_roster_user_id(
-    client, auth_keys, sessionmaker_factory, chain
+    client, auth_keys, sessionmaker_factory, chain, put_erasure
 ):
     motion_id = uuid.uuid4()
     open_motion_payload = _open_motion_payload(motion_id)
@@ -249,12 +276,7 @@ async def test_erasure_touches_only_roster_user_id(
     )
     assert receipt_before.status_code == status.HTTP_200_OK
 
-    account_erased_payload = _account_erased_payload(subject_id=user)
-    r4 = await client.put(
-        f"/internal/v1/account-erasures/{uuid.uuid4()}",
-        json=account_erased_payload,
-        headers=bearer(erasure_token()),
-    )
+    r4 = await put_erasure(subject_id=user)
     assert r4.status_code == status.HTTP_204_NO_CONTENT
 
     tally_after = (
@@ -310,3 +332,22 @@ async def test_erasure_touches_only_roster_user_id(
         assert kept_user_rows[0].weight == Decimal(
             open_motion_payload["roster"][1]["weight"]
         ).quantize(WEIGHT_QUANT)
+
+
+async def test_erased_stores_the_validated_payload(put_erasure, sessionmaker_factory):
+    event_id = uuid.uuid4()
+    subject_id = uuid.uuid4()
+    erased_at = "2026-08-11T10:00:00.000Z"
+
+    r = await put_erasure(subject_id=subject_id, event_id=event_id, erased_at=erased_at)
+    assert r.status_code == status.HTTP_204_NO_CONTENT
+
+    async with sessionmaker_factory() as s:
+        read_erased = await s.scalar(
+            select(ErasedSubject).where(ErasedSubject.event_id == event_id)
+        )
+        assert read_erased is not None
+        assert read_erased.schema_version == 1
+        assert read_erased.type == "core.account-erased.v1"
+        assert read_erased.erased_at == "2026-08-11T10:00:00.000Z"
+        assert read_erased.subject_id == subject_id
