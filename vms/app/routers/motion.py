@@ -31,6 +31,7 @@ from app.models import (
     BallotEvent,
     Choice,
     Decision,
+    ErasedSubject,
     Motion,
     MotionStatus,
     RosterCommitment,
@@ -135,10 +136,27 @@ async def open_motion(
         return {"tx_hash": roster_commitment.anchored_tx}
 
     if is_new:
+        tombstoned = set(
+            (
+                await session.scalars(
+                    select(ErasedSubject.subject_id).where(
+                        ErasedSubject.subject_id.in_([e.user_id for e in body.roster])
+                    )
+                )
+            ).all()
+        )
+
+        if tombstoned:
+            logger.warning(
+                "open command for motion %s named %d tombstoned subjects",
+                motion.id,
+                len(tombstoned),
+            )
+
         for entry in body.roster:
             roster_entry = RosterEntry(
                 motion_id=motion.id,
-                user_id=entry.user_id,
+                user_id=None if entry.user_id in tombstoned else entry.user_id,
                 unit_id=entry.unit_id,
                 weight=entry.weight,
             )

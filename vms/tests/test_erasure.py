@@ -612,3 +612,60 @@ async def test_erasure_that_never_commits_times_cast_out_with_503(
             )
         ).all()
         assert ballots == []
+
+
+async def test_open_stores_null_for_tombstoned_subject(
+    client, chain, put_erasure, sessionmaker_factory, caplog, auth_keys
+):
+    user_id_1 = uuid.uuid4()
+    erase_user_1 = await put_erasure(subject_id=user_id_1)
+    assert erase_user_1.status_code == status.HTTP_204_NO_CONTENT
+
+    user_id_2 = uuid.uuid4()
+    motion_id = uuid.uuid4()
+
+    open_motion_payload = _open_motion_payload(
+        motion_id=motion_id, users=(user_id_1, user_id_2)
+    )
+
+    open_motion = await client.post(
+        "/motions/open", json=open_motion_payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as checker:
+        tombstoned_row = (
+            await checker.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.motion_id == motion_id,
+                    RosterEntry.unit_id
+                    == uuid.UUID(open_motion_payload["roster"][0]["unit_id"]),
+                )
+            )
+        ).all()
+        assert len(tombstoned_row) == 1
+        assert tombstoned_row[0].user_id is None
+        assert tombstoned_row[0].weight == Decimal(
+            open_motion_payload["roster"][0]["weight"]
+        ).quantize(WEIGHT_QUANT)
+
+        active_row = (
+            await checker.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.motion_id == motion_id,
+                    RosterEntry.unit_id
+                    == uuid.UUID(open_motion_payload["roster"][1]["unit_id"]),
+                )
+            )
+        ).all()
+        assert len(active_row) == 1
+        assert active_row[0].user_id == user_id_2
+        assert active_row[0].weight == Decimal(
+            open_motion_payload["roster"][1]["weight"]
+        ).quantize(WEIGHT_QUANT)
+
+    assert (
+        f"open command for motion {motion_id} named 1 tombstoned subjects"
+        in caplog.text
+    )
+    assert f"{user_id_1}" not in caplog.text
