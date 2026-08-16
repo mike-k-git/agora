@@ -48,23 +48,25 @@ async def put_erasure(client, auth_keys):
     return _put
 
 
-def _open_motion_payload(motion_id: uuid.UUID) -> dict[str, Any]:
+def _open_motion_payload(
+    motion_id: uuid.UUID, *, users: tuple[uuid.UUID, uuid.UUID]
+) -> dict[str, Any]:
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
     return {
-        "id": f"{motion_id!s}",
+        "id": f"{motion_id}",
         "quorum_basis": "headcount",
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id!s}",
+                "user_id": f"{users[0]}",
+                "unit_id": f"{unit_id}",
                 "weight": "2.5",
             },
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id2!s}",
+                "user_id": f"{users[1]}",
+                "unit_id": f"{unit_id2}",
                 "weight": "1.0000",
             },
         ],
@@ -91,7 +93,9 @@ async def test_erasure_token_is_not_valid_for_motion_open_and_seal(
     client, auth_keys, chain
 ):
     motion_id = uuid.uuid4()
-    open_motion_payload = _open_motion_payload(motion_id)
+    open_motion_payload = _open_motion_payload(
+        motion_id, users=(uuid.uuid4(), uuid.uuid4())
+    )
 
     r1 = await client.post(
         "/motions/open", json=open_motion_payload, headers=bearer(erasure_token())
@@ -240,98 +244,148 @@ async def test_new_event_id_for_tombstoned_subject_returns_409(
 async def test_erasure_touches_only_roster_user_id(
     client, auth_keys, sessionmaker_factory, chain, put_erasure
 ):
-    motion_id = uuid.uuid4()
-    open_motion_payload = _open_motion_payload(motion_id)
-    user = uuid.UUID(open_motion_payload["roster"][0]["user_id"])
+    motion_1 = uuid.uuid4()
+    motion_2 = uuid.uuid4()
+    user_1 = uuid.uuid4()
+    user_2 = uuid.uuid4()
 
-    r1 = await client.post(
-        "/motions/open", json=open_motion_payload, headers=bearer(service_token())
+    # open and seal the first motion, user_1 casts
+    open_motion_payload_1 = _open_motion_payload(motion_1, users=(user_1, user_2))
+
+    open_motion_1 = await client.post(
+        "/motions/open", json=open_motion_payload_1, headers=bearer(service_token())
     )
-    assert r1.status_code == status.HTTP_200_OK
+    assert open_motion_1.status_code == status.HTTP_200_OK
 
-    r2 = await client.post(
-        f"/motions/{motion_id}/ballots",
+    cast = await client.post(
+        f"/motions/{motion_1}/ballots",
         json={"choice": "yes"},
-        headers=bearer(user_token(user)),
+        headers=bearer(user_token(user_1)),
     )
-    assert r2.status_code == status.HTTP_201_CREATED
+    assert cast.status_code == status.HTTP_201_CREATED
 
-    r3 = await client.post(
-        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    seal_motion_1 = await client.post(
+        f"/motions/{motion_1}/seal", headers=bearer(service_token())
     )
-    assert r3.status_code == status.HTTP_200_OK
+    assert seal_motion_1.status_code == status.HTTP_200_OK
 
-    tally_before = await client.get(
-        f"/motions/{motion_id}/tally", headers=bearer(service_token())
+    # open the second_motion
+    open_motion_payload_2 = _open_motion_payload(motion_2, users=(user_1, user_2))
+
+    open_motion_2 = await client.post(
+        "/motions/open", json=open_motion_payload_2, headers=bearer(service_token())
     )
-    assert tally_before.status_code == status.HTTP_200_OK
+    assert open_motion_2.status_code == status.HTTP_200_OK
 
-    roster_before = await client.get(
-        f"/motions/{motion_id}/roster", headers=bearer(service_token())
+    roster_1_before_erasure = await client.get(
+        f"/motions/{motion_1}/roster", headers=bearer(service_token())
     )
-    assert roster_before.status_code == status.HTTP_200_OK
+    assert roster_1_before_erasure.status_code == status.HTTP_200_OK
 
-    receipt_before = await client.get(
-        f"/motions/{motion_id}/receipt/{open_motion_payload["roster"][0]["unit_id"]}",
+    roster_2_before_erasure = await client.get(
+        f"/motions/{motion_2}/roster", headers=bearer(service_token())
+    )
+    assert roster_2_before_erasure.status_code == status.HTTP_200_OK
+
+    motion_1_tally_before = await client.get(
+        f"/motions/{motion_1}/tally", headers=bearer(service_token())
+    )
+    assert motion_1_tally_before.status_code == status.HTTP_200_OK
+
+    motion_1_user_1_receipt_before = await client.get(
+        f"/motions/{motion_1}/receipt/{open_motion_payload_1["roster"][0]["unit_id"]}",
         headers=bearer(service_token()),
     )
-    assert receipt_before.status_code == status.HTTP_200_OK
+    assert motion_1_user_1_receipt_before.status_code == status.HTTP_200_OK
 
-    r4 = await put_erasure(subject_id=user)
-    assert r4.status_code == status.HTTP_204_NO_CONTENT
+    erase_user_1 = await put_erasure(subject_id=user_1)
+    assert erase_user_1.status_code == status.HTTP_204_NO_CONTENT
 
-    tally_after = (
-        await client.get(f"/motions/{motion_id}/tally", headers=bearer(service_token()))
+    roster_1_after_erasure = (
+        await client.get(f"/motions/{motion_1}/roster", headers=bearer(service_token()))
     ).json()
 
-    roster_after = (
-        await client.get(
-            f"/motions/{motion_id}/roster", headers=bearer(service_token())
-        )
+    roster_2_after_erasure = (
+        await client.get(f"/motions/{motion_2}/roster", headers=bearer(service_token()))
     ).json()
 
-    receipt_after = (
+    motion_1_tally_after = (
+        await client.get(f"/motions/{motion_1}/tally", headers=bearer(service_token()))
+    ).json()
+
+    motion_1_user_1_receipt_after = (
         await client.get(
-            f"/motions/{motion_id}/receipt/{open_motion_payload["roster"][0]["unit_id"]}",
+            f"/motions/{motion_1}/receipt/{open_motion_payload_1["roster"][0]["unit_id"]}",
             headers=bearer(service_token()),
         )
     ).json()
 
-    assert tally_after == tally_before.json()
-    assert roster_after == roster_before.json()
-    assert receipt_after == receipt_before.json()
+    assert motion_1_user_1_receipt_after == motion_1_user_1_receipt_before.json()
+    assert motion_1_tally_after == motion_1_tally_before.json()
+    assert roster_1_after_erasure == roster_1_before_erasure.json()
+    assert roster_2_after_erasure == roster_2_before_erasure.json()
 
     async with sessionmaker_factory() as s:
-        erased_user_rows = (
+        erased_user_motion_1_rows = (
             await s.scalars(
                 select(RosterEntry).where(
-                    RosterEntry.motion_id == motion_id,
+                    RosterEntry.motion_id == motion_1,
                     RosterEntry.unit_id
-                    == uuid.UUID(open_motion_payload["roster"][0]["unit_id"]),
+                    == uuid.UUID(open_motion_payload_1["roster"][0]["unit_id"]),
                 )
             )
         ).all()
-        assert len(erased_user_rows) == 1
-        assert erased_user_rows[0].user_id is None
-        assert erased_user_rows[0].weight == Decimal(
-            open_motion_payload["roster"][0]["weight"]
+        assert len(erased_user_motion_1_rows) == 1
+        assert erased_user_motion_1_rows[0].user_id is None
+        assert erased_user_motion_1_rows[0].weight == Decimal(
+            open_motion_payload_1["roster"][0]["weight"]
         ).quantize(WEIGHT_QUANT)
 
-        kept_user_rows = (
+        erased_user_motion_2_rows = (
             await s.scalars(
                 select(RosterEntry).where(
-                    RosterEntry.motion_id == motion_id,
+                    RosterEntry.motion_id == motion_2,
                     RosterEntry.unit_id
-                    == uuid.UUID(open_motion_payload["roster"][1]["unit_id"]),
+                    == uuid.UUID(open_motion_payload_2["roster"][0]["unit_id"]),
                 )
             )
         ).all()
-        assert len(kept_user_rows) == 1
-        assert kept_user_rows[0].user_id == uuid.UUID(
-            open_motion_payload["roster"][1]["user_id"]
-        )
-        assert kept_user_rows[0].weight == Decimal(
-            open_motion_payload["roster"][1]["weight"]
+        assert len(erased_user_motion_2_rows) == 1
+        assert erased_user_motion_2_rows[0].user_id is None
+        assert erased_user_motion_2_rows[0].weight == Decimal(
+            open_motion_payload_2["roster"][0]["weight"]
+        ).quantize(WEIGHT_QUANT)
+
+        kept_user_motion_1_rows = (
+            await s.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.motion_id == motion_1,
+                    RosterEntry.unit_id
+                    == uuid.UUID(open_motion_payload_1["roster"][1]["unit_id"]),
+                )
+            )
+        ).all()
+
+        assert len(kept_user_motion_1_rows) == 1
+        assert kept_user_motion_1_rows[0].user_id == user_2
+        assert kept_user_motion_1_rows[0].weight == Decimal(
+            open_motion_payload_1["roster"][1]["weight"]
+        ).quantize(WEIGHT_QUANT)
+
+        kept_user_motion_2_rows = (
+            await s.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.motion_id == motion_2,
+                    RosterEntry.unit_id
+                    == uuid.UUID(open_motion_payload_2["roster"][1]["unit_id"]),
+                )
+            )
+        ).all()
+
+        assert len(kept_user_motion_2_rows) == 1
+        assert kept_user_motion_2_rows[0].user_id == user_2
+        assert kept_user_motion_2_rows[0].weight == Decimal(
+            open_motion_payload_2["roster"][1]["weight"]
         ).quantize(WEIGHT_QUANT)
 
 
