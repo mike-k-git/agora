@@ -115,12 +115,27 @@ async def open_motion(
 
     is_new = not roster_entries
 
+    tombstoned = set(
+        (
+            await session.scalars(
+                select(ErasedSubject.subject_id).where(
+                    ErasedSubject.subject_id.in_([e.user_id for e in body.roster])
+                )
+            )
+        ).all()
+    )
+
     if not is_new:
         old_roster = {
             (e.user_id, e.unit_id, canonical_weight(e.weight)) for e in roster_entries
         }
         new_roster = {
-            (e.user_id, e.unit_id, canonical_weight(e.weight)) for e in body.roster
+            (
+                None if e.user_id in tombstoned else e.user_id,
+                e.unit_id,
+                canonical_weight(e.weight),
+            )
+            for e in body.roster
         }
 
         if old_roster != new_roster:
@@ -136,16 +151,6 @@ async def open_motion(
         return {"tx_hash": roster_commitment.anchored_tx}
 
     if is_new:
-        tombstoned = set(
-            (
-                await session.scalars(
-                    select(ErasedSubject.subject_id).where(
-                        ErasedSubject.subject_id.in_([e.user_id for e in body.roster])
-                    )
-                )
-            ).all()
-        )
-
         if tombstoned:
             logger.warning(
                 "open command for motion %s named %d tombstoned subjects",
