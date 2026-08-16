@@ -1,14 +1,15 @@
 import asyncio
 import uuid
 from decimal import Decimal
-from typing import Any, Callable
+from typing import Any, Callable, Coroutine
 
 import pytest_asyncio
 from fastapi import status
-from sqlalchemy import select
+from httpx import Response
+from sqlalchemy import select, update
 
 from app.merkle import WEIGHT_QUANT
-from app.models import ErasedSubject, RosterEntry
+from app.models import BallotEvent, Choice, ErasedSubject, RosterEntry
 from app.routers import erasure as erasure_router
 from tests.auth_helpers import bearer, erasure_token, service_token, user_token
 
@@ -472,3 +473,142 @@ async def test_racing_erasures_for_the_same_request_do_not_error(racing_erasure)
     r, calls = await racing_erasure(subject_id=subject_id, event_id=event_id)
     assert len(calls) == 2
     assert r.status_code == status.HTTP_204_NO_CONTENT
+
+
+@pytest_asyncio.fixture
+async def blocked_by_erasure(client, chain, sessionmaker_factory, auth_keys):
+    async def _block(
+        *,
+        motion_id: uuid.UUID,
+        user_id: uuid.UUID,
+        request: Callable[[], Coroutine[Any, Any, Response]],
+        cast: bool = False,
+    ):
+        open_motion_payload = _open_motion_payload(
+            motion_id, users=(user_id, uuid.uuid4())
+        )
+
+        open_motion = await client.post(
+            "/motions/open", json=open_motion_payload, headers=bearer(service_token())
+        )
+        assert open_motion.status_code == status.HTTP_200_OK
+
+        if cast:
+            assert (
+                await client.post(
+                    f"/motions/{motion_id}/ballots",
+                    json={"choice": "yes"},
+                    headers=bearer(user_token(user_id)),
+                )
+            ).status_code == status.HTTP_201_CREATED
+
+        async with sessionmaker_factory() as competitor:
+            await competitor.execute(
+                update(RosterEntry)
+                .where(RosterEntry.user_id == user_id)
+                .values(user_id=None)
+            )
+            task = asyncio.create_task(request())
+            await asyncio.sleep(0.2)
+            await competitor.commit()
+            return await task, uuid.UUID(open_motion_payload["roster"][0]["unit_id"])
+
+    return _block
+
+
+async def test_cast_blocked_by_erasure_answers_403(
+    client, sessionmaker_factory, auth_keys, blocked_by_erasure
+):
+    motion_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+
+    r, unit_id = await blocked_by_erasure(
+        motion_id=motion_id,
+        user_id=user_id,
+        request=lambda: client.post(
+            f"/motions/{motion_id}/ballots",
+            json={"choice": "yes"},
+            headers=bearer(user_token(user_id)),
+        ),
+    )
+    assert r.status_code == status.HTTP_403_FORBIDDEN
+    assert r.json()["detail"] == "voter is not authorized"
+
+    async with sessionmaker_factory() as checker:
+        ballots = (
+            await checker.scalars(
+                select(BallotEvent).where(BallotEvent.unit_id == unit_id)
+            )
+        ).all()
+        assert ballots == []
+
+
+async def test_withdraw_blocked_by_erasure_answers_403(
+    client, sessionmaker_factory, auth_keys, blocked_by_erasure
+):
+    motion_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+
+    r, unit_id = await blocked_by_erasure(
+        motion_id=motion_id,
+        user_id=user_id,
+        request=lambda: client.delete(
+            f"/motions/{motion_id}/ballots",
+            headers=bearer(user_token(user_id)),
+        ),
+        cast=True,
+    )
+    assert r.status_code == status.HTTP_403_FORBIDDEN
+    assert r.json()["detail"] == "voter is not authorized"
+
+    async with sessionmaker_factory() as checker:
+        ballots = (
+            await checker.scalars(
+                select(BallotEvent).where(BallotEvent.unit_id == unit_id)
+            )
+        ).all()
+        assert len(ballots) == 1
+        assert ballots[0].choice == Choice.yes
+
+
+async def test_erasure_that_never_commits_times_cast_out_with_503(
+    client, chain, sessionmaker_factory, auth_keys
+):
+    motion_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+
+    open_motion_payload = _open_motion_payload(motion_id, users=(user_id, uuid.uuid4()))
+
+    open_motion = await client.post(
+        "/motions/open", json=open_motion_payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as competitor:
+        await competitor.execute(
+            update(RosterEntry)
+            .where(RosterEntry.user_id == user_id)
+            .values(user_id=None)
+        )
+        task = asyncio.create_task(
+            client.post(
+                f"/motions/{motion_id}/ballots",
+                json={"choice": "yes"},
+                headers=bearer(user_token(user_id)),
+            )
+        )
+
+        r = await asyncio.wait_for(task, 5)
+        assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert r.json()["detail"] == "lock is not available"
+
+    async with sessionmaker_factory() as checker:
+        ballots = (
+            await checker.scalars(
+                select(BallotEvent).where(
+                    BallotEvent.unit_id
+                    == uuid.UUID(open_motion_payload["roster"][0]["unit_id"])
+                )
+            )
+        ).all()
+        assert ballots == []

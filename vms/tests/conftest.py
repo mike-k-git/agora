@@ -12,7 +12,7 @@ from web3 import AsyncWeb3, Web3
 
 from app import main as app_main
 from app.config import settings
-from app.db import Base
+from app.db import ENGINE_ARGS, Base
 from app.deps import get_session
 from app.fixtures import FIXTURE_ROSTER
 from app.main import app
@@ -28,7 +28,10 @@ async def db_engine():
         "_test" in TEST_DATABASE_URL and str(settings.database_dsn) != TEST_DATABASE_URL
     ), "refusing to run destructive schema setup against a non-test database"
 
-    engine = create_async_engine(TEST_DATABASE_URL)
+    engine = create_async_engine(
+        TEST_DATABASE_URL,
+        connect_args=ENGINE_ARGS,
+    )
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     try:
