@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 JWT_ALGORITHMS = ["ES256"]
 JWT_LEEWAY = timedelta(seconds=30)
+USER_TOKEN_MAX_LIFETIME = timedelta(seconds=300)
 
 
 class TokenPolicy(BaseModel):

@@ -6,6 +6,7 @@ import jwt
 import pytest
 
 from app.auth import verify_token
+from app.config import USER_TOKEN_MAX_LIFETIME
 from tests.auth_helpers import (
     SERVICE_PRIVATE_KEY,
     USER_PRIVATE_KEY,
@@ -20,16 +21,115 @@ def test_valid_user_token_is_accepted():
     audience = "cast-withdraw"
     typ = "voting-user+jwt"
 
-    token = mint(USER_PRIVATE_KEY, iss=issuer, aud=audience, typ=typ, sub=user_id)
+    token = mint(
+        USER_PRIVATE_KEY,
+        iss=issuer,
+        aud=audience,
+        typ=typ,
+        sub=user_id,
+        iat=True,
+    )
 
     pub_key = public_key(USER_PRIVATE_KEY)
 
-    claims = verify_token(token, pub_key, audience=audience, issuer=issuer, typ=typ)
+    claims = verify_token(
+        token,
+        pub_key,
+        audience=audience,
+        issuer=issuer,
+        typ=typ,
+        max_lifetime=USER_TOKEN_MAX_LIFETIME,
+    )
 
-    assert claims.keys() == {"aud", "exp", "iss", "sub"}
+    assert claims.keys() == {"aud", "exp", "iss", "sub", "iat"}
     assert claims["aud"] == audience
     assert claims["iss"] == issuer
     assert claims["sub"] == str(user_id)
+
+
+def test_user_token_at_max_lifetime_is_accepted():
+    user_id = uuid.uuid4()
+    issuer = "core"
+    audience = "cast-withdraw"
+    typ = "voting-user+jwt"
+
+    token = mint(
+        USER_PRIVATE_KEY,
+        iss=issuer,
+        aud=audience,
+        typ=typ,
+        sub=user_id,
+        iat=True,
+        exp_delta=timedelta(seconds=300),
+    )
+
+    pub_key = public_key(USER_PRIVATE_KEY)
+
+    claims = verify_token(
+        token,
+        pub_key,
+        audience=audience,
+        issuer=issuer,
+        typ=typ,
+        max_lifetime=USER_TOKEN_MAX_LIFETIME,
+    )
+
+    assert claims.keys() == {"aud", "exp", "iss", "sub", "iat"}
+    assert claims["aud"] == audience
+    assert claims["iss"] == issuer
+    assert claims["sub"] == str(user_id)
+
+
+def test_user_token_without_iat_is_rejected():
+    user_id = uuid.uuid4()
+    issuer = "core"
+    audience = "cast-withdraw"
+    typ = "voting-user+jwt"
+
+    token = mint(
+        USER_PRIVATE_KEY, iss=issuer, aud=audience, typ=typ, sub=user_id, iat=False
+    )
+
+    pub_key = public_key(USER_PRIVATE_KEY)
+
+    with pytest.raises(jwt.MissingRequiredClaimError):
+        verify_token(
+            token,
+            pub_key,
+            audience=audience,
+            issuer=issuer,
+            typ=typ,
+            max_lifetime=USER_TOKEN_MAX_LIFETIME,
+        )
+
+
+def test_user_token_with_expired_max_lifetime_is_rejected():
+    user_id = uuid.uuid4()
+    issuer = "core"
+    audience = "cast-withdraw"
+    typ = "voting-user+jwt"
+
+    token = mint(
+        USER_PRIVATE_KEY,
+        iss=issuer,
+        aud=audience,
+        typ=typ,
+        sub=user_id,
+        iat=True,
+        exp_delta=timedelta(seconds=301),
+    )
+
+    pub_key = public_key(USER_PRIVATE_KEY)
+
+    with pytest.raises(jwt.InvalidTokenError, match="exp - iat exceeds"):
+        verify_token(
+            token,
+            pub_key,
+            audience=audience,
+            issuer=issuer,
+            typ=typ,
+            max_lifetime=USER_TOKEN_MAX_LIFETIME,
+        )
 
 
 def test_valid_service_token_is_accepted():

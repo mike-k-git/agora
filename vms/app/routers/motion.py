@@ -9,8 +9,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from app import chain
-from app.config import settings
+from app.config import JWT_LEEWAY, settings
 from app.deps import (
+    CHALLENGE_INVALID_TOKEN,
     ContractDep,
     CurrentServiceDep,
     CurrentUserDep,
@@ -234,10 +235,17 @@ async def cast_ballot(
 ) -> BallotReceipt:
 
     entry = await get_voter_entry(
-        motion_id=motion.id, user_id=current_user, session=session
+        motion_id=motion.id, user_id=current_user.user_id, session=session
     )
 
     motion = await lock_motion(motion_id=motion.id, session=session)
+
+    if current_user.exp + JWT_LEEWAY < datetime.now(tz=UTC):
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            detail="invalid_token",
+            headers={"WWW-Authenticate": CHALLENGE_INVALID_TOKEN},
+        )
 
     if motion.motion_status != MotionStatus.open:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
@@ -258,7 +266,7 @@ async def cast_ballot(
     ballot_event = BallotEvent(
         motion_id=motion.id,
         unit_id=entry.unit_id,
-        user_id=current_user,
+        user_id=current_user.user_id,
         choice=choice,
         weight=weight,
         salt=salt.hex(),
@@ -282,10 +290,17 @@ async def withdraw(
     motion: MotionDep,
 ):
     entry = await get_voter_entry(
-        motion_id=motion.id, user_id=current_user, session=session
+        motion_id=motion.id, user_id=current_user.user_id, session=session
     )
 
     motion = await lock_motion(motion_id=motion.id, session=session)
+
+    if current_user.exp + JWT_LEEWAY < datetime.now(tz=UTC):
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            detail="invalid_token",
+            headers={"WWW-Authenticate": CHALLENGE_INVALID_TOKEN},
+        )
 
     if motion.motion_status != MotionStatus.open:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
@@ -304,7 +319,7 @@ async def withdraw(
     ballot_event = BallotEvent(
         motion_id=motion.id,
         unit_id=entry.unit_id,
-        user_id=current_user,
+        user_id=current_user.user_id,
         choice=Choice.withdrawn,
         weight=weight,
         salt=salt.hex(),
