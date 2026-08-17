@@ -696,3 +696,32 @@ async def test_open_replay_with_tombstoned_user_returns_200(
     assert open_motion_replay.status_code == status.HTTP_200_OK
 
     assert open_motion.json() == open_motion_replay.json()
+
+
+async def test_open_replay_with_modified_tombstoned_user_weight_returns_409(
+    client, chain, put_erasure, auth_keys
+):
+    user_id_1 = uuid.uuid4()
+    user_id_2 = uuid.uuid4()
+    motion_id = uuid.uuid4()
+
+    open_motion_payload = _open_motion_payload(
+        motion_id=motion_id, users=(user_id_1, user_id_2)
+    )
+
+    open_motion = await client.post(
+        "/motions/open", json=open_motion_payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    erase_user_1 = await put_erasure(subject_id=user_id_1)
+    assert erase_user_1.status_code == status.HTTP_204_NO_CONTENT
+
+    open_motion_payload["roster"][0]["weight"] = "5.0000"
+
+    open_motion_replay = await client.post(
+        "/motions/open", json=open_motion_payload, headers=bearer(service_token())
+    )
+    assert open_motion_replay.status_code == status.HTTP_409_CONFLICT
+
+    assert open_motion_replay.json()["detail"] == "motion exists with different roster"
