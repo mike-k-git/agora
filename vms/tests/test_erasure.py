@@ -8,6 +8,7 @@ from fastapi import status
 from httpx import Response
 from sqlalchemy import select, update
 
+from app.deps import CHALLENGE_INVALID_TOKEN
 from app.merkle import WEIGHT_QUANT
 from app.models import BallotEvent, Choice, Decision, ErasedSubject, Motion, RosterEntry
 from app.routers import erasure as erasure_router
@@ -26,6 +27,7 @@ async def put_erasure(client, auth_keys):
         erased_at: str = "2026-08-11T10:00:00.000Z",
         type: str = "core.account-erased.v1",
         schema_version: int = 1,
+        extra: dict[str, Any] | None = None,
     ):
         payload = (
             {}
@@ -36,6 +38,7 @@ async def put_erasure(client, auth_keys):
                 "subjectId": f"{subject_id}",
                 "erasedAt": erased_at,
             }
+            | (extra or {})
         )
 
         headers = bearer(token()) if has_token else {}
@@ -80,6 +83,12 @@ def _open_motion_payload(
 async def test_service_token_returns_401(put_erasure):
     r = await put_erasure(token=service_token)
     assert r.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+async def test_user_token_returns_401(put_erasure):
+    r = await put_erasure(token=lambda: user_token(uuid.uuid4()))
+    assert r.status_code == status.HTTP_401_UNAUTHORIZED
+    assert r.headers["WWW-Authenticate"] == CHALLENGE_INVALID_TOKEN
 
 
 async def test_erasure_token_returns_204(put_erasure):
@@ -828,3 +837,13 @@ async def test_erasure_waits_for_in_flight_cast_and_returns_204(
         ).all()
         assert len(roster) == 1
         assert roster[0].user_id is None
+
+
+async def test_reject_additional_fields(put_erasure):
+    erase = await put_erasure(extra={"actor": "core"})
+    assert erase.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+    erase_2 = await put_erasure(
+        extra={"subject_id": "aff03b1d-4124-42dc-9a51-73a2102b3820"}
+    )
+    assert erase_2.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
