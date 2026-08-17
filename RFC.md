@@ -18,7 +18,7 @@ A condo/homeowners association management platform with cryptographically verifi
 | Core backend | Node.js 24, TypeScript, Fastify 5 |
 | Voting engine | Python 3.14, FastAPI, Pydantic v2 |
 | ORM / DB driver | Prisma 7 (Core); SQLAlchemy 2.0 async and asyncpg (VMS) |
-| Database | PostgreSQL 18 (Core); PostgreSQL 16 (VMS) |
+| Database | PostgreSQL 18 (Core); PostgreSQL 18 (VMS) |
 | Database migrations | Prisma (Core); Alembic (VMS) |
 | Task queue | SAQ (async background jobs, retries, dead-letter queue) |
 | Blockchain | Solidity smart contract on Avalanche Fuji; AsyncWeb3 for anchoring Merkle commitments |
