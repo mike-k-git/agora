@@ -9,7 +9,7 @@ from httpx import Response
 from sqlalchemy import select, update
 
 from app.merkle import WEIGHT_QUANT
-from app.models import BallotEvent, Choice, ErasedSubject, RosterEntry
+from app.models import BallotEvent, Choice, Decision, ErasedSubject, Motion, RosterEntry
 from app.routers import erasure as erasure_router
 from tests.auth_helpers import bearer, erasure_token, service_token, user_token
 
@@ -50,14 +50,17 @@ async def put_erasure(client, auth_keys):
 
 
 def _open_motion_payload(
-    motion_id: uuid.UUID, *, users: tuple[uuid.UUID, uuid.UUID]
+    motion_id: uuid.UUID,
+    *,
+    users: tuple[uuid.UUID, uuid.UUID],
+    quorum_threshold: Decimal = Decimal("0.5"),
 ) -> dict[str, Any]:
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
     return {
         "id": f"{motion_id}",
         "quorum_basis": "headcount",
-        "quorum_threshold": "0.5",
+        "quorum_threshold": f"{quorum_threshold}",
         "threshold": "0.5",
         "roster": [
             {
@@ -725,3 +728,103 @@ async def test_open_replay_with_modified_tombstoned_user_weight_returns_409(
     assert open_motion_replay.status_code == status.HTTP_409_CONFLICT
 
     assert open_motion_replay.json()["detail"] == "motion exists with different roster"
+
+
+async def test_erasure_of_already_frozen_motion_does_not_change_quorum_denominator(
+    client, chain, put_erasure, auth_keys, sessionmaker_factory
+):
+    user_id_1 = uuid.uuid4()
+    user_id_2 = uuid.uuid4()
+    motion_id = uuid.uuid4()
+
+    open_motion_payload = _open_motion_payload(
+        motion_id=motion_id,
+        users=(user_id_1, user_id_2),
+        quorum_threshold=Decimal("0.75"),
+    )
+
+    open_motion = await client.post(
+        "/motions/open", json=open_motion_payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    erase_user_1 = await put_erasure(subject_id=user_id_1)
+    assert erase_user_1.status_code == status.HTTP_204_NO_CONTENT
+
+    user_2_cast = await client.post(
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes"},
+        headers=bearer(user_token(user_id_2)),
+    )
+    assert user_2_cast.status_code == status.HTTP_201_CREATED
+
+    seal_motion = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert seal_motion.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as checker:
+        decisions = (
+            await checker.scalars(
+                select(Decision).where(Decision.motion_id == motion_id)
+            )
+        ).all()
+        assert len(decisions) == 1
+        assert not decisions[0].quorum_met
+
+
+async def test_erasure_waits_for_in_flight_cast_and_returns_204(
+    client, chain, sessionmaker_factory, put_erasure, auth_keys
+):
+    motion_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+
+    open_motion_payload = _open_motion_payload(
+        motion_id=motion_id, users=(user_id, uuid.uuid4())
+    )
+
+    open_motion = await client.post(
+        "/motions/open", json=open_motion_payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as competitor:
+        await competitor.execute(
+            select(Motion).where(Motion.id == motion_id).with_for_update(read=True)
+        )
+        cast = asyncio.create_task(
+            client.post(
+                f"/motions/{motion_id}/ballots",
+                json={"choice": "yes"},
+                headers=bearer(user_token(user_id)),
+            )
+        )
+        await asyncio.sleep(0.2)
+        erase = asyncio.create_task(put_erasure(subject_id=user_id))
+        await asyncio.sleep(0.2)
+        assert not erase.done()
+        await competitor.commit()
+        cast_response = await cast
+        erase_response = await erase
+        assert cast_response.status_code == status.HTTP_201_CREATED
+        assert erase_response.status_code == status.HTTP_204_NO_CONTENT
+
+    async with sessionmaker_factory() as checker:
+        ballots = (
+            await checker.scalars(
+                select(BallotEvent).where(BallotEvent.motion_id == motion_id)
+            )
+        ).all()
+        assert len(ballots) == 1
+
+        roster = (
+            await checker.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.motion_id == motion_id,
+                    RosterEntry.unit_id
+                    == uuid.UUID(open_motion_payload["roster"][0]["unit_id"]),
+                )
+            )
+        ).all()
+        assert len(roster) == 1
+        assert roster[0].user_id is None
