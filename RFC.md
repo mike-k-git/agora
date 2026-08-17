@@ -470,7 +470,7 @@ null while still comparing the frozen unit and weight.
 VMS must provide two observable serialization guarantees: once it acknowledges
 the erasure event, no later ballot from that subject can commit; and a cast or
 withdraw request whose `exp` plus verification leeway passed while waiting
-cannot commit. It therefore revalidates roster authority and temporal claims at
+cannot commit. It therefore establishes roster authority and temporal validity at
 its serialization point, not only when parsing the request. Motion-before-subject
 locks and holding the subject lock through ballot commit are the current
 proposal for issue #81, not a settled implementation requirement; the VMS
