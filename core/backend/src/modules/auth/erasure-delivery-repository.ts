@@ -18,6 +18,7 @@ export interface AccountErasureDeliveryRepository {
   markDelivered(eventId: string): Promise<void>;
   markDuplicate(eventId: string): Promise<void>;
   markBlocked(eventId: string, errorCode: string): Promise<void>;
+  requeueTerminal(eventId: string, now: Date): Promise<boolean>;
   reschedule(
     eventId: string,
     nextAttemptAt: Date,
@@ -85,6 +86,20 @@ export function createAccountErasureDeliveryRepository(
         where: { eventId },
         data: { status: "BLOCKED", lastErrorCode: errorCode },
       });
+    },
+    async requeueTerminal(eventId, now) {
+      const result = await prisma.accountErasureDelivery.updateMany({
+        where: {
+          eventId,
+          status: { in: ["DELIVERED", "DUPLICATE", "BLOCKED"] },
+        },
+        data: {
+          status: "PENDING",
+          nextAttemptAt: now,
+          lastErrorCode: null,
+        },
+      });
+      return result.count === 1;
     },
     async reschedule(eventId, nextAttemptAt, errorCode) {
       await prisma.accountErasureDelivery.update({

@@ -48,6 +48,10 @@ function fakeRepository(
     async markBlocked(...args) {
       calls.push({ method: "markBlocked", args });
     },
+    async requeueTerminal(...args) {
+      calls.push({ method: "requeueTerminal", args });
+      return true;
+    },
     async reschedule(...args) {
       calls.push({ method: "reschedule", args });
     },

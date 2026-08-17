@@ -27,6 +27,7 @@ export interface ErasureDeliveryService {
   start(): void;
   stop(): Promise<void>;
   runOnce(): Promise<ErasureDeliverySummary>;
+  requeueTerminal(eventId: string): Promise<boolean>;
 }
 
 interface ErasureDeliveryDependencies {
@@ -201,5 +202,8 @@ export function createErasureDeliveryService({
       }
     },
     runOnce,
+    requeueTerminal(eventId: string): Promise<boolean> {
+      return repository.requeueTerminal(eventId, now());
+    },
   };
 }

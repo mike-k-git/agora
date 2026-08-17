@@ -614,6 +614,13 @@ test("delivery claims lease pending events and makes a second worker skip the le
         where: { eventId: fixture.eventId },
       });
     assert.equal(delivered.status, "DELIVERED");
+
+    assert.equal(
+      await repository.requeueTerminal(fixture.eventId, createdAt),
+      true,
+    );
+    const replay = await repository.claimPending(10, createdAt, leaseUntil);
+    assert.equal(replay.length, 1);
   } finally {
     await deleteFixture(database, fixture);
     await database.disconnect();
