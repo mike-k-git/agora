@@ -127,8 +127,22 @@ async def open_motion(
     )
 
     if not is_new:
+        raced = {e.user_id for e in roster_entries if e.user_id in tombstoned}
+
+        if raced:
+            logger.warning(
+                "motion %s carries %d erased subjects in roster_entry.user_id",
+                motion.id,
+                len(raced),
+            )
+
         old_roster = {
-            (e.user_id, e.unit_id, canonical_weight(e.weight)) for e in roster_entries
+            (
+                None if e.user_id in tombstoned else e.user_id,
+                e.unit_id,
+                canonical_weight(e.weight),
+            )
+            for e in roster_entries
         }
         new_roster = {
             (

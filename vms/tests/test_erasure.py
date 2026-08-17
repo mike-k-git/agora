@@ -972,3 +972,41 @@ async def test_erasure_blocked_past_the_bound_returns_503(
                 select(ErasedSubject).where(ErasedSubject.subject_id == user_id)
             )
         ) is None
+
+
+async def test_open_replay_after_raced_erasure_returns_200(
+    client, chain, auth_keys, make_tombstone, sessionmaker_factory, caplog
+):
+    erased, kept, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    payload = _open_motion_payload(motion_id=motion, users=(erased, kept))
+
+    open_motion = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    await make_tombstone(event_id=uuid.uuid4(), subject_id=erased)
+
+    open_replay = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert open_replay.status_code == status.HTTP_200_OK
+    assert open_motion.json()["tx_hash"] == open_replay.json()["tx_hash"]
+
+    assert (
+        f"motion {motion} carries 1 erased subjects in roster_entry.user_id"
+        in caplog.text
+    )
+    assert f"{erased}" not in caplog.text
+
+    async with sessionmaker_factory() as checker:
+        roster = (
+            await checker.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.unit_id == uuid.UUID(payload["roster"][0]["unit_id"])
+                )
+            )
+        ).all()
+        assert len(roster) == 1
+        assert roster[0].user_id == erased
