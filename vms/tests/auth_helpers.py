@@ -32,7 +32,7 @@ def mint(
     aud: str,
     typ: str,
     sub: uuid.UUID | str,
-    exp_delta=timedelta(minutes=4),
+    exp_delta=timedelta(minutes=4),  # under USER_TOKEN_MAX_LIFETIME, off its boundary
     iat: bool = False,
 ) -> str:
     now = datetime.now(tz=UTC)
