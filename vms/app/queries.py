@@ -15,7 +15,7 @@ LOCK_NOT_AVAILABLE = "55P03"
 
 
 @contextmanager
-def _translate_lock_timeout():
+def translate_lock_timeout():
     try:
         yield
     except DBAPIError as e:
@@ -40,7 +40,7 @@ async def latest_ballot(
 async def get_voter_entry(
     motion_id: uuid.UUID, user_id: uuid.UUID, session: AsyncSession
 ) -> RosterEntry:
-    with _translate_lock_timeout():
+    with translate_lock_timeout():
         entry = await session.scalar(
             select(RosterEntry)
             .where(
@@ -82,7 +82,7 @@ def leaf_of(ballot: BallotEvent) -> bytes:
 
 
 async def lock_motion(motion_id: uuid.UUID, session: AsyncSession) -> Motion:
-    with _translate_lock_timeout():
+    with translate_lock_timeout():
         motion = await session.get(
             Motion, motion_id, with_for_update=True, populate_existing=True
         )

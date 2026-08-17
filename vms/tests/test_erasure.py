@@ -938,3 +938,37 @@ async def test_withdraw_from_tombstoned_subject_returns_403(
 
         assert len(ballots) == 1
         assert ballots[0].choice == Choice.yes
+
+
+async def test_erasure_blocked_past_the_bound_returns_503(
+    client, chain, sessionmaker_factory, put_erasure, auth_keys
+):
+    motion_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+
+    open_motion = await client.post(
+        "/motions/open",
+        json=_open_motion_payload(motion_id=motion_id, users=(user_id, uuid.uuid4())),
+        headers=bearer(service_token()),
+    )
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as competitor:
+        await competitor.execute(
+            select(RosterEntry)
+            .where(RosterEntry.user_id == user_id)
+            .with_for_update(read=True)
+        )
+        erase = await put_erasure(subject_id=user_id)
+        assert erase.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert erase.json()["detail"] == "lock is not available"
+        assert f"{user_id}" not in erase.text
+
+        await competitor.rollback()
+
+    async with sessionmaker_factory() as checker:
+        assert (
+            await checker.scalar(
+                select(ErasedSubject).where(ErasedSubject.subject_id == user_id)
+            )
+        ) is None
