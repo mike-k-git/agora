@@ -132,11 +132,14 @@ model AccountErasureEvent {
 }
 
 model AccountErasureDelivery {
-  eventId String                       @id @map("event_id") @db.Uuid
-  status  AccountErasureDeliveryStatus
-  event   AccountErasureEvent          @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "account_erasure_deliveries_event_id_fkey")
+  eventId        String                       @id @map("event_id") @db.Uuid
+  status         AccountErasureDeliveryStatus
+  nextAttemptAt  DateTime                     @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  attemptCount   Int                          @default(0) @map("attempt_count")
+  lastErrorCode  String?                      @map("last_error_code") @db.VarChar(255)
+  event          AccountErasureEvent          @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "account_erasure_deliveries_event_id_fkey")
 
-  @@index([status, eventId], map: "account_erasure_deliveries_status_event_id_idx")
+  @@index([status, nextAttemptAt, eventId], map: "account_erasure_deliveries_status_next_attempt_event_id_idx")
   @@map("account_erasure_deliveries")
 }
 

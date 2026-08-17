@@ -811,7 +811,13 @@ export function createAuthRepository(
                 schemaVersion: 1,
                 subjectId: input.userId,
                 erasedAt,
-                delivery: { create: { status: "PENDING" } },
+                delivery: {
+                  create: {
+                    status: "PENDING",
+                    nextAttemptAt: erasedAt,
+                    attemptCount: 0,
+                  },
+                },
               },
             });
 

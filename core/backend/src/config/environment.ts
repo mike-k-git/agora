@@ -118,6 +118,42 @@ const environmentSchema = z
       .min(1)
       .max(10_000)
       .default(100),
+    VMS_URL: z.string().url().optional(),
+    VMS_SERVICE_PRIVATE_KEY_BASE64: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    ERASURE_DELIVERY_ENABLED: booleanEnvironmentVariableSchema.optional(),
+    ERASURE_DELIVERY_INTERVAL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(86_400)
+      .default(30),
+    ERASURE_DELIVERY_BATCH_SIZE: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .default(10),
+    ERASURE_DELIVERY_REQUEST_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(100)
+      .max(30_000)
+      .default(5_000),
+    ERASURE_DELIVERY_LEASE_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(86_400)
+      .default(60),
+    ERASURE_DELIVERY_MAX_BACKOFF_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(86_400)
+      .default(3_600),
     SUPERUSER_USER_IDS: z
       .string()
       .optional()
@@ -137,6 +173,36 @@ const environmentSchema = z
         code: "custom",
         path: ["CORE_LIFECYCLE_LOCK_TIMEOUT_MS"],
         message: "must be below CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS",
+      });
+    }
+
+    if (environment.ERASURE_DELIVERY_ENABLED === true) {
+      if (environment.VMS_URL === undefined) {
+        context.addIssue({
+          code: "custom",
+          path: ["VMS_URL"],
+          message: "is required when ERASURE_DELIVERY_ENABLED is true",
+        });
+      }
+      if (environment.VMS_SERVICE_PRIVATE_KEY_BASE64 === undefined) {
+        context.addIssue({
+          code: "custom",
+          path: ["VMS_SERVICE_PRIVATE_KEY_BASE64"],
+          message:
+            "is required when ERASURE_DELIVERY_ENABLED is true",
+        });
+      }
+    }
+
+    if (
+      environment.ERASURE_DELIVERY_LEASE_SECONDS * 1_000 <
+      environment.ERASURE_DELIVERY_REQUEST_TIMEOUT_MS
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["ERASURE_DELIVERY_LEASE_SECONDS"],
+        message:
+          "must be at least ERASURE_DELIVERY_REQUEST_TIMEOUT_MS",
       });
     }
 
@@ -166,6 +232,7 @@ const environmentSchema = z
     API_DOCUMENTATION_ENABLED:
       value.API_DOCUMENTATION_ENABLED ?? value.NODE_ENV !== "production",
     REFRESH_CLEANUP_ENABLED: value.REFRESH_CLEANUP_ENABLED ?? true,
+    ERASURE_DELIVERY_ENABLED: value.ERASURE_DELIVERY_ENABLED ?? false,
   }));
 
 export type Environment = z.infer<typeof environmentSchema>;
