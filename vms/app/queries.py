@@ -7,7 +7,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.merkle import ballot_leaf, commitment
-from app.models import BallotEvent, Choice, Motion, RosterEntry
+from app.models import BallotEvent, Choice, ErasedSubject, Motion, RosterEntry
 
 LATEST_FIRST = (BallotEvent.seq.desc(),)
 
@@ -43,7 +43,13 @@ async def get_voter_entry(
     with _translate_lock_timeout():
         entry = await session.scalar(
             select(RosterEntry)
-            .where(RosterEntry.motion_id == motion_id, RosterEntry.user_id == user_id)
+            .where(
+                RosterEntry.motion_id == motion_id,
+                RosterEntry.user_id == user_id,
+                ~select(ErasedSubject.subject_id)
+                .where(ErasedSubject.subject_id == user_id)
+                .exists(),
+            )
             .with_for_update(read=True)
         )
 

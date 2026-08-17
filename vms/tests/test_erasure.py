@@ -847,3 +847,94 @@ async def test_reject_additional_fields(put_erasure):
         extra={"subject_id": "aff03b1d-4124-42dc-9a51-73a2102b3820"}
     )
     assert erase_2.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+
+async def test_cast_from_tombstoned_subject_returns_403(
+    client, chain, auth_keys, make_tombstone, sessionmaker_factory
+):
+    erased, kept, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    payload = _open_motion_payload(motion_id=motion, users=(erased, kept))
+
+    open_motion = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    await make_tombstone(event_id=uuid.uuid4(), subject_id=erased)
+
+    cast_erased = await client.post(
+        f"/motions/{motion}/ballots",
+        json={"choice": "yes"},
+        headers=bearer(user_token(erased)),
+    )
+    assert cast_erased.status_code == status.HTTP_403_FORBIDDEN
+    assert cast_erased.json()["detail"] == "voter is not authorized"
+
+    cast_kept = await client.post(
+        f"/motions/{motion}/ballots",
+        json={"choice": "yes"},
+        headers=bearer(user_token(kept)),
+    )
+    assert cast_kept.status_code == status.HTTP_201_CREATED
+
+    async with sessionmaker_factory() as checker:
+        ballots = (
+            await checker.scalars(
+                select(BallotEvent).where(BallotEvent.motion_id == motion)
+            )
+        ).all()
+
+        assert len(ballots) == 1
+        assert ballots[0].unit_id == uuid.UUID(payload["roster"][1]["unit_id"])
+
+        roster = (
+            await checker.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.unit_id == uuid.UUID(payload["roster"][0]["unit_id"])
+                )
+            )
+        ).all()
+        assert len(roster) == 1
+        assert roster[0].user_id == erased
+
+
+async def test_withdraw_from_tombstoned_subject_returns_403(
+    client, chain, auth_keys, make_tombstone, sessionmaker_factory
+):
+    erased, kept, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    payload = _open_motion_payload(motion_id=motion, users=(erased, kept))
+
+    open_motion = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    cast_erased = await client.post(
+        f"/motions/{motion}/ballots",
+        json={"choice": "yes"},
+        headers=bearer(user_token(erased)),
+    )
+    assert cast_erased.status_code == status.HTTP_201_CREATED
+
+    await make_tombstone(event_id=uuid.uuid4(), subject_id=erased)
+
+    withdraw_erased = await client.delete(
+        f"/motions/{motion}/ballots",
+        headers=bearer(user_token(erased)),
+    )
+    assert withdraw_erased.status_code == status.HTTP_403_FORBIDDEN
+
+    async with sessionmaker_factory() as checker:
+        ballots = (
+            await checker.scalars(
+                select(BallotEvent).where(
+                    BallotEvent.motion_id == motion,
+                    BallotEvent.unit_id == uuid.UUID(payload["roster"][0]["unit_id"]),
+                )
+            )
+        ).all()
+
+        assert len(ballots) == 1
+        assert ballots[0].choice == Choice.yes
