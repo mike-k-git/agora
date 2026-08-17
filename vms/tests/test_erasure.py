@@ -1010,3 +1010,102 @@ async def test_open_replay_after_raced_erasure_returns_200(
         ).all()
         assert len(roster) == 1
         assert roster[0].user_id == erased
+
+
+async def test_erasure_replay_clears_a_raced_roster_row(
+    client, chain, auth_keys, make_tombstone, put_erasure, sessionmaker_factory
+):
+    erased, kept = uuid.uuid4(), uuid.uuid4()
+    motion_id, event_id = uuid.uuid4(), uuid.uuid4()
+
+    open_motion_payload = _open_motion_payload(
+        motion_id=motion_id, users=(erased, kept)
+    )
+
+    open_motion = await client.post(
+        "/motions/open", json=open_motion_payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    await make_tombstone(event_id=event_id, subject_id=erased)
+
+    async with sessionmaker_factory() as checker:
+        raced_row = (
+            await checker.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.motion_id == motion_id,
+                    RosterEntry.unit_id
+                    == uuid.UUID(open_motion_payload["roster"][0]["unit_id"]),
+                )
+            )
+        ).all()
+        assert len(raced_row) == 1
+        assert raced_row[0].user_id == erased
+
+    replay = await put_erasure(subject_id=erased, event_id=event_id)
+    assert replay.status_code == status.HTTP_204_NO_CONTENT
+
+    async with sessionmaker_factory() as checker:
+        repaired_row = (
+            await checker.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.motion_id == motion_id,
+                    RosterEntry.unit_id
+                    == uuid.UUID(open_motion_payload["roster"][0]["unit_id"]),
+                )
+            )
+        ).all()
+        assert len(repaired_row) == 1
+        assert repaired_row[0].user_id is None
+        assert repaired_row[0].weight == Decimal(
+            open_motion_payload["roster"][0]["weight"]
+        ).quantize(WEIGHT_QUANT)
+
+        active_row = (
+            await checker.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.motion_id == motion_id,
+                    RosterEntry.unit_id
+                    == uuid.UUID(open_motion_payload["roster"][1]["unit_id"]),
+                )
+            )
+        ).all()
+        assert len(active_row) == 1
+        assert active_row[0].user_id == kept
+
+
+async def test_event_id_conflict_leaves_a_raced_roster_row(
+    client, chain, auth_keys, make_tombstone, put_erasure, sessionmaker_factory
+):
+    erased, kept = uuid.uuid4(), uuid.uuid4()
+    motion_id, event_id = uuid.uuid4(), uuid.uuid4()
+
+    open_motion_payload = _open_motion_payload(
+        motion_id=motion_id, users=(erased, kept)
+    )
+
+    open_motion = await client.post(
+        "/motions/open", json=open_motion_payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    await make_tombstone(event_id=event_id, subject_id=erased)
+
+    conflict = await put_erasure(
+        subject_id=erased, event_id=event_id, erased_at="2026-08-11T10:00:01.000Z"
+    )
+    assert conflict.status_code == status.HTTP_409_CONFLICT
+    assert conflict.json()["detail"] == "event_id_conflict"
+
+    async with sessionmaker_factory() as checker:
+        raced_row = (
+            await checker.scalars(
+                select(RosterEntry).where(
+                    RosterEntry.motion_id == motion_id,
+                    RosterEntry.unit_id
+                    == uuid.UUID(open_motion_payload["roster"][0]["unit_id"]),
+                )
+            )
+        ).all()
+        assert len(raced_row) == 1
+        assert raced_row[0].user_id == erased

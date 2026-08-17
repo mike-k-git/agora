@@ -43,6 +43,14 @@ async def _already_recorded(
     return True
 
 
+async def _clear_roster_identity(subject_id: uuid.UUID, session: AsyncSession) -> None:
+    await session.execute(
+        update(RosterEntry)
+        .where(RosterEntry.user_id == subject_id)
+        .values(user_id=None)
+    )
+
+
 @router.put("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def record_erasure(
     event_id: LowercaseUUID,
@@ -51,6 +59,9 @@ async def record_erasure(
     session: SessionDep,
 ):
     if await _already_recorded(event_id, body, session):
+        with translate_lock_timeout():
+            await _clear_roster_identity(body.subject_id, session)
+            await session.commit()
         return
 
     erasure = ErasedSubject(
@@ -64,11 +75,7 @@ async def record_erasure(
     with translate_lock_timeout():
         try:
             session.add(erasure)
-            await session.execute(
-                update(RosterEntry)
-                .where(RosterEntry.user_id == body.subject_id)
-                .values(user_id=None)
-            )
+            await _clear_roster_identity(body.subject_id, session)
             await session.commit()
         except IntegrityError:
             await session.rollback()
