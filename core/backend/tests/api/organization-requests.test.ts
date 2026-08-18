@@ -86,6 +86,9 @@ const unusedAuth: AuthService = {
   async getCurrentUser() {
     throw new Error("Auth should not be used by organization-requests tests");
   },
+  async eraseAccount() {
+    throw new Error("Auth should not be used by organization-requests tests");
+  },
 };
 
 class MemoryOrganizationRequestsRepository

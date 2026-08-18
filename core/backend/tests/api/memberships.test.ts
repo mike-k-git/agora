@@ -53,6 +53,9 @@ const unusedAuth: AuthService = {
   async getCurrentUser() {
     throw new Error("Auth should not be used by memberships tests");
   },
+  async eraseAccount() {
+    throw new Error("Auth should not be used by memberships tests");
+  },
 };
 
 const unusedOrganizations: OrganizationsService = {

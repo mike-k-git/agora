@@ -274,6 +274,9 @@ const unusedAuth: AuthService = {
   async getCurrentUser() {
     throw new Error("Auth should not be used by invitations tests");
   },
+  async eraseAccount() {
+    throw new Error("Auth should not be used by invitations tests");
+  },
 };
 
 interface TestContext {

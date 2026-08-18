@@ -279,6 +279,9 @@ const unusedAuth: AuthService = {
   async getCurrentUser() {
     throw new Error("Auth should not be used by organizations tests");
   },
+  async eraseAccount() {
+    throw new Error("Auth should not be used by organizations tests");
+  },
 };
 
 async function withTestApp(
