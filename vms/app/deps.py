@@ -1,5 +1,7 @@
 import uuid
 from collections.abc import AsyncIterable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 import jwt
@@ -12,7 +14,7 @@ from web3 import AsyncWeb3
 from web3.contract import AsyncContract
 
 from app.auth import verify_token
-from app.config import TokenPolicy, settings
+from app.config import USER_TOKEN_MAX_LIFETIME, TokenPolicy, settings
 from app.db import AsyncSessionLocal
 from app.models import Motion
 
@@ -74,7 +76,10 @@ type Creds = Annotated[HTTPAuthorizationCredentials, Depends(require_bearer)]
 
 
 def _verify_token(
-    creds: Creds, policy: TokenPolicy, key: EllipticCurvePublicKey
+    creds: Creds,
+    policy: TokenPolicy,
+    key: EllipticCurvePublicKey,
+    max_lifetime: timedelta | None = None,
 ) -> dict[str, Any]:
     try:
         claims = verify_token(
@@ -83,6 +88,7 @@ def _verify_token(
             audience=policy.audience_key,
             issuer=settings.issuer,
             typ=policy.typ,
+            max_lifetime=max_lifetime,
         )
     except jwt.InvalidTokenError as exc:
         raise HTTPException(
@@ -93,10 +99,24 @@ def _verify_token(
     return claims
 
 
-async def current_user_id(request: Request, creds: Creds) -> uuid.UUID:
-    claims = _verify_token(creds, settings.user_token, request.app.state.user_key)
+@dataclass(frozen=True, slots=True)
+class Caller:
+    user_id: uuid.UUID
+    exp: datetime
+
+
+async def current_caller(request: Request, creds: Creds) -> Caller:
+    claims = _verify_token(
+        creds,
+        settings.user_token,
+        request.app.state.user_key,
+        USER_TOKEN_MAX_LIFETIME,
+    )
     try:
-        return uuid.UUID(claims["sub"])
+        return Caller(
+            user_id=uuid.UUID(claims["sub"]),
+            exp=datetime.fromtimestamp(claims["exp"], tz=UTC),
+        )
     except ValueError as exc:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
@@ -110,5 +130,11 @@ async def current_service(request: Request, creds: Creds) -> str:
     return claims["sub"]
 
 
-CurrentUserDep = Annotated[uuid.UUID, Depends(current_user_id)]
+async def current_erasure_caller(request: Request, creds: Creds) -> str:
+    claims = _verify_token(creds, settings.erasure_token, request.app.state.erasure_key)
+    return claims["sub"]
+
+
+CurrentUserDep = Annotated[Caller, Depends(current_caller)]
 CurrentServiceDep = Annotated[str, Depends(current_service)]
+ErasureCallerDep = Annotated[str, Depends(current_erasure_caller)]

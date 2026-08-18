@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Identity,
+    Index,
     Numeric,
     String,
     UniqueConstraint,
@@ -62,12 +63,13 @@ class RosterEntry(Base):
     __tablename__ = "roster_entry"
     __table_args__ = (
         UniqueConstraint("motion_id", "user_id", name="uc_roster_user_idempotency"),
+        Index("ix_roster_entry_user_id", "user_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     motion_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("motion.id"))
     unit_id: Mapped[uuid.UUID] = mapped_column()
-    user_id: Mapped[uuid.UUID] = mapped_column()
+    user_id: Mapped[uuid.UUID | None] = mapped_column()
     weight: Mapped[Decimal] = mapped_column(Numeric(10, 4))
 
 
@@ -117,3 +119,14 @@ class Decision(Base):
     anchored_tx: Mapped[str] = mapped_column(String(255))
     sealed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     signature: Mapped[str] = mapped_column(String(255))
+
+
+class ErasedSubject(Base):
+    __tablename__ = "erased_subject"
+    __table_args__ = (Index("ix_erased_subject_event_id", "event_id", unique=True),)
+
+    subject_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    erased_at: Mapped[str] = mapped_column(String(24))
+    event_id: Mapped[uuid.UUID] = mapped_column()
+    type: Mapped[str] = mapped_column(String(255))
+    schema_version: Mapped[int] = mapped_column()

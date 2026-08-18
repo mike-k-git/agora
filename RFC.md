@@ -18,7 +18,7 @@ A condo/homeowners association management platform with cryptographically verifi
 | Core backend | Node.js 24, TypeScript, Fastify 5 |
 | Voting engine | Python 3.14, FastAPI, Pydantic v2 |
 | ORM / DB driver | Prisma 7 (Core); SQLAlchemy 2.0 async and asyncpg (VMS) |
-| Database | PostgreSQL 18 (Core); PostgreSQL 16 (VMS) |
+| Database | PostgreSQL 18 (Core); PostgreSQL 18 (VMS) |
 | Database migrations | Prisma (Core); Alembic (VMS) |
 | Task queue | SAQ (async background jobs, retries, dead-letter queue) |
 | Blockchain | Solidity smart contract on Avalanche Fuji; AsyncWeb3 for anchoring Merkle commitments |
@@ -470,7 +470,7 @@ null while still comparing the frozen unit and weight.
 VMS must provide two observable serialization guarantees: once it acknowledges
 the erasure event, no later ballot from that subject can commit; and a cast or
 withdraw request whose `exp` plus verification leeway passed while waiting
-cannot commit. It therefore revalidates roster authority and temporal claims at
+cannot commit. It therefore establishes roster authority and temporal validity at
 its serialization point, not only when parsing the request. Motion-before-subject
 locks and holding the subject lock through ballot commit are the current
 proposal for issue #81, not a settled implementation requirement; the VMS

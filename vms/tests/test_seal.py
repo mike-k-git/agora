@@ -398,9 +398,10 @@ async def test_interleave_seal(
             )
         )
 
-        # tasks wait here because inserting a ballot_event or withdraw need a lock on
-        # the motion row, which conflicts with s1's FOR UPDATE lock. This only proves
-        # there is blocking. The 409 response below proves the ballot/withdraw was
+        # tasks wait here on the motion row's FOR UPDATE, held by s1. each first
+        # takes FOR SHARE on its own roster row in get_voter_entry, which conflicts
+        # with nothing here, and holds it for the whole wait. this only proves there
+        # is blocking. the 409 response below proves the ballot/withdraw was
         # rejected, not just delayed.
 
         await asyncio.sleep(0.2)

@@ -1,13 +1,21 @@
+import asyncio
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any, Callable, Coroutine
 
 import pytest
+import pytest_asyncio
+from fastapi import status
+from httpx import Response
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import BallotEvent, Choice, Motion, MotionStatus
+from app.deps import CHALLENGE_INVALID_TOKEN
+from app.fixtures import FIXTURE_ROSTER
+from app.models import BallotEvent, Choice, Motion, MotionStatus, RosterEntry
 from app.queries import get_live_ballots, lock_motion
+from app.routers import motion as motion_router
 from app.schemas import RosterRow
 from tests.auth_helpers import bearer, user_token
 
@@ -761,3 +769,100 @@ async def test_lock_motion_sees_committed_status_change(
             await s2.commit()
         await lock_motion(motion_id=motion.id, session=s1)
         assert motion.motion_status == MotionStatus.sealing
+
+
+@pytest_asyncio.fixture
+async def expired_under_lock(
+    monkeypatch, client, sessionmaker_factory, make_motion, auth_keys
+):
+    async def _run(
+        *,
+        precast: bool,
+        request: Callable[[uuid.UUID, str], Coroutine[Any, Any, Response]],
+    ):
+        motion = await make_motion()
+        user = FIXTURE_ROSTER[0].user_id
+
+        if precast:
+            cast = await client.post(
+                f"/motions/{motion.id}/ballots",
+                json={"choice": "yes"},
+                headers=bearer(user_token(user)),
+            )
+            assert cast.status_code == status.HTTP_201_CREATED
+
+        monkeypatch.setattr(motion_router, "JWT_LEEWAY", timedelta(0))
+
+        async with sessionmaker_factory() as competitor:
+            await competitor.execute(
+                select(RosterEntry)
+                .where(RosterEntry.motion_id == motion.id, RosterEntry.user_id == user)
+                .with_for_update()
+            )
+            task = asyncio.create_task(
+                request(
+                    motion.id, user_token(user, exp_delta=timedelta(milliseconds=300))
+                )
+            )
+            await asyncio.sleep(0.5)
+            await competitor.commit()
+            return motion, await task
+
+    return _run
+
+
+def assert_invalid_token(r):
+    assert r.status_code == status.HTTP_401_UNAUTHORIZED
+    assert r.json()["detail"] == "invalid_token"
+    assert r.headers["WWW-Authenticate"] == CHALLENGE_INVALID_TOKEN
+
+
+async def test_expired_token_on_withdraw_returns_401(
+    expired_under_lock, sessionmaker_factory, client, auth_keys
+):
+    motion, r = await expired_under_lock(
+        precast=True,
+        request=lambda id, tok: client.delete(
+            f"/motions/{id}/ballots", headers=bearer(tok)
+        ),
+    )
+    assert_invalid_token(r)
+    async with sessionmaker_factory() as checker:
+        ballots = (
+            await checker.scalars(
+                select(BallotEvent).where(
+                    BallotEvent.motion_id == motion.id,
+                    BallotEvent.unit_id == FIXTURE_ROSTER[0].unit_id,
+                )
+            )
+        ).all()
+        assert len(ballots) == 1
+        assert ballots[0].choice == Choice.yes
+
+
+async def test_expired_token_returns_401(
+    client,
+    sessionmaker_factory,
+    auth_keys,
+    expired_under_lock,
+):
+    motion, r = await expired_under_lock(
+        precast=False,
+        request=lambda id, tok: client.post(
+            f"/motions/{id}/ballots",
+            json={"choice": "yes"},
+            headers=bearer(tok),
+        ),
+    )
+    assert_invalid_token(r)
+
+    async with sessionmaker_factory() as checker:
+        ballots = (
+            await checker.scalars(
+                select(BallotEvent).where(
+                    BallotEvent.unit_id == FIXTURE_ROSTER[0].unit_id,
+                    BallotEvent.motion_id == motion.id,
+                )
+            )
+        ).all()
+        assert ballots == []

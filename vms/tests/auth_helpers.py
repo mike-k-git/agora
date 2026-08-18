@@ -32,15 +32,20 @@ def mint(
     aud: str,
     typ: str,
     sub: uuid.UUID | str,
-    exp_delta=timedelta(minutes=5),
+    exp_delta=timedelta(minutes=4),  # under USER_TOKEN_MAX_LIFETIME, off its boundary
+    iat: bool = False,
 ) -> str:
+    now = datetime.now(tz=UTC)
+    payload = {
+        "iss": iss,
+        "aud": aud,
+        "sub": str(sub),
+        "exp": now + exp_delta,
+    }
+    if iat:
+        payload["iat"] = now
     return jwt.encode(
-        {
-            "iss": iss,
-            "aud": aud,
-            "sub": str(sub),
-            "exp": datetime.now(tz=UTC) + exp_delta,
-        },
+        payload,
         private_pem,
         algorithm="ES256",
         headers={"typ": typ},
@@ -57,13 +62,17 @@ def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def user_token(sub: uuid.UUID | str) -> str:
+def user_token(
+    sub: uuid.UUID | str, exp_delta: timedelta = timedelta(minutes=4)
+) -> str:
     return mint(
         USER_PRIVATE_KEY,
         iss="core",
         aud="cast-withdraw",
         typ="voting-user+jwt",
         sub=sub,
+        exp_delta=exp_delta,
+        iat=True,
     )
 
 
@@ -72,6 +81,16 @@ def service_token() -> str:
         SERVICE_PRIVATE_KEY,
         iss="core",
         aud="open-seal",
+        typ="voting-service+jwt",
+        sub="core",
+    )
+
+
+def erasure_token() -> str:
+    return mint(
+        SERVICE_PRIVATE_KEY,
+        iss="core",
+        aud="account-erasure",
         typ="voting-service+jwt",
         sub="core",
     )

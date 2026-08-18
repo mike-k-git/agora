@@ -9,8 +9,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from app import chain
-from app.config import settings
+from app.config import JWT_LEEWAY, settings
 from app.deps import (
+    CHALLENGE_INVALID_TOKEN,
     ContractDep,
     CurrentServiceDep,
     CurrentUserDep,
@@ -31,6 +32,7 @@ from app.models import (
     BallotEvent,
     Choice,
     Decision,
+    ErasedSubject,
     Motion,
     MotionStatus,
     RosterCommitment,
@@ -114,12 +116,41 @@ async def open_motion(
 
     is_new = not roster_entries
 
+    tombstoned = set(
+        (
+            await session.scalars(
+                select(ErasedSubject.subject_id).where(
+                    ErasedSubject.subject_id.in_([e.user_id for e in body.roster])
+                )
+            )
+        ).all()
+    )
+
     if not is_new:
+        raced = {e.user_id for e in roster_entries if e.user_id in tombstoned}
+
+        if raced:
+            logger.warning(
+                "motion %s carries %d erased subjects in roster_entry.user_id",
+                motion.id,
+                len(raced),
+            )
+
         old_roster = {
-            (e.user_id, e.unit_id, canonical_weight(e.weight)) for e in roster_entries
+            (
+                None if e.user_id in tombstoned else e.user_id,
+                e.unit_id,
+                canonical_weight(e.weight),
+            )
+            for e in roster_entries
         }
         new_roster = {
-            (e.user_id, e.unit_id, canonical_weight(e.weight)) for e in body.roster
+            (
+                None if e.user_id in tombstoned else e.user_id,
+                e.unit_id,
+                canonical_weight(e.weight),
+            )
+            for e in body.roster
         }
 
         if old_roster != new_roster:
@@ -135,10 +166,17 @@ async def open_motion(
         return {"tx_hash": roster_commitment.anchored_tx}
 
     if is_new:
+        if tombstoned:
+            logger.warning(
+                "open command for motion %s named %d tombstoned subjects",
+                motion.id,
+                len(tombstoned),
+            )
+
         for entry in body.roster:
             roster_entry = RosterEntry(
                 motion_id=motion.id,
-                user_id=entry.user_id,
+                user_id=None if entry.user_id in tombstoned else entry.user_id,
                 unit_id=entry.unit_id,
                 weight=entry.weight,
             )
@@ -211,10 +249,17 @@ async def cast_ballot(
 ) -> BallotReceipt:
 
     entry = await get_voter_entry(
-        motion_id=motion.id, user_id=current_user, session=session
+        motion_id=motion.id, user_id=current_user.user_id, session=session
     )
 
     motion = await lock_motion(motion_id=motion.id, session=session)
+
+    if current_user.exp + JWT_LEEWAY < datetime.now(tz=UTC):
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            detail="invalid_token",
+            headers={"WWW-Authenticate": CHALLENGE_INVALID_TOKEN},
+        )
 
     if motion.motion_status != MotionStatus.open:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
@@ -235,7 +280,7 @@ async def cast_ballot(
     ballot_event = BallotEvent(
         motion_id=motion.id,
         unit_id=entry.unit_id,
-        user_id=current_user,
+        user_id=current_user.user_id,
         choice=choice,
         weight=weight,
         salt=salt.hex(),
@@ -259,10 +304,17 @@ async def withdraw(
     motion: MotionDep,
 ):
     entry = await get_voter_entry(
-        motion_id=motion.id, user_id=current_user, session=session
+        motion_id=motion.id, user_id=current_user.user_id, session=session
     )
 
     motion = await lock_motion(motion_id=motion.id, session=session)
+
+    if current_user.exp + JWT_LEEWAY < datetime.now(tz=UTC):
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            detail="invalid_token",
+            headers={"WWW-Authenticate": CHALLENGE_INVALID_TOKEN},
+        )
 
     if motion.motion_status != MotionStatus.open:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
@@ -281,7 +333,7 @@ async def withdraw(
     ballot_event = BallotEvent(
         motion_id=motion.id,
         unit_id=entry.unit_id,
-        user_id=current_user,
+        user_id=current_user.user_id,
         choice=Choice.withdrawn,
         weight=weight,
         salt=salt.hex(),
@@ -499,7 +551,9 @@ async def published_roster(
 
     entries = (
         await session.scalars(
-            select(RosterEntry).where(RosterEntry.motion_id == motion.id)
+            select(RosterEntry)
+            .where(RosterEntry.motion_id == motion.id)
+            .order_by(RosterEntry.unit_id)
         )
     ).all()
 

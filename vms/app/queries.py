@@ -1,13 +1,29 @@
 import uuid
+from contextlib import contextmanager
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.merkle import ballot_leaf, commitment
-from app.models import BallotEvent, Choice, Motion, RosterEntry
+from app.models import BallotEvent, Choice, ErasedSubject, Motion, RosterEntry
 
 LATEST_FIRST = (BallotEvent.seq.desc(),)
+
+LOCK_NOT_AVAILABLE = "55P03"
+
+
+@contextmanager
+def translate_lock_timeout():
+    try:
+        yield
+    except DBAPIError as e:
+        if getattr(e.orig, "sqlstate", None) != LOCK_NOT_AVAILABLE:
+            raise
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail="lock is not available"
+        ) from e
 
 
 async def latest_ballot(
@@ -24,11 +40,18 @@ async def latest_ballot(
 async def get_voter_entry(
     motion_id: uuid.UUID, user_id: uuid.UUID, session: AsyncSession
 ) -> RosterEntry:
-    entry = await session.scalar(
-        select(RosterEntry).where(
-            RosterEntry.motion_id == motion_id, RosterEntry.user_id == user_id
+    with translate_lock_timeout():
+        entry = await session.scalar(
+            select(RosterEntry)
+            .where(
+                RosterEntry.motion_id == motion_id,
+                RosterEntry.user_id == user_id,
+                ~select(ErasedSubject.subject_id)
+                .where(ErasedSubject.subject_id == user_id)
+                .exists(),
+            )
+            .with_for_update(read=True)
         )
-    )
 
     if entry is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="voter is not authorized")
@@ -59,9 +82,10 @@ def leaf_of(ballot: BallotEvent) -> bytes:
 
 
 async def lock_motion(motion_id: uuid.UUID, session: AsyncSession) -> Motion:
-    motion = await session.get(
-        Motion, motion_id, with_for_update=True, populate_existing=True
-    )
+    with translate_lock_timeout():
+        motion = await session.get(
+            Motion, motion_id, with_for_update=True, populate_existing=True
+        )
     if motion is None:
         raise RuntimeError("MotionDep resolved this row in the same transaction")
     return motion

@@ -1,9 +1,12 @@
 import enum
+import re
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_serializer
+from pydantic.alias_generators import to_camel
 
 from app.merkle import canonical_weight
 from app.models import Choice, MotionStatus, Outcome, QuorumBasis
@@ -98,3 +101,37 @@ class MotionState(BaseModel):
 
 class TxHash(BaseModel):
     tx_hash: str
+
+
+def _reject_uppercase(v: Any) -> Any:
+    if isinstance(v, str) and v != str(uuid.UUID(v)):
+        raise ValueError("uuid must be lowercase and hyphenated")
+    return v
+
+
+LowercaseUUID = Annotated[uuid.UUID, BeforeValidator(_reject_uppercase)]
+
+
+def _reject_malformed_erased_at(v: Any) -> Any:
+    if isinstance(v, str):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", v):
+            raise ValueError("timestamp must be formatted as 2026-08-11T10:00:00.000Z")
+        try:
+            datetime.strptime(v, "%Y-%m-%dT%H:%M:%S.%fZ")
+        except ValueError as exc:
+            raise ValueError("timestamp must be valid date time") from exc
+    return v
+
+
+FormattedErasedAt = Annotated[str, BeforeValidator(_reject_malformed_erased_at)]
+
+
+class AccountErased(BaseModel):
+    model_config = ConfigDict(
+        alias_generator=to_camel, populate_by_name=False, extra="forbid"
+    )
+
+    type: Literal["core.account-erased.v1"]
+    schema_version: Literal[1]
+    subject_id: LowercaseUUID
+    erased_at: FormattedErasedAt
