@@ -122,6 +122,34 @@ export const en = {
     registerTitle: "Create your account",
     registerSubtitle:
       "Your administrator assigns your unit after the account exists.",
+    newPassword: "Password",
+    newPasswordHint: "At least 8 characters.",
+    passwordConfirmation: "Repeat password",
+    inviteCode: "Invitation code",
+    inviteCodeOptional: "Optional",
+    inviteCodeHint: "If your administrator sent you one. Leave empty otherwise.",
+    createAccount: "Create account",
+    creatingAccount: "Creating account…",
+    registerDoneTitle: "Account created",
+    registerDoneBody:
+      "You are not in a building yet. Ask your administrator to add your unit, then sign in.",
+    registerDoneAction: "Go to sign in",
+    /* The signed-in-but-building-less state. Not an error — a waiting room. */
+    welcomeTitle: "You're signed in",
+    welcomeSignedInAs: "Signed in as",
+    welcomeWaitingTitle: "Waiting for a building",
+    welcomeWaitingBody:
+      "Agora is organised by building, and your account is not part of one yet. An administrator has to add you to a unit before there is anything to see.",
+    welcomeInvitedTitle: "Were you invited?",
+    welcomeInvitedBody:
+      "If an administrator sent you an invitation link, open it while signed in and you will be added automatically.",
+    welcomeOwnOrgTitle: "Do you manage a building?",
+    welcomeOwnOrgBody:
+      "You can ask for a building of your own. Once it is approved you become its administrator and can add units and residents yourself.",
+    welcomeOwnOrgAction: "Request a building",
+    welcomeOwnOrgUnavailable: "Not available yet",
+    welcomeSignOut: "Sign out",
+
     demoAccountsTitle: "Demo accounts",
     demoAccountsHint: "Click a row to fill the form.",
     demoRoleAdmin: "Administrator · owner of 2A",
@@ -168,11 +196,14 @@ export const en = {
     typeTenant: "Tenant vote",
     typeOwner: "Owner vote",
     statusDraft: "Draft",
+    statusInProgress: "Being prepared",
     statusPublished: "Published",
     statusOpen: "Open",
+    statusSealInProgress: "Sealing",
     statusClosedYes: "Passed",
     statusClosedNo: "Rejected",
-    statusCancelled: "Cancelled",
+    statusCancelledNoQuorum: "No quorum",
+    statusCancelledByAdmin: "Cancelled",
     statusSealFailed: "Seal failed",
     detail: {
       whatItMeans: "What your vote means",
@@ -351,6 +382,8 @@ export const en = {
     /** Weights are stored as quotas but read as percentages of the whole. */
     weightShare: "{value}%",
     weightShareLabel: "{value}% of the vote",
+    /** Read out where a percentage would be when no weight is on record. */
+    weightUnknownLabel: "Share of the vote not recorded",
     yourUnit: "Your unit",
     assignOwner: "Assign owner",
     assignTenant: "Assign tenant",

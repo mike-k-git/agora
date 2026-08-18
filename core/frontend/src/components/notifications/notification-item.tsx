@@ -6,7 +6,7 @@ import {
   RecordCard,
   RecordMeta,
   RecordTitle,
-} from "@/components/cards/record-card";
+} from "@/components/record-card";
 import { OrgBadge } from "@/components/org-badge";
 import { RelativeTime } from "@/components/relative-time";
 import type { AppNotification } from "@/lib/api/types";

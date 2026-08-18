@@ -5,6 +5,8 @@ import { ArrowLeftRight, ShieldOff } from "lucide-react";
 
 import { usePanelSwitch } from "@/components/sidebar/panel-switch";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { FormError } from "@/components/ui/form-field";
 import { useAuth } from "@/context/auth-context";
 import { t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
@@ -25,7 +27,7 @@ export function WrongPanel() {
   const { available, label, pending, error, switchTo } = usePanelSwitch();
 
   return (
-    <div className="flex flex-col items-start gap-3 rounded-xl border border-border bg-card p-5">
+    <Card className="flex flex-col items-start gap-3 p-5">
       <div className="flex items-center gap-2">
         <ShieldOff className="size-4 text-muted-foreground" aria-hidden />
         <span className="text-sm font-medium">{t.panel.wrongPanelTitle}</span>
@@ -50,10 +52,8 @@ export function WrongPanel() {
       </div>
 
       {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
+        <FormError>{error}</FormError>
       ) : null}
-    </div>
+    </Card>
   );
 }

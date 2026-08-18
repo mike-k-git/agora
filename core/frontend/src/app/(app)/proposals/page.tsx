@@ -9,7 +9,7 @@ import { FilePlus2, Plus } from "lucide-react";
 
 import { BuildingSelect, useTargetOrg } from "@/components/building-select";
 import { PageContainer, PageHeader } from "@/components/page-header";
-import { ProposalCard } from "@/components/proposal-card";
+import { ProposalCard } from "@/components/proposals/proposal-card";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,10 +20,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import {
+  FormField,
+  FormInput,
+  FormTextarea,
+  FormError,
+} from "@/components/ui/form-field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { Reaction } from "@/lib/api/types";
@@ -80,7 +83,7 @@ function ProposalList({ status }: { status: Status }) {
   if (data.length === 0) {
     return (
       <EmptyState
-        message={status === "open" ? t.proposals.emptyOpen : t.proposals.emptyArchived}
+        title={status === "open" ? t.proposals.emptyOpen : t.proposals.emptyArchived}
       />
     );
   }
@@ -156,50 +159,28 @@ function SubmitProposalDialog({
           className="flex flex-col gap-4"
         >
           {mustChoose ? (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="proposal-org">{t.organization.field}</Label>
-              <BuildingSelect
-                id="proposal-org"
-                aria-invalid={Boolean(errors.orgId)}
-                {...register("orgId")}
-              />
-              {errors.orgId ? (
-                <p className="text-xs text-destructive">{errors.orgId.message}</p>
-              ) : null}
-            </div>
+            <FormField label={t.organization.field} error={errors.orgId?.message}>
+              {(control) => <BuildingSelect {...register("orgId")} {...control} />}
+            </FormField>
           ) : null}
 
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="proposal-title">{t.proposals.fieldTitle}</Label>
-            <Input
-              id="proposal-title"
-              placeholder={t.proposals.fieldTitlePlaceholder}
-              aria-invalid={Boolean(errors.title)}
-              {...register("title")}
-            />
-            {errors.title ? (
-              <p className="text-xs text-destructive">{errors.title.message}</p>
-            ) : null}
-          </div>
+          <FormInput
+            label={t.proposals.fieldTitle}
+            placeholder={t.proposals.fieldTitlePlaceholder}
+            error={errors.title?.message}
+            {...register("title")}
+          />
 
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="proposal-body">{t.proposals.fieldBody}</Label>
-            <Textarea
-              id="proposal-body"
-              rows={6}
-              placeholder={t.proposals.fieldBodyPlaceholder}
-              aria-invalid={Boolean(errors.body)}
-              {...register("body")}
-            />
-            {errors.body ? (
-              <p className="text-xs text-destructive">{errors.body.message}</p>
-            ) : null}
-          </div>
+          <FormTextarea
+            label={t.proposals.fieldBody}
+            rows={6}
+            placeholder={t.proposals.fieldBodyPlaceholder}
+            error={errors.body?.message}
+            {...register("body")}
+          />
 
           {create.isError ? (
-            <p role="alert" className="text-sm text-destructive">
-              {create.error.message}
-            </p>
+            <FormError>{create.error.message}</FormError>
           ) : null}
         </form>
 
@@ -207,7 +188,7 @@ function SubmitProposalDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {t.common.cancel}
           </Button>
-          <Button type="submit" form="proposal-form" disabled={create.isPending}>
+          <Button type="submit" form="proposal-form" loading={create.isPending}>
             {create.isPending ? t.common.submitting : t.proposals.submitConfirm}
           </Button>
         </DialogFooter>

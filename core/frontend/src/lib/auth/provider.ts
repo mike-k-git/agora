@@ -1,34 +1,48 @@
 import "server-only";
 
 import type { AuthIdentity, Panel } from "@/lib/api/types";
-import { authenticate, switchOrganization, switchPanel } from "@/lib/mock/store";
+import { coreLogin, coreMe, coreRegister } from "@/lib/auth/core-client";
+import type { UpstreamCredential } from "@/lib/auth/session";
+import {
+  ApiError,
+  authenticate,
+  switchOrganization,
+  switchPanel,
+} from "@/lib/mock/store";
+import { mockDataEnabled } from "@/lib/api/data-mode";
+import { withDeveloperHint } from "@/lib/api/upstream";
+
+/**
+ * The result of signing in: who the viewer is, and the credential this app
+ * will use on their behalf when talking to the Core backend.
+ *
+ * `upstream` is null for the in-memory provider, which has no backend to hold
+ * a credential for.
+ */
+export type Authenticated = {
+  identity: AuthIdentity;
+  upstream: UpstreamCredential | null;
+};
 
 /**
  * Everything the app needs in order to know who the viewer is.
  *
- * This interface exists so that `src/lib/auth/actions.ts` never imports the
- * in-memory store directly. Swapping in the real backend means writing a
- * second implementation of these three methods and exporting it below —
- * the Server Actions, the session cookie and every component stay as they are.
- *
- * What the backend implementation will have to do differently:
- *
- *   `login`  — POST credentials, receive the backend's access/refresh tokens,
- *              then call its `/session` endpoint to get memberships. The
- *              tokens are stored alongside the identity in this app's own
- *              httpOnly cookie; they never reach the browser's JavaScript.
- *
- *   `setActiveOrganization` — the membership check must stay server-side, but
- *              it moves to the backend, which is the only place that can be
- *              trusted about who belongs where.
- *
- *   `resolveIdentity` — re-reads memberships so that a change made elsewhere
- *              (a unit sold, administrator rights granted) reaches an open
- *              session without a re-login.
+ * This interface exists so that `src/lib/auth/actions.ts` never talks to a
+ * store or an HTTP client directly. Swapping providers is the export at the
+ * bottom of this file — the Server Actions, the session cookie and every
+ * component stay as they are.
  */
 export type AuthProvider = {
   /** Returns the identity for valid credentials, or null. */
-  login(email: string, password: string): Promise<AuthIdentity | null>;
+  login(email: string, password: string): Promise<Authenticated | null>;
+
+  /**
+   * Creates an account. Deliberately returns nothing: registration does not
+   * start a session, because the new account has no building yet and would
+   * arrive at a shell with nothing in it. The person is sent to sign in once
+   * an administrator has given them a unit.
+   */
+  register(email: string, password: string): Promise<void>;
 
   /**
    * Re-resolves the identity against a different building. Must reject
@@ -51,7 +65,23 @@ export type AuthProvider = {
  */
 const mockAuthProvider: AuthProvider = {
   async login(email, password) {
-    return authenticate(email, password);
+    const identity = authenticate(email, password);
+    return identity ? { identity, upstream: null } : null;
+  },
+
+  async register() {
+    // The demo store is a fixed cast of residents with fixed units, and an
+    // account it cannot place in a building would be an account that can sign
+    // in and see nothing. Refusing says that; inventing a seventh resident
+    // would make the demo lie about what registration does.
+    throw new ApiError(
+      501,
+      withDeveloperHint(
+        "Accounts cannot be created in the demo. Sign in with one of the " +
+          "accounts listed on the sign-in page.",
+        "registration needs the Core backend: unset USE_MOCK_DATA",
+      ),
+    );
   },
 
   async setActiveOrganization(identity, orgId) {
@@ -64,8 +94,97 @@ const mockAuthProvider: AuthProvider = {
 };
 
 /**
- * Auth is deliberately all-or-nothing rather than per-domain like the data
- * endpoints: a half-migrated login would mean two sources of truth about who
- * the viewer is. Point this at the backend implementation in one commit.
+ * Backed by the Core backend, and by nothing else.
+ *
+ * The identity is exactly what Core will vouch for. Today that is an id and an
+ * email — `GET /auth/me` returns no name and no memberships — so every account
+ * that signs in here arrives belonging to no building, and `src/proxy.ts` sends
+ * it to `routes.welcome`.
+ *
+ * That is the honest state of the product, not a defect to work around. An
+ * earlier version filled the gap from the demo store, matched by email; since
+ * `POST /auth/register` on Core is public and unverified, registering a seeded
+ * demo address was enough to be handed that account's administrator rights.
+ * Guessing an email is not authorisation, so the mechanism is gone. Memberships
+ * now come from Core or they do not come at all.
+ *
+ * `docs/BACKEND-CONTRACT.md` §1.1 is what makes this provider return a session
+ * that can reach the app.
  */
-export const authProvider: AuthProvider = mockAuthProvider;
+const coreAuthProvider: AuthProvider = {
+  async login(email, password) {
+    // A wrong password surfaces as ApiError(401) from the backend, which
+    // `actions.ts` turns into the same message as any other refusal.
+    const credential = await coreLogin(email, password);
+    const user = await coreMe(credential.accessToken);
+
+    const upstream: UpstreamCredential = {
+      accessToken: credential.accessToken,
+      expiresAt: Date.now() + credential.expiresIn * 1000,
+      refreshToken: credential.refreshToken,
+      refreshExpiresAt: Date.parse(credential.refreshExpiresAt),
+    };
+
+    // `panel` has to be one of two values even when neither applies yet.
+    // "resident" is the harmless default: it grants nothing on its own, since
+    // every capability is resolved against a membership and there are none.
+    const identity: AuthIdentity = {
+      userId: user.id,
+      name: null,
+      email: user.email,
+      panel: "resident",
+      activeOrgId: null,
+      memberships: [],
+    };
+
+    return { identity, upstream };
+  },
+
+  async register(email, password) {
+    // No session follows. `POST /auth/register` creates a user with no
+    // membership; signing them straight in would land them on the welcome page
+    // having never asked for an account they cannot yet use. They sign in when
+    // they choose to — see `docs/BACKEND-CONTRACT.md` §1.4.
+    await coreRegister(email, password);
+  },
+
+  // Both switches re-resolve against memberships, which only Core can supply.
+  // Until it does, there is nothing to switch between and saying so plainly
+  // beats re-issuing a cookie that changes nothing.
+  async setActiveOrganization() {
+    throw new ApiError(
+      501,
+      withDeveloperHint(
+        "Switching buildings is not available yet.",
+        "GET /auth/me returns no memberships — see docs/BACKEND-CONTRACT.md §1.1",
+      ),
+    );
+  },
+
+  async setPanel() {
+    throw new ApiError(
+      501,
+      withDeveloperHint(
+        "Switching panels is not available yet.",
+        "GET /auth/me returns no memberships — see docs/BACKEND-CONTRACT.md §1.1",
+      ),
+    );
+  },
+};
+
+/**
+ * Who decides whether a password is right.
+ *
+ * Tied to the same switch as the data endpoints, and all-or-nothing on purpose:
+ * a half-migrated login would mean two sources of truth about who the viewer
+ * is, which is not a partial migration but a bug with two answers.
+ *
+ * The default direction is the safety property. Selecting the backend unless
+ * mock data was explicitly asked for means a missing or misspelled variable
+ * produces a login that *fails*, not one that quietly accepts the demo accounts
+ * — those are published on the sign-in page, so falling back to them on a
+ * misconfigured deployment would be an open door, not a fallback.
+ */
+export const authProvider: AuthProvider = mockDataEnabled()
+  ? mockAuthProvider
+  : coreAuthProvider;

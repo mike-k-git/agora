@@ -5,11 +5,12 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 
-import { MotionCard } from "@/components/motion-card";
+import { MotionCard } from "@/components/motions/motion-card";
 import { MotionAdminRow } from "@/components/motions/motion-admin-row";
 import { PageContainer, PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
@@ -29,7 +30,7 @@ function MotionList({ scope, asAdmin }: { scope: Scope; asAdmin: boolean }) {
   if (data.length === 0) {
     return (
       <EmptyState
-        message={scope === "active" ? t.motions.emptyActive : t.motions.emptyPast}
+        title={scope === "active" ? t.motions.emptyActive : t.motions.emptyPast}
       />
     );
   }
@@ -38,11 +39,11 @@ function MotionList({ scope, asAdmin }: { scope: Scope; asAdmin: boolean }) {
   // resident list is a ballot paper and says where the viewer's own vote stands.
   if (asAdmin) {
     return (
-      <div className="overflow-hidden rounded-xl border border-border bg-card">
+      <Card padding="none">
         {data.map((motion) => (
           <MotionAdminRow key={motion.id} motion={motion} />
         ))}
-      </div>
+      </Card>
     );
   }
 

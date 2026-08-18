@@ -4,15 +4,16 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Info } from "lucide-react";
 
-import { MotionCard } from "@/components/motion-card";
+import { MotionCard } from "@/components/motions/motion-card";
 import { MotionAdminRow } from "@/components/motions/motion-admin-row";
-import { NotificationItem } from "@/components/notification-item";
+import { NotificationItem } from "@/components/notifications/notification-item";
 import { OrgBadge } from "@/components/org-badge";
 import { PageContainer, PageHeader, Section } from "@/components/page-header";
-import { ProposalCard } from "@/components/proposal-card";
+import { ProposalCard } from "@/components/proposals/proposal-card";
 import { RelativeTime } from "@/components/relative-time";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { useAuth } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { AdminDashboard, MotionSummary, ResidentDashboard } from "@/lib/api/types";
@@ -21,10 +22,10 @@ import { t } from "@/lib/i18n";
 
 function StatTile({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-xl border border-border bg-card p-4">
+    <Card>
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 font-heading text-2xl font-semibold tabular-nums">{value}</p>
-    </div>
+    </Card>
   );
 }
 
@@ -48,7 +49,7 @@ function ResidentView({ data }: { data: ResidentDashboard }) {
         action={<ViewAll href={routes.motions} />}
       >
         {data.activeMotions.length === 0 ? (
-          <EmptyState message={t.dashboard.activeMotionsEmpty} />
+          <EmptyState title={t.dashboard.activeMotionsEmpty} />
         ) : (
           <div className="flex flex-col gap-3">
             {data.activeMotions.map((motion) => (
@@ -63,7 +64,7 @@ function ResidentView({ data }: { data: ResidentDashboard }) {
         action={<ViewAll href={routes.proposals} />}
       >
         {data.topProposals.length === 0 ? (
-          <EmptyState message={t.dashboard.topProposalsEmpty} />
+          <EmptyState title={t.dashboard.topProposalsEmpty} />
         ) : (
           <div className="flex flex-col gap-3">
             {data.topProposals.map((proposal) => (
@@ -78,7 +79,7 @@ function ResidentView({ data }: { data: ResidentDashboard }) {
         action={<ViewAll href={routes.notifications} />}
       >
         {data.recentNotifications.length === 0 ? (
-          <EmptyState message={t.dashboard.recentNotificationsEmpty} />
+          <EmptyState title={t.dashboard.recentNotificationsEmpty} />
         ) : (
           <div className="flex flex-col gap-3">
             {data.recentNotifications.map((notification) => (
@@ -111,10 +112,7 @@ function NeedsAttention({
   if (motions.length === 0) return null;
 
   return (
-    <div
-      role="alert"
-      className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 sm:p-5"
-    >
+    <Card role="alert" variant="destructive" padding="lg">
       <p className="flex items-center gap-2 font-medium text-destructive">
         <AlertTriangle className="size-4" aria-hidden />
         {title}
@@ -135,7 +133,7 @@ function NeedsAttention({
           </li>
         ))}
       </ul>
-    </div>
+    </Card>
   );
 }
 
@@ -162,13 +160,13 @@ function AdminView({ data }: { data: AdminDashboard }) {
 
       <Section title={t.admin.inFlight} action={<ViewAll href={routes.motions} />}>
         {data.inFlightMotions.length === 0 ? (
-          <EmptyState message={t.admin.inFlightEmpty} />
+          <EmptyState title={t.admin.inFlightEmpty} />
         ) : (
-          <div className="overflow-hidden rounded-xl border border-border bg-card">
+          <Card padding="none">
             {data.inFlightMotions.map((motion) => (
               <MotionAdminRow key={motion.id} motion={motion} />
             ))}
-          </div>
+          </Card>
         )}
 
         {/* Stated rather than merely absent: the silence about turnout is a
@@ -184,7 +182,7 @@ function AdminView({ data }: { data: AdminDashboard }) {
         action={<ViewAll href={routes.proposals} />}
       >
         {data.topProposals.length === 0 ? (
-          <EmptyState message={t.admin.proposalPressureEmpty} />
+          <EmptyState title={t.admin.proposalPressureEmpty} />
         ) : (
           <div className="flex flex-col gap-3">
             {data.topProposals.map((proposal) => (
@@ -196,9 +194,9 @@ function AdminView({ data }: { data: AdminDashboard }) {
 
       <Section title={t.admin.actionLog}>
         {data.actionLog.length === 0 ? (
-          <EmptyState message={t.admin.actionLogEmpty} />
+          <EmptyState title={t.admin.actionLogEmpty} />
         ) : (
-          <ul className="overflow-hidden rounded-xl border border-border bg-card">
+          <Card render={<ul />} padding="none">
             {data.actionLog.map((entry) => (
               <li
                 key={entry.id}
@@ -215,7 +213,7 @@ function AdminView({ data }: { data: AdminDashboard }) {
                 />
               </li>
             ))}
-          </ul>
+          </Card>
         )}
       </Section>
     </div>

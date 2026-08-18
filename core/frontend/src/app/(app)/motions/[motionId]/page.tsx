@@ -14,6 +14,7 @@ import { PageContainer, Section } from "@/components/page-header";
 import { RelativeTime } from "@/components/relative-time";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { MotionDetail } from "@/lib/api/types";
@@ -30,14 +31,14 @@ function ChoiceMeaning({ motion }: { motion: MotionDetail }) {
 
   return (
     <Section title={t.motions.detail.whatItMeans}>
-      <dl className="divide-y divide-border rounded-xl border border-border bg-card">
+      <Card render={<dl />} padding="none" className="divide-y divide-border">
         {rows.map((row) => (
           <div key={row.label} className="grid gap-1 p-4 sm:grid-cols-[8rem_1fr] sm:gap-4">
             <dt className="text-sm font-medium">{row.label}</dt>
             <dd className="text-sm text-muted-foreground text-pretty">{row.text}</dd>
           </div>
         ))}
-      </dl>
+      </Card>
     </Section>
   );
 }
@@ -99,16 +100,18 @@ export default function MotionDetailPage({
           </header>
 
           {data.status === "SEAL_FAILED" ? (
-            <p
+            <Card
+              render={<p />}
               role="alert"
-              className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+              variant="destructive"
+              className="text-sm text-destructive"
             >
               {t.motions.detail.sealFailedNotice}
-            </p>
+            </Card>
           ) : null}
 
           {data.cancellationReason ? (
-            <div className="rounded-xl border border-border bg-muted/50 p-4">
+            <Card variant="subtle">
               <p className="flex items-center gap-2 text-sm font-medium">
                 <Ban className="size-4" aria-hidden />
                 {t.motions.detail.cancelled}
@@ -116,7 +119,7 @@ export default function MotionDetailPage({
               <p className="mt-1.5 text-sm text-muted-foreground text-pretty">
                 {data.cancellationReason}
               </p>
-            </div>
+            </Card>
           ) : null}
 
           <p className="font-doc text-base leading-relaxed text-pretty">
@@ -129,7 +132,7 @@ export default function MotionDetailPage({
 
           {data.attachment ? (
             <Section title={t.motions.detail.attachment}>
-              <div className="flex items-center gap-3 rounded-xl border border-border bg-card p-4">
+              <Card className="flex items-center gap-3">
                 <Paperclip className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                 <span className="min-w-0 flex-1 truncate text-sm">
                   {data.attachment.name}
@@ -137,7 +140,7 @@ export default function MotionDetailPage({
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {data.attachment.sizeLabel}
                 </span>
-              </div>
+              </Card>
             </Section>
           ) : null}
 
@@ -147,9 +150,9 @@ export default function MotionDetailPage({
           {canVote ? (
             <VotingPanel motion={data} />
           ) : data.status === "OPEN" ? (
-            <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground text-pretty">
+            <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
               {t.motions.detail.votingIsResidentOnly}
-            </p>
+            </Card>
           ) : null}
 
           {data.decision ? <MotionResult decision={data.decision} /> : null}

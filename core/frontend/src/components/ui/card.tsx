@@ -1,31 +1,94 @@
-import * as React from "react"
+import { mergeProps } from "@base-ui/react/merge-props"
+import { useRender } from "@base-ui/react/use-render"
+import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
 
+/**
+ * The panel every screen is built out of.
+ *
+ * It replaced twenty-six hand-written `<div>`s that carried the same four
+ * utility classes and had already drifted apart — three paddings, two dashed
+ * backgrounds, two ideas of what a focusable card looks like. The variants
+ * below are those differences, named.
+ *
+ * `render` is what lets one component be a `<div>`, a `<ul>`, a `<dl>` and a
+ * `<p>`: a panel holding rows must be a list, and a panel holding one sentence
+ * must be a paragraph. Forcing them all into `<div>` would trade a real
+ * accessibility signal for a smaller API.
+ */
+const cardVariants = cva("rounded-xl border", {
+  variants: {
+    variant: {
+      default: "border-border bg-card",
+      /** A quieter block inside content: a cancellation reason, an archive note. */
+      subtle: "border-border bg-muted/50",
+      /** Archived, repealed, inactive: present, but no longer in play. */
+      muted: "border-border bg-card/50",
+      /** Unread, or otherwise asking for the viewer's attention. */
+      accent: "border-primary/30 bg-accent/40",
+      /** Something failed, or is about to be destroyed. */
+      destructive: "border-destructive/30 bg-destructive/5",
+      /** Nothing here yet, or an action offered rather than a record shown. */
+      dashed: "border-dashed border-border bg-card/40",
+    },
+    padding: {
+      /**
+       * The card's children reach its edges — rows, list items, definition
+       * lists. They bring their own padding, and the corners have to clip them
+       * or the first row squares off the top of the card.
+       */
+      none: "overflow-hidden",
+      sm: "p-3",
+      default: "p-4",
+      lg: "p-4 sm:p-5",
+    },
+    interactive: {
+      true: "transition-colors hover:border-primary/40 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
+      false: "",
+    },
+  },
+  defaultVariants: {
+    variant: "default",
+    padding: "default",
+    interactive: false,
+  },
+})
+
 function Card({
   className,
-  size = "default",
+  variant,
+  padding,
+  interactive,
+  render,
   ...props
-}: React.ComponentProps<"div"> & { size?: "default" | "sm" }) {
-  return (
-    <div
-      data-slot="card"
-      data-size={size}
-      className={cn(
-        "group/card flex flex-col gap-(--card-spacing) overflow-hidden rounded-xl bg-card py-(--card-spacing) text-sm text-card-foreground ring-1 ring-foreground/10 [--card-spacing:--spacing(4)] has-data-[slot=card-footer]:pb-0 has-[>img:first-child]:pt-0 data-[size=sm]:[--card-spacing:--spacing(3)] data-[size=sm]:has-data-[slot=card-footer]:pb-0 *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl",
-        className
-      )}
-      {...props}
-    />
-  )
+}: useRender.ComponentProps<"div"> & VariantProps<typeof cardVariants>) {
+  return useRender({
+    defaultTagName: "div",
+    props: mergeProps<"div">(
+      {
+        className: cn(cardVariants({ variant, padding, interactive }), className),
+      },
+      props
+    ),
+    render,
+    state: { slot: "card" },
+  })
 }
 
+/**
+ * A titled strip at the top of a card, separated from the body.
+ *
+ * Most panels in this app take their heading from `Section` instead, which sits
+ * outside the card and groups several of them. Use this only when the heading
+ * belongs to one panel and has to travel with it.
+ */
 function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-header"
       className={cn(
-        "group/card-header @container/card-header grid auto-rows-min items-start gap-1 rounded-t-xl px-(--card-spacing) has-data-[slot=card-action]:grid-cols-[1fr_auto] has-data-[slot=card-description]:grid-rows-[auto_auto] [.border-b]:pb-(--card-spacing)",
+        "flex items-start justify-between gap-3 border-b border-border pb-3",
         className
       )}
       {...props}
@@ -33,47 +96,21 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
+function CardTitle({ className, ...props }: React.ComponentProps<"h3">) {
   return (
-    <div
+    <h3
       data-slot="card-title"
-      className={cn(
-        "font-heading text-base leading-snug font-medium group-data-[size=sm]/card:text-sm",
-        className
-      )}
+      className={cn("font-heading text-sm font-medium", className)}
       {...props}
     />
   )
 }
 
-function CardDescription({ className, ...props }: React.ComponentProps<"div">) {
+function CardDescription({ className, ...props }: React.ComponentProps<"p">) {
   return (
-    <div
+    <p
       data-slot="card-description"
-      className={cn("text-sm text-muted-foreground", className)}
-      {...props}
-    />
-  )
-}
-
-function CardAction({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card-action"
-      className={cn(
-        "col-start-2 row-span-2 row-start-1 self-start justify-self-end",
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
-function CardContent({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card-content"
-      className={cn("px-(--card-spacing)", className)}
+      className={cn("text-sm text-muted-foreground text-pretty", className)}
       {...props}
     />
   )
@@ -84,7 +121,7 @@ function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card-footer"
       className={cn(
-        "flex items-center rounded-b-xl border-t bg-muted/50 p-(--card-spacing)",
+        "flex flex-wrap items-center gap-3 border-t border-border pt-3",
         className
       )}
       {...props}
@@ -92,12 +129,4 @@ function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-export {
-  Card,
-  CardHeader,
-  CardFooter,
-  CardTitle,
-  CardAction,
-  CardDescription,
-  CardContent,
-}
+export { Card, CardHeader, CardTitle, CardDescription, CardFooter, cardVariants }

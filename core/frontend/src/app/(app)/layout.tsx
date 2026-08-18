@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 
-import { AppShell } from "@/components/app-shell";
-import { Providers } from "@/components/providers";
+import { AppShell } from "@/components/layout/app-shell";
+import { Providers } from "@/components/layout/providers";
+import { hasBuilding } from "@/lib/api/types";
 import { getSession } from "@/lib/auth/session";
 import { routes } from "@/lib/routes";
 
@@ -20,6 +21,10 @@ export default async function AppLayout({
 }) {
   const session = await getSession();
   if (!session) redirect(routes.login);
+  // The shell itself needs a building: the switcher, the panel switcher and
+  // every navigation item are per building. Rendering it for an account that
+  // belongs to none would produce an app-shaped page with nothing in it.
+  if (!hasBuilding(session)) redirect(routes.welcome);
 
   return (
     <Providers session={session}>

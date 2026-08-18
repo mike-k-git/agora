@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Ban, RefreshCw } from "lucide-react";
+import { Ban, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -13,8 +13,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { Card } from "@/components/ui/card";
+import { FormError, FormTextarea } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import type { MotionDetail } from "@/lib/api/types";
 import { isPast } from "@/lib/format";
@@ -56,7 +56,7 @@ export function MotionAdminActions({ motion }: { motion: MotionDetail }) {
   if (!canCancel && !canSeal) return null;
 
   return (
-    <div className="rounded-xl border border-dashed border-border bg-card/60 p-4">
+    <Card variant="dashed">
       <h2 className="font-heading text-sm font-semibold">
         {t.motions.detail.adminActions}
       </h2>
@@ -70,7 +70,7 @@ export function MotionAdminActions({ motion }: { motion: MotionDetail }) {
         ) : null}
 
         {canSeal ? (
-          <Button variant="outline" disabled={seal.isPending} onClick={() => seal.mutate()}>
+          <Button variant="outline" loading={seal.isPending} onClick={() => seal.mutate()}>
             <RefreshCw aria-hidden />
             {motion.status === "SEAL_FAILED"
               ? t.motions.detail.retrySeal
@@ -86,10 +86,7 @@ export function MotionAdminActions({ motion }: { motion: MotionDetail }) {
       ) : null}
 
       {seal.isError ? (
-        <p role="alert" className="mt-3 flex items-center gap-2 text-sm text-destructive">
-          <AlertCircle className="size-4 shrink-0" aria-hidden />
-          {seal.error.message}
-        </p>
+        <FormError className="mt-3">{seal.error.message}</FormError>
       ) : null}
 
       <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
@@ -101,21 +98,16 @@ export function MotionAdminActions({ motion }: { motion: MotionDetail }) {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="cancel-reason">{t.motions.detail.cancelReason}</Label>
-            <Textarea
-              id="cancel-reason"
-              rows={4}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              placeholder={t.motions.detail.cancelReasonPlaceholder}
-            />
-          </div>
+          <FormTextarea
+            label={t.motions.detail.cancelReason}
+            rows={4}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder={t.motions.detail.cancelReasonPlaceholder}
+          />
 
           {cancelMotion.isError ? (
-            <p role="alert" className="text-sm text-destructive">
-              {cancelMotion.error.message}
-            </p>
+            <FormError>{cancelMotion.error.message}</FormError>
           ) : null}
 
           <DialogFooter>
@@ -124,7 +116,8 @@ export function MotionAdminActions({ motion }: { motion: MotionDetail }) {
             </Button>
             <Button
               variant="destructive"
-              disabled={reason.trim().length < MIN_REASON_LENGTH || cancelMotion.isPending}
+              disabled={reason.trim().length < MIN_REASON_LENGTH}
+              loading={cancelMotion.isPending}
               onClick={() => cancelMotion.mutate()}
             >
               {t.motions.detail.cancelConfirm}
@@ -132,6 +125,6 @@ export function MotionAdminActions({ motion }: { motion: MotionDetail }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </Card>
   );
 }

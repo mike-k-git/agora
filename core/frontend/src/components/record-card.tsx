@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 
+import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 /**
@@ -18,15 +19,8 @@ import { cn } from "@/lib/utils";
  * of the three needed something the others do not — and they all do.
  */
 
+/** The tones a record can carry. They are `Card` variants, named for records. */
 type Tone = "default" | "muted" | "accent";
-
-const TONE: Record<Tone, string> = {
-  default: "border-border bg-card",
-  /** Archived, repealed, inactive: present, but no longer in play. */
-  muted: "border-border bg-card/50",
-  /** Unread, or otherwise asking for the viewer's attention. */
-  accent: "border-primary/30 bg-accent/40",
-};
 
 /**
  * `href` makes the whole card a link. Leave it off when the card contains
@@ -44,23 +38,29 @@ export function RecordCard({
   className?: string;
   children: ReactNode;
 }) {
-  const shell = cn("block rounded-xl border p-4 transition-colors sm:p-5", TONE[tone], className);
-
   if (!href) {
-    return <article className={shell}>{children}</article>;
+    return (
+      <Card
+        render={<article />}
+        variant={tone}
+        padding="lg"
+        className={cn("block", className)}
+      >
+        {children}
+      </Card>
+    );
   }
 
   return (
-    <Link
-      href={href}
-      className={cn(
-        shell,
-        "group hover:border-primary/40",
-        "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
-      )}
+    <Card
+      render={<Link href={href} />}
+      variant={tone}
+      padding="lg"
+      interactive
+      className={cn("group block", className)}
     >
       {children}
-    </Link>
+    </Card>
   );
 }
 
@@ -144,10 +144,10 @@ export function RecordNote({
   children: ReactNode;
 }) {
   return (
-    <div className={cn("mt-3 rounded-lg border border-border bg-muted/50 p-3", className)}>
+    <Card variant="subtle" padding="sm" className={cn("mt-3 rounded-lg", className)}>
       <p className="text-xs font-medium text-muted-foreground">{label}</p>
       <p className="mt-1 text-sm text-pretty">{children}</p>
-    </div>
+    </Card>
   );
 }
 

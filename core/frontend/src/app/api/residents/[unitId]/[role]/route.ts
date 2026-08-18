@@ -1,4 +1,7 @@
+import { mockDataEnabled } from "@/lib/api/data-mode";
 import { parseBody, withScope } from "@/lib/api/handler";
+import type { UnitDetail } from "@/lib/api/types";
+import { proxyJson, upstreamAuth } from "@/lib/api/upstream";
 import { assignResidentSchema } from "@/lib/schemas/resident";
 import { ApiError, assignResident, removeResident } from "@/lib/mock/store";
 
@@ -19,9 +22,23 @@ export async function PUT(
   { params }: { params: Promise<{ unitId: string; role: string }> },
 ) {
   const { unitId, role } = await params;
+
   return withScope(async (viewer) => {
+    const seat = parseRole(role);
     const { email } = await parseBody(request, assignResidentSchema);
-    return assignResident(viewer, unitId, parseRole(role), email);
+    if (mockDataEnabled()) return assignResident(viewer, unitId, seat, email);
+
+    // The seat is addressed, not created: assigning it twice is the same
+    // request twice, hence PUT. An email with no account is expected to raise
+    // an invite upstream rather than fail — see `docs/BACKEND-CONTRACT.md` §2.1.
+    return proxyJson<UnitDetail>(
+      `/units/${encodeURIComponent(unitId)}/${seat}`,
+      {
+        ...(await upstreamAuth(viewer)),
+        method: "PUT",
+        body: JSON.stringify({ email }),
+      },
+    );
   });
 }
 
@@ -30,5 +47,14 @@ export async function DELETE(
   { params }: { params: Promise<{ unitId: string; role: string }> },
 ) {
   const { unitId, role } = await params;
-  return withScope((viewer) => removeResident(viewer, unitId, parseRole(role)));
+
+  return withScope(async (viewer) => {
+    const seat = parseRole(role);
+    if (mockDataEnabled()) return removeResident(viewer, unitId, seat);
+
+    return proxyJson<UnitDetail>(`/units/${encodeURIComponent(unitId)}/${seat}`, {
+      ...(await upstreamAuth(viewer)),
+      method: "DELETE",
+    });
+  });
 }

@@ -1,6 +1,7 @@
 import { CheckCircle2, XCircle } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import type { MotionDecision } from "@/lib/api/types";
 import { formatDateTime, percentage } from "@/lib/format";
 import { fill, t } from "@/lib/i18n";
@@ -51,7 +52,7 @@ export function MotionResult({ decision }: { decision: MotionDecision }) {
   const { participatedWeight, totalEligibleWeight } = decision;
 
   return (
-    <div className="rounded-xl border border-border bg-card p-4 sm:p-5">
+    <Card padding="lg">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-heading text-sm font-semibold">{t.motions.detail.results}</h2>
         <Badge
@@ -112,6 +113,6 @@ export function MotionResult({ decision }: { decision: MotionDecision }) {
           </dd>
         </div>
       </dl>
-    </div>
+    </Card>
   );
 }

@@ -9,8 +9,8 @@ import { PageContainer, PageHeader, Section } from "@/components/page-header";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Card } from "@/components/ui/card";
+import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import { updateProfileSchema, type UpdateProfileValues } from "@/lib/schemas/settings";
 import { t } from "@/lib/i18n";
@@ -62,41 +62,38 @@ export default function SettingsPage() {
       {data ? (
         <div className="mt-6 flex flex-col gap-8">
           <Section title={t.settings.profile}>
-            <form
-              onSubmit={handleSubmit((values) => updateProfile.mutate(values))}
-              noValidate
-              className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:p-5"
-            >
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="name">{t.settings.displayName}</Label>
-                <Input
-                  id="name"
-                  aria-invalid={Boolean(errors.name)}
-                  {...register("name")}
+            <Card
+              render={
+                <form
+                  onSubmit={handleSubmit((values) => updateProfile.mutate(values))}
+                  noValidate
                 />
-                {errors.name ? (
-                  <p className="text-xs text-destructive">{errors.name.message}</p>
-                ) : null}
-              </div>
+              }
+              padding="lg"
+              className="flex flex-col gap-4"
+            >
+              <FormInput
+                label={t.settings.displayName}
+                error={errors.name?.message}
+                {...register("name")}
+              />
 
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="email">{t.settings.email}</Label>
-                <Input id="email" value={data.email} readOnly disabled />
-                {data.authProvider === "oauth" ? (
-                  <p className="text-xs text-muted-foreground">
-                    {t.settings.emailReadOnly}
-                  </p>
-                ) : null}
-              </div>
+              <FormInput
+                label={t.settings.email}
+                value={data.email}
+                readOnly
+                disabled
+                description={
+                  data.authProvider === "oauth" ? t.settings.emailReadOnly : undefined
+                }
+              />
 
               {updateProfile.isError ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {updateProfile.error.message}
-                </p>
+                <FormError>{updateProfile.error.message}</FormError>
               ) : null}
 
               <div className="flex items-center gap-3">
-                <Button type="submit" disabled={!isDirty || updateProfile.isPending}>
+                <Button type="submit" disabled={!isDirty} loading={updateProfile.isPending}>
                   {updateProfile.isPending ? t.common.saving : t.common.save}
                 </Button>
                 {updateProfile.isSuccess ? (
@@ -105,11 +102,11 @@ export default function SettingsPage() {
                   </span>
                 ) : null}
               </div>
-            </form>
+            </Card>
           </Section>
 
           <Section title={t.settings.security}>
-            <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:p-5">
+            <Card padding="lg" className="flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="size-4 text-muted-foreground" aria-hidden />
@@ -135,11 +132,11 @@ export default function SettingsPage() {
               </div>
 
               <BackendPendingNote />
-            </div>
+            </Card>
           </Section>
 
           <Section title={t.settings.dataTitle}>
-            <div className="flex flex-col gap-4 rounded-xl border border-destructive/30 bg-destructive/5 p-4 sm:p-5">
+            <Card variant="destructive" padding="lg" className="flex flex-col gap-4">
               <p className="text-sm text-pretty">{t.settings.deleteDescription}</p>
 
               <dl className="grid gap-4 sm:grid-cols-2">
@@ -169,7 +166,7 @@ export default function SettingsPage() {
               </div>
 
               <BackendPendingNote />
-            </div>
+            </Card>
           </Section>
         </div>
       ) : null}

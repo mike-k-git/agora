@@ -3,7 +3,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import type { ZodType } from "zod";
 
-import { getSession } from "@/lib/auth/session";
+import { getSession, touchSession } from "@/lib/auth/session";
 import {
   toScopedViewer,
   toViewer,
@@ -14,10 +14,28 @@ import { ApiError } from "@/lib/mock/store";
 
 function toErrorResponse(error: unknown): NextResponse {
   if (error instanceof ApiError) {
+    // A 4xx is the caller's problem and the response already says so. A 5xx is
+    // this deployment's problem — an unreachable backend, a missing endpoint, a
+    // configuration nobody set — and whoever runs the stack has to see it in
+    // the log rather than hear about it from the one person whose request
+    // happened to hit it.
+    if (error.status >= 500) {
+      console.error(`[api] ${error.status} — ${error.message}`);
+    }
     return NextResponse.json({ detail: error.message }, { status: error.status });
   }
-  console.error("Unhandled route handler error:", error);
-  return NextResponse.json({ detail: "Unexpected server error." }, { status: 500 });
+
+  // Anything that is not an ApiError escaped without being described, so its
+  // text is not fit to show: it can carry a query, a path or a stack. The
+  // console gets the whole thing, the response gets a sentence.
+  console.error("[api] unhandled route handler error:", error);
+  return NextResponse.json(
+    {
+      detail:
+        "Something went wrong on our side. Nothing you did caused it — try again in a moment.",
+    },
+    { status: 500 },
+  );
 }
 
 /**
@@ -38,6 +56,12 @@ export async function withSession<T>(
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   }
 
+  // An authenticated API call is the app's definition of "still working", and
+  // this is where the idle window is pushed forward. It costs nothing until the
+  // session is past halfway, and it is why someone mid-task is never signed out
+  // from under themselves.
+  await touchSession();
+
   try {
     return NextResponse.json(await fn(toViewer(identity)));
   } catch (error) {
@@ -46,13 +70,22 @@ export async function withSession<T>(
 }
 
 /**
- * The aggregate counterpart of `withSession`, for the two endpoints that read
- * across buildings — the dashboard and notifications.
+ * The counterpart of `withSession` for everything the "all buildings" switch
+ * can be pointed at — which, in practice, is most of the app: the dashboard,
+ * notifications, motions, proposals, bylaws and the resident directory all have
+ * a list the viewer expects to span their buildings.
  *
- * Everything else keeps `withSession`, which refuses the aggregate scope. That
- * split is the whole guarantee: an endpoint cannot accidentally leak a second
- * building's data by forgetting to filter, because it never receives more than
- * one building to begin with.
+ * `withSession` is the narrower of the two and is kept for the handful of
+ * endpoints that are meaningless without one building — chat, settings, the
+ * session itself. It refuses the aggregate scope outright.
+ *
+ * **A `ScopedViewer` is not a licence to read everything.** Its `role` is the
+ * panel's coarse role: in the aggregate scope `roleOf` sees no membership and
+ * answers "admin" for the admin panel. Rights are held per building, so a
+ * handler that needs a capability must resolve it against each membership —
+ * `roleOf(viewer.panel, membership)` — the way `src/app/api/residents/route.ts`
+ * does. Checking `viewer.role` once would wave through buildings where the
+ * account administers nothing.
  */
 export async function withScope<T>(
   fn: (viewer: ScopedViewer) => T | Promise<T>,
@@ -61,6 +94,8 @@ export async function withScope<T>(
   if (!identity) {
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   }
+
+  await touchSession();
 
   try {
     return NextResponse.json(await fn(toScopedViewer(identity)));

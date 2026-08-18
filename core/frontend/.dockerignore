@@ -1,0 +1,26 @@
+# The build context is this directory, so the repository root's .dockerignore
+# does not apply here.
+
+# Installed on the host, for the host. Copying it over the layer `npm ci` just
+# built would be slow at best and wrong at worst: sharp and unrs-resolver ship
+# platform-specific binaries.
+node_modules
+
+# Build output. The image builds its own.
+.next
+out
+build
+*.tsbuildinfo
+
+# Secrets and local overrides never belong in an image.
+.env
+.env.*
+!.env.example
+
+.git
+.gitignore
+.DS_Store
+npm-debug.log*
+coverage
+README.md
+docs

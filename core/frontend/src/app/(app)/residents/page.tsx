@@ -23,7 +23,8 @@ function UnitRow({
 }: {
   unit: UnitSummary;
   isOwnUnit: boolean;
-  share: number;
+  /** Null when no weight is recorded, which is not the same as a zero share. */
+  share: number | null;
 }) {
   const inactive = unit.status === "inactive";
 
@@ -69,9 +70,13 @@ function UnitRow({
             immediately, and it is what the number actually is. */}
         <span
           className="text-xs tabular-nums text-muted-foreground"
-          aria-label={fill(t.residents.weightShareLabel, { value: share })}
+          aria-label={
+            share === null
+              ? t.residents.weightUnknownLabel
+              : fill(t.residents.weightShareLabel, { value: share })
+          }
         >
-          {inactive
+          {inactive || share === null
             ? t.common.notAvailable
             : fill(t.residents.weightShare, { value: share })}
         </span>
@@ -97,7 +102,7 @@ export default function ResidentsPage() {
    */
   const totalByOrg = new Map<string, number>();
   for (const unit of data ?? []) {
-    if (unit.status !== "active") continue;
+    if (unit.status !== "active" || unit.votingWeight === null) continue;
     totalByOrg.set(unit.org.id, (totalByOrg.get(unit.org.id) ?? 0) + unit.votingWeight);
   }
 
@@ -121,7 +126,7 @@ export default function ResidentsPage() {
         {isError ? (
           <ErrorState message={error.message} onRetry={() => refetch()} />
         ) : null}
-        {data?.length === 0 ? <EmptyState message={t.residents.empty} /> : null}
+        {data?.length === 0 ? <EmptyState title={t.residents.empty} /> : null}
 
         {data && data.length > 0 ? (
           <div className="flex flex-col gap-2">
@@ -130,7 +135,11 @@ export default function ResidentsPage() {
                 key={unit.id}
                 unit={unit}
                 isOwnUnit={unit.id === org?.unitId}
-                share={percentage(unit.votingWeight, totalByOrg.get(unit.org.id) ?? 0)}
+                share={
+                  unit.votingWeight === null
+                    ? null
+                    : percentage(unit.votingWeight, totalByOrg.get(unit.org.id) ?? 0)
+                }
               />
             ))}
           </div>

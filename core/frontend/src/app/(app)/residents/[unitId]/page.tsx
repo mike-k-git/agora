@@ -11,6 +11,7 @@ import { ErrorState, LoadingState } from "@/components/states";
 import { WrongPanel } from "@/components/wrong-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { UnitParticipation, VoteChoice } from "@/lib/api/types";
@@ -98,7 +99,7 @@ export default function UnitDetailPage({
   const totalWeight =
     units
       ?.filter((u) => u.status === "active" && u.org.id === data?.org.id)
-      .reduce((sum, u) => sum + u.votingWeight, 0) ?? 0;
+      .reduce((sum, u) => sum + (u.votingWeight ?? 0), 0) ?? 0;
 
   if (!canView) {
     return (
@@ -139,7 +140,7 @@ export default function UnitDetailPage({
               ) : null}
             </div>
 
-            <dl className="mt-4 grid gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-3">
+            <Card render={<dl />} className="mt-4 grid gap-4 sm:grid-cols-3">
               <div>
                 <dt className="text-xs text-muted-foreground">{t.residents.owner}</dt>
                 <dd className="mt-0.5 text-sm">
@@ -155,42 +156,46 @@ export default function UnitDetailPage({
               <div>
                 <dt className="text-xs text-muted-foreground">{t.residents.weight}</dt>
                 <dd className="mt-0.5 text-sm tabular-nums">
-                  {data.status === "inactive"
+                  {data.status === "inactive" || data.votingWeight === null
                     ? t.common.notAvailable
                     : fill(t.residents.weightShare, {
                         value: percentage(data.votingWeight, totalWeight),
                       })}
                 </dd>
               </div>
-            </dl>
+            </Card>
           </header>
 
           {canAssign ? (
             <Section title={t.residents.manage}>
               {data.status === "inactive" ? (
-                <p className="rounded-xl border border-border bg-muted/50 p-4 text-sm text-muted-foreground text-pretty">
+                <Card
+                  render={<p />}
+                  variant="subtle"
+                  className="text-sm text-muted-foreground text-pretty"
+                >
                   {t.residents.inactiveNotice}
-                </p>
+                </Card>
               ) : null}
-              <div className="overflow-hidden rounded-xl border border-border bg-card">
+              <Card padding="none">
                 <ResidentSeat unit={data} role="owner" />
                 <ResidentSeat unit={data} role="tenant" />
-              </div>
+              </Card>
             </Section>
           ) : null}
 
           <Section title={t.residents.detail.participation}>
             {data.participation.length === 0 ? (
-              <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
+              <Card render={<p />} className="text-sm text-muted-foreground">
                 {t.residents.detail.participationEmpty}
-              </p>
+              </Card>
             ) : (
               <>
-                <ul className="overflow-hidden rounded-xl border border-border bg-card">
+                <Card render={<ul />} padding="none">
                   {data.participation.map((entry) => (
                     <ParticipationRow key={entry.motionId} entry={entry} />
                   ))}
-                </ul>
+                </Card>
                 {!data.isOwnUnit ? (
                   <p className="text-xs text-muted-foreground">
                     {t.residents.detail.choicePrivate}

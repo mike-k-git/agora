@@ -23,6 +23,7 @@ import type {
   DashboardSummary,
   MotionAmendment,
   MotionDetail,
+  MotionStatus,
   MotionSummary,
   OrgMembership,
   OrgRef,
@@ -38,6 +39,7 @@ import type {
   VoteChoice,
 } from "@/lib/api/types";
 import { ALL_BUILDINGS, canUsePanel, panelMemberships } from "@/lib/api/types";
+import { byBuildingThen, compareRecordNumber } from "@/lib/api/ordering";
 import { can, denialMessage, roleOf, type Capability } from "@/lib/auth/permissions";
 import type { ScopedViewer, Viewer } from "@/lib/auth/viewer";
 import * as seed from "@/lib/mock/seed";
@@ -205,13 +207,29 @@ export function buildIdentity(
   };
 }
 
+/**
+ * Who an administrative log entry names.
+ *
+ * The log records what a person did, so it needs something that identifies
+ * them. `name` is null until Core serves one; the email is the only other
+ * thing that does, and an entry attributed to nobody is worse than one
+ * attributed to an address.
+ */
+function actorName(viewer: Viewer): string {
+  return viewer.name ?? viewer.email;
+}
+
 /** Returns the identity for valid credentials, or null. */
 export function authenticate(email: string, password: string): AuthIdentity | null {
-  const account = db.accounts.find(
-    (a) => a.email.toLowerCase() === email.trim().toLowerCase(),
-  );
+  const account = findAccountByEmail(email);
   if (!account || account.password !== password) return null;
   return buildIdentity(account);
+}
+
+function findAccountByEmail(email: string): seed.AccountRecord | undefined {
+  return db.accounts.find(
+    (a) => a.email.toLowerCase() === email.trim().toLowerCase(),
+  );
 }
 
 /**
@@ -262,7 +280,10 @@ export function switchPanel(identity: AuthIdentity, panel: Panel): AuthIdentity 
     );
   }
 
-  return buildIdentity(account, { panel, activeOrgId: identity.activeOrgId });
+  return buildIdentity(account, {
+    panel,
+    activeOrgId: identity.activeOrgId ?? undefined,
+  });
 }
 
 /**
@@ -290,7 +311,29 @@ function requireUnit(viewer: Viewer): string {
 /* Motions                                                             */
 /* ------------------------------------------------------------------ */
 
-const ACTIVE_STATUSES = new Set(["PUBLISHED", "OPEN"]);
+/**
+ * Where each status sits in the two lists a resident sees.
+ *
+ * Typed as a full `Record` rather than a set of the interesting ones so that a
+ * status added to `MotionStatus` cannot quietly land in "past" — the compiler
+ * asks where it belongs.
+ *
+ *   unpublished  the administrator's workspace; hidden unless they can publish
+ *   active       on the ballot or about to be
+ *   past         decided, abandoned or failed
+ */
+const MOTION_SCOPE: Record<MotionStatus, "unpublished" | "active" | "past"> = {
+  DRAFT: "unpublished",
+  IN_PROGRESS: "unpublished",
+  PUBLISHED: "active",
+  OPEN: "active",
+  SEAL_IN_PROGRESS: "past",
+  CLOSED_YES: "past",
+  CLOSED_NO: "past",
+  CANCELLED_NO_QUORUM: "past",
+  CANCELLED_BY_ADMIN: "past",
+  SEAL_FAILED: "past",
+};
 
 /**
  * Drafts belong to whoever can publish them. Tying this to the capability
@@ -385,11 +428,11 @@ function listMotionsIn(
     .filter((m) => m.organizationId === viewer.orgId)
     .map(openIfDue)
     .filter((m) => {
-      // A draft is the administrator's workspace, not a decision yet.
-      if (m.status === "DRAFT") return canSeeDrafts(viewer);
-      return scope === "active"
-        ? ACTIVE_STATUSES.has(m.status)
-        : !ACTIVE_STATUSES.has(m.status);
+      // An unpublished motion is the administrator's workspace, not a
+      // decision yet, so it appears in neither list for anyone else.
+      const where = MOTION_SCOPE[m.status];
+      if (where === "unpublished") return canSeeDrafts(viewer);
+      return where === scope;
     })
     .sort((a, b) =>
       scope === "active"
@@ -583,7 +626,7 @@ function createMotionIn(
     db.adminLog.unshift({
       id: newId("l"),
       organizationId: viewer.orgId,
-      actor: viewer.name,
+      actor: actorName(viewer),
       action: `Published motion “${input.title}”`,
       createdAt: now,
     });
@@ -606,14 +649,14 @@ function cancelMotionIn(
     throw new ApiError(409, "Only a published or open motion can be cancelled.");
   }
 
-  motion.status = "CANCELLED";
+  motion.status = "CANCELLED_BY_ADMIN";
   motion.cancellationReason = reason;
 
   const now = new Date().toISOString();
   db.adminLog.unshift({
     id: newId("l"),
     organizationId: viewer.orgId,
-    actor: viewer.name,
+    actor: actorName(viewer),
     action: `Cancelled motion “${motion.title}”`,
     createdAt: now,
   });
@@ -654,8 +697,13 @@ function sealMotionIn(viewer: Viewer, motionId: string): MotionDetail {
   const tally = recomputeTally(motion);
   tally.anchoredTx = `0x${Math.random().toString(16).slice(2, 6)}…${Math.random().toString(16).slice(2, 6)}`;
   motion.decision = tally;
-  motion.status =
-    tally.quorumMet && tally.yesWeight > tally.noWeight ? "CLOSED_YES" : "CLOSED_NO";
+  // A vote that missed quorum was not rejected — it did not happen, and the
+  // record has to say so. Only a quorate vote can produce a yes or a no.
+  motion.status = !tally.quorumMet
+    ? "CANCELLED_NO_QUORUM"
+    : tally.yesWeight > tally.noWeight
+      ? "CLOSED_YES"
+      : "CLOSED_NO";
 
   // Sealing is the only moment the rulebook changes, and only on a yes.
   if (motion.status === "CLOSED_YES") applyAmendment(motion);
@@ -674,7 +722,7 @@ function sealMotionIn(viewer: Viewer, motionId: string): MotionDetail {
   db.adminLog.unshift({
     id: newId("l"),
     organizationId: viewer.orgId,
-    actor: viewer.name,
+    actor: actorName(viewer),
     action: `${retrying ? "Re-sealed" : "Sealed"} motion “${motion.title}”`,
     createdAt: now,
   });
@@ -759,7 +807,7 @@ function pendingAmendmentFor(clauseId: string): PendingAmendment | null {
   const motion = db.motions
     .filter(
       (m) =>
-        ACTIVE_STATUSES.has(m.status) &&
+        MOTION_SCOPE[m.status] === "active" &&
         m.amendment !== null &&
         m.amendment.kind !== "new" &&
         m.amendment.clauseId === clauseId,
@@ -799,10 +847,6 @@ function toClauseSummary(clause: seed.ClauseRecord): ClauseSummary {
   };
 }
 
-function compareClauseNumber(a: string, b: string): number {
-  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
-}
-
 function listClausesIn(
   viewer: Viewer,
   includeRepealed: boolean,
@@ -810,7 +854,7 @@ function listClausesIn(
   return db.clauses
     .filter((c) => c.organizationId === viewer.orgId)
     .filter((c) => c.status === "active" || (includeRepealed && c.status === "repealed"))
-    .sort((a, b) => compareClauseNumber(a.clauseNumber, b.clauseNumber))
+    .sort((a, b) => compareRecordNumber(a.clauseNumber, b.clauseNumber))
     .map(toClauseSummary);
 }
 
@@ -972,7 +1016,7 @@ function archiveProposalIn(
   db.adminLog.unshift({
     id: newId("l"),
     organizationId: viewer.orgId,
-    actor: viewer.name,
+    actor: actorName(viewer),
     action: `Archived proposal “${record.title}”`,
     createdAt: now,
   });
@@ -1011,7 +1055,7 @@ function listUnitsIn(viewer: Viewer): UnitSummary[] {
   requireCan(viewer, "resident:view");
   return db.units
     .filter((u) => u.organizationId === viewer.orgId)
-    .sort((a, b) => compareClauseNumber(a.unitNumber, b.unitNumber))
+    .sort((a, b) => compareRecordNumber(a.unitNumber, b.unitNumber))
     .map(toUnitSummary);
 }
 
@@ -1028,7 +1072,7 @@ function getUnitIn(viewer: Viewer, unitId: string): UnitDetail {
   // voted in a live vote would leak information the roster does not publish.
   const participation: UnitParticipation[] = db.motions
     .filter((m) => m.organizationId === viewer.orgId)
-    .filter((m) => !ACTIVE_STATUSES.has(m.status) && m.status !== "DRAFT")
+    .filter((m) => MOTION_SCOPE[m.status] === "past")
     .filter((m) => rosterFor(m).some((u) => u.id === unit.id))
     .sort((a, b) => b.closesAt.localeCompare(a.closesAt))
     .map((motion) => {
@@ -1205,7 +1249,7 @@ function recordUnitChange(
   db.adminLog.unshift({
     id: newId("l"),
     organizationId: unit.organizationId,
-    actor: viewer.name,
+    actor: actorName(viewer),
     action,
     createdAt: now,
   });
@@ -1324,24 +1368,6 @@ function acrossScope<T>(scoped: ScopedViewer, fn: (viewer: Viewer) => T[]): T[] 
   return scoped.memberships.flatMap((membership) => fn(viewerFor(scoped, membership)));
 }
 
-/**
- * Orders records that came from several buildings.
- *
- * Motions and proposals interleave: "closing soonest" and "most supported" mean
- * the same thing everywhere, so mixing them is what the reader wants. Clauses
- * and units do not: `4.2` and `1A` exist in every building, and interleaving
- * them would produce a list where neighbouring rows are unrelated. Those group
- * by building first and let the badge on each card mark the seam.
- */
-function byBuildingThen<T extends { org: OrgRef }>(
-  records: T[],
-  within: (a: T, b: T) => number,
-): T[] {
-  return records.sort(
-    (a, b) => a.org.name.localeCompare(b.org.name) || within(a, b),
-  );
-}
-
 /* ------------------------------------------------------------------ */
 /* Motions — scope layer                                               */
 /* ------------------------------------------------------------------ */
@@ -1425,7 +1451,7 @@ export function listClauses(
 ): ClauseSummary[] {
   return byBuildingThen(
     acrossScope(scoped, (viewer) => listClausesIn(viewer, includeRepealed)),
-    (a, b) => compareClauseNumber(a.clauseNumber, b.clauseNumber),
+    (a, b) => compareRecordNumber(a.clauseNumber, b.clauseNumber),
   );
 }
 
@@ -1520,7 +1546,7 @@ export function archiveProposal(
 export function listUnits(scoped: ScopedViewer): UnitSummary[] {
   return byBuildingThen(
     acrossScope(scoped, listUnitsIn),
-    (a, b) => compareClauseNumber(a.unitNumber, b.unitNumber),
+    (a, b) => compareRecordNumber(a.unitNumber, b.unitNumber),
   );
 }
 
@@ -1751,6 +1777,6 @@ function listActiveClauseOptionsIn(
 ): { id: string; label: string }[] {
   return db.clauses
     .filter((c) => c.organizationId === viewer.orgId && c.status === "active")
-    .sort((a, b) => compareClauseNumber(a.clauseNumber, b.clauseNumber))
+    .sort((a, b) => compareRecordNumber(a.clauseNumber, b.clauseNumber))
     .map((c) => ({ id: c.id, label: `${c.clauseNumber} — ${c.title}` }));
 }

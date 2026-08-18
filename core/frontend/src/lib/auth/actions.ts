@@ -2,13 +2,20 @@
 
 import type { Panel } from "@/lib/api/types";
 import { ApiError } from "@/lib/mock/store";
+import { coreLogout } from "@/lib/auth/core-client";
 import { authProvider } from "@/lib/auth/provider";
-import { loginSchema, type LoginInput } from "@/lib/auth/schemas";
+import {
+  loginSchema,
+  registerSchema,
+  type LoginInput,
+  type RegisterInput,
+} from "@/lib/auth/schemas";
 import {
   clearSessionCookie,
   getSession,
-  setSessionCookie,
-  signSession,
+  getUpstreamCredential,
+  issueSession,
+  peekRefreshToken,
 } from "@/lib/auth/session";
 
 export type ActionResult = { ok: true } | { ok: false; message: string };
@@ -19,16 +26,88 @@ export async function login(input: LoginInput): Promise<ActionResult> {
     return { ok: false, message: "Enter a valid email address and password." };
   }
 
-  const identity = await authProvider.login(parsed.data.email, parsed.data.password);
-  if (!identity) {
+  let result;
+  try {
+    result = await authProvider.login(parsed.data.email, parsed.data.password);
+  } catch (error) {
+    // The Core provider refuses through ApiError — a wrong password, an
+    // unreachable backend, a missing bridge. All of them are things the person
+    // in front of the form needs told, not swallowed.
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+
+  if (!result) {
     return { ok: false, message: "Email or password is incorrect." };
   }
 
-  await setSessionCookie(await signSession(identity));
+  await issueSession(result.identity, result.upstream);
   return { ok: true };
 }
 
+/**
+ * Creates an account and leaves the viewer signed out.
+ *
+ * That is the whole flow on purpose: a new account belongs to no building, and
+ * an administrator has to place it in one before there is anything to see. The
+ * form says so rather than dropping someone into an empty shell.
+ */
+export async function register(input: RegisterInput): Promise<ActionResult> {
+  const parsed = registerSchema.safeParse(input);
+  if (!parsed.success) {
+    // The client already validated with the same schema, so reaching this means
+    // the form was bypassed. One sentence is enough — field-level messages are
+    // the form's job, and repeating them here would let a crafted request
+    // enumerate the rules.
+    return { ok: false, message: "Check the form and try again." };
+  }
+
+  // Accepted by the form, refused here, and deliberately not sent upstream:
+  // `POST /auth/register` takes `{email, password}` and nothing else, so a code
+  // would either be rejected as an unknown field or — worse — silently dropped,
+  // leaving someone convinced they had joined a building they had not.
+  if (parsed.data.inviteCode) {
+    return {
+      ok: false,
+      message:
+        "Invite codes are not accepted yet. Leave the field empty to create the " +
+        "account, and ask your administrator to add you to the building.",
+    };
+  }
+
+  try {
+    await authProvider.register(parsed.data.email, parsed.data.password);
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Ends the session here and, when there is one, upstream.
+ *
+ * Order matters: the refresh credential has to be read before the cookie is
+ * cleared, and the cookie has to be cleared whether or not Core answers. A
+ * viewer who cannot sign out because the backend is unreachable is worse off
+ * than one whose refresh family outlives the click — so the upstream call is
+ * best-effort and its failure is swallowed rather than shown.
+ *
+ * Without this, the refresh family stays valid for its full life after someone
+ * believes they have signed out, which is the whole point of having revocation.
+ */
 export async function logout(): Promise<ActionResult> {
+  const refreshToken = await peekRefreshToken();
+
+  if (refreshToken) {
+    try {
+      await coreLogout(refreshToken);
+    } catch {
+      // Logged upstream already. Signing out locally still has to happen.
+    }
+  }
+
   await clearSessionCookie();
   return { ok: true };
 }
@@ -51,7 +130,8 @@ export async function setActiveOrganization(orgId: string): Promise<ActionResult
 
   try {
     const next = await authProvider.setActiveOrganization(session, orgId);
-    await setSessionCookie(await signSession(next));
+    // Re-issuing the cookie must not drop the backend credential with it.
+    await issueSession(next, await getUpstreamCredential());
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return { ok: false, message: error.message };
@@ -77,7 +157,7 @@ export async function setPanel(panel: Panel): Promise<ActionResult> {
 
   try {
     const next = await authProvider.setPanel(session, panel);
-    await setSessionCookie(await signSession(next));
+    await issueSession(next, await getUpstreamCredential());
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return { ok: false, message: error.message };

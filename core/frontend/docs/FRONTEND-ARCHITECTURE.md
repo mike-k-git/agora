@@ -1,0 +1,352 @@
+# How this frontend is put together
+
+Orientation for anyone opening `core/frontend` for the first time, and a
+reference for anyone who has been away from it for a month.
+
+Read the first two sections before writing code. The rest is lookup.
+
+---
+
+## 1. The one thing that surprises people
+
+**This is not a Next.js app that talks to an API. It is a Next.js app that
+*is* an API.**
+
+Everything under `src/app/api/**` is a Backend-for-Frontend. The browser only
+ever calls this origin. It never sees the Core backend, never holds a Core
+token, and never sends an organization id.
+
+```
+browser  ──fetch("/api/motions")──▶  Route Handler        ──▶  Core backend
+                                     src/app/api/**            (Fastify)
+   ▲                                       │
+   │                                       ├─ reads the session cookie
+   └──────────── JSON ─────────────────────┤  (who, which panel, which building)
+                                           ├─ decides what that means
+                                           └─ attaches the Core bearer token
+```
+
+Three consequences worth internalising:
+
+1. **No CORS, no cross-site cookies, no token in client JavaScript.** The Core
+   access token lives inside this app's own httpOnly cookie
+   (`src/lib/auth/session.ts`) and is attached server-side.
+2. **The session lives here, not in Core.** Core holds a JWT and nothing else —
+   it cannot tell which panel the viewer is standing in. Anything that depends
+   on "which hat is the viewer wearing" is decided in a Route Handler.
+   `src/app/api/residents/route.ts` is the worked example.
+3. **Swapping the data source is one environment variable.** `USE_MOCK_DATA`
+   picks between the in-memory demo store and the real backend, and it is the
+   *only* switch — there is no per-endpoint opt-in.
+
+---
+
+## 2. Frontend Structure
+
+```
+src/
+├── app/                    Next.js App Router
+│   ├── (marketing)/        Public pages. Server components — 'use client' is banned here
+│   ├── (app)/              The signed-in product. Client components, data via TanStack Query
+│   ├── (dev)/              Component gallery. 404s in production
+│   ├── welcome/            Signed in, but part of no building yet
+│   └── api/                THE BFF. One Route Handler per endpoint
+│
+├── proxy.ts                Access control at the edge. (Next 16's renamed middleware)
+│
+├── components/
+│   ├── ui/                 shadcn primitives. Do not hand-write an equivalent
+│   ├── layout/             Shell, header, providers
+│   ├── sidebar/            Navigation, building switcher, panel switcher
+│   └── <domain>/           motions/, bylaws/, proposals/, residents/, notifications/
+│
+├── config/nav.ts           Navigation is generated from here, never written in JSX
+├── context/auth-context.tsx  Session → panel, active building, role. Client side
+│
+└── lib/
+    ├── api/
+    │   ├── types.ts        THE wire contract. Every payload shape
+    │   ├── client.ts       Browser → /api/**. Every call the UI can make
+    │   ├── handler.ts      withSession / withScope. Wraps every Route Handler
+    │   ├── upstream.ts     BFF → Core. proxyJson, error translation
+    │   ├── core-residents.ts  Adapter: Core's shape → UnitSummary
+    │   ├── ordering.ts     Cross-building sorting, shared by both data paths
+    │   └── data-mode.ts    The USE_MOCK_DATA switch
+    │
+    ├── auth/
+    │   ├── session.ts      The session cookie: sign, read, clear, refresh the credential
+    │   ├── secret.ts       Cookie name, TTL, signing secret. Edge-runtime safe
+    │   ├── provider.ts     Who decides whether a password is right
+    │   ├── core-client.ts  Core auth: login, register, refresh, logout, me
+    │   ├── actions.ts      Server Actions: login, register, logout, switches
+    │   ├── viewer.ts       Session → Viewer / ScopedViewer for one request
+    │   └── permissions.ts  THE capability matrix. Server and client read the same one
+    │
+    ├── mock/               The demo store: seed.ts (fixtures) + store.ts (selectors)
+    ├── i18n/               en.ts is the dictionary. No UI string in JSX
+    ├── schemas/            zod schemas for forms
+    └── routes.ts           Every path in the app. No string literal paths in JSX
+```
+
+---
+
+## 3. The lifecycle of one request
+
+Follow `/motions` from click to pixel. Every screen works this way.
+
+| # | Where | What happens |
+|---|---|---|
+| 1 | `src/proxy.ts` | Runs before anything. Verifies the cookie, redirects if absent, refuses admin-panel paths to a resident session |
+| 2 | `src/app/(app)/layout.tsx` | Server component. Reads the session again and hands it to `<Providers>` — so no client render ever happens without an identity |
+| 3 | `src/app/(app)/motions/page.tsx` | `'use client'`. `useQuery({ queryKey: queryKeys.motions(scope), queryFn: ... })` |
+| 4 | `src/lib/api/client.ts` | `api.getMotions(scope)` → `fetch("/api/motions?scope=…")` |
+| 5 | `src/app/api/motions/route.ts` | `withScope(...)`: resolves the session into a `ScopedViewer` |
+| 6a | `src/lib/mock/store.ts` | if `USE_MOCK_DATA=true` — selectors return the API-facing shape directly |
+| 6b | `src/lib/api/upstream.ts` | otherwise `proxyJson("/motions", auth)` with the bearer token |
+| 7 | `src/lib/api/handler.ts` | Wraps the result in JSON, converts `ApiError` into `{ detail }`, catches anything unexpected |
+
+**Nothing downstream of step 5 can tell which branch ran.** That is the design
+goal of the mock store: the client wrapper, the query key and the page are
+identical either way.
+
+### The two wrappers
+
+Every Route Handler is wrapped in exactly one of these:
+
+- **`withScope`** — the viewer may be looking at *all* their buildings. 18
+  handlers use it. The building switcher offers "all buildings" to anyone with
+  more than one, so every list it can be pointed at spans them.
+- **`withSession`** — this endpoint is meaningless without exactly one
+  building. 3 handlers use it (chat, settings, session). It refuses the
+  aggregate scope with a `409`.
+
+**A `ScopedViewer` is not a licence to read everything.** Its `role` is the
+*panel's* coarse role — in the aggregate scope `roleOf` sees no membership and
+answers `"admin"` for the admin panel. Rights are held per building, so a
+handler needing a capability must resolve it against each membership:
+
+```ts
+const managed = viewer.memberships.filter((m) =>
+  can(roleOf(viewer.panel, m), "resident:view"),
+);
+```
+
+Checking `viewer.role` once would wave through buildings where the account
+administers nothing.
+
+---
+
+## 4. The access model, in one page
+
+Two orthogonal ideas that are easy to conflate.
+
+### Panels
+
+`resident` and `admin`. **The same person switches between them.** Not a role,
+not a tier — a hat.
+
+The part that trips everyone up: **an administrator cannot vote, create a
+proposal, or react to one.** Not because they lack the right, but because those
+belong to the resident panel. Running a vote and taking part in it are separate
+jobs, and the record has to say which hat was on.
+
+### Per-building rights
+
+Administrator rights are held **per building**. Admin of one building is an
+ordinary resident in every other. That is why:
+
+- `OrgMembership` carries `isAdmin`, not the account
+- `Viewer` (one building) has a concrete `role`
+- `ScopedViewer` (many buildings) does **not** — it has `memberships[]`
+
+### Where each check lives
+
+| Layer | File | What it decides |
+|---|---|---|
+| Edge | `src/proxy.ts` | Can this session load this URL at all |
+| Route Handler | `src/lib/auth/permissions.ts` via `can()` | Can this viewer perform this operation, in this building |
+| UI | `useCan()` in `src/context/auth-context.tsx` | Should this button render |
+
+The UI check is **cosmetic**. It mirrors the same matrix so the screen does not
+offer what the server would refuse, but the server never trusts it.
+
+---
+
+## 5. Conventions that are enforced
+
+Breaking these is a review comment, not a preference.
+
+| Rule | Why |
+|---|---|
+| `(marketing)/` is server-only — no `'use client'` | Public pages must render without JS and without a session |
+| `(app)/` gets data only through TanStack Query | One cache, one set of loading/error states, one invalidation story |
+| Paths come from `src/lib/routes.ts` | A renamed route is one edit, not a grep |
+| Navigation is generated from `src/config/nav.ts` | The sidebar cannot drift from the panel model |
+| UI strings come from `src/lib/i18n/en.ts` | A second language is a new file, not a rewrite |
+| API types come from `src/lib/api/types.ts` | It is the contract with Core. Hand-written divergence is how two services stop agreeing |
+| UI primitives come from `src/components/ui/` (shadcn) | Write your own only when no analogue exists |
+| `any` is banned, TypeScript is strict | |
+| Every fetch and Server Action handles its errors | An unhandled rejection becomes a blank screen |
+| Forms are react-hook-form + a zod resolver from `src/lib/schemas/` | |
+
+### Every screen needs four states
+
+`loading` / `empty` / `error` / `content`. `src/components/states.tsx` has
+`LoadingState`, `EmptyState` and `ErrorState` — use them rather than inventing
+a spinner. `src/app/(app)/residents/page.tsx` is the canonical example.
+
+---
+
+## 6. Errors, and who each message is for
+
+`src/lib/api/upstream.ts` is worth reading in full once. It distinguishes cases
+that all look like "it broke" but call for different people:
+
+| Situation | Status | What the user is told |
+|---|---|---|
+| Nothing listening at the backend address | `503` | "cannot reach its backend right now — usually temporary" |
+| Backend up, route not built | `501` | says so plainly, so nobody debugs working code |
+| Backend refused with `{detail}` | passthrough | the backend's own sentence |
+| Backend refused without `{detail}` | passthrough | a sentence about what to do, not which layer failed |
+| Token rejected, or the session can no longer act | `401` | "Your session has expired. Sign in again." |
+
+Two audiences, told different things. The user gets no hostnames, no variable
+names, no stack traces. **In development only**, `withDeveloperHint` appends
+the actionable detail — `NODE_ENV` is inlined at build time, so in a production
+bundle those branches collapse and cannot leak.
+
+Route-not-found is distinguished from record-not-found by the error envelope:
+every real endpoint answers `{detail}`, a framework's own 404 does not.
+
+### The credential cycle, which is invisible on purpose
+
+Two clocks run at different speeds: the session survives up to an idle hour,
+the Core access token inside it **15 minutes**. Nothing in a Route Handler deals
+with the difference.
+
+`upstreamAuth` → `getUpstreamCredential` refreshes when the access token is
+within 30 seconds of expiring: it spends the refresh credential, re-issues the
+session cookie with the successor, and returns the new token. A handler only
+ever sees a credential that works, or `null`.
+
+Two things there are load-bearing:
+
+- **Refresh credentials rotate, and Core revokes the whole family on a replay.**
+  Concurrent refreshes are therefore collapsed into one in-flight call keyed by
+  the credential being spent. Remove that guard and a page firing four queries
+  at once signs the viewer out.
+- **Only Route Handlers and Server Actions may set cookies.** That is why the
+  refresh lives on this path and not in a Server Component; a page render
+  cannot re-issue the cookie and would throw.
+
+Signing out revokes the family upstream before clearing the cookie — best
+effort, because the cookie must be cleared even when Core is unreachable.
+
+### How long a session lasts
+
+Two limits, and the earlier one wins. Neither is a fixed lifetime from login,
+because a fixed lifetime is wrong in both directions at once — long enough that
+an abandoned laptop stays signed in, short enough to interrupt someone
+mid-sentence.
+
+| Limit | Value | Who decides |
+|---|---|---|
+| **idle window** | `AGORA_SESSION_IDLE_MINUTES`, default 60 | this app — it is a product decision |
+| **absolute ceiling** | `refreshExpiresAt`, 30 days today | **Core**, stated on every login and refresh |
+
+The ceiling is deliberately *not* an environment variable here. Core already
+says when the refresh family dies, and a second copy of that number would be a
+second source of truth about when a session ends — one that drifts silently the
+day either side changes.
+
+The idle window slides. `touchSession` in `withSession`/`withScope` re-issues
+the cookie once a session is past halfway through its window, so an
+authenticated API call is what counts as "still working". Every screen fetches
+through TanStack Query, so anyone doing anything produces several a minute,
+while a tab left open on a rendered page produces none. `issueSession` caps
+every deadline at the ceiling, so activity can postpone a sign-in but never
+abolish one.
+
+---
+
+## 7. The demo store
+
+`src/lib/mock/` is not a test fixture. It is a full second implementation:
+`seed.ts` holds the fixtures, `store.ts` holds ~1800 lines of selectors that
+enforce the same permission matrix and the same per-building scoping as the
+real thing.
+
+It exists so the product can be demonstrated and the UI developed against every
+state — including ones the backend cannot produce yet.
+
+**It is also a liability.** Every behaviour change has to be made twice, and
+It is also the only way to see the app in motion right now: a Core login
+carries no memberships, so it lands on the welcome page. See
+`docs/BACKEND-CONTRACT.md` §1.1.
+
+---
+
+## 8. Running it
+
+```sh
+npm run dev                       # backend mode; unreachable calls fail loudly
+USE_MOCK_DATA=true npm run dev    # demo store, no backend needed
+npm run check                     # lint + typecheck. Run before every commit
+```
+
+| Variable | Meaning |
+|---|---|
+| `AGORA_API_URL` | Where Core lives. Unset → every data call fails with a `500` saying so |
+| `USE_MOCK_DATA` | `"true"` and nothing else enables the demo store |
+| `AGORA_SESSION_IDLE_MINUTES` | How long a session survives **without activity**. Default 60, accepted range 5–1440. A value outside it fails loudly rather than defaulting |
+| `JWT_SECRET` | Signs the session cookie. **Required in production** — the app refuses to start without it rather than fall back to the published dev secret |
+
+
+### Running on the host and in the stack at the same time
+
+You can. `docker-compose.dev.yml` gives the container its own volume for
+`/app/.next`, so the two builds no longer share state.
+
+That volume is load-bearing, and the failure it prevents is worth knowing
+because it does not look like a build problem. `./core/frontend` is bind-mounted
+into the container, so without the volume Next's dev state lives on the host and
+is shared with any `npm run dev` or `npm run build` run there. Two dev servers
+writing one state directory leave **routes that plainly exist in the source
+answering 404** — `/` keeps working, `/login` and `/register` stop, and nothing
+in either log says why. The app cannot report the problem, because as far as it
+knows the route is simply not there.
+
+If you ever see that symptom, the recovery is:
+
+```sh
+rm -rf core/frontend/.next
+docker restart agora-core-frontend-1
+```
+
+The same shielding is already applied to `/app/node_modules`, and for the same
+reason: anything the container generates inside the bind mount has to be given
+somewhere of its own to put it.
+
+---
+
+## 9. Where to start reading
+
+Adding a screen? In this order:
+
+1. `src/lib/api/types.ts` — what shape you are rendering
+2. `src/lib/auth/permissions.ts` — who is allowed to see it
+3. `src/app/api/<domain>/route.ts` — the closest existing handler
+4. `src/app/(app)/residents/page.tsx` — a page with all four states and
+   cross-building rendering handled
+
+Two files repay reading even when you are not changing them:
+`src/lib/api/upstream.ts` (how failures are classified) and
+`src/lib/api/handler.ts` (the scoping guarantee).
+
+---
+
+## 10. Related documents
+
+- `docs/BACKEND-CONTRACT.md` — what this app needs from Core, and what is missing
+- `docs/INTEGRATION-STATUS.md` — what is wired today, endpoint by endpoint
+- `docs/FRONTEND-REVIEW.md` — known risks and maintainability work

@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 
 import { SearchTypeBadge } from "@/components/badges";
-import { RecordCard, RecordBody, RecordMeta } from "@/components/cards/record-card";
+import { RecordCard, RecordBody, RecordMeta } from "@/components/record-card";
 import { OrgBadge } from "@/components/org-badge";
 import { PageContainer } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
@@ -22,11 +22,11 @@ function SearchResults({ query }: { query: string }) {
     enabled,
   });
 
-  if (!enabled) return <EmptyState message={t.search.prompt} />;
+  if (!enabled) return <EmptyState title={t.search.prompt} />;
   // `isPending` stays true for a disabled query, so it is only meaningful here.
   if (isPending) return <LoadingState rows={3} />;
   if (isError) return <ErrorState message={error.message} onRetry={() => refetch()} />;
-  if (data.length === 0) return <EmptyState message={t.search.empty} />;
+  if (data.length === 0) return <EmptyState title={t.search.empty} />;
 
   return (
     <>

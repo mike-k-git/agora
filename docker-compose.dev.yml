@@ -22,9 +22,13 @@ services:
     volumes:
       - ./core/frontend:/app
       - /app/node_modules
+      # Next keeps its dev build state in .next. Without a volume of its own it
+      # would live on the host inside the bind mount, shared with any `npm run
+      # dev` or `npm run build` run there — and two dev servers writing one
+      # state directory leave routes that exist in the source answering 404.
+      - /app/.next
     ports:
-      - "3000:3000"
-    command: npm run dev -- -H 0.0.0.0
+      - "3000:3000"               # Next.js dev server direct access
 
   vms:
     build:

@@ -1,5 +1,6 @@
+import { mockDataEnabled } from "@/lib/api/data-mode";
 import { withScope } from "@/lib/api/handler";
-import { isLive, proxyJson, upstreamAuth } from "@/lib/api/upstream";
+import { proxyJson, upstreamAuth } from "@/lib/api/upstream";
 import { ApiError, listActiveClauseOptions } from "@/lib/mock/store";
 
 /**
@@ -14,14 +15,16 @@ import { ApiError, listActiveClauseOptions } from "@/lib/mock/store";
 export async function GET(request: Request) {
   const orgId = new URL(request.url).searchParams.get("orgId");
 
-  return withScope((viewer) => {
+  return withScope(async (viewer) => {
     if (!orgId) throw new ApiError(422, "orgId: choose a building first.");
-    if (isLive("bylaws")) {
-      return proxyJson<{ id: string; label: string }[]>(
-        `/bylaws/options?orgId=${encodeURIComponent(orgId)}`,
-        upstreamAuth(viewer),
-      );
+
+    if (mockDataEnabled()) {
+      return listActiveClauseOptions(viewer, orgId);
     }
-    return listActiveClauseOptions(viewer, orgId);
+
+    return proxyJson<{ id: string; label: string }[]>(
+      `/bylaws/options?orgId=${encodeURIComponent(orgId)}`,
+      await upstreamAuth(viewer),
+    );
   });
 }

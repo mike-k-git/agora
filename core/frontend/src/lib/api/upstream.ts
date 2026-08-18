@@ -1,31 +1,28 @@
 import "server-only";
 
+import { getUpstreamCredential } from "@/lib/auth/session";
 import { ApiError } from "@/lib/mock/store";
 
 /**
- * The seam between the in-memory store and the real backend.
+ * The seam between this app and the Core backend.
  *
- * Shape of the migration: the browser always talks to this origin. A Route
- * Handler under `src/app/api/**` either answers from the store (today) or
- * forwards to the backend (once that domain is live). Nothing on the client
- * changes either way — no CORS, no cross-site cookie, no call-site edits.
+ * The browser only ever talks to this origin. A Route Handler under
+ * `src/app/api/**` forwards here, so there is no CORS, no cross-site cookie and
+ * no call site that has to know where the backend lives.
  *
- * See `docs/MIGRATION.md` for the step-by-step per domain.
+ * Two audiences, and they are told different things. The person in front of the
+ * screen gets a sentence about what happened to them and what to do next, with
+ * no hostnames, no variable names and no stack traces. Whoever is building gets
+ * the URL and the underlying cause, on the console, in development only.
  */
 
-/** Every part of the API that can be migrated independently. */
-export type ApiDomain =
-  | "session"
-  | "dashboard"
-  | "motions"
-  | "bylaws"
-  | "proposals"
-  | "residents"
-  | "notifications"
-  | "search"
-  | "admin"
-  | "settings"
-  | "chat";
+/**
+ * Whether to include diagnostics meant for the person writing the code.
+ *
+ * `NODE_ENV` is inlined at build time, so in a production bundle every branch
+ * guarded by this collapses and the detail cannot be printed by accident.
+ */
+const inDevelopment = process.env.NODE_ENV !== "production";
 
 function upstreamBase(): string | null {
   const raw = process.env.AGORA_API_URL?.trim();
@@ -33,60 +30,193 @@ function upstreamBase(): string | null {
   return raw.replace(/\/+$/, "");
 }
 
-function liveDomains(): Set<string> {
-  return new Set(
-    (process.env.AGORA_LIVE_DOMAINS ?? "")
-      .split(",")
-      .map((d) => d.trim())
-      .filter(Boolean),
-  );
+/**
+ * Digs the useful part out of what `fetch` throws.
+ *
+ * Node reports every network failure as `TypeError: fetch failed`, which says
+ * nothing. The part worth reading — `ECONNREFUSED`, `ENOTFOUND`,
+ * `UND_ERR_CONNECT_TIMEOUT` — is buried on `cause`, and when a hostname
+ * resolves to several addresses it is buried one level deeper still, inside an
+ * `AggregateError.errors`. Walking both is the difference between "something
+ * went wrong" and "nothing is listening on that port".
+ */
+function describeCause(cause: unknown): string {
+  const seen = new Set<unknown>();
+  let current: unknown = cause;
+
+  while (current !== null && current !== undefined && !seen.has(current)) {
+    seen.add(current);
+
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string") {
+      const message = current instanceof Error ? current.message : String(current);
+      return `${code} (${message})`;
+    }
+
+    // An AggregateError holds one failure per address that was tried; the first
+    // is representative, and listing all of them buries the answer.
+    const errors = (current as { errors?: unknown }).errors;
+    if (Array.isArray(errors) && errors.length > 0) {
+      current = errors[0];
+      continue;
+    }
+
+    current = (current as { cause?: unknown }).cause;
+  }
+
+  return cause instanceof Error ? cause.message : String(cause);
 }
 
 /**
- * True when this domain should be forwarded to the real backend. Requires both
- * a base URL and an explicit opt-in, so setting `AGORA_API_URL` alone never
- * silently changes behaviour.
+ * One line per upstream failure.
+ *
+ * In production it is a summary: method, path, what went wrong. In development
+ * it also carries the full URL and the underlying cause, which is what turns
+ * "the backend did not respond" into "nothing is listening on that port".
+ *
+ * Never the `Authorization` header, the access token or a request body — this
+ * stream ends up in container logs, and a credential written there outlives
+ * every session it was issued for.
  */
-export function isLive(domain: ApiDomain): boolean {
-  return upstreamBase() !== null && liveDomains().has(domain);
+function logUpstreamFailure(
+  method: string,
+  path: string,
+  summary: string,
+  diagnostics?: { url?: string; cause?: unknown },
+): void {
+  if (!inDevelopment) {
+    console.error(`[upstream] ${method} ${path} — ${summary}`);
+    return;
+  }
+
+  const where = diagnostics?.url ?? path;
+  const why =
+    diagnostics && "cause" in diagnostics ? `: ${describeCause(diagnostics.cause)}` : "";
+  console.error(`[upstream] ${method} ${where} — ${summary}${why}`);
 }
 
 /**
- * FastAPI returns `{"detail": "..."}` for raised errors but
- * `{"detail": [{loc, msg, type}, ...]}` for request-validation failures.
- * Both are flattened to one human-readable string so the client only ever
- * deals with `{ detail: string }`.
+ * The backend's own explanation, or null when it did not give one.
+ *
+ * Two shapes are accepted because the two services differ: Core answers
+ * `{"detail": "..."}`, and FastAPI — which VMS uses — answers
+ * `{"detail": [{loc, msg, type}, ...]}` for request-validation failures. Both
+ * flatten to one sentence.
+ *
+ * Null matters: it is how the caller knows the reply came from a framework
+ * rather than from an endpoint, and it must not be turned into a placeholder
+ * sentence here.
  */
-function readDetail(body: unknown, status: number): string {
-  if (typeof body === "object" && body !== null && "detail" in body) {
-    const detail = (body as { detail: unknown }).detail;
+function readDetail(body: unknown): string | null {
+  if (typeof body !== "object" || body === null || !("detail" in body)) return null;
 
-    if (typeof detail === "string") return detail;
+  const detail = (body as { detail: unknown }).detail;
+  if (typeof detail === "string") return detail;
 
-    if (Array.isArray(detail)) {
-      const first = detail[0];
-      if (typeof first === "object" && first !== null) {
-        const { loc, msg } = first as { loc?: unknown; msg?: unknown };
-        const field = Array.isArray(loc) ? loc.filter((p) => p !== "body").join(".") : "";
-        const message = typeof msg === "string" ? msg : "is invalid";
-        return field ? `${field}: ${message}` : message;
-      }
+  if (Array.isArray(detail)) {
+    const first = detail[0];
+    if (typeof first === "object" && first !== null) {
+      const { loc, msg } = first as { loc?: unknown; msg?: unknown };
+      const field = Array.isArray(loc) ? loc.filter((p) => p !== "body").join(".") : "";
+      const message = typeof msg === "string" ? msg : "is invalid";
+      return field ? `${field}: ${message}` : message;
     }
   }
-  return `Request failed with status ${status}.`;
+  return null;
+}
+
+/**
+ * Appends a hint only a developer can act on, and only where one is reading.
+ *
+ * Exported because the same rule applies to every message that can reach a
+ * screen: environment variable names, hostnames and internal endpoint paths are
+ * useful while building and are noise — occasionally worse than noise — to the
+ * person trying to sign in.
+ */
+export function withDeveloperHint(message: string, hint: string): string {
+  return inDevelopment ? `${message} (${hint})` : message;
 }
 
 /**
  * The one place the backend credential is attached.
  *
- * It is empty today because nothing issues one: the session cookie is signed
- * by this app, not by the backend. When auth migrates (see
- * `src/lib/auth/provider.ts`), the backend's access token gets stored in that
- * same cookie and returned from here — every proxied route picks it up without
- * being touched, and refresh-on-401 belongs here too.
+ * The token is issued by the backend at login and kept in this app's own
+ * httpOnly cookie (see `src/lib/auth/session.ts`), so every proxied route
+ * picks it up by calling this and nothing else has to know it exists.
+ *
+ * The access token is renewed here when it is close to expiring:
+ * `getUpstreamCredential` spends the refresh credential, re-issues the session
+ * cookie and hands back the successor, so a Route Handler never has to know
+ * that any of it happened.
+ *
+ * Returns nothing when the provider is still the in-memory store, or when the
+ * session can no longer act upstream at all — the refresh family expired, or
+ * Core refused it. In that case the request goes out unauthenticated, comes
+ * back `401`, and `proxyJson` turns it into "sign in again".
  */
-export function upstreamAuth(_viewer: { userId: string }): { accessToken?: string } {
-  return {};
+export async function upstreamAuth(
+  _viewer: { userId: string },
+): Promise<{ accessToken?: string }> {
+  const credential = await getUpstreamCredential();
+  return credential ? { accessToken: credential.accessToken } : {};
+}
+
+/**
+ * The Core routes this app calls **without** a credential, because they are how
+ * one is obtained or discarded.
+ *
+ * Kept as a list rather than inferred from the absence of a token: after the
+ * refresh family expires, a normal data call also goes out with no token, and
+ * inferring would then misread its `401` as a wrong password.
+ */
+const UNAUTHENTICATED_ROUTES = [
+  "/auth/login",
+  "/auth/register",
+  "/auth/refresh",
+  "/auth/logout",
+];
+
+function isUnauthenticatedRoute(path: string): boolean {
+  return UNAUTHENTICATED_ROUTES.includes(path.split("?")[0]);
+}
+
+/**
+ * True for a `404` that means "this app called a route the backend does not
+ * serve", as opposed to one that means "no such record".
+ *
+ * The two are worth telling apart because the frontend deliberately returns
+ * `404` for a record in another building (`docs/BACKEND-CONTRACT.md` §3.3), so
+ * a blanket "404 means unimplemented" would report a working access rule as a
+ * missing endpoint. The discriminator is the error envelope: every endpoint
+ * this app talks to answers `{detail}` (§3.1), while a framework's own
+ * route-not-found reply does not.
+ */
+function isRouteMissing(status: number, detail: string | null): boolean {
+  return status === 404 && detail === null;
+}
+
+/**
+ * What to tell someone when the backend refused without explaining itself.
+ *
+ * Only reached when `detail` is absent, which for a well-behaved endpoint does
+ * not happen — §3.1 of the contract requires it. So these are the sentences for
+ * a reply that came from a framework or a proxy rather than from Agora, and
+ * they say what the person can do rather than which layer produced them.
+ */
+function unexplainedFailure(status: number): string {
+  if (status === 401 || status === 403) {
+    return "You are not allowed to do that.";
+  }
+  if (status === 409) {
+    return "That conflicts with something that already exists.";
+  }
+  if (status === 429) {
+    return "Too many requests. Wait a moment and try again.";
+  }
+  if (status >= 500) {
+    return "The backend failed while handling that request. Try again in a moment.";
+  }
+  return "That request could not be completed.";
 }
 
 /**
@@ -96,21 +226,36 @@ export function upstreamAuth(_viewer: { userId: string }): { accessToken?: strin
  * an endpoint cannot be tricked into acting as someone else. Errors come back
  * as `ApiError`, which `withSession` already converts into the `{ detail }`
  * envelope, so a proxied route and a store-backed route fail identically.
+ *
+ * Nothing here assumes what the backend has or has not built. Every call is
+ * attempted, and each failure reports what actually happened: unreachable,
+ * route absent, or an error the backend itself described.
  */
 export async function proxyJson<T>(
   path: string,
   init: RequestInit & { accessToken?: string } = {},
 ): Promise<T> {
+  const { accessToken, headers, ...rest } = init;
+  const method = rest.method ?? "GET";
+
   const base = upstreamBase();
   if (!base) {
-    throw new ApiError(500, "AGORA_API_URL is not configured.");
+    logUpstreamFailure(method, path, "no backend address: AGORA_API_URL is not set");
+    throw new ApiError(
+      500,
+      withDeveloperHint(
+        "Agora is not set up to reach its backend. Nothing you did caused this — " +
+          "it needs an administrator.",
+        "set AGORA_API_URL, or USE_MOCK_DATA=true for the demo store",
+      ),
+    );
   }
 
-  const { accessToken, headers, ...rest } = init;
+  const url = `${base}${path}`;
 
   let response: Response;
   try {
-    response = await fetch(`${base}${path}`, {
+    response = await fetch(url, {
       ...rest,
       headers: {
         "Content-Type": "application/json",
@@ -121,8 +266,24 @@ export async function proxyJson<T>(
       // because every response is scoped to one viewer and one building.
       cache: "no-store",
     });
-  } catch {
-    throw new ApiError(502, "The backend did not respond.");
+  } catch (cause) {
+    // Nothing answered: the port is closed, the host does not resolve, or the
+    // connection timed out. The cause is the only thing that tells those apart
+    // and the throw below discards it, so it goes to the log first.
+    //
+    // 503 and not 501: the endpoint may well exist and work — the service is
+    // simply not reachable right now, which is a temporary condition worth
+    // retrying. Reporting it as "not implemented" would send whoever reads the
+    // status looking for missing code instead of a stopped container.
+    logUpstreamFailure(method, path, "no response from the backend", { url, cause });
+    throw new ApiError(
+      503,
+      withDeveloperHint(
+        "Agora cannot reach its backend right now. This is usually temporary — " +
+          "try again in a moment.",
+        `nothing answered at ${url}`,
+      ),
+    );
   }
 
   if (response.status === 204) return undefined as T;
@@ -131,11 +292,45 @@ export async function proxyJson<T>(
   try {
     body = await response.json();
   } catch {
-    // Non-JSON response — readDetail falls back to the status line.
+    // Non-JSON reply — `detail` stays null, which is itself informative below.
+  }
+
+  const detail = readDetail(body);
+
+  if (response.status === 401 && !isUnauthenticatedRoute(path)) {
+    // A 401 on any route that expects a credential means the session can no
+    // longer act, whether this app sent a dead token or sent none because the
+    // refresh family had run out. Both end the same way and "sign in again" is
+    // the honest instruction for both.
+    //
+    // The exception is the handful of routes that are *supposed* to be called
+    // without a credential — they are how one is obtained. There a 401 means
+    // the password was wrong, and rewriting that into "your session has
+    // expired" would tell someone who never had a session that theirs ran out.
+    logUpstreamFailure(method, path, "401: the session cannot act upstream", { url });
+    throw new ApiError(401, "Your session has expired. Sign in again.");
+  }
+
+  if (isRouteMissing(response.status, detail)) {
+    // The backend is up and answering — it simply serves no such route. Said
+    // plainly, because "not built yet" and "broken" call for different people.
+    logUpstreamFailure(method, path, "404: the backend serves no such route", { url });
+    throw new ApiError(
+      501,
+      withDeveloperHint(
+        "This part of Agora is not available yet. The service is running, but " +
+          "this feature has not been built on it.",
+        `${method} ${path} is not implemented upstream`,
+      ),
+    );
   }
 
   if (!response.ok) {
-    throw new ApiError(response.status, readDetail(body, response.status));
+    // A `detail` is the backend's own words, written for the person who will
+    // read them (§3.1), so it is passed through untouched.
+    const message = detail ?? unexplainedFailure(response.status);
+    logUpstreamFailure(method, path, `${response.status}: ${message}`, { url });
+    throw new ApiError(response.status, message);
   }
 
   return body as T;

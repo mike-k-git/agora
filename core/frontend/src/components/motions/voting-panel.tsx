@@ -1,9 +1,11 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Check } from "lucide-react";
+import { Check } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { FormError } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import type { MotionDetail, VoteChoice } from "@/lib/api/types";
 import { fill, t } from "@/lib/i18n";
@@ -32,10 +34,10 @@ export function VotingPanel({ motion }: { motion: MotionDetail }) {
 
   if (motion.status === "PUBLISHED") {
     return (
-      <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
+      <Card render={<p />} className="text-sm text-muted-foreground">
         {t.motions.detail.votingNotOpen}{" "}
         {fill(t.motions.opensIn, { duration: formatDuration(motion.opensAt) })}
-      </p>
+      </Card>
     );
   }
 
@@ -43,9 +45,9 @@ export function VotingPanel({ motion }: { motion: MotionDetail }) {
 
   if (!motion.isEligible) {
     return (
-      <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
+      <Card render={<p />} className="text-sm text-muted-foreground">
         {t.motions.notEligible}
-      </p>
+      </Card>
     );
   }
 
@@ -69,7 +71,7 @@ export function VotingPanel({ motion }: { motion: MotionDetail }) {
               size="lg"
               variant={selected ? "default" : "outline"}
               aria-pressed={selected}
-              disabled={vote.isPending}
+              loading={vote.isPending}
               onClick={() => vote.mutate(choice.value)}
               className={cn("min-w-24 flex-1 sm:flex-none", selected && "ring-2 ring-ring/40")}
             >
@@ -81,10 +83,7 @@ export function VotingPanel({ motion }: { motion: MotionDetail }) {
       </div>
 
       {vote.isError ? (
-        <p role="alert" className="mt-3 flex items-center gap-2 text-sm text-destructive">
-          <AlertCircle className="size-4 shrink-0" aria-hidden />
-          {vote.error.message}
-        </p>
+        <FormError className="mt-3">{vote.error.message}</FormError>
       ) : null}
 
       <p aria-live="polite" className="mt-3 text-xs text-muted-foreground">

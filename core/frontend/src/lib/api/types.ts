@@ -70,18 +70,39 @@ export type OrgMembership = {
  */
 export type AuthIdentity = {
   userId: string;
-  name: string;
+  /**
+   * Null when the source of truth has no name for the account. Screens fall
+   * back to the email, which is the only other thing that identifies a person.
+   */
+  name: string | null;
   email: string;
   /** Which set of responsibilities the viewer is acting under. */
   panel: Panel;
   /**
-   * Names the entry in `memberships` the whole app is scoped to, or
-   * `ALL_BUILDINGS` for the aggregate scope.
+   * Names the entry in `memberships` the whole app is scoped to,
+   * `ALL_BUILDINGS` for the aggregate scope, or **null when there is nothing
+   * to scope to** — see `memberships`.
    */
-  activeOrgId: string;
-  /** Every building this account belongs to. Never empty. */
+  activeOrgId: string | null;
+  /**
+   * Every building this account belongs to.
+   *
+   * **May be empty**, and that is a real state rather than an error: a new
+   * account belongs to nothing until an administrator adds it to a building or
+   * it is granted one of its own. Such a session is valid — the person is who
+   * they say they are — and `src/proxy.ts` sends it to `routes.welcome`
+   * instead of into an app whose every screen is scoped to a building.
+   *
+   * When memberships is empty, `activeOrgId` is null and the panel means
+   * nothing yet.
+   */
   memberships: OrgMembership[];
 };
+
+/** Whether this session can reach the app at all, or only the welcome page. */
+export function hasBuilding(identity: AuthIdentity): boolean {
+  return identity.memberships.length > 0;
+}
 
 /**
  * The buildings selectable in a panel.
@@ -114,7 +135,9 @@ export function canUsePanel(memberships: OrgMembership[], panel: Panel): boolean
  * showing a different building's data would be worse than failing.
  */
 export function activeMembership(identity: AuthIdentity): OrgMembership | null {
-  if (identity.activeOrgId === ALL_BUILDINGS) return null;
+  if (identity.activeOrgId === ALL_BUILDINGS || identity.activeOrgId === null) {
+    return null;
+  }
 
   const active = identity.memberships.find((m) => m.orgId === identity.activeOrgId);
   if (!active) {
@@ -131,21 +154,27 @@ export function isAuthIdentity(payload: unknown): payload is AuthIdentity {
 
   if (
     typeof candidate.userId !== "string" ||
-    typeof candidate.name !== "string" ||
+    (candidate.name !== null && typeof candidate.name !== "string") ||
     typeof candidate.email !== "string" ||
-    typeof candidate.activeOrgId !== "string" ||
+    (candidate.activeOrgId !== null && typeof candidate.activeOrgId !== "string") ||
     (candidate.panel !== "resident" && candidate.panel !== "admin") ||
     !Array.isArray(candidate.memberships) ||
-    candidate.memberships.length === 0 ||
     !candidate.memberships.every(isOrgMembership)
   ) {
     return false;
   }
 
-  // The panel has to be one the account can actually act in, and the active
-  // building has to be selectable inside it. Checking both here means a
-  // tampered or stale cookie is rejected as `401` rather than producing a
-  // screen whose navigation and rights disagree.
+  // An account that belongs to nothing yet is a valid session with nothing to
+  // scope. It must not also claim a building — that combination is a forged or
+  // stale cookie, not a person waiting to be added to one.
+  if (candidate.memberships.length === 0) {
+    return candidate.activeOrgId === null;
+  }
+
+  // With memberships, the panel has to be one the account can actually act in,
+  // and the active building has to be selectable inside it. Checking both here
+  // means a tampered cookie is rejected as `401` rather than producing a screen
+  // whose navigation and rights disagree.
   const scope = panelMemberships(candidate.memberships, candidate.panel);
   if (scope.length === 0) return false;
 
@@ -176,13 +205,28 @@ function isOrgMembership(value: unknown): value is OrgMembership {
 
 export type MotionType = "TENANT_VOTING" | "OWNER_VOTING";
 
+/**
+ * Mirrors the `motion_status` enum in `core/backend/prisma/schema.prisma`.
+ *
+ * Kept exhaustive rather than trimmed to what the screens use today: the
+ * badge map below is a `Record<MotionStatus, …>`, so a status the backend can
+ * emit and the frontend has never heard of is a type error here rather than a
+ * blank badge in production.
+ *
+ * Cancellation is two values because the two have different authors — a vote
+ * that failed to reach quorum was cancelled by the rules, one cancelled by an
+ * administrator was cancelled by a person, and the record has to say which.
+ */
 export type MotionStatus =
   | "DRAFT"
+  | "IN_PROGRESS"
   | "PUBLISHED"
   | "OPEN"
+  | "SEAL_IN_PROGRESS"
   | "CLOSED_YES"
   | "CLOSED_NO"
-  | "CANCELLED"
+  | "CANCELLED_NO_QUORUM"
+  | "CANCELLED_BY_ADMIN"
   | "SEAL_FAILED";
 
 export type VoteChoice = "YES" | "NO" | "ABSTAIN";
@@ -362,7 +406,15 @@ export type UnitSummary = {
   ownerName: string | null;
   tenantName: string | null;
   status: UnitStatus;
-  votingWeight: number;
+  /**
+   * Participation quota, or `null` when the source of truth does not hold one.
+   *
+   * Nullable rather than defaulted: a share of the vote is a governance fact,
+   * and `1` or `0` would render as one. Core has no weight column today
+   * (`docs/BACKEND-CONTRACT.md` §2.1), so the screens print "—" for the share
+   * instead of a number nothing stands behind.
+   */
+  votingWeight: number | null;
 };
 
 export type UnitParticipation = {
