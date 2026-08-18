@@ -1100,6 +1100,7 @@ test("GET /auth/me merges memberships and admin rights across organizations", as
       passwordHash: null,
       firstName: "Ada",
       lastName: "Lovelace",
+      anonymizedAt: null,
     });
     repository.seedMembership(userId, {
       organizationId: "11111111-1111-4111-8111-111111111111",
@@ -1281,6 +1282,7 @@ test("GET /auth/me composes the display name from stored name parts", async () =
         passwordHash: null,
         firstName: name.firstName ?? null,
         lastName: name.lastName ?? null,
+        anonymizedAt: null,
       });
       const response = await app.inject({
         method: "GET",
