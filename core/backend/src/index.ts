@@ -15,7 +15,10 @@ async function start(): Promise<void> {
   const accessTokens = createAccessTokenService(
     environment.CORE_ACCESS_TOKEN_SECRET,
   );
-  const repository = createAuthRepository(database.prisma);
+  const repository = createAuthRepository(database.prisma, undefined, {
+    lockTimeoutMs: environment.CORE_LIFECYCLE_LOCK_TIMEOUT_MS,
+    statementTimeoutMs: environment.CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS,
+  });
   const auth = createAuthService({
     repository,
     passwords,

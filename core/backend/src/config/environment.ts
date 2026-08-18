@@ -93,6 +93,18 @@ const environmentSchema = z
     DATABASE_URL: z.string().min(1),
     API_DOCUMENTATION_ENABLED: booleanEnvironmentVariableSchema.optional(),
     CORE_ACCESS_TOKEN_SECRET: base64SecretSchema,
+    CORE_LIFECYCLE_LOCK_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(3_000)
+      .default(3_000),
+    CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(2)
+      .max(4_000)
+      .default(4_000),
     REFRESH_CLEANUP_ENABLED: booleanEnvironmentVariableSchema.optional(),
     REFRESH_CLEANUP_INTERVAL_SECONDS: z.coerce
       .number()
@@ -108,6 +120,17 @@ const environmentSchema = z
       .default(100),
   })
   .superRefine((environment, context) => {
+    if (
+      environment.CORE_LIFECYCLE_LOCK_TIMEOUT_MS >=
+      environment.CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["CORE_LIFECYCLE_LOCK_TIMEOUT_MS"],
+        message: "must be below CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS",
+      });
+    }
+
     const isDevelopmentSecret = environment.CORE_ACCESS_TOKEN_SECRET.equals(
       Buffer.from(developmentAccessTokenSecret, "base64"),
     );

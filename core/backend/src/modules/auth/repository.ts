@@ -1,6 +1,19 @@
 import { randomUUID } from "node:crypto";
 
+import { getPostgresErrorCode } from "../../database/errors";
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
+import {
+  configureUserLifecycleTransaction,
+  DEFAULT_USER_LIFECYCLE_TIMEOUTS,
+  lockUserLifecycleExclusive,
+  lockUserLifecycleShared,
+  lockUserLifecycleSharedWithoutWaiting,
+  throwUserLifecycleTimeout,
+  USER_LIFECYCLE_TRANSACTION_OPTIONS,
+  validateUserLifecycleTimeouts,
+  type LockedLifecycleUser,
+  type UserLifecycleTimeouts,
+} from "./user-lifecycle";
 
 export interface CredentialUser {
   id: string;
@@ -11,6 +24,14 @@ export interface PublicUser {
   id: string;
   email: string | null;
 }
+
+export interface EraseAccountInput {
+  eventId: string;
+  passwordHash: string;
+  userId: string;
+}
+
+export type EraseAccountResult = "erased" | "not-authorized";
 
 export interface CreateRefreshSessionInput {
   id: string;
@@ -78,7 +99,7 @@ export interface DeleteExpiredRefreshFamiliesResult {
   lastFamilyId: string | null;
 }
 
-export interface AuthRepository {
+export interface AuthRepository extends AccountErasureRepository {
   createPasswordUser(email: string, passwordHash: string): Promise<PublicUser>;
   createRefreshSession(
     input: CreateRefreshSessionInput,
@@ -92,6 +113,11 @@ export interface AuthRepository {
   deleteExpiredRefreshFamilies(
     input: DeleteExpiredRefreshFamiliesInput,
   ): Promise<DeleteExpiredRefreshFamiliesResult>;
+}
+
+export interface AccountErasureRepository {
+  eraseAccount(input: EraseAccountInput): Promise<EraseAccountResult>;
+  findAccountErasureCredentials(userId: string): Promise<CredentialUser | null>;
 }
 
 export class EmailAlreadyExistsError extends Error {
@@ -143,28 +169,8 @@ function isEmailUniqueViolation(error: unknown): boolean {
   );
 }
 
-function getDriverErrorCode(error: unknown): string | undefined {
-  let cause: unknown;
-
-  if (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    isRecord(error.meta)
-  ) {
-    const driverError = error.meta.driverAdapterError;
-    cause = isRecord(driverError) ? driverError.cause : undefined;
-  } else if (isRecord(error)) {
-    cause = error.cause;
-  }
-
-  const originalCode = isRecord(cause) ? cause.originalCode : undefined;
-
-  return typeof originalCode === "string" && /^[0-9A-Z]{5}$/u.test(originalCode)
-    ? originalCode
-    : undefined;
-}
-
 function getSafeErrorCode(error: unknown): string | undefined {
-  const driverErrorCode = getDriverErrorCode(error);
+  const driverErrorCode = getPostgresErrorCode(error);
 
   if (driverErrorCode !== undefined) {
     return driverErrorCode;
@@ -204,7 +210,7 @@ function getSafeErrorType(
 export function getRefreshCleanupFailure(
   error: unknown,
 ): RefreshCleanupFailure {
-  const driverErrorCode = getDriverErrorCode(error);
+  const driverErrorCode = getPostgresErrorCode(error);
   const errorType =
     driverErrorCode !== undefined
       ? "DatabaseError"
@@ -215,7 +221,7 @@ export function getRefreshCleanupFailure(
 }
 
 function isLockUnavailable(error: unknown): boolean {
-  return getDriverErrorCode(error) === "55P03";
+  return getPostgresErrorCode(error) === "55P03";
 }
 
 export const REFRESH_FAMILY_LOCK_NAME_PREFIX = "agora-core:refresh-family:v1:";
@@ -250,40 +256,6 @@ async function tryAcquireRefreshFamilyLock(
   return result?.acquired ?? false;
 }
 
-interface LockedSessionUser {
-  email: string | null;
-  passwordHash: string | null;
-}
-
-async function lockSessionUser(
-  transaction: Prisma.TransactionClient,
-  userId: string,
-): Promise<LockedSessionUser | null> {
-  // Shared locks preserve family concurrency while excluding D11 erasure.
-  const users = await transaction.$queryRaw<LockedSessionUser[]>`
-    SELECT email, password_hash AS "passwordHash"
-    FROM users
-    WHERE id = ${userId}::uuid
-    FOR SHARE
-  `;
-  return users[0] ?? null;
-}
-
-async function lockSessionUserWithoutWaiting(
-  transaction: Prisma.TransactionClient,
-  userId: string,
-): Promise<LockedSessionUser | null> {
-  // Cleanup is best-effort: any incompatible user-row lock wins immediately,
-  // and cleanup retries on the next pass. D11 erasure is one such operation.
-  const users = await transaction.$queryRaw<LockedSessionUser[]>`
-    SELECT email, password_hash AS "passwordHash"
-    FROM users
-    WHERE id = ${userId}::uuid
-    FOR SHARE NOWAIT
-  `;
-  return users[0] ?? null;
-}
-
 async function revokeActiveRefreshFamily(
   transaction: Prisma.TransactionClient,
   familyId: string,
@@ -301,6 +273,7 @@ async function deleteExpiredRefreshFamily(
   transaction: Prisma.TransactionClient,
   familyId: string,
   now: Date,
+  lifecycleTimeouts: UserLifecycleTimeouts,
 ): Promise<DeleteExpiredRefreshFamilyResult> {
   const resolved = await transaction.$queryRaw<Array<{ userId: string }>>`
     SELECT user_id AS "userId"
@@ -313,10 +286,15 @@ async function deleteExpiredRefreshFamily(
     return null;
   }
 
-  let user: LockedSessionUser | null;
+  await configureUserLifecycleTransaction(transaction, lifecycleTimeouts);
+
+  let user: LockedLifecycleUser | null;
 
   try {
-    user = await lockSessionUserWithoutWaiting(transaction, resolved[0].userId);
+    user = await lockUserLifecycleSharedWithoutWaiting(
+      transaction,
+      resolved[0].userId,
+    );
   } catch (error: unknown) {
     // Only NOWAIT contention is expected. The same SQLSTATE from any later
     // statement remains a genuine transaction failure.
@@ -361,7 +339,10 @@ async function deleteExpiredRefreshFamily(
 export function createAuthRepository(
   prisma: PrismaClient,
   currentTime: () => Date = () => new Date(),
-): AuthRepository {
+  lifecycleTimeouts: UserLifecycleTimeouts = DEFAULT_USER_LIFECYCLE_TIMEOUTS,
+): AuthRepository & AccountErasureRepository {
+  validateUserLifecycleTimeouts(lifecycleTimeouts);
+
   return {
     async createPasswordUser(email, passwordHash) {
       const now = currentTime();
@@ -386,35 +367,48 @@ export function createAuthRepository(
       }
     },
     async createRefreshSession(input) {
-      return prisma.$transaction(
-        async (transaction): Promise<CreateRefreshSessionResult> => {
-          const user = await lockSessionUser(transaction, input.userId);
+      try {
+        return await prisma.$transaction(
+          async (transaction): Promise<CreateRefreshSessionResult> => {
+            await configureUserLifecycleTransaction(
+              transaction,
+              lifecycleTimeouts,
+            );
+            // Shared lifecycle lock always precedes any refresh-family lock.
+            const user = await lockUserLifecycleShared(
+              transaction,
+              input.userId,
+            );
 
-          // This operation is password-login-specific. Future OAuth session
-          // creation must apply its own credential eligibility check.
-          if (
-            user === null ||
-            user.email === null ||
-            user.passwordHash === null
-          ) {
-            return "invalid-user";
-          }
+            // This operation is password-login-specific. Future OAuth session
+            // creation must apply its own credential eligibility check.
+            if (
+              user === null ||
+              user.anonymizedAt !== null ||
+              user.email === null ||
+              user.passwordHash === null
+            ) {
+              return "invalid-user";
+            }
 
-          await transaction.refreshToken.create({
-            data: {
-              id: input.id,
-              userId: input.userId,
-              familyId: input.familyId,
-              tokenHash: input.tokenHash,
-              expiresAt: input.expiresAt,
-              revokedAt: null,
-              createdAt: input.createdAt,
-            },
-          });
-          return "created";
-        },
-        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-      );
+            await transaction.refreshToken.create({
+              data: {
+                id: input.id,
+                userId: input.userId,
+                familyId: input.familyId,
+                tokenHash: input.tokenHash,
+                expiresAt: input.expiresAt,
+                revokedAt: null,
+                createdAt: input.createdAt,
+              },
+            });
+            return "created";
+          },
+          USER_LIFECYCLE_TRANSACTION_OPTIONS,
+        );
+      } catch (error: unknown) {
+        throwUserLifecycleTimeout(error);
+      }
     },
     findCredentialsByEmail(email) {
       return prisma.user.findUnique({
@@ -423,163 +417,187 @@ export function createAuthRepository(
       });
     },
     findPublicUserById(userId) {
-      return prisma.user.findUnique({
-        where: { id: userId },
+      return prisma.user.findFirst({
+        where: { id: userId, anonymizedAt: null },
         select: { id: true, email: true },
       });
     },
-    rotateRefreshSession(input) {
-      return prisma.$transaction(
-        async (transaction) => {
-          const resolved = await transaction.refreshToken.findUnique({
-            where: { tokenHash: input.tokenHash },
-            select: { familyId: true, userId: true },
-          });
+    async rotateRefreshSession(input) {
+      try {
+        return await prisma.$transaction(
+          async (transaction) => {
+            const resolved = await transaction.refreshToken.findUnique({
+              where: { tokenHash: input.tokenHash },
+              select: { familyId: true, userId: true },
+            });
 
-          if (resolved === null) {
-            return { kind: "invalid" } as const;
-          }
+            if (resolved === null) {
+              return { kind: "invalid" } as const;
+            }
 
-          const user = await lockSessionUser(transaction, resolved.userId);
-
-          if (user === null) {
-            return { kind: "invalid" } as const;
-          }
-
-          await acquireRefreshFamilyLock(transaction, resolved.familyId);
-
-          const token = await transaction.refreshToken.findUnique({
-            where: { tokenHash: input.tokenHash },
-            select: {
-              id: true,
-              userId: true,
-              familyId: true,
-              expiresAt: true,
-              revokedAt: true,
-              user: { select: { email: true } },
-            },
-          });
-
-          if (
-            token === null ||
-            token.familyId !== resolved.familyId ||
-            token.userId !== resolved.userId
-          ) {
-            return { kind: "invalid" } as const;
-          }
-
-          const rotatedAt = currentTime();
-
-          if (token.revokedAt !== null) {
-            await revokeActiveRefreshFamily(
+            await configureUserLifecycleTransaction(
               transaction,
-              token.familyId,
-              rotatedAt,
+              lifecycleTimeouts,
             );
-            return {
-              kind: "replay",
-              familyId: token.familyId,
-            } as const;
-          }
+            // Shared lifecycle lock always precedes the refresh-family lock.
+            const user = await lockUserLifecycleShared(
+              transaction,
+              resolved.userId,
+            );
 
-          if (
-            rotatedAt.getTime() >= token.expiresAt.getTime() ||
-            token.user.email === null
-          ) {
-            if (token.user.email === null) {
+            if (user === null || user.anonymizedAt !== null) {
+              return { kind: "invalid" } as const;
+            }
+
+            await acquireRefreshFamilyLock(transaction, resolved.familyId);
+
+            const token = await transaction.refreshToken.findUnique({
+              where: { tokenHash: input.tokenHash },
+              select: {
+                id: true,
+                userId: true,
+                familyId: true,
+                expiresAt: true,
+                revokedAt: true,
+                user: { select: { anonymizedAt: true } },
+              },
+            });
+
+            if (
+              token === null ||
+              token.familyId !== resolved.familyId ||
+              token.userId !== resolved.userId
+            ) {
+              return { kind: "invalid" } as const;
+            }
+
+            const rotatedAt = currentTime();
+
+            if (token.revokedAt !== null) {
               await revokeActiveRefreshFamily(
                 transaction,
                 token.familyId,
                 rotatedAt,
               );
+              return {
+                kind: "replay",
+                familyId: token.familyId,
+              } as const;
             }
 
-            return { kind: "invalid" } as const;
-          }
+            if (
+              rotatedAt.getTime() >= token.expiresAt.getTime() ||
+              token.user.anonymizedAt !== null
+            ) {
+              if (token.user.anonymizedAt !== null) {
+                await revokeActiveRefreshFamily(
+                  transaction,
+                  token.familyId,
+                  rotatedAt,
+                );
+              }
 
-          const consumed = await transaction.refreshToken.updateMany({
-            where: {
-              id: token.id,
-              tokenHash: input.tokenHash,
-              familyId: token.familyId,
-              revokedAt: null,
-              expiresAt: { gt: rotatedAt },
-              user: { email: { not: null } },
-            },
-            data: { revokedAt: rotatedAt },
-          });
+              return { kind: "invalid" } as const;
+            }
 
-          if (consumed.count !== 1) {
+            const consumed = await transaction.refreshToken.updateMany({
+              where: {
+                id: token.id,
+                tokenHash: input.tokenHash,
+                familyId: token.familyId,
+                revokedAt: null,
+                expiresAt: { gt: rotatedAt },
+                user: { anonymizedAt: null },
+              },
+              data: { revokedAt: rotatedAt },
+            });
+
+            if (consumed.count !== 1) {
+              await revokeActiveRefreshFamily(
+                transaction,
+                token.familyId,
+                rotatedAt,
+              );
+              return { kind: "invalid" } as const;
+            }
+
+            await transaction.refreshToken.create({
+              data: {
+                id: input.successor.id,
+                userId: token.userId,
+                familyId: token.familyId,
+                tokenHash: input.successor.tokenHash,
+                expiresAt: token.expiresAt,
+                revokedAt: null,
+                createdAt: rotatedAt,
+              },
+            });
+
+            return {
+              kind: "rotated",
+              expiresAt: token.expiresAt,
+              userId: token.userId,
+            } as const;
+          },
+          USER_LIFECYCLE_TRANSACTION_OPTIONS,
+        );
+      } catch (error: unknown) {
+        throwUserLifecycleTimeout(error);
+      }
+    },
+    async revokeRefreshFamily(input) {
+      try {
+        await prisma.$transaction(
+          async (transaction) => {
+            const resolved = await transaction.refreshToken.findUnique({
+              where: { tokenHash: input.tokenHash },
+              select: { familyId: true, userId: true },
+            });
+
+            if (resolved === null) {
+              return;
+            }
+
+            await configureUserLifecycleTransaction(
+              transaction,
+              lifecycleTimeouts,
+            );
+            // Shared lifecycle lock always precedes the refresh-family lock.
+            const user = await lockUserLifecycleShared(
+              transaction,
+              resolved.userId,
+            );
+
+            if (user === null || user.anonymizedAt !== null) {
+              return;
+            }
+
+            await acquireRefreshFamilyLock(transaction, resolved.familyId);
+
+            const token = await transaction.refreshToken.findUnique({
+              where: { tokenHash: input.tokenHash },
+              select: { familyId: true, userId: true },
+            });
+
+            if (
+              token === null ||
+              token.familyId !== resolved.familyId ||
+              token.userId !== resolved.userId
+            ) {
+              return;
+            }
+
             await revokeActiveRefreshFamily(
               transaction,
               token.familyId,
-              rotatedAt,
+              currentTime(),
             );
-            return { kind: "invalid" } as const;
-          }
-
-          await transaction.refreshToken.create({
-            data: {
-              id: input.successor.id,
-              userId: token.userId,
-              familyId: token.familyId,
-              tokenHash: input.successor.tokenHash,
-              expiresAt: token.expiresAt,
-              revokedAt: null,
-              createdAt: rotatedAt,
-            },
-          });
-
-          return {
-            kind: "rotated",
-            expiresAt: token.expiresAt,
-            userId: token.userId,
-          } as const;
-        },
-        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-      );
-    },
-    async revokeRefreshFamily(input) {
-      await prisma.$transaction(
-        async (transaction) => {
-          const resolved = await transaction.refreshToken.findUnique({
-            where: { tokenHash: input.tokenHash },
-            select: { familyId: true, userId: true },
-          });
-
-          if (resolved === null) {
-            return;
-          }
-
-          const user = await lockSessionUser(transaction, resolved.userId);
-
-          if (user === null) {
-            return;
-          }
-
-          await acquireRefreshFamilyLock(transaction, resolved.familyId);
-
-          const token = await transaction.refreshToken.findUnique({
-            where: { tokenHash: input.tokenHash },
-            select: { familyId: true, userId: true },
-          });
-
-          if (
-            token === null ||
-            token.familyId !== resolved.familyId ||
-            token.userId !== resolved.userId
-          ) {
-            return;
-          }
-
-          await revokeActiveRefreshFamily(
-            transaction,
-            token.familyId,
-            currentTime(),
-          );
-        },
-        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-      );
+          },
+          USER_LIFECYCLE_TRANSACTION_OPTIONS,
+        );
+      } catch (error: unknown) {
+        throwUserLifecycleTimeout(error);
+      }
     },
     async deleteExpiredRefreshFamilies(input) {
       // Candidates are selected in family_id order from a keyset cursor, and
@@ -619,8 +637,9 @@ export function createAuthRepository(
                 transaction,
                 family.familyId,
                 input.now,
+                lifecycleTimeouts,
               ),
-            { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+            USER_LIFECYCLE_TRANSACTION_OPTIONS,
           );
         } catch (error: unknown) {
           summary.failedFamilies += 1;
@@ -644,6 +663,80 @@ export function createAuthRepository(
             ? (families[families.length - 1]?.familyId ?? null)
             : null,
       };
+    },
+    findAccountErasureCredentials(userId) {
+      return prisma.user.findFirst({
+        where: { id: userId, anonymizedAt: null },
+        select: { id: true, passwordHash: true },
+      });
+    },
+    async eraseAccount(input) {
+      try {
+        return await prisma.$transaction(
+          async (transaction): Promise<EraseAccountResult> => {
+            await configureUserLifecycleTransaction(
+              transaction,
+              lifecycleTimeouts,
+            );
+            // Erasure takes only the exclusive user lifecycle lock. It never
+            // takes a refresh-family lock or performs network I/O.
+            const user = await lockUserLifecycleExclusive(
+              transaction,
+              input.userId,
+            );
+
+            if (
+              user === null ||
+              user.anonymizedAt !== null ||
+              user.passwordHash !== input.passwordHash
+            ) {
+              return "not-authorized";
+            }
+
+            const erasedAt = currentTime();
+
+            await transaction.user.update({
+              where: { id: input.userId },
+              data: {
+                email: null,
+                firstName: null,
+                lastName: null,
+                passwordHash: null,
+                oauthProvider: null,
+                oauthSubject: null,
+                totpSecret: null,
+                anonymizedAt: erasedAt,
+                updatedAt: erasedAt,
+              },
+            });
+            await transaction.refreshToken.deleteMany({
+              where: { userId: input.userId },
+            });
+            await transaction.organizationAdmin.deleteMany({
+              where: { userId: input.userId },
+            });
+            await transaction.membership.updateMany({
+              where: { userId: input.userId, validTo: null },
+              data: { validTo: erasedAt, updatedAt: erasedAt },
+            });
+            await transaction.accountErasureEvent.create({
+              data: {
+                id: input.eventId,
+                type: "core.account-erased.v1",
+                schemaVersion: 1,
+                subjectId: input.userId,
+                erasedAt,
+                delivery: { create: { status: "PENDING" } },
+              },
+            });
+
+            return "erased";
+          },
+          USER_LIFECYCLE_TRANSACTION_OPTIONS,
+        );
+      } catch (error: unknown) {
+        throwUserLifecycleTimeout(error);
+      }
     },
   };
 }

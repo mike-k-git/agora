@@ -44,6 +44,12 @@ function createFakeRepository(
   };
 
   const repository: AuthRepository = {
+    async eraseAccount() {
+      throw new Error("Not part of the cleanup contract");
+    },
+    async findAccountErasureCredentials() {
+      throw new Error("Not part of the cleanup contract");
+    },
     async createPasswordUser() {
       throw new Error("Not part of the cleanup contract");
     },

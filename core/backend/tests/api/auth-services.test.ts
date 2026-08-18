@@ -38,6 +38,10 @@ import {
   createAuthService,
   REFRESH_FAMILY_TTL_SECONDS,
 } from "../../src/modules/auth/service";
+import {
+  isUserLifecycleTimeout,
+  USER_LIFECYCLE_TRANSACTION_OPTIONS,
+} from "../../src/modules/auth/user-lifecycle";
 
 const developmentSecret =
   "EzCXptP8M7Mw+Ae8pXXy4hpxsWsYmguKjhNOq6ELKkg=";
@@ -109,6 +113,77 @@ test("environment accepts a generated Core access-token secret", () => {
   });
 
   assert.deepEqual(environment.CORE_ACCESS_TOKEN_SECRET, generatedSecret);
+});
+
+test("environment bounds lifecycle timeouts below the database query timeout", () => {
+  const baseEnvironment = {
+    NODE_ENV: "test",
+    DATABASE_URL: "postgresql://localhost/agora_test",
+    CORE_ACCESS_TOKEN_SECRET: randomBytes(32).toString("base64"),
+  };
+  const defaults = parseEnvironment(baseEnvironment);
+  assert.equal(defaults.CORE_LIFECYCLE_LOCK_TIMEOUT_MS, 3_000);
+  assert.equal(defaults.CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS, 4_000);
+
+  const lowered = parseEnvironment({
+    ...baseEnvironment,
+    CORE_LIFECYCLE_LOCK_TIMEOUT_MS: "1000",
+    CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS: "2000",
+  });
+  assert.equal(lowered.CORE_LIFECYCLE_LOCK_TIMEOUT_MS, 1_000);
+  assert.equal(lowered.CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS, 2_000);
+
+  for (const overrides of [
+    { CORE_LIFECYCLE_LOCK_TIMEOUT_MS: "0" },
+    { CORE_LIFECYCLE_LOCK_TIMEOUT_MS: "3001" },
+    { CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS: "4001" },
+    {
+      CORE_LIFECYCLE_LOCK_TIMEOUT_MS: "2000",
+      CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS: "2000",
+    },
+  ]) {
+    assert.throws(
+      () => parseEnvironment({ ...baseEnvironment, ...overrides }),
+      /LIFECYCLE/u,
+    );
+  }
+});
+
+test("lifecycle transactions keep server timeouts authoritative", () => {
+  assert.deepEqual(USER_LIFECYCLE_TRANSACTION_OPTIONS, {
+    isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+    maxWait: 5_000,
+    timeout: 60_000,
+  });
+
+  const expiredTransaction = new Prisma.PrismaClientKnownRequestError(
+    "Transaction API error: Transaction already closed: expired transaction",
+    {
+      code: "P2028",
+      clientVersion: "7.8.0",
+      meta: { operation: "query", timeout: 5_000, timeTaken: 5_001 },
+    },
+  );
+  const startTimeout = new Prisma.PrismaClientKnownRequestError(
+    "Unable to start a transaction in the given time.",
+    {
+      code: "P2028",
+      clientVersion: "7.8.0",
+      meta: {},
+    },
+  );
+  const unrelatedTransactionError = new Prisma.PrismaClientKnownRequestError(
+    "Transaction failed",
+    {
+      code: "P2028",
+      clientVersion: "7.8.0",
+      meta: { error: "Transaction could not be found" },
+    },
+  );
+
+  assert.equal(isUserLifecycleTimeout(expiredTransaction), true);
+  assert.equal(isUserLifecycleTimeout(startTimeout), true);
+  assert.equal(isUserLifecycleTimeout(unrelatedTransactionError), false);
 });
 
 test("refresh credentials use canonical base64url and a frozen domain-separated hash", () => {
@@ -346,6 +421,12 @@ test("login persists only the refresh digest before issuing the access token", a
   const events: string[] = [];
   let persisted: CreateRefreshSessionInput | undefined;
   const repository: AuthRepository = {
+    async eraseAccount() {
+      throw new Error("Not used by this test");
+    },
+    async findAccountErasureCredentials() {
+      throw new Error("Not used by this test");
+    },
     async createPasswordUser() {
       throw new Error("Not used by this test");
     },
@@ -430,6 +511,12 @@ test("login persists only the refresh digest before issuing the access token", a
 test("login fails generically when the account is invalidated before session creation", async () => {
   let accessIssueCount = 0;
   const repository: AuthRepository = {
+    async eraseAccount() {
+      throw new Error("Not used by this test");
+    },
+    async findAccountErasureCredentials() {
+      throw new Error("Not used by this test");
+    },
     async createPasswordUser() {
       throw new Error("Not used by this test");
     },
@@ -495,6 +582,12 @@ test("login performs one real or dummy password verification", async () => {
   let dummyVerificationCount = 0;
   let passwordVerificationCount = 0;
   const repository: AuthRepository = {
+    async eraseAccount() {
+      throw new Error("Not used by this test");
+    },
+    async findAccountErasureCredentials() {
+      throw new Error("Not used by this test");
+    },
     async createPasswordUser() {
       throw new Error("Not used by this test");
     },

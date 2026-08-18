@@ -134,6 +134,7 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
           200: tokenBundleResponseSchema,
           400: detailErrorSchema,
           401: detailErrorSchema,
+          503: detailErrorSchema,
         },
       },
     },
@@ -162,6 +163,7 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
           200: tokenBundleResponseSchema,
           400: detailErrorSchema,
           401: detailErrorSchema,
+          503: detailErrorSchema,
         },
       },
     },
@@ -200,6 +202,7 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
         response: {
           204: z.null(),
           400: detailErrorSchema,
+          503: detailErrorSchema,
         },
       },
     },
