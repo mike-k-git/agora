@@ -794,6 +794,12 @@ export function createAuthRepository(
             await transaction.organizationAdmin.deleteMany({
               where: { userId: input.userId },
             });
+            await transaction.invite.deleteMany({
+              where: { claimedByUserId: input.userId },
+            });
+            await transaction.organizationRequest.deleteMany({
+              where: { requesterUserId: input.userId },
+            });
             await transaction.membership.updateMany({
               where: { userId: input.userId, validTo: null },
               data: { validTo: erasedAt, updatedAt: erasedAt },
