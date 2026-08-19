@@ -75,3 +75,19 @@ async def test_wrong_chain_id_and_empty_code(chain):
             999,
             WRITER,
         )
+
+
+async def test_lifespan_wires_verify_and_fails_closed(monkeypatch):
+    calls = []
+
+    async def fake_verify(*args, **kwargs):
+        calls.append(1)
+        raise ChainVerificationError("fake_verify raises")
+
+    monkeypatch.setattr(app_main, "verify", fake_verify)
+
+    with pytest.raises(ChainVerificationError, match="fake_verify raises"):
+        async with app_main.lifespan(app_main.app):
+            pass
+
+    assert calls == [1]
