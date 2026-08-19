@@ -5,11 +5,12 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from eth_account import Account
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app import main as app_main
-from app.chain import connect
+from app.chain import connect, verify
 from app.config import settings
 from app.db import ENGINE_ARGS, Base
 from app.deps import get_session
@@ -74,6 +75,12 @@ async def chain():
     )
     if not await w3.is_connected():
         pytest.skip("Anvil not reachable at RPC_URL")
+    await verify(
+        w3,
+        contract,
+        settings.chain_id,
+        Account.from_key(settings.anchor_wallet_private_key).address,
+    )
     app.state.w3, app.state.contract = w3, contract
     try:
         yield w3
