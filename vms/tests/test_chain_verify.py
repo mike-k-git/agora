@@ -8,7 +8,7 @@ from web3 import AsyncWeb3, Web3
 from web3.contract import AsyncContract
 
 from app import main as app_main
-from app.chain import ChainVerificationError, verify
+from app.chain import ChainVerificationError, connect, verify
 from app.config import settings
 
 ABI_PATH = Path(app_main.__file__).parent / "Anchors.abi.json"
@@ -91,3 +91,39 @@ async def test_lifespan_wires_verify_and_fails_closed(monkeypatch):
             pass
 
     assert calls == [1]
+
+
+async def test_verify_redacts_endpoint_on_unreachable_rpc(monkeypatch):
+    w3, contract = connect(
+        "https://user:pass@host.example:8545/v1/abc?key=xyz",
+        settings.anchor_contract_address,
+        ABI_PATH,
+    )
+
+    async def fake_is_connected():
+        return False
+
+    monkeypatch.setattr(w3, "is_connected", fake_is_connected)
+
+    with pytest.raises(
+        ChainVerificationError, match=r"RPC unreachable at https://host\.example:8545$"
+    ):
+        await verify(w3, contract, settings.chain_id, WRITER)
+
+
+async def test_verify_redacts_endpoint_on_unreachable_v6_rpc(monkeypatch):
+    w3, contract = connect(
+        "https://user:pass@[::1]:8545/v1/abc?key=xyz",
+        settings.anchor_contract_address,
+        ABI_PATH,
+    )
+
+    async def fake_is_connected():
+        return False
+
+    monkeypatch.setattr(w3, "is_connected", fake_is_connected)
+
+    with pytest.raises(
+        ChainVerificationError, match=r"RPC unreachable at https://\[::1\]:8545$"
+    ):
+        await verify(w3, contract, settings.chain_id, WRITER)

@@ -2,6 +2,7 @@ import enum
 import json
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from eth_typing import ChecksumAddress
 from web3 import Account, AsyncWeb3
@@ -17,6 +18,16 @@ class Kind(enum.IntEnum):
 class ChainVerificationError(RuntimeError): ...
 
 
+def _redact_rpc_endpoint(uri: str) -> str:
+    parts = urlsplit(uri)
+    hostname = parts.hostname or ""
+    if ":" in hostname:
+        hostname = f"[{hostname}]"
+    if parts.port is not None:
+        hostname += f":{parts.port}"
+    return urlunsplit((parts.scheme, hostname, "", "", ""))
+
+
 async def verify(
     w3: AsyncWeb3,
     contract: AsyncContract,
@@ -24,7 +35,9 @@ async def verify(
     expected_writer: ChecksumAddress,
 ) -> None:
     if not await w3.is_connected():
-        raise ChainVerificationError(f"RPC unreachable at {w3.provider.endpoint_uri}")
+        raise ChainVerificationError(
+            f"RPC unreachable at {_redact_rpc_endpoint(w3.provider.endpoint_uri)}"
+        )
     chain_id = await w3.eth.chain_id
     if chain_id != expected_chain_id:
         raise ChainVerificationError(
