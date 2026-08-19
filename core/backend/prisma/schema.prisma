@@ -179,9 +179,9 @@ model Invite {
   email           String          @db.VarChar(255)
   organizationId  String          @map("organization_id") @db.Uuid
   unitId          String          @map("unit_id") @db.Uuid
-  role            MembershipType?
+  role            MembershipType
   tokenHash       String          @unique(map: "invites_token_hash_key") @map("token_hash") @db.VarChar(255)
-  status          InviteStatus?
+  status          InviteStatus    @default(PENDING)
   expiresAt       DateTime        @map("expires_at") @db.Timestamptz(6)
   claimedByUserId String?         @map("claimed_by_user_id") @db.Uuid
   claimedAt       DateTime?       @map("claimed_at") @db.Timestamptz(6)
@@ -214,7 +214,7 @@ model Membership {
   userId             String?            @map("user_id") @db.Uuid
   organizationId     String?            @map("organization_id") @db.Uuid
   unitId             String?            @map("unit_id") @db.Uuid
-  type               MembershipType?
+  type               MembershipType
   validFrom          DateTime?          @map("valid_from") @db.Timestamptz(6)
   validTo            DateTime?          @map("valid_to") @db.Timestamptz(6)
   createdAt          DateTime?          @map("created_at") @db.Timestamptz(6)
@@ -349,7 +349,7 @@ model OrganizationRequest {
   requesterUserId  String                     @map("requester_user_id") @db.Uuid
   organizationName String                     @map("organization_name") @db.VarChar(255)
   address          String?                    @db.VarChar(255)
-  status           OrganizationRequestStatus?
+  status           OrganizationRequestStatus @default(PENDING)
   reviewedByUserId String?                    @map("reviewed_by_user_id") @db.Uuid
   reviewedAt       DateTime?                  @map("reviewed_at") @db.Timestamptz(6)
   rejectionReason  String?                    @map("rejection_reason") @db.Text

@@ -21,6 +21,15 @@ BEGIN
         RAISE EXCEPTION 'organizations migration found memberships.type values other than OWNER or TENANT'
             USING HINT = 'Remediate the data, then run prisma migrate resolve --rolled-back 20260813000000_organizations_units_memberships before retrying.';
     END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM "memberships"
+        WHERE "type" IS NULL
+    ) THEN
+        RAISE EXCEPTION 'organizations migration found memberships without a type'
+            USING HINT = 'Assign each membership a type, then run prisma migrate resolve --rolled-back 20260813000000_organizations_units_memberships before retrying.';
+    END IF;
 END $$;
 
 -- CreateEnum
@@ -35,7 +44,8 @@ CREATE TYPE "organization_request_status" AS ENUM ('PENDING', 'APPROVED', 'REJEC
 -- AlterTable: memberships.type moves from free text to the enum.
 ALTER TABLE "memberships"
 ALTER COLUMN "type" TYPE "membership_type"
-USING ("type"::text::"membership_type");
+USING ("type"::text::"membership_type"),
+ALTER COLUMN "type" SET NOT NULL;
 
 -- AlterTable: organizations gains an address for the building switcher.
 ALTER TABLE "organizations"
@@ -43,9 +53,9 @@ ADD COLUMN "address" VARCHAR(255);
 
 -- AlterTable: invites gains the claim lifecycle.
 ALTER TABLE "invites"
-ADD COLUMN "role" "membership_type",
+ADD COLUMN "role" "membership_type" NOT NULL,
 ADD COLUMN "token_hash" VARCHAR(255) NOT NULL,
-ADD COLUMN "status" "invite_status",
+ADD COLUMN "status" "invite_status" NOT NULL DEFAULT 'PENDING',
 ADD COLUMN "expires_at" TIMESTAMPTZ(6) NOT NULL,
 ADD COLUMN "claimed_by_user_id" UUID,
 ADD COLUMN "claimed_at" TIMESTAMPTZ(6),
@@ -77,7 +87,7 @@ CREATE TABLE "organization_requests" (
     "requester_user_id" UUID NOT NULL,
     "organization_name" VARCHAR(255) NOT NULL,
     "address" VARCHAR(255),
-    "status" "organization_request_status",
+    "status" "organization_request_status" NOT NULL DEFAULT 'PENDING',
     "reviewed_by_user_id" UUID,
     "reviewed_at" TIMESTAMPTZ(6),
     "rejection_reason" TEXT,

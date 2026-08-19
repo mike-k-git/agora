@@ -138,8 +138,12 @@ const requiredColumns = new Set([
   "invites.unit_id",
   "invites.token_hash",
   "invites.expires_at",
+  "invites.role",
+  "invites.status",
+  "memberships.type",
   "organization_requests.requester_user_id",
   "organization_requests.organization_name",
+  "organization_requests.status",
 ]);
 
 test("migration matches the approved tables, columns, keys, and types", async () => {
@@ -182,7 +186,14 @@ test("migration matches the approved tables, columns, keys, and types", async ()
   for (const column of columns.rows) {
     const columnKey = `${column.tableName}.${column.columnName}`;
 
-    assert.equal(column.columnDefault, null);
+    const expectedDefault: string | null =
+      columnKey === "invites.status"
+        ? "'PENDING'::invite_status"
+        : columnKey === "organization_requests.status"
+          ? "'PENDING'::organization_request_status"
+          : null;
+
+    assert.equal(column.columnDefault, expectedDefault);
     assert.equal(
       column.isNullable,
       requiredColumns.has(columnKey) ? "NO" : "YES",
@@ -677,8 +688,8 @@ test("hard deletion cascades only refresh credentials", async () => {
       [organizationId],
     );
     await client.query(
-      `INSERT INTO memberships (id, user_id, organization_id)
-       VALUES ($1, $2, $3)`,
+      `INSERT INTO memberships (id, user_id, organization_id, type)
+       VALUES ($1, $2, $3, 'TENANT')`,
       [randomUUID(), retainedUserId, organizationId],
     );
 
@@ -736,16 +747,16 @@ test("membership unit and organization must be consistent", async () => {
     );
 
     await client.query(
-      `INSERT INTO memberships (id, user_id, organization_id, unit_id)
-       VALUES ($1, $2, $3, $4)`,
+      `INSERT INTO memberships (id, user_id, organization_id, unit_id, type)
+       VALUES ($1, $2, $3, $4, 'TENANT')`,
       [randomUUID(), userId, organizationId, unitId],
     );
 
     await client.query("SAVEPOINT mismatched_organization");
     await assert.rejects(
       client.query(
-        `INSERT INTO memberships (id, user_id, organization_id, unit_id)
-         VALUES ($1, $2, $3, $4)`,
+        `INSERT INTO memberships (id, user_id, organization_id, unit_id, type)
+         VALUES ($1, $2, $3, $4, 'TENANT')`,
         [randomUUID(), otherUserId, otherOrganizationId, unitId],
       ),
       (error: unknown) =>
@@ -759,8 +770,8 @@ test("membership unit and organization must be consistent", async () => {
     await client.query("SAVEPOINT missing_unit");
     await assert.rejects(
       client.query(
-        `INSERT INTO memberships (id, user_id, unit_id)
-         VALUES ($1, $2, $3)`,
+        `INSERT INTO memberships (id, user_id, unit_id, type)
+         VALUES ($1, $2, $3, 'TENANT')`,
         [randomUUID(), userId, randomUUID()],
       ),
       (error: unknown) =>

@@ -119,13 +119,13 @@ test("referenced units cannot be deleted", async () => {
     const userId = randomUUID();
     await seedUser(client, userId);
     await client.query(
-      `INSERT INTO memberships (id, user_id, organization_id, unit_id)
-       VALUES ($1, $2, $3, $4)`,
+      `INSERT INTO memberships (id, user_id, organization_id, unit_id, type)
+       VALUES ($1, $2, $3, $4, 'TENANT')`,
       [randomUUID(), userId, organizationId, membershipUnitId],
     );
     await client.query(
-      `INSERT INTO invites (id, email, organization_id, unit_id, token_hash, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
+      `INSERT INTO invites (id, email, organization_id, unit_id, role, token_hash, expires_at)
+       VALUES ($1, $2, $3, $4, 'TENANT', $5, $6)`,
       [
         randomUUID(),
         "resident@agora.test",

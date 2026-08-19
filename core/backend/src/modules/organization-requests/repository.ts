@@ -148,6 +148,12 @@ export function createOrganizationRequestsRepository(
     },
     async reviewRequest(requestId, input) {
       return prisma.$transaction(async (transaction) => {
+        await transaction.superUser.upsert({
+          where: { id: input.reviewedByUserId },
+          create: { id: input.reviewedByUserId },
+          update: {},
+        });
+
         const claimed = await transaction.organizationRequest.updateMany({
           where: { id: requestId, status: "PENDING" },
           data: {
@@ -171,12 +177,6 @@ export function createOrganizationRequestsRepository(
         }
 
         if (input.status === "APPROVED" && input.organizationId !== null && input.adminId !== null) {
-          await transaction.superUser.upsert({
-            where: { id: input.reviewedByUserId },
-            create: { id: input.reviewedByUserId },
-            update: {},
-          });
-
           const request = await transaction.organizationRequest.findUnique({
             where: { id: requestId },
             select: requestSelect,
