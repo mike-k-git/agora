@@ -1,4 +1,3 @@
-import json
 import os
 import uuid
 from decimal import Decimal
@@ -6,11 +5,12 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from eth_account import Account
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from web3 import AsyncWeb3, Web3
 
 from app import main as app_main
+from app.chain import connect, verify
 from app.config import settings
 from app.db import ENGINE_ARGS, Base
 from app.deps import get_session
@@ -68,20 +68,20 @@ async def client(db_engine):
 
 @pytest_asyncio.fixture
 async def chain():
-    w3 = AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(settings.rpc_url))
+    w3, contract = connect(
+        settings.rpc_url,
+        settings.anchor_contract_address,
+        Path(app_main.__file__).parent / "Anchors.abi.json",
+    )
     if not await w3.is_connected():
         pytest.skip("Anvil not reachable at RPC_URL")
-
-    abi = json.loads((Path(app_main.__file__).parent / "Anchors.abi.json").read_text())[
-        "abi"
-    ]
-
-    contract = w3.eth.contract(
-        address=Web3.to_checksum_address(settings.anchor_contract_address),
-        abi=abi,
+    await verify(
+        w3,
+        contract,
+        settings.chain_id,
+        Account.from_key(settings.anchor_wallet_private_key).address,
     )
-    app.state.w3 = w3
-    app.state.contract = contract
+    app.state.w3, app.state.contract = w3, contract
     try:
         yield w3
     finally:

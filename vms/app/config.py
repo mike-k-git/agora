@@ -1,6 +1,7 @@
 from datetime import timedelta
 from pathlib import Path
 
+from eth_typing import ChecksumAddress
 from pydantic import (
     AliasChoices,
     BaseModel,
@@ -10,6 +11,7 @@ from pydantic import (
     field_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from web3 import Web3
 
 JWT_ALGORITHMS = ["ES256"]
 JWT_LEEWAY = timedelta(seconds=30)
@@ -38,13 +40,19 @@ class Settings(BaseSettings):
     )
 
     anchor_wallet_private_key: str = Field(default=...)
-    anchor_contract_address: str = Field(default=...)
+    anchor_contract_address: ChecksumAddress = Field(default=...)
     rpc_url: str = Field(default=...)
+    chain_id: int = Field(default=..., gt=0)
 
     issuer: str = Field(default=...)
     user_token: TokenPolicy = Field(default=...)
     service_token: TokenPolicy = Field(default=...)
     erasure_token: TokenPolicy = Field(default=...)
+
+    @field_validator("anchor_contract_address")
+    @classmethod
+    def _checksum_address(cls, address: str) -> ChecksumAddress:
+        return Web3.to_checksum_address(address)
 
 
 settings = Settings()

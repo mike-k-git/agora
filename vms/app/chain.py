@@ -1,6 +1,10 @@
 import enum
+import json
 import uuid
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
+from eth_typing import ChecksumAddress
 from web3 import Account, AsyncWeb3
 from web3.contract import AsyncContract
 from web3.types import TxReceipt
@@ -9,6 +13,45 @@ from web3.types import TxReceipt
 class Kind(enum.IntEnum):
     ROSTER_ROOT = 0
     SEALED_ROOT = 1
+
+
+class ChainVerificationError(RuntimeError): ...
+
+
+def _redact_rpc_endpoint(uri: str) -> str:
+    parts = urlsplit(uri)
+    hostname = parts.hostname or ""
+    if ":" in hostname:
+        hostname = f"[{hostname}]"
+    if parts.port is not None:
+        hostname += f":{parts.port}"
+    return urlunsplit((parts.scheme, hostname, "", "", ""))
+
+
+async def verify(
+    w3: AsyncWeb3,
+    contract: AsyncContract,
+    expected_chain_id: int,
+    expected_writer: ChecksumAddress,
+) -> None:
+    if not await w3.is_connected():
+        raise ChainVerificationError(
+            f"RPC unreachable at {_redact_rpc_endpoint(w3.provider.endpoint_uri)}"
+        )
+    chain_id = await w3.eth.chain_id
+    if chain_id != expected_chain_id:
+        raise ChainVerificationError(
+            f"connected to chain {chain_id}, expected {expected_chain_id}"
+        )
+    if await w3.eth.get_code(contract.address) == b"":
+        raise ChainVerificationError(
+            f"no contract at {contract.address} on chain {expected_chain_id}"
+        )
+    writer = await contract.functions.writer().call()
+    if writer != expected_writer:
+        raise ChainVerificationError(
+            f"contract authorizes {writer}, this service signs as {expected_writer}"
+        )
 
 
 def to_subject_id(motion_id: uuid.UUID) -> bytes:
@@ -44,3 +87,12 @@ async def commit(
             f"on-chain: {on_chain_commitment.hex()}"
         )
     return receipt
+
+
+def connect(
+    rpc_url: str, contract_address: ChecksumAddress, abi_path: Path
+) -> tuple[AsyncWeb3, AsyncContract]:
+    w3 = AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(rpc_url))
+    abi = json.loads(abi_path.read_text())["abi"]
+    contract = w3.eth.contract(address=contract_address, abi=abi)
+    return w3, contract

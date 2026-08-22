@@ -1,0 +1,129 @@
+import json
+from pathlib import Path
+
+import pytest
+from eth_account import Account
+from eth_typing import ChecksumAddress
+from web3 import AsyncWeb3, Web3
+from web3.contract import AsyncContract
+
+from app import main as app_main
+from app.chain import ChainVerificationError, connect, verify
+from app.config import settings
+
+ABI_PATH = Path(app_main.__file__).parent / "Anchors.abi.json"
+ABI = json.loads(ABI_PATH.read_text())["abi"]
+WRITER = Account.from_key(settings.anchor_wallet_private_key).address
+OTHER_WRITER = Web3.to_checksum_address("0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
+UNDEPLOYED = Web3.to_checksum_address("0x000000000000000000000000000000000000dEaD")
+
+
+def _contract(w3: AsyncWeb3, address: ChecksumAddress) -> AsyncContract:
+    return w3.eth.contract(address=address, abi=ABI)
+
+
+async def test_wrong_chain_id(chain):
+    with pytest.raises(ChainVerificationError, match="expected 999"):
+        await verify(
+            chain,
+            _contract(chain, settings.anchor_contract_address),
+            999,
+            WRITER,
+        )
+
+
+async def test_empty_code(chain):
+    with pytest.raises(ChainVerificationError, match="no contract at"):
+        await verify(
+            chain,
+            _contract(chain, UNDEPLOYED),
+            settings.chain_id,
+            WRITER,
+        )
+
+
+async def test_wrong_writer(chain):
+    with pytest.raises(ChainVerificationError, match="contract authorizes"):
+        await verify(
+            chain,
+            _contract(
+                chain,
+                settings.anchor_contract_address,
+            ),
+            settings.chain_id,
+            OTHER_WRITER,
+        )
+
+
+async def test_correct_stack_passes(chain):
+    await verify(
+        chain,
+        _contract(
+            chain,
+            settings.anchor_contract_address,
+        ),
+        settings.chain_id,
+        WRITER,
+    )
+
+
+async def test_wrong_chain_id_and_empty_code(chain):
+    with pytest.raises(ChainVerificationError, match="expected 999"):
+        await verify(
+            chain,
+            _contract(chain, UNDEPLOYED),
+            999,
+            WRITER,
+        )
+
+
+async def test_lifespan_wires_verify_and_fails_closed(monkeypatch):
+    calls = []
+
+    async def fake_verify(*args, **kwargs):
+        calls.append(1)
+        raise ChainVerificationError("fake_verify raises")
+
+    monkeypatch.setattr(app_main, "verify", fake_verify)
+
+    with pytest.raises(ChainVerificationError, match="fake_verify raises"):
+        async with app_main.lifespan(app_main.app):
+            pass
+
+    assert calls == [1]
+
+
+async def test_verify_redacts_endpoint_on_unreachable_rpc(monkeypatch):
+    w3, contract = connect(
+        "https://user:pass@host.example:8545/v1/abc?key=xyz",
+        settings.anchor_contract_address,
+        ABI_PATH,
+    )
+
+    async def fake_is_connected():
+        return False
+
+    monkeypatch.setattr(w3, "is_connected", fake_is_connected)
+
+    with pytest.raises(
+        ChainVerificationError, match=r"RPC unreachable at https://host\.example:8545$"
+    ):
+        await verify(w3, contract, settings.chain_id, WRITER)
+
+
+async def test_verify_redacts_endpoint_on_unreachable_v6_rpc(monkeypatch):
+    w3, contract = connect(
+        "https://user:pass@[::1]:8545/v1/abc?key=xyz",
+        settings.anchor_contract_address,
+        ABI_PATH,
+    )
+
+    async def fake_is_connected():
+        return False
+
+    monkeypatch.setattr(w3, "is_connected", fake_is_connected)
+
+    with pytest.raises(
+        ChainVerificationError, match=r"RPC unreachable at https://\[::1\]:8545$"
+    ):
+        await verify(w3, contract, settings.chain_id, WRITER)
