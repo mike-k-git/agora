@@ -258,128 +258,98 @@ Register and login are triggered back-to-back on the frontend to avoid asking fo
 >
 > ######################################################
 
-## Organization
+## Organizations
 
-### [CORE] [GET] `/organization`
+### [CORE] [GET] `/organizations`
 
-**Reconsidered**: `Organization` currently has only `id`/`name`/timestamps — everything already returned by `/auth/me` per membership (`orgName`, `orgAddress`). A settings page can likely render entirely from session data (already available client-side via `useAuth()`) without a dedicated fetch. **Recommend deferring this GET contract** until `Organization` gains fields `/auth/me` doesn't already carry (e.g. address, once that gap is resolved) — building it now would just duplicate data already available.
+**Auth required**: yes — any authenticated user
 
-**Auth required (if built)**: yes — any authenticated member of the org (admin or resident), **not** admin-only — residents also need org name/address for building-switcher UI etc.
+**Request body**: none
 
-**Scope**: single-org — derived from session's `activeOrgId`, never a path param.
-
-**Open questions / TODOs**:
-- [ ] `Organization` model has no address field. Bylaws/`/auth/me` contracts both expect `orgAddress`. Needs a decision: add address to `Organization`, or drop the field from frontend expectations.
-
----
-
-### [CORE] [PATCH] `/organization`
-
-**Auth required**: yes — admin of the active org only
-
-**Request body**:
+**Success response (200)**: `Organization[]` — the organizations where the user is an active member or an administrator (building switcher)
 ```json
-{ "name": "string (optional)" }
-```
-(Only field currently available to edit, pending the address-field decision above.)
-
-**Success response (200)**:
-```json
-{ "id": "string", "name": "string", "createdAt": "string" }
+[{ "id": "string", "name": "string | null", "address": "string | null" }]
 ```
 
 **Error responses**:
 | Code | Condition |
 |---|---|
-| 400 | Malformed input |
 | 401 | Invalid/expired token |
-| 403 | Caller is not an admin of this org |
 
-**Open questions / TODOs**:
-- [ ] Same address-field dependency as `GET /organization` above.
+**Notes**:
+- The earlier session-scoped `GET /organization` draft is superseded. Backend routes are org-scoped by path; the frontend picks `organizationId` from the session's `activeOrgId`.
+- The address open question is **resolved**: the `Organization` model carries `address` since the M1 schema.
+
+---
+
+### [CORE] [GET] `/organizations/:organizationId`
+
+**Auth required**: yes — active member or administrator of the organization
+
+**Request body**: none
+
+**Success response (200)**: the organization with its unit directory
+```json
+{
+  "id": "string",
+  "name": "string | null",
+  "address": "string | null",
+  "units": [{ "id": "string", "name": "string | null", "number": "string | null" }]
+}
+```
+
+**Error responses**:
+| Code | Condition |
+|---|---|
+| 401 | Invalid/expired token |
+| 404 | Organization does not exist, or the user is not an active member or administrator |
+
+---
+
+### [CORE] [PATCH] `/organizations/:organizationId`
+
+**Auth required**: yes — administrator of the organization
+
+**Request body**: at least one of
+```json
+{ "name": "string", "address": "string | null" }
+```
+
+**Success response (200)**: `Organization`
+```json
+{ "id": "string", "name": "string | null", "address": "string | null" }
+```
+
+**Error responses**:
+| Code | Condition |
+|---|---|
+| 400 | Malformed input or empty body |
+| 401 | Invalid/expired token |
+| 403 | Caller is not an administrator |
+| 404 | Organization does not exist |
+
+**Notes**:
+- The earlier `PATCH /organization` draft (name only, no path param) is superseded. Address editing ships with M1.
 
 ---
 
 ## Units
 
-### [CORE] [GET] `/units`
+Unit reads are nested in `GET /organizations/:organizationId` (above). The following endpoints mutate the unit list.
 
-**Auth required**: yes — admin of the active org
+### [CORE] [POST] `/organizations/:organizationId/units`
 
-**Request body**: none
-
-**Scope**: single-org, derived from session
-
-**Success response (200)**: `UnitSummary[]`
-
-```json
-[
-  {
-    "id": "string",
-    "unitNumber": "string",
-    "ownerName": "string | null",
-    "tenantName": "string | null",
-    "status": "active | inactive",
-    "votingWeight": "number"
-  }
-]
-```
-
-**Error responses**:
-| Code | Condition |
-|---|---|
-| 401 | Invalid/expired token |
-| 403 | Caller is not an admin |
-
-**Open questions / TODOs**:
-- [ ] `status` (active/inactive) and `votingWeight` — **neither exists** on the `Unit` model in the current schema (`Unit` has only `id`, `organizationId`, `name`, `number`, timestamps). Need real decisions:
-  - `status`: derive from something (e.g. has an active `Membership`?) or add an explicit column?
-  - `votingWeight`: Core owns it. The voting engine receives a roster it did not author and holds no rule about weight. `roster_entry.weight` is a copy frozen when Core opens a motion, sent in that command. The open question is where Core keeps the value: an explicit `Unit` column, or a derivation such as ownership share.
-- [ ] `ownerName`/`tenantName`: derived by joining `Unit` → `Membership` → `User`, filtered by `Membership.type`. Needs the same `unitRole` derivation logic already specified for `/auth/me`'s `memberships` field — should reuse, not reimplement.
-- [ ] Should this support pagination? Not addressed; likely fine to defer given expected org sizes, but worth an explicit "not needed for MVP" note rather than silence.
-
----
-
-### [CORE] [GET] `/units/:unitId`
-
-**Auth required**: yes — admin of the active org, OR the resident who owns this exact unit (self-view) — needs explicit confirmation this dual-access rule is correct before building
-
-**Request body**: none
-
-**Success response (200)**: `UnitDetail` = `UnitSummary` &
-```json
-{
-  "isOwnUnit": "boolean",
-  "participation": []
-}
-```
-(`participation` is **empty** for this milestone; motion/vote-derived, out of scope while "nothing is voteable yet.")
-
-**Error responses**:
-| Code | Condition |
-|---|---|
-| 401 | Invalid/expired token |
-| 403 | Caller is neither an admin of this org nor associated with this unit |
-| 404 | Unit does not exist, or exists in a different org than the viewer's |
-
-**Open questions / TODOs**:
-- [ ] Same `status`/`votingWeight` gaps as the list endpoint above.
-- [ ] `participation` deliberately stubbed empty for this milestone; revisit once motions/voting contracts exist.
-
----
-
-### [CORE] [POST] `/units`
-
-**Auth required**: yes — admin of the active org
+**Auth required**: yes — administrator of the organization
 
 **Request body**:
 ```json
-{ "name": "string (optional)", "number": "string" }
+{ "number": "string", "name": "string (optional)" }
 ```
+(`number` is unique within the organization.)
 
-**Success response (201)**:
+**Success response (201)**: `Unit`
 ```json
-{ "id": "string", "name": "string | null", "number": "string" }
+{ "id": "string", "name": "string | null", "number": "string | null" }
 ```
 
 **Error responses**:
@@ -387,42 +357,37 @@ Register and login are triggered back-to-back on the frontend to avoid asking fo
 |---|---|
 | 400 | Malformed input |
 | 401 | Invalid/expired token |
-| 403 | Caller is not an admin |
-
-**Open questions / TODOs**:
-- [ ] Is `number` required to be unique within an org? Not enforced by any constraint currently visible in the schema — worth confirming intent before deciding whether to add a DB-level unique constraint.
+| 403 | Caller is not an administrator |
+| 404 | Organization does not exist |
+| 409 | Unit number already exists in the organization |
 
 ---
 
 ### [CORE] [PATCH] `/units/:unitId`
 
-**Auth required**: yes — admin of the active org
+**Auth required**: yes — administrator of the unit's organization
 
-**Request body**:
+**Request body**: at least one of
 ```json
-{ "name": "string (optional)", "number": "string (optional)" }
+{ "number": "string", "name": "string" }
 ```
 
-**Success response (200)**:
-```json
-{ "id": "string", "name": "string | null", "number": "string" }
-```
+**Success response (200)**: `Unit`
 
 **Error responses**:
 | Code | Condition |
 |---|---|
-| 400 | Malformed input |
+| 400 | Malformed input or empty body |
 | 401 | Invalid/expired token |
-| 403 | Caller is not an admin of this unit's org |
+| 403 | Caller is not an administrator |
 | 404 | Unit does not exist |
-
-**Open questions / TODOs**: none beyond what's already listed for `POST /units`.
+| 409 | New number collides with another unit in the organization |
 
 ---
 
 ### [CORE] [DELETE] `/units/:unitId`
 
-**Auth required**: yes — admin of the active org
+**Auth required**: yes — administrator of the unit's organization
 
 **Request body**: none
 
@@ -432,61 +397,266 @@ Register and login are triggered back-to-back on the frontend to avoid asking fo
 | Code | Condition |
 |---|---|
 | 401 | Invalid/expired token |
-| 403 | Caller is not an admin of this unit's org |
+| 403 | Caller is not an administrator |
 | 404 | Unit does not exist |
-| 409 | Unit has active memberships — see open question below |
+| 409 | Unit is referenced by a membership or invite — deletion is blocked, not cascading |
 
-**Open questions / TODOs**:
-- [ ] Can a unit with active memberships (owner/tenant assigned) be deleted at all, or must memberships be removed first? **Recommend blocking deletion (409)** rather than cascading — silently orphaning/deleting a user's membership as a side effect of an unrelated admin action seems like the wrong default. Needs team sign-off.
+**Notes**:
+- The earlier "can a unit with active memberships be deleted?" question is answered: **blocked with 409**, matching the recommendation.
+- The earlier draft read shapes (`ownerName`, `tenantName`, `status`, `votingWeight`) are **not implemented**. Status and voting weight remain open questions for roster work; Core owns weight and eligibility.
+- The email-based role assignment drafts (`PUT /units/:unitId/:role`, `DELETE /units/:unitId/:role`) are **superseded** by the userId-based Memberships section below. The "does assignment reuse the invite flow?" question is answered: no — assignment requires an existing account; the invite flow covers unregistered users.
 
 ---
 
-### [CORE] [PUT] `/units/:unitId/:role`
+## Invitations
 
-`role` = `"owner" | "tenant"`
+### [CORE] [POST] `/organizations/:organizationId/invites`
 
-**Auth required**: yes — admin of the active org
+**Auth required**: yes — administrator of the organization
 
 **Request body**:
 ```json
-{ "email": "string" }
+{ "email": "string", "unitId": "string", "role": "OWNER | TENANT" }
+```
+(`email` is trimmed and lowercased; `unitId` must belong to the organization.)
+
+**Success response (201)**: `Invite` plus the one-time claim token
+```json
+{
+  "id": "string",
+  "email": "string",
+  "organizationId": "string",
+  "unitId": "string",
+  "role": "OWNER | TENANT",
+  "status": "PENDING",
+  "expiresAt": "string",
+  "createdAt": "string | null",
+  "claimToken": "string"
+}
+```
+(`claimToken` is a 43-character unpadded base64url credential delivered out of band to the invitee.)
+
+**Error responses**:
+| Code | Condition |
+|---|---|
+| 400 | Malformed input |
+| 401 | Invalid/expired token |
+| 403 | Caller is not an administrator |
+| 404 | Organization does not exist, or the unit does not belong to it (foreign units are indistinguishable) |
+| 409 | A pending invite already exists for this email in the organization |
+
+---
+
+### [CORE] [GET] `/organizations/:organizationId/invites`
+
+**Auth required**: yes — administrator of the organization
+
+**Success response (200)**: `Invite[]` — `claimToken` is never included
+
+**Error responses**:
+| Code | Condition |
+|---|---|
+| 401 | Invalid/expired token |
+| 403 | Caller is not an administrator |
+| 404 | Organization does not exist |
+
+---
+
+### [CORE] [DELETE] `/invites/:inviteId`
+
+**Auth required**: yes — administrator of the invite's organization
+
+**Success response (204)**: no body. Idempotent — revoking an already-revoked invite still returns 204.
+
+**Error responses**:
+| Code | Condition |
+|---|---|
+| 401 | Invalid/expired token |
+| 403 | Caller is not an administrator |
+| 404 | Invite does not exist |
+| 409 | Invite was already claimed — a claimed invite cannot be revoked |
+
+---
+
+### [CORE] [POST] `/invites/claim`
+
+**Auth required**: yes — any authenticated user (the invitee)
+
+**Request body**:
+```json
+{ "token": "string" }
 ```
 
-**Success response (200)**: `UnitDetail` (same shape as `GET /units/:unitId`)
+**Success response (200)**: `Membership`
+```json
+{
+  "id": "string",
+  "unitId": "string | null",
+  "unitNumber": "string | null",
+  "userEmail": "string | null",
+  "type": "OWNER | TENANT | null",
+  "validFrom": "string | null",
+  "validTo": "string | null",
+  "createdAt": "string | null"
+}
+```
 
 **Error responses**:
 | Code | Condition |
 |---|---|
-| 400 | Malformed input / invalid role value |
+| 400 | Malformed token, or unknown or unusable token (same detail for all) |
 | 401 | Invalid/expired token |
-| 403 | Caller is not an admin |
-| 404 | Unit does not exist, or no `User` exists with that email — see open question below |
+| 409 | The claiming user already holds an active membership for this unit |
 
-**Open questions / TODOs**:
-- [ ] If no `User` exists with the given email yet, does this behave like the invite flow (create an `Invite` row) or fail outright (404/422, admin must wait for the person to register first)? This looks like the **same reconciliation mechanism** as the invite contract, just admin-triggered directly against a known unit rather than via general org invite — should very likely reuse that exact mechanism rather than being a second, separate implementation. Needs explicit confirmation these are meant to be the same underlying process.
-- [ ] Can a unit have both an owner **and** a tenant simultaneously (two separate `Membership` rows, different `type` values)? Schema allows it structurally; worth confirming it's intentional product behavior, not just a schema possibility nobody decided on.
+**Notes**:
+- Registration creates no membership. The invite claim is the only path by which a registered user becomes a member of an organization unit.
 
 ---
 
-### [CORE] [DELETE] `/units/:unitId/:role`
+## Memberships
 
-**Auth required**: yes — admin of the active org
+### [CORE] [GET] `/organizations/:organizationId/memberships`
 
-**Request body**: none
+**Auth required**: yes — administrator of the organization
 
-**Success response (200)**: `UnitDetail` (same shape, with that role now cleared)
+**Success response (200)**: `Membership[]` — same shape as the invite-claim response above
 
 **Error responses**:
 | Code | Condition |
 |---|---|
 | 401 | Invalid/expired token |
-| 403 | Caller is not an admin |
-| 404 | Unit does not exist, or has no membership of that role currently |
-
-**Open questions / TODOs**: none beyond `PUT`'s above.
+| 403 | Caller is not an administrator |
+| 404 | Organization does not exist |
 
 ---
 
+### [CORE] [POST] `/organizations/:organizationId/memberships`
+
+**Auth required**: yes — administrator of the organization
+
+**Request body**:
+```json
+{ "userId": "string", "unitId": "string", "role": "OWNER | TENANT" }
+```
+
+**Success response (201)**: `Membership`
+
+**Error responses**:
+| Code | Condition |
+|---|---|
+| 400 | Malformed input |
+| 401 | Invalid/expired token |
+| 403 | Caller is not an administrator |
+| 404 | Organization, unit, or user does not exist, or the unit does not belong to the organization |
+| 409 | The user already holds an active membership for this unit |
+
+**Notes**:
+- Assignment is by **existing account** (`userId`). It is not the invite flow: an unregistered person must first register and then be invited.
+- An ended membership (see `PATCH /memberships/:membershipId` with `validTo`) frees the unit for a new assignment.
+
+---
+
+### [CORE] [PATCH] `/memberships/:membershipId`
+
+**Auth required**: yes — administrator of the membership's organization
+
+**Request body**: at least one of
+```json
+{ "role": "OWNER | TENANT", "validTo": "string (ISO datetime)" }
+```
+
+**Success response (200)**: `Membership`
+
+**Error responses**:
+| Code | Condition |
+|---|---|
+| 400 | Malformed input or empty body |
+| 401 | Invalid/expired token |
+| 403 | Caller is not an administrator |
+| 404 | Membership does not exist |
+| 409 | The change conflicts with an active membership of the user for the same unit |
+
+---
+
+## Organization requests
+
+In-band onboarding: any user can request an organization; a superuser approves or rejects it. Approval creates the organization and makes the requester its first administrator in one transaction.
+
+### [CORE] [POST] `/organizations/requests`
+
+**Auth required**: yes — any authenticated user
+
+**Request body**:
+```json
+{ "name": "string", "address": "string (optional)" }
+```
+
+**Success response (201)**: `OrganizationRequest`
+```json
+{
+  "id": "string",
+  "requesterUserId": "string",
+  "organizationName": "string",
+  "address": "string | null",
+  "status": "PENDING",
+  "reviewedByUserId": "string | null",
+  "reviewedAt": "string | null",
+  "rejectionReason": "string | null",
+  "createdAt": "string",
+  "updatedAt": "string"
+}
+```
+
+**Error responses**:
+| Code | Condition |
+|---|---|
+| 400 | Malformed input |
+| 401 | Invalid/expired token |
+| 409 | The user already has a pending request |
+
+---
+
+### [CORE] [GET] `/organization-requests`
+
+**Auth required**: yes — superuser only
+
+**Request**: query `status`: `PENDING | APPROVED | REJECTED` (default `PENDING`)
+
+**Success response (200)**: `OrganizationRequest[]`
+
+**Error responses**:
+| Code | Condition |
+|---|---|
+| 400 | Unknown status value |
+| 401 | Invalid/expired token |
+| 403 | Caller is not a superuser |
+
+---
+
+### [CORE] [PATCH] `/organization-requests/:requestId`
+
+**Auth required**: yes — superuser only
+
+**Request body**:
+```json
+{ "status": "APPROVED | REJECTED", "rejectionReason": "string (required for REJECTED)" }
+```
+
+**Success response (200)**: `OrganizationRequest` — status updated, `reviewedByUserId`/`reviewedAt` set
+
+**Error responses**:
+| Code | Condition |
+|---|---|
+| 400 | Malformed input, or rejection without a reason |
+| 401 | Invalid/expired token |
+| 403 | Caller is not a superuser |
+| 404 | Request does not exist |
+| 409 | Request was already reviewed |
+
+**Notes**:
+- Approval and first-admin assignment happen in one transaction; the reviewer is upserted into the `super_user` table as a platform operator. Superusers are identified by configuration (`SUPERUSER_USER_IDS`), not by a Core account role.
+- After a review, the requester may submit a new request.
+```json
 ## Proposals
 
 ### [CORE] [GET] `/proposals`
@@ -576,10 +746,8 @@ Register and login are triggered back-to-back on the frontend to avoid asking fo
 
 ### Org + admin bootstrapping
 
-Superuser-driven org/admin creation has no real consumer in this milestone's UI (no superuser-facing screen is being built). Organizations and their first admin will be created directly via seed data / manual DB insert for the evaluation, rather than building live superuser auth + a creation endpoint.
-
-`SuperUser` model currently has only an `id` field — no email, no password, no link to `User`. Revisit as a real endpoint only if an actual superuser-facing interface becomes part of a future milestone.
+**Resolved** — superseded by the in-band organization-request flow in this document. Any user can submit a request; a superuser approves it and the organization plus first administrator are created in one transaction. Superusers are identified by configuration (`SUPERUSER_USER_IDS`); the `super_user` table records reviewers as platform operators and has no UI yet.
 
 ### "Ask to participate" flow
 
-Milestone wording mentions a user being able to "ask to participate in organization" — this describes a **self-service join request** (user-initiated, admin approves), which is a different flow from the admin-initiated invite process already contracted above. Not yet reconciled with the existing `Invite` model (no request/approval state modeled). **To be raised with the team** — may be loose wording for the existing admin-invite flow, or may be a genuinely separate feature needed for this milestone.
+**Resolved** — the milestone wording maps to the organization-request flow above (user-initiated request, superuser approval), which is distinct from the admin-initiated invite flow. No separate "ask to participate" mechanism is needed.

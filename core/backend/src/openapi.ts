@@ -44,6 +44,21 @@ export function registerOpenApi(app: FastifyInstance): void {
           name: "Health",
           description: "Core API liveness and readiness checks.",
         },
+        {
+          name: "Organizations",
+          description:
+            "Organizations, the building directory, and unit administration.",
+        },
+        {
+          name: "Invitations",
+          description:
+            "Inviting residents, claiming invitations, and membership administration.",
+        },
+        {
+          name: "Memberships",
+          description:
+            "Administrative assignment of owners and tenants to units.",
+        },
       ],
     },
     transform: jsonSchemaTransform,

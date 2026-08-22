@@ -58,11 +58,15 @@ const expectedColumnSpecs: Record<string, string> = {
     "content:text version:int4 parent_clause_id:uuid status:clause_status " +
     "valid_from:timestamptz valid_to:timestamptz created_by_motion_id:uuid " +
     "created_at:timestamptz updated_at:timestamptz",
-  invites: "id:uuid email:varchar organization_id:uuid unit_id:uuid",
+  invites:
+    "id:uuid email:varchar organization_id:uuid unit_id:uuid " +
+    "role:membership_type token_hash:varchar status:invite_status " +
+    "expires_at:timestamptz claimed_by_user_id:uuid claimed_at:timestamptz " +
+    "revoked_at:timestamptz created_at:timestamptz updated_at:timestamptz",
   memberships:
-    "id:uuid user_id:uuid organization_id:uuid unit_id:uuid type:varchar " +
-    "valid_from:timestamptz valid_to:timestamptz created_at:timestamptz " +
-    "updated_at:timestamptz",
+    "id:uuid user_id:uuid organization_id:uuid unit_id:uuid " +
+    "type:membership_type valid_from:timestamptz valid_to:timestamptz " +
+    "created_at:timestamptz updated_at:timestamptz",
   motions:
     "id:uuid organization_id:uuid title:varchar description:text " +
     "status:motion_status vote_type:vote_type quorum_threshold:numeric " +
@@ -74,8 +78,14 @@ const expectedColumnSpecs: Record<string, string> = {
     "message:text payload:jsonb read_at:timestamptz created_at:timestamptz",
   organization_admins:
     "id:uuid user_id:uuid organization_id:uuid created_at:timestamptz",
+  organization_requests:
+    "id:uuid requester_user_id:uuid organization_name:varchar address:varchar " +
+    "status:organization_request_status reviewed_by_user_id:uuid " +
+    "reviewed_at:timestamptz rejection_reason:text created_at:timestamptz " +
+    "updated_at:timestamptz",
   organizations:
-    "id:uuid name:varchar created_at:timestamptz updated_at:timestamptz",
+    "id:uuid name:varchar address:varchar created_at:timestamptz " +
+    "updated_at:timestamptz",
   proposal_reactions:
     "id:uuid proposal_id:uuid membership_id:uuid reaction:bool " +
     "created_at:timestamptz updated_at:timestamptz",
@@ -123,6 +133,17 @@ const requiredColumns = new Set([
   "account_erasure_events.schema_version",
   "account_erasure_events.subject_id",
   "account_erasure_events.erased_at",
+  "invites.email",
+  "invites.organization_id",
+  "invites.unit_id",
+  "invites.token_hash",
+  "invites.expires_at",
+  "invites.role",
+  "invites.status",
+  "memberships.type",
+  "organization_requests.requester_user_id",
+  "organization_requests.organization_name",
+  "organization_requests.status",
 ]);
 
 test("migration matches the approved tables, columns, keys, and types", async () => {
@@ -165,7 +186,14 @@ test("migration matches the approved tables, columns, keys, and types", async ()
   for (const column of columns.rows) {
     const columnKey = `${column.tableName}.${column.columnName}`;
 
-    assert.equal(column.columnDefault, null);
+    const expectedDefault: string | null =
+      columnKey === "invites.status"
+        ? "'PENDING'::invite_status"
+        : columnKey === "organization_requests.status"
+          ? "'PENDING'::organization_request_status"
+          : null;
+
+    assert.equal(column.columnDefault, expectedDefault);
     assert.equal(
       column.isNullable,
       requiredColumns.has(columnKey) ? "NO" : "YES",
@@ -224,7 +252,10 @@ test("migration defines the required enum values", async () => {
       [
         "account_erasure_delivery_status",
         "clause_status",
+        "invite_status",
+        "membership_type",
         "motion_status",
+        "organization_request_status",
         "proposal_status",
         "vote_type",
       ],
@@ -244,6 +275,8 @@ test("migration defines the required enum values", async () => {
       "blocked",
     ],
     clause_status: ["ACTIVE", "SUPERSEDED", "REPEALED"],
+    invite_status: ["PENDING", "CLAIMED", "REVOKED"],
+    membership_type: ["OWNER", "TENANT"],
     motion_status: [
       "DRAFT",
       "IN_PROGRESS",
@@ -257,6 +290,7 @@ test("migration defines the required enum values", async () => {
       "SEAL_FAILED",
     ],
     proposal_status: ["DRAFT", "OPEN", "CLOSED", "ARCHIVED"],
+    organization_request_status: ["PENDING", "APPROVED", "REJECTED"],
     vote_type: ["TENANT_VOTING", "OWNER_VOTING"],
   });
 });
@@ -290,6 +324,8 @@ test("migration defines the approved foreign-key relationships", async () => {
         "FOREIGN KEY (organization_id) REFERENCES organizations(id)",
       clauses_parent_clause_id_fkey:
         "FOREIGN KEY (parent_clause_id) REFERENCES clauses(id)",
+      invites_claimed_by_user_id_fkey:
+        "FOREIGN KEY (claimed_by_user_id) REFERENCES users(id)",
       invites_organization_id_fkey:
         "FOREIGN KEY (organization_id) REFERENCES organizations(id)",
       invites_unit_id_fkey: "FOREIGN KEY (unit_id) REFERENCES units(id)",
@@ -311,6 +347,10 @@ test("migration defines the approved foreign-key relationships", async () => {
         "FOREIGN KEY (organization_id) REFERENCES organizations(id)",
       notifications_recipient_membership_id_fkey:
         "FOREIGN KEY (recipient_membership_id) REFERENCES memberships(id)",
+      organization_requests_requester_user_id_fkey:
+        "FOREIGN KEY (requester_user_id) REFERENCES users(id)",
+      organization_requests_reviewed_by_user_id_fkey:
+        "FOREIGN KEY (reviewed_by_user_id) REFERENCES super_user(id)",
       organization_admins_organization_id_fkey:
         "FOREIGN KEY (organization_id) REFERENCES organizations(id)",
       organization_admins_user_id_fkey:
@@ -337,12 +377,21 @@ test("migration defines the authentication lookup indexes", async () => {
   const expectedIndexNames = [
     "account_erasure_deliveries_status_event_id_idx",
     "account_erasure_events_subject_id_key",
+    "invites_email_idx",
+    "invites_organization_id_email_pending_key",
+    "invites_organization_id_status_idx",
+    "invites_token_hash_key",
+    "memberships_user_id_unit_id_active_key",
     "memberships_user_id_valid_to_idx",
     "organization_admins_user_id_idx",
+    "organization_requests_pending_requester_key",
+    "organization_requests_requester_user_id_status_idx",
+    "organization_requests_status_idx",
     "refresh_tokens_expires_at_idx",
     "refresh_tokens_family_id_revoked_at_idx",
     "refresh_tokens_token_hash_key",
     "refresh_tokens_user_id_idx",
+    "units_organization_id_number_key",
     "users_email_key",
   ];
   const result = await pool.query<{
@@ -396,6 +445,31 @@ test("migration defines the authentication lookup indexes", async () => {
         isUnique: true,
         tableName: "account_erasure_events",
       },
+      invites_email_idx: {
+        columns: ["email"],
+        isUnique: false,
+        tableName: "invites",
+      },
+      invites_organization_id_email_pending_key: {
+        columns: ["organization_id", "email"],
+        isUnique: true,
+        tableName: "invites",
+      },
+      invites_organization_id_status_idx: {
+        columns: ["organization_id", "status"],
+        isUnique: false,
+        tableName: "invites",
+      },
+      invites_token_hash_key: {
+        columns: ["token_hash"],
+        isUnique: true,
+        tableName: "invites",
+      },
+memberships_user_id_unit_id_active_key: {
+        columns: ["user_id", "unit_id"],
+        isUnique: true,
+        tableName: "memberships",
+      },
       memberships_user_id_valid_to_idx: {
         columns: ["user_id", "valid_to"],
         isUnique: false,
@@ -405,6 +479,21 @@ test("migration defines the authentication lookup indexes", async () => {
         columns: ["user_id"],
         isUnique: false,
         tableName: "organization_admins",
+      },
+      organization_requests_pending_requester_key: {
+        columns: ["requester_user_id"],
+        isUnique: true,
+        tableName: "organization_requests",
+      },
+      organization_requests_requester_user_id_status_idx: {
+        columns: ["requester_user_id", "status"],
+        isUnique: false,
+        tableName: "organization_requests",
+      },
+      organization_requests_status_idx: {
+        columns: ["status"],
+        isUnique: false,
+        tableName: "organization_requests",
       },
       refresh_tokens_expires_at_idx: {
         columns: ["expires_at"],
@@ -425,6 +514,11 @@ test("migration defines the authentication lookup indexes", async () => {
         columns: ["user_id"],
         isUnique: false,
         tableName: "refresh_tokens",
+      },
+      units_organization_id_number_key: {
+        columns: ["organization_id", "number"],
+        isUnique: true,
+        tableName: "units",
       },
       users_email_key: {
         columns: ["email"],
@@ -594,8 +688,8 @@ test("hard deletion cascades only refresh credentials", async () => {
       [organizationId],
     );
     await client.query(
-      `INSERT INTO memberships (id, user_id, organization_id)
-       VALUES ($1, $2, $3)`,
+      `INSERT INTO memberships (id, user_id, organization_id, type)
+       VALUES ($1, $2, $3, 'TENANT')`,
       [randomUUID(), retainedUserId, organizationId],
     );
 
@@ -644,6 +738,8 @@ test("membership unit and organization must be consistent", async () => {
       [organizationId, otherOrganizationId],
     );
     await client.query("INSERT INTO users (id) VALUES ($1)", [userId]);
+    const otherUserId = randomUUID();
+    await client.query("INSERT INTO users (id) VALUES ($1)", [otherUserId]);
     await client.query(
       `INSERT INTO units (id, organization_id, number)
        VALUES ($1, $2, '3B')`,
@@ -651,17 +747,17 @@ test("membership unit and organization must be consistent", async () => {
     );
 
     await client.query(
-      `INSERT INTO memberships (id, user_id, organization_id, unit_id)
-       VALUES ($1, $2, $3, $4)`,
+      `INSERT INTO memberships (id, user_id, organization_id, unit_id, type)
+       VALUES ($1, $2, $3, $4, 'TENANT')`,
       [randomUUID(), userId, organizationId, unitId],
     );
 
     await client.query("SAVEPOINT mismatched_organization");
     await assert.rejects(
       client.query(
-        `INSERT INTO memberships (id, user_id, organization_id, unit_id)
-         VALUES ($1, $2, $3, $4)`,
-        [randomUUID(), userId, otherOrganizationId, unitId],
+        `INSERT INTO memberships (id, user_id, organization_id, unit_id, type)
+         VALUES ($1, $2, $3, $4, 'TENANT')`,
+        [randomUUID(), otherUserId, otherOrganizationId, unitId],
       ),
       (error: unknown) =>
         isDatabaseError(error, {
@@ -674,8 +770,8 @@ test("membership unit and organization must be consistent", async () => {
     await client.query("SAVEPOINT missing_unit");
     await assert.rejects(
       client.query(
-        `INSERT INTO memberships (id, user_id, unit_id)
-         VALUES ($1, $2, $3)`,
+        `INSERT INTO memberships (id, user_id, unit_id, type)
+         VALUES ($1, $2, $3, 'TENANT')`,
         [randomUUID(), userId, randomUUID()],
       ),
       (error: unknown) =>

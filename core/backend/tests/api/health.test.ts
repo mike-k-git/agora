@@ -7,6 +7,50 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "../../src/app";
 import type { DatabaseHealthClient } from "../../src/database/prisma";
 import type { AuthService } from "../../src/modules/auth/service";
+import type { InvitationsService } from "../../src/modules/invitations/service";
+import type { MembershipsService } from "../../src/modules/memberships/service";
+import type { OrganizationRequestsService } from "../../src/modules/organization-requests/service";
+
+import type { OrganizationsService } from "../../src/modules/organizations/service";
+
+const unusedOrganizationRequests: OrganizationRequestsService = {
+  async createRequest() {
+    throw new Error("OrganizationRequests should not be used by health tests");
+  },
+  async listRequests() {
+    throw new Error("OrganizationRequests should not be used by health tests");
+  },
+  async reviewRequest() {
+    throw new Error("OrganizationRequests should not be used by health tests");
+  },
+};
+
+const unusedMemberships: MembershipsService = {
+  async assignMembership() {
+    throw new Error("Memberships should not be used by health tests");
+  },
+  async updateMembership() {
+    throw new Error("Memberships should not be used by health tests");
+  },
+};
+
+const unusedInvitations: InvitationsService = {
+  async createInvite() {
+    throw new Error("Invitations should not be used by health tests");
+  },
+  async listInvites() {
+    throw new Error("Invitations should not be used by health tests");
+  },
+  async revokeInvite() {
+    throw new Error("Invitations should not be used by health tests");
+  },
+  async claimInvite() {
+    throw new Error("Invitations should not be used by health tests");
+  },
+  async listMemberships() {
+    throw new Error("Invitations should not be used by health tests");
+  },
+};
 
 const unusedAuth: AuthService = {
   async register() {
@@ -32,6 +76,27 @@ const unusedAuth: AuthService = {
   },
 };
 
+const unusedOrganizations: OrganizationsService = {
+  async listVisibleOrganizations() {
+    throw new Error("Organizations should not be used by health tests");
+  },
+  async getVisibleOrganization() {
+    throw new Error("Organizations should not be used by health tests");
+  },
+  async updateOrganization() {
+    throw new Error("Organizations should not be used by health tests");
+  },
+  async createUnit() {
+    throw new Error("Organizations should not be used by health tests");
+  },
+  async updateUnit() {
+    throw new Error("Organizations should not be used by health tests");
+  },
+  async deleteUnit() {
+    throw new Error("Organizations should not be used by health tests");
+  },
+};
+
 async function withTestApp(
   database: DatabaseHealthClient,
   callback: (app: FastifyInstance) => Promise<void>,
@@ -39,6 +104,10 @@ async function withTestApp(
 ): Promise<void> {
   const app = buildApp({
     auth: unusedAuth,
+    organizations: unusedOrganizations,
+    invitations: unusedInvitations,
+    memberships: unusedMemberships,
+    organizationRequests: unusedOrganizationRequests,
     database,
     documentationEnabled,
     logger: false,
@@ -153,6 +222,10 @@ test("database failures do not expose credentials in logs", async () => {
   });
   const app = buildApp({
     auth: unusedAuth,
+    organizations: unusedOrganizations,
+    invitations: unusedInvitations,
+    memberships: unusedMemberships,
+    organizationRequests: unusedOrganizationRequests,
     database: {
       async ping(): Promise<void> {
         throw new Error("postgresql://user:secret@database/internal");

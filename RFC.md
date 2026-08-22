@@ -282,10 +282,19 @@ have no formal voting mechanism.
 **D10 — Organization onboarding**
 
 A separate platform operator approves new organizations and assigns the first
-admin account. Until an operator interface and authentication contract exist,
-approval, creation of the approved organization record, and first-admin
-assignment are manual out-of-band operations. The building admin then creates
-units and assigns owner and tenant accounts.
+admin account. Any user may submit an organization request; a superuser
+reviews it. Approval creates the organization and makes the requester its
+first administrator in one transaction. Rejection requires a reason, and a
+reviewed request stays visible in the request history. The building admin
+then creates units and assigns owner and tenant accounts.
+
+- A user may hold at most one pending request. After a review, they may
+  submit again.
+- The reviewer is identified by configuration, not by a Core account role.
+  Reviewing a request upserts the reviewer into the `super_user` table as a
+  platform operator.
+- Organization requests and their reviews are the in-band replacement for the
+  earlier manual out-of-band approval flow.
 
 - Units without an owner account are inactive and excluded from rosters.
 - Tenant assignment is optional.

@@ -118,6 +118,15 @@ const environmentSchema = z
       .min(1)
       .max(10_000)
       .default(100),
+    SUPERUSER_USER_IDS: z
+      .string()
+      .optional()
+      .transform((value) =>
+        (value ?? "")
+          .split(",")
+          .map((part) => part.trim())
+          .filter((part) => part.length > 0),
+      ),
   })
   .superRefine((environment, context) => {
     if (

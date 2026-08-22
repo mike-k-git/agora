@@ -1,0 +1,354 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+
+import { Pool } from "pg";
+
+import {
+  createDatabaseClient,
+  type DatabaseClient,
+} from "../../src/database/prisma";
+import {
+  createInvitationsRepository,
+  PendingInviteExistsError,
+} from "../../src/modules/invitations/repository";
+import { createInvitationTokenService } from "../../src/modules/invitations/invitation-token";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+
+if (databaseUrl === undefined) {
+  throw new Error("TEST_DATABASE_URL is required for database tests");
+}
+
+const databaseName = decodeURIComponent(new URL(databaseUrl).pathname.slice(1));
+
+if (!databaseName.endsWith("_test")) {
+  throw new Error("Database tests require a database name ending in _test");
+}
+
+const pool = new Pool({ connectionString: databaseUrl });
+
+function makeInviteInput(overrides: { email?: string } = {}) {
+  const now = new Date("2026-08-13T12:00:00.000Z");
+  const tokens = createInvitationTokenService();
+
+  return {
+    id: randomUUID(),
+    email: overrides.email ?? "resident@agora.test",
+    tokenHash: tokens.generate().tokenHash,
+    expiresAt: new Date(now.getTime() + 604_800_000),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function makeClaimInput() {
+  return {
+    userId: randomUUID(),
+    membershipId: randomUUID(),
+    now: new Date("2026-08-13T12:00:00.000Z"),
+  };
+}
+
+async function seedUser(database: DatabaseClient, userId: string) {
+  await database.prisma.user.create({ data: { id: userId } });
+}
+
+async function seedOrganizationUnit(database: DatabaseClient) {
+  const organizationId = randomUUID();
+  const unitId = randomUUID();
+
+  await database.prisma.organization.create({
+    data: { id: organizationId, name: "Atlas Tower" },
+  });
+  await database.prisma.unit.create({
+    data: {
+      id: unitId,
+      organizationId,
+      number: `3B-${randomUUID().slice(0, 8)}`,
+    },
+  });
+
+  return { organizationId, unitId };
+}
+
+async function cleanupInviteRows(
+  database: DatabaseClient,
+  inviteIds: string[],
+  membershipIds: string[],
+  organizationId: string,
+  unitId: string,
+  userIds: string[] = [],
+): Promise<void> {
+  await database.prisma.membership.deleteMany({
+    where: { id: { in: membershipIds } },
+  });
+  await database.prisma.invite.deleteMany({
+    where: { id: { in: inviteIds } },
+  });
+  await database.prisma.unit.deleteMany({ where: { id: unitId } });
+  await database.prisma.organization.deleteMany({
+    where: { id: organizationId },
+  });
+  await database.prisma.user.deleteMany({
+    where: { id: { in: userIds } },
+  });
+}
+
+test("at most one pending invite per email and organization", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createInvitationsRepository(database.prisma);
+  const { organizationId, unitId } = await seedOrganizationUnit(database);
+  const tokenHash = createInvitationTokenService().generate().tokenHash;
+  const inviteIds: string[] = [];
+
+  try {
+    const first = await repository.createInvite({
+      ...makeInviteInput({ email: "resident@agora.test" }),
+      organizationId,
+      unitId,
+      role: "OWNER",
+    });
+    inviteIds.push(first.id);
+
+    await assert.rejects(
+      repository.createInvite({
+        ...makeInviteInput({ email: "resident@agora.test" }),
+        organizationId,
+        unitId,
+        role: "TENANT",
+      }),
+      (error: unknown) => error instanceof PendingInviteExistsError,
+    );
+
+    await repository.revokeInvite(first.id, new Date());
+
+    const replacement = await repository.createInvite({
+      ...makeInviteInput({ email: "resident@agora.test" }),
+      organizationId,
+      unitId,
+      role: "TENANT",
+      tokenHash,
+    });
+    inviteIds.push(replacement.id);
+    assert.equal(replacement.status, "PENDING");
+  } finally {
+    await cleanupInviteRows(
+      database,
+      inviteIds,
+      [],
+      organizationId,
+      unitId,
+    );
+    await database.disconnect();
+  }
+});
+
+test("claiming creates the membership exactly once", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createInvitationsRepository(database.prisma);
+  const { organizationId, unitId } = await seedOrganizationUnit(database);
+  const first = await repository.createInvite({
+    ...makeInviteInput(),
+    organizationId,
+    unitId,
+    role: "OWNER",
+  });
+  const claim = makeClaimInput();
+  const inviteIds = [first.id];
+  const membershipIds: string[] = [];
+  const userIds = [claim.userId];
+
+  try {
+    await seedUser(database, claim.userId);
+
+    const claimed = await repository.claimInvite({
+      ...claim,
+      tokenHash: first.tokenHash,
+    });
+    assert.equal(claimed.kind, "claimed");
+    assert.equal(claimed.membership.unitId, unitId);
+    assert.equal(claimed.membership.type, "OWNER");
+    membershipIds.push(claimed.membership.id);
+
+    const secondClaimer = makeClaimInput();
+    await seedUser(database, secondClaimer.userId);
+    userIds.push(secondClaimer.userId);
+    const second = await repository.claimInvite({
+      ...secondClaimer,
+      tokenHash: first.tokenHash,
+    });
+    assert.deepEqual(second, { kind: "unclaimable" });
+
+    const stored = await database.prisma.invite.findUnique({
+      where: { id: first.id },
+    });
+    assert.equal(stored?.status, "CLAIMED");
+    assert.equal(stored?.claimedByUserId, claim.userId);
+  } finally {
+    await cleanupInviteRows(
+      database,
+      inviteIds,
+      membershipIds,
+      organizationId,
+      unitId,
+    );
+    await database.disconnect();
+  }
+});
+
+test("claiming refuses users who already hold an active membership", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createInvitationsRepository(database.prisma);
+  const { organizationId, unitId } = await seedOrganizationUnit(database);
+  const first = await repository.createInvite({
+    ...makeInviteInput(),
+    organizationId,
+    unitId,
+    role: "TENANT",
+  });
+  const claim = makeClaimInput();
+  const inviteIds = [first.id];
+  const membershipIds: string[] = [];
+  const userIds = [claim.userId];
+
+  try {
+    await seedUser(database, claim.userId);
+    await database.prisma.membership.create({
+      data: {
+        id: randomUUID(),
+        userId: claim.userId,
+        organizationId,
+        unitId,
+        type: "TENANT",
+        validFrom: new Date("2026-01-01T00:00:00.000Z"),
+        validTo: null,
+      },
+    });
+
+    const result = await repository.claimInvite({
+      ...claim,
+      tokenHash: first.tokenHash,
+    });
+    assert.deepEqual(result, { kind: "already-member" });
+    assert.equal(first.status, "PENDING");
+  } finally {
+    await database.prisma.membership.deleteMany({
+      where: { userId: claim.userId },
+    });
+    await cleanupInviteRows(
+      database,
+      inviteIds,
+      membershipIds,
+      organizationId,
+      unitId,
+      userIds,
+    );
+    await database.disconnect();
+  }
+});
+
+test("expired invites and revoked invites cannot be claimed", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createInvitationsRepository(database.prisma);
+  const { organizationId, unitId } = await seedOrganizationUnit(database);
+  const now = new Date("2026-08-13T12:00:00.000Z");
+  const expired = await repository.createInvite({
+    ...makeInviteInput({ email: "expired@agora.test" }),
+    organizationId,
+    unitId,
+    role: "TENANT",
+    expiresAt: new Date(now.getTime() - 1_000),
+  });
+  const revoked = await repository.createInvite({
+    ...makeInviteInput({ email: "revoked@agora.test" }),
+    organizationId,
+    unitId,
+    role: "TENANT",
+  });
+  const inviteIds = [expired.id, revoked.id];
+  const membershipIds: string[] = [];
+
+  try {
+    const expiredResult = await repository.claimInvite({
+      ...makeClaimInput(),
+      tokenHash: expired.tokenHash,
+    });
+    assert.deepEqual(expiredResult, { kind: "unclaimable" });
+
+    const revokeResult = await repository.revokeInvite(revoked.id, now);
+    assert.equal(revokeResult, "revoked");
+
+    const revokedResult = await repository.claimInvite({
+      ...makeClaimInput(),
+      tokenHash: revoked.tokenHash,
+    });
+    assert.deepEqual(revokedResult, { kind: "unclaimable" });
+
+    const alreadyRevoked = await repository.revokeInvite(revoked.id, now);
+    assert.equal(alreadyRevoked, "already-revoked");
+  } finally {
+    await cleanupInviteRows(
+      database,
+      inviteIds,
+      membershipIds,
+      organizationId,
+      unitId,
+    );
+    await database.disconnect();
+  }
+});
+
+test("revoke distinguishes missing, pending, and claimed invites", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createInvitationsRepository(database.prisma);
+  const { organizationId, unitId } = await seedOrganizationUnit(database);
+  const pending = await repository.createInvite({
+    ...makeInviteInput({ email: "pending@agora.test" }),
+    organizationId,
+    unitId,
+    role: "TENANT",
+  });
+  const claimed = await repository.createInvite({
+    ...makeInviteInput({ email: "claimed@agora.test" }),
+    organizationId,
+    unitId,
+    role: "TENANT",
+  });
+  const inviteIds = [pending.id, claimed.id];
+  const membershipIds: string[] = [];
+  const userIds: string[] = [];
+
+  try {
+    const notFound = await repository.revokeInvite(randomUUID(), new Date());
+    assert.equal(notFound, "not-found");
+
+    const revokePending = await repository.revokeInvite(pending.id, new Date());
+    assert.equal(revokePending, "revoked");
+
+    const claim = makeClaimInput();
+    userIds.push(claim.userId);
+    await seedUser(database, claim.userId);
+    const claimedResult = await repository.claimInvite({
+      ...claim,
+      tokenHash: claimed.tokenHash,
+    });
+    assert.equal(claimedResult.kind, "claimed");
+    if (claimedResult.kind === "claimed") {
+      membershipIds.push(claimedResult.membership.id);
+    }
+
+    const revokeClaimed = await repository.revokeInvite(claimed.id, new Date());
+    assert.equal(revokeClaimed, "claimed");
+  } finally {
+    await cleanupInviteRows(
+      database,
+      inviteIds,
+      membershipIds,
+      organizationId,
+      unitId,
+      userIds,
+    );
+    await database.disconnect();
+  }
+});

@@ -7,6 +7,15 @@ import { createPasswordService } from "./modules/auth/password";
 import { createRefreshCredentialService } from "./modules/auth/refresh-credential";
 import { createAuthRepository } from "./modules/auth/repository";
 import { createAuthService } from "./modules/auth/service";
+import { createInvitationTokenService } from "./modules/invitations/invitation-token";
+import { createInvitationsRepository } from "./modules/invitations/repository";
+import { createInvitationsService } from "./modules/invitations/service";
+import { createMembershipsRepository } from "./modules/memberships/repository";
+import { createMembershipsService } from "./modules/memberships/service";
+import { createOrganizationRequestsRepository } from "./modules/organization-requests/repository";
+import { createOrganizationRequestsService } from "./modules/organization-requests/service";
+import { createOrganizationsRepository } from "./modules/organizations/repository";
+import { createOrganizationsService } from "./modules/organizations/service";
 
 async function start(): Promise<void> {
   const environment = getEnvironment();
@@ -25,8 +34,29 @@ async function start(): Promise<void> {
     accessTokens,
     refreshCredentials: createRefreshCredentialService(),
   });
+  const organizationsRepository = createOrganizationsRepository(database.prisma);
+  const organizations = createOrganizationsService({
+    repository: organizationsRepository,
+  });
+  const invitations = createInvitationsService({
+    repository: createInvitationsRepository(database.prisma),
+    organizations: organizationsRepository,
+    tokens: createInvitationTokenService(),
+  });
+  const memberships = createMembershipsService({
+    repository: createMembershipsRepository(database.prisma),
+    organizations: organizationsRepository,
+  });
+  const organizationRequests = createOrganizationRequestsService({
+    repository: createOrganizationRequestsRepository(database.prisma),
+    superUserIds: new Set(environment.SUPERUSER_USER_IDS),
+  });
   const app = buildApp({
     auth,
+    organizations,
+    invitations,
+    memberships,
+    organizationRequests,
     database,
     documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
   });

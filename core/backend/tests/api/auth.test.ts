@@ -35,6 +35,71 @@ import {
   createAuthService,
   REFRESH_FAMILY_TTL_SECONDS,
 } from "../../src/modules/auth/service";
+import type { OrganizationsService } from "../../src/modules/organizations/service";
+import type { InvitationsService } from "../../src/modules/invitations/service";
+import type { MembershipsService } from "../../src/modules/memberships/service";
+import type { OrganizationRequestsService } from "../../src/modules/organization-requests/service";
+
+
+const unusedInvitations: InvitationsService = {
+  async createInvite() {
+    throw new Error("Invitations should not be used by auth tests");
+  },
+  async listInvites() {
+    throw new Error("Invitations should not be used by auth tests");
+  },
+  async revokeInvite() {
+    throw new Error("Invitations should not be used by auth tests");
+  },
+  async claimInvite() {
+    throw new Error("Invitations should not be used by auth tests");
+  },
+  async listMemberships() {
+    throw new Error("Invitations should not be used by auth tests");
+  },
+};
+
+const unusedOrganizations: OrganizationsService = {
+  async listVisibleOrganizations() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
+  async getVisibleOrganization() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
+  async updateOrganization() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
+  async createUnit() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
+  async updateUnit() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
+  async deleteUnit() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
+};
+
+const unusedOrganizationRequests: OrganizationRequestsService = {
+  async createRequest() {
+    throw new Error("OrganizationRequests should not be used by auth tests");
+  },
+  async listRequests() {
+    throw new Error("OrganizationRequests should not be used by auth tests");
+  },
+  async reviewRequest() {
+    throw new Error("OrganizationRequests should not be used by auth tests");
+  },
+};
+
+const unusedMemberships: MembershipsService = {
+  async assignMembership() {
+    throw new Error("Memberships should not be used by auth tests");
+  },
+  async updateMembership() {
+    throw new Error("Memberships should not be used by auth tests");
+  },
+};
 
 interface StoredUser {
   anonymizedAt: Date | null;
@@ -297,6 +362,10 @@ async function withTestApp(
   });
   const app = buildApp({
     auth,
+    organizations: unusedOrganizations,
+    invitations: unusedInvitations,
+    memberships: unusedMemberships,
+    organizationRequests: unusedOrganizationRequests,
     database: { async ping(): Promise<void> {} },
     documentationEnabled: options.documentationEnabled ?? false,
     logger: options.logger ?? false,
