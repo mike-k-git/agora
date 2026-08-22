@@ -54,10 +54,5 @@ class Settings(BaseSettings):
     def _checksum_address(cls, address: str) -> ChecksumAddress:
         return Web3.to_checksum_address(address)
 
-    @field_validator("anchor_contract_address")
-    @classmethod
-    def _checksum_address(cls, address: str) -> ChecksumAddress:
-        return Web3.to_checksum_address(address)
-
 
 settings = Settings()
