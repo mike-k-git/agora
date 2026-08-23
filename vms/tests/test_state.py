@@ -184,6 +184,31 @@ async def test_replay_reads_logs_from_the_configured_deploy_block(
     )
 
 
+async def test_crash_between_broadcast_and_proof_recovers(
+    client, chain, monkeypatch, db_session, auth_keys
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    real_commit = real_chain.commit
+
+    async def anchor_end_die(*args, **kwargs):
+        await real_commit(*args, **kwargs)
+        raise RuntimeError("crash after broadcast, before proof row")
+
+    monkeypatch.setattr(real_chain, "commit", anchor_end_die)
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 200
+
+    row = await db_session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    assert row and row.anchored_tx == r1.json()["tx_hash"]
+
+
 async def test_anchoring_motion_with_nothing_on_chain(
     client, chain, monkeypatch, auth_keys
 ):
