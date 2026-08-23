@@ -1,4 +1,12 @@
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
+import {
+  DEFAULT_USER_LIFECYCLE_TIMEOUTS,
+  InactiveUserError,
+  isActiveLifecycleUser,
+  withActiveUserLifecycle,
+  withUserLifecycleLocks,
+  type UserLifecycleTimeouts,
+} from "../auth/user-lifecycle";
 
 export type OrganizationRequestStatusValue = "PENDING" | "APPROVED" | "REJECTED";
 
@@ -7,7 +15,7 @@ export interface OrganizationRequestRecord {
   requesterUserId: string;
   organizationName: string;
   address: string | null;
-  status: OrganizationRequestStatusValue | null;
+  status: OrganizationRequestStatusValue;
   reviewedByUserId: string | null;
   reviewedAt: Date | null;
   rejectionReason: string | null;
@@ -47,6 +55,13 @@ export class PendingOrganizationRequestExistsError extends Error {
       options,
     );
     this.name = "PendingOrganizationRequestExistsError";
+  }
+}
+
+export class InactiveOrganizationRequesterError extends Error {
+  constructor() {
+    super("The organization requester is not an active user");
+    this.name = "InactiveOrganizationRequesterError";
   }
 }
 
@@ -109,22 +124,29 @@ const requestSelect = {
 
 export function createOrganizationRequestsRepository(
   prisma: PrismaClient,
+  lifecycleTimeouts: UserLifecycleTimeouts = DEFAULT_USER_LIFECYCLE_TIMEOUTS,
 ): OrganizationRequestsRepository {
   return {
     async createRequest(input) {
       try {
-        return await prisma.organizationRequest.create({
-          data: {
-            id: input.id,
-            requesterUserId: input.requesterUserId,
-            organizationName: input.organizationName,
-            address: input.address,
-            status: "PENDING",
-            createdAt: input.createdAt,
-            updatedAt: input.updatedAt,
-          },
-          select: requestSelect,
-        });
+        return await withActiveUserLifecycle(
+          prisma,
+          input.requesterUserId,
+          (transaction) =>
+            transaction.organizationRequest.create({
+              data: {
+                id: input.id,
+                requesterUserId: input.requesterUserId,
+                organizationName: input.organizationName,
+                address: input.address,
+                status: "PENDING",
+                createdAt: input.createdAt,
+                updatedAt: input.updatedAt,
+              },
+              select: requestSelect,
+            }),
+          lifecycleTimeouts,
+        );
       } catch (error) {
         if (isPendingRequestViolation(error)) {
           throw new PendingOrganizationRequestExistsError({ cause: error });
@@ -147,77 +169,109 @@ export function createOrganizationRequestsRepository(
       });
     },
     async reviewRequest(requestId, input) {
-      return prisma.$transaction(async (transaction) => {
-        await transaction.superUser.upsert({
-          where: { id: input.reviewedByUserId },
-          create: { id: input.reviewedByUserId },
-          update: {},
-        });
+      const pending =
+        input.status === "APPROVED"
+          ? await prisma.organizationRequest.findUnique({
+              where: { id: requestId },
+              select: { requesterUserId: true },
+            })
+          : null;
+      const userIds =
+        pending === null
+          ? [input.reviewedByUserId]
+          : [input.reviewedByUserId, pending.requesterUserId];
 
-        const claimed = await transaction.organizationRequest.updateMany({
-          where: { id: requestId, status: "PENDING" },
-          data: {
-            status: input.status,
-            reviewedByUserId: input.reviewedByUserId,
-            reviewedAt: input.reviewedAt,
-            rejectionReason: input.rejectionReason,
-            updatedAt: input.updatedAt,
-          },
-        });
+      return withUserLifecycleLocks(
+        prisma,
+        userIds,
+        async (transaction, users) => {
+          if (!isActiveLifecycleUser(users.get(input.reviewedByUserId))) {
+            throw new InactiveUserError();
+          }
 
-        if (claimed.count !== 1) {
-          const request = await transaction.organizationRequest.findUnique({
-            where: { id: requestId },
-            select: { id: true },
+          await transaction.superUser.upsert({
+            where: { id: input.reviewedByUserId },
+            create: { id: input.reviewedByUserId },
+            update: {},
           });
 
-          return {
-            kind: request === null ? ("not-found" as const) : ("already-reviewed" as const),
-          };
-        }
+          const claimed = await transaction.organizationRequest.updateMany({
+            where: { id: requestId, status: "PENDING" },
+            data: {
+              status: input.status,
+              reviewedByUserId: input.reviewedByUserId,
+              reviewedAt: input.reviewedAt,
+              rejectionReason: input.rejectionReason,
+              updatedAt: input.updatedAt,
+            },
+          });
 
-        if (input.status === "APPROVED" && input.organizationId !== null && input.adminId !== null) {
-          const request = await transaction.organizationRequest.findUnique({
+          if (claimed.count !== 1) {
+            const request = await transaction.organizationRequest.findUnique({
+              where: { id: requestId },
+              select: { id: true },
+            });
+
+            return {
+              kind:
+                request === null
+                  ? ("not-found" as const)
+                  : ("already-reviewed" as const),
+            };
+          }
+
+          if (
+            input.status === "APPROVED" &&
+            input.organizationId !== null &&
+            input.adminId !== null
+          ) {
+            const request = await transaction.organizationRequest.findUnique({
+              where: { id: requestId },
+              select: requestSelect,
+            });
+
+            if (request === null) {
+              return { kind: "not-found" as const };
+            }
+
+            if (!isActiveLifecycleUser(users.get(request.requesterUserId))) {
+              throw new InactiveOrganizationRequesterError();
+            }
+
+            await transaction.organization.create({
+              data: {
+                id: input.organizationId,
+                name: request.organizationName,
+                address: request.address,
+                createdAt: input.createdAt,
+                updatedAt: input.updatedAt,
+              },
+            });
+            await transaction.organizationAdmin.create({
+              data: {
+                id: input.adminId,
+                userId: request.requesterUserId,
+                organizationId: input.organizationId,
+                createdAt: input.createdAt,
+              },
+            });
+
+            return { kind: "reviewed" as const, request };
+          }
+
+          const reviewed = await transaction.organizationRequest.findUnique({
             where: { id: requestId },
             select: requestSelect,
           });
 
-          if (request === null) {
+          if (reviewed === null) {
             return { kind: "not-found" as const };
           }
 
-          await transaction.organization.create({
-            data: {
-              id: input.organizationId,
-              name: request.organizationName,
-              address: request.address,
-              createdAt: input.createdAt,
-              updatedAt: input.updatedAt,
-            },
-          });
-          await transaction.organizationAdmin.create({
-            data: {
-              id: input.adminId,
-              userId: request.requesterUserId,
-              organizationId: input.organizationId,
-              createdAt: input.createdAt,
-            },
-          });
-
-          return { kind: "reviewed" as const, request };
-        }
-
-        const reviewed = await transaction.organizationRequest.findUnique({
-          where: { id: requestId },
-          select: requestSelect,
-        });
-
-        if (reviewed === null) {
-          return { kind: "not-found" as const };
-        }
-
-        return { kind: "reviewed" as const, request: reviewed };
-      });
+          return { kind: "reviewed" as const, request: reviewed };
+        },
+        lifecycleTimeouts,
+      );
     },
   };
 }

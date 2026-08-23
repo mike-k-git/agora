@@ -981,11 +981,22 @@ test("GET /auth/me rejects a valid token after account anonymization", async () 
       url: "/auth/me",
       headers: { authorization: `Bearer ${accessToken}` },
     });
+    const protectedResponse = await app.inject({
+      method: "GET",
+      url: "/organizations",
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
 
     assert.equal(response.statusCode, 401);
     assert.deepEqual(response.json(), { detail: "Not authenticated." });
     assert.equal(
       response.headers["www-authenticate"],
+      'Bearer realm="agora-core", error="invalid_token"',
+    );
+    assert.equal(protectedResponse.statusCode, 401);
+    assert.deepEqual(protectedResponse.json(), { detail: "Not authenticated." });
+    assert.equal(
+      protectedResponse.headers["www-authenticate"],
       'Bearer realm="agora-core", error="invalid_token"',
     );
   });

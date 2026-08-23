@@ -70,6 +70,7 @@ class MemoryMembershipsRepository implements MembershipsRepository {
   }
 
   async updateMembership(
+    _actorUserId: string,
     membershipId: string,
     input: { type?: "OWNER" | "TENANT"; validTo?: Date | null; updatedAt: Date },
   ): Promise<UpdateMembershipResult> {
@@ -271,6 +272,31 @@ test("a user cannot hold two active memberships for one unit", async () => {
     userId: residentId,
     unitId,
     role: "OWNER",
+  });
+
+  await assert.rejects(
+    service.assignMembership(adminId, organizationId, {
+      userId: residentId,
+      unitId,
+      role: "TENANT",
+    }),
+    (error: unknown) => expectStatus(error, 409),
+  );
+});
+
+test("a future-ended membership still blocks a duplicate assignment", async () => {
+  const { service, membershipsRepository, organizationId, unitId } =
+    seedScenario();
+  const residentId = randomUUID();
+  membershipsRepository.seedUser(residentId);
+
+  const first = await service.assignMembership(adminId, organizationId, {
+    userId: residentId,
+    unitId,
+    role: "OWNER",
+  });
+  await service.updateMembership(adminId, first.id, {
+    validTo: new Date("2026-06-02T12:00:00.000Z"),
   });
 
   await assert.rejects(

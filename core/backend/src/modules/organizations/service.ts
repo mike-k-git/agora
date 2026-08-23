@@ -128,7 +128,11 @@ export function createOrganizationsService({
     async updateOrganization(userId, organizationId, input) {
       await requireOrganizationAdmin(repository, userId, organizationId);
 
-      const updated = await repository.updateOrganization(organizationId, input);
+      const updated = await repository.updateOrganization(
+        userId,
+        organizationId,
+        input,
+      );
 
       if (updated === null) {
         throw organizationNotFound();
@@ -142,7 +146,7 @@ export function createOrganizationsService({
       const createdAt = now();
 
       try {
-        return await repository.createUnit({
+        return await repository.createUnit(userId, {
           id: createId(),
           organizationId,
           name: input.name ?? null,
@@ -168,7 +172,7 @@ export function createOrganizationsService({
       await requireOrganizationAdmin(repository, userId, unit.organizationId);
 
       try {
-        const updated = await repository.updateUnit(unitId, {
+        const updated = await repository.updateUnit(userId, unitId, {
           name: input.name,
           number: input.number,
           updatedAt: now(),
@@ -196,7 +200,7 @@ export function createOrganizationsService({
 
       await requireOrganizationAdmin(repository, userId, unit.organizationId);
 
-      const result = await repository.deleteUnit(unitId);
+      const result = await repository.deleteUnit(userId, unitId);
 
       if (result === "not-found") {
         throw unitNotFound();

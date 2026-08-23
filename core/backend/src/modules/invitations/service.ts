@@ -130,6 +130,7 @@ export function createInvitationsService({
 
       try {
         const invite = await repository.createInvite({
+          actorUserId: userId,
           id: createId(),
           email: canonicalizeEmail(input.email),
           organizationId,
@@ -163,7 +164,7 @@ export function createInvitationsService({
 
       await requireOrganizationAdmin(organizations, userId, invite.organizationId);
 
-      const result = await repository.revokeInvite(inviteId, now());
+      const result = await repository.revokeInvite(inviteId, now(), userId);
 
       if (result === "not-found") {
         throw inviteNotFound();

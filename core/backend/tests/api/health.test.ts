@@ -71,8 +71,8 @@ const unusedAuth: AuthService = {
   async verifyAccessToken() {
     throw new Error("Auth should not be used by health tests");
   },
-  async getCurrentUser() {
-    throw new Error("Auth should not be used by health tests");
+  async getCurrentUser(userId) {
+    return { id: userId, email: "health@example.com" };
   },
 };
 

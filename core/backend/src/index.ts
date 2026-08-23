@@ -24,9 +24,12 @@ async function start(): Promise<void> {
   const accessTokens = createAccessTokenService(
     environment.CORE_ACCESS_TOKEN_SECRET,
   );
-  const repository = createAuthRepository(database.prisma, undefined, {
+  const lifecycleTimeouts = {
     lockTimeoutMs: environment.CORE_LIFECYCLE_LOCK_TIMEOUT_MS,
     statementTimeoutMs: environment.CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS,
+  };
+  const repository = createAuthRepository(database.prisma, undefined, {
+    ...lifecycleTimeouts,
   });
   const auth = createAuthService({
     repository,
@@ -34,21 +37,28 @@ async function start(): Promise<void> {
     accessTokens,
     refreshCredentials: createRefreshCredentialService(),
   });
-  const organizationsRepository = createOrganizationsRepository(database.prisma);
+  const organizationsRepository = createOrganizationsRepository(
+    database.prisma,
+    undefined,
+    lifecycleTimeouts,
+  );
   const organizations = createOrganizationsService({
     repository: organizationsRepository,
   });
   const invitations = createInvitationsService({
-    repository: createInvitationsRepository(database.prisma),
+    repository: createInvitationsRepository(database.prisma, lifecycleTimeouts),
     organizations: organizationsRepository,
     tokens: createInvitationTokenService(),
   });
   const memberships = createMembershipsService({
-    repository: createMembershipsRepository(database.prisma),
+    repository: createMembershipsRepository(database.prisma, lifecycleTimeouts),
     organizations: organizationsRepository,
   });
   const organizationRequests = createOrganizationRequestsService({
-    repository: createOrganizationRequestsRepository(database.prisma),
+    repository: createOrganizationRequestsRepository(
+      database.prisma,
+      lifecycleTimeouts,
+    ),
     superUserIds: new Set(environment.SUPERUSER_USER_IDS),
   });
   const app = buildApp({

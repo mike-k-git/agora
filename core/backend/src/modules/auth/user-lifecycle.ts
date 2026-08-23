@@ -1,7 +1,7 @@
 import { DATABASE_QUERY_TIMEOUT_MS } from "../../database/prisma";
 import { getPostgresErrorCode } from "../../database/errors";
 import { ApplicationError } from "../../errors/application-error";
-import { Prisma } from "../../generated/prisma/client";
+import { Prisma, type PrismaClient } from "../../generated/prisma/client";
 
 export interface UserLifecycleTimeouts {
   lockTimeoutMs: number;
@@ -33,6 +33,13 @@ export class UserLifecycleTimeoutError extends ApplicationError {
       cause,
     });
     this.name = "UserLifecycleTimeoutError";
+  }
+}
+
+export class InactiveUserError extends ApplicationError {
+  constructor() {
+    super({ detail: "Not authenticated.", statusCode: 401 });
+    this.name = "InactiveUserError";
   }
 }
 
@@ -105,6 +112,62 @@ export async function configureUserLifecycleTransaction(
              true
            )
   `;
+}
+
+export async function withUserLifecycleLocks<T>(
+  prisma: PrismaClient,
+  userIds: readonly string[],
+  callback: (
+    transaction: Prisma.TransactionClient,
+    users: ReadonlyMap<string, LockedLifecycleUser | null>,
+  ) => Promise<T>,
+  lifecycleTimeouts: UserLifecycleTimeouts = DEFAULT_USER_LIFECYCLE_TIMEOUTS,
+): Promise<T> {
+  validateUserLifecycleTimeouts(lifecycleTimeouts);
+
+  try {
+    return await prisma.$transaction(
+      async (transaction) => {
+        await configureUserLifecycleTransaction(transaction, lifecycleTimeouts);
+
+        const users = new Map<string, LockedLifecycleUser | null>();
+        for (const userId of [...new Set(userIds)].sort()) {
+          users.set(userId, await lockUserLifecycleShared(transaction, userId));
+        }
+
+        return callback(transaction, users);
+      },
+      USER_LIFECYCLE_TRANSACTION_OPTIONS,
+    );
+  } catch (error: unknown) {
+    throwUserLifecycleTimeout(error);
+  }
+}
+
+export function isActiveLifecycleUser(
+  user: LockedLifecycleUser | null | undefined,
+): user is LockedLifecycleUser {
+  return user !== null && user !== undefined && user.anonymizedAt === null;
+}
+
+export async function withActiveUserLifecycle<T>(
+  prisma: PrismaClient,
+  userId: string,
+  callback: (transaction: Prisma.TransactionClient) => Promise<T>,
+  lifecycleTimeouts: UserLifecycleTimeouts = DEFAULT_USER_LIFECYCLE_TIMEOUTS,
+): Promise<T> {
+  return withUserLifecycleLocks(
+    prisma,
+    [userId],
+    async (transaction, users) => {
+      if (!isActiveLifecycleUser(users.get(userId))) {
+        throw new InactiveUserError();
+      }
+
+      return callback(transaction);
+    },
+    lifecycleTimeouts,
+  );
 }
 
 export async function lockUserLifecycleShared(

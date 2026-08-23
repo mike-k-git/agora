@@ -5,6 +5,7 @@ import type { OrganizationsRepository } from "../organizations/repository";
 import { requireOrganizationAdmin } from "../organizations/service";
 import {
   ActiveMembershipExistsError,
+  InactiveMembershipTargetError,
   type MembershipsRepository,
   type MembershipSummary,
   type MembershipTypeValue,
@@ -101,6 +102,7 @@ export function createMembershipsService({
 
       try {
         return await repository.createMembership({
+          actorUserId,
           id: createId(),
           userId: input.userId,
           organizationId,
@@ -112,6 +114,10 @@ export function createMembershipsService({
           updatedAt: createdAt,
         });
       } catch (error) {
+        if (error instanceof InactiveMembershipTargetError) {
+          throw userNotFound();
+        }
+
         if (error instanceof ActiveMembershipExistsError) {
           throw activeMembershipExists(error);
         }
@@ -133,7 +139,7 @@ export function createMembershipsService({
       );
 
       try {
-        const result = await repository.updateMembership(membershipId, {
+        const result = await repository.updateMembership(actorUserId, membershipId, {
           type: input.role,
           validTo: input.validTo,
           updatedAt: now(),
@@ -145,6 +151,10 @@ export function createMembershipsService({
 
         return result.membership;
       } catch (error) {
+        if (error instanceof InactiveMembershipTargetError) {
+          throw membershipNotFound();
+        }
+
         if (error instanceof ActiveMembershipExistsError) {
           throw activeMembershipExists(error);
         }
