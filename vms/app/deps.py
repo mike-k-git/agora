@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from collections.abc import AsyncIterable
 from dataclasses import dataclass
@@ -39,6 +40,13 @@ def get_contract(request: Request) -> AsyncContract:
 
 
 ContractDep = Annotated[AsyncContract, Depends(get_contract)]
+
+
+def get_nonce_lock(request: Request) -> asyncio.Lock:
+    return request.app.state.nonce_lock
+
+
+NonceLockDep = Annotated[asyncio.Lock, Depends(get_nonce_lock)]
 
 
 async def get_motion(motion_id: uuid.UUID, session: SessionDep) -> Motion:

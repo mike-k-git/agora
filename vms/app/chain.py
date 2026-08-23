@@ -1,3 +1,25 @@
+"""Connects to the chain, verifies the deployment at startup, and anchors.
+
+The wallet nonce is a shared local resource, so an in-memory lock serializes
+access to it. The lock covers the nonce read through broadcast. The
+receipt wait runs outside it.
+
+This service assumes one instance per wallet. It does not coordinate
+instances: each must use its own wallet, and separate wallets have
+independent nonce sequences.
+
+`verify` runs at startup and checks chain id, then deployed code, then
+`writer()`. A wrong chain explains an empty address, and calling `writer()`
+against an address with no code raises a web3 error naming two possible
+causes at once.
+
+This module classifies failures and never retries them. `commit` raises
+`InsufficientFundsError` when the node reports insufficient funds, and
+`AnchorRevertedError` on a status-0 receipt; the caller picks the status
+code. No attempt count, backoff or nonce is stored anywhere.
+"""
+
+import asyncio
 import enum
 import json
 import uuid
@@ -16,6 +38,12 @@ class Kind(enum.IntEnum):
 
 
 class ChainVerificationError(RuntimeError): ...
+
+
+class AnchorRevertedError(RuntimeError): ...
+
+
+class InsufficientFundsError(RuntimeError): ...
 
 
 def _redact_rpc_endpoint(uri: str) -> str:
@@ -65,21 +93,38 @@ async def commit(
     kind: Kind,
     root: bytes,
     private_key: str,
+    chain_id: int,
+    *,
+    nonce_lock: asyncio.Lock,
 ) -> TxReceipt:
     account = Account.from_key(private_key)
     subject_id = to_subject_id(motion_id)
-    tx = await contract.functions.commit(subject_id, kind, root).build_transaction(
-        {
-            "from": account.address,
-            "nonce": await w3.eth.get_transaction_count(account.address),
-            "chainId": await w3.eth.chain_id,
-        }
-    )
-    signed = Account.sign_transaction(tx, private_key)
-    tx_hash = await w3.eth.send_raw_transaction(signed.raw_transaction)
-    receipt = await w3.eth.wait_for_transaction_receipt(tx_hash)
+    try:
+        async with nonce_lock:
+            tx = await contract.functions.commit(
+                subject_id, kind, root
+            ).build_transaction(
+                {
+                    "from": account.address,
+                    "nonce": await w3.eth.get_transaction_count(
+                        account.address, "pending"
+                    ),
+                    "chainId": chain_id,
+                }
+            )
+            signed = Account.sign_transaction(tx, private_key)
+            tx_hash = await w3.eth.send_raw_transaction(signed.raw_transaction)
+    except Exception as exc:
+        if "insufficient funds" in str(exc).lower():
+            raise InsufficientFundsError(
+                "anchor wallet has insufficient funds"
+            ) from exc
+        raise
+    receipt = await w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
     if receipt["status"] != 1:
-        raise RuntimeError(f"anchor tx reverted: {receipt['transactionHash'].hex()}")
+        raise AnchorRevertedError(
+            f"anchor tx reverted: {receipt['transactionHash'].hex()}"
+        )
     on_chain_commitment = await contract.functions.commitments(subject_id, kind).call()
     if on_chain_commitment != root:
         raise RuntimeError(

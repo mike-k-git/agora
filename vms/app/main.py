@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -47,6 +48,7 @@ async def lifespan(app: FastAPI):
     app.state.erasure_key = load_es256_public_key(
         settings.erasure_token.public_key_file
     )
+    app.state.nonce_lock = asyncio.Lock()
 
     try:
         yield

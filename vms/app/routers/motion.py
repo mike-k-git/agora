@@ -16,6 +16,7 @@ from app.deps import (
     CurrentServiceDep,
     CurrentUserDep,
     MotionDep,
+    NonceLockDep,
     SessionDep,
     W3Dep,
 )
@@ -73,6 +74,7 @@ async def open_motion(
     w3: W3Dep,
     contract: ContractDep,
     service: CurrentServiceDep,
+    nonce_lock: NonceLockDep,
 ):
     if not body.roster:
         raise HTTPException(
@@ -227,6 +229,7 @@ async def open_motion(
                 anchored_tx=tx,
             ),
             load_proof=load_proof,
+            nonce_lock=nonce_lock,
         )
     }
 
@@ -355,6 +358,7 @@ async def seal(
     contract: ContractDep,
     motion: MotionDep,
     service: CurrentServiceDep,
+    nonce_lock: NonceLockDep,
 ):
     motion = await lock_motion(motion_id=motion.id, session=session)
 
@@ -435,6 +439,7 @@ async def seal(
                 signature=sig.hex(),
             ),
             load_proof=load_proof,
+            nonce_lock=nonce_lock,
         )
     }
 

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Awaitable, Callable
 
@@ -26,6 +27,7 @@ async def anchor_and_record(
     terminal_status: MotionStatus,
     build_proof: Callable[[str], Base],
     load_proof: Callable[[], Awaitable[tuple[str, str] | None]],
+    nonce_lock: asyncio.Lock,
 ) -> str:
 
     motion_id = motion.id
@@ -65,19 +67,49 @@ async def anchor_and_record(
     if tx is None:
         try:
             receipt = await chain.commit(
-                w3, contract, motion_id, kind, root, settings.anchor_wallet_private_key
+                w3,
+                contract,
+                motion_id,
+                kind,
+                root,
+                settings.anchor_wallet_private_key,
+                settings.chain_id,
+                nonce_lock=nonce_lock,
             )
             tx = receipt["transactionHash"].hex()
         except Exception as exc:
             logger.exception("anchoring failed for motion %s", motion_id)
             tx = await look_at_chain()
             if tx is None:
+                if isinstance(exc, chain.AnchorRevertedError):
+                    logger.error(
+                        "anchor transaction reverted for motion %s",
+                        motion_id,
+                    )
+                    raise HTTPException(
+                        status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        detail="anchor transaction reverted",
+                    ) from exc
+                if isinstance(exc, chain.InsufficientFundsError):
+                    logger.critical(
+                        "anchor wallet has insufficient funds, motion %s is in '%s'",
+                        motion_id,
+                        motion.motion_status.value,
+                    )
+                    raise HTTPException(
+                        status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail=f"anchor wallet has insufficient funds, motion is "
+                        f"in '{motion.motion_status.value}'",
+                    ) from exc
                 logger.error(
-                    "anchoring failed and nothing is on chain for motion %s", motion_id
+                    "anchoring did not complete, motion %s is in '%s'",
+                    motion_id,
+                    motion.motion_status.value,
                 )
                 raise HTTPException(
-                    status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    "anchoring failed and nothing is on chain",
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=f"anchoring did not complete, motion is "
+                    f"in '{motion.motion_status.value}'",
                 ) from exc
             logger.warning(
                 "adopted on-chain anchor for motion %s, tx %s", motion_id, tx
