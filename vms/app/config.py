@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     anchor_contract_address: ChecksumAddress = Field(default=...)
     rpc_url: str = Field(default=...)
     chain_id: int = Field(default=..., gt=0)
+    anchor_deploy_block: int = Field(default=0, ge=0)
 
     issuer: str = Field(default=...)
     user_token: TokenPolicy = Field(default=...)
