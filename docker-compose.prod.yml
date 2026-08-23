@@ -30,7 +30,10 @@ services:
     build:
       dockerfile: Dockerfile.prod
     restart: unless-stopped
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --root-path /api/vms
+    # One worker per anchor wallet: app.state.nonce_lock is an asyncio.Lock and
+    # does not span processes, so two workers sharing ANCHOR_WALLET_PRIVATE_KEY
+    # would each serialize only their own nonce read.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --root-path /api/vms
 
   elasticsearch:
     environment:
