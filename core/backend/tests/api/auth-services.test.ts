@@ -441,6 +441,9 @@ test("login persists only the refresh digest before issuing the access token", a
     async findPublicUserById() {
       return null;
     },
+    async findUserOrganizationAccess() {
+      throw new Error("Not used by this test");
+    },
     async rotateRefreshSession() {
       throw new Error("Not used by this test");
     },
@@ -532,6 +535,9 @@ test("login fails generically when the account is invalidated before session cre
     async findPublicUserById() {
       return null;
     },
+    async findUserOrganizationAccess() {
+      throw new Error("Not used by this test");
+    },
     async rotateRefreshSession() {
       throw new Error("Not used by this test");
     },
@@ -599,6 +605,9 @@ test("login performs one real or dummy password verification", async () => {
     },
     async findPublicUserById() {
       return null;
+    },
+    async findUserOrganizationAccess() {
+      throw new Error("Not used by this test");
     },
     async rotateRefreshSession() {
       throw new Error("Not used by this test");
