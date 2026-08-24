@@ -582,7 +582,12 @@ async def published_roster(
         )
     ).all()
 
-    collapsed_units = {entry.unit_id: entry.weight for entry in entries}
+    try:
+        collapsed_units = collapse((e.unit_id, e.weight) for e in entries)
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="roster_weights_disagree"
+        ) from exc
 
     if not verify_root(
         [
