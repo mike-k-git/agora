@@ -28,13 +28,13 @@ export interface PublicUser {
 }
 
 export interface UserMembershipRecord {
+  membershipId: string;
   organizationId: string | null;
   organizationName: string | null;
   organizationAddress: string | null;
   unitId: string | null;
   unitNumber: string | null;
-  type: "OWNER" | "TENANT" | null;
-  validTo: Date | null;
+  type: "OWNER" | "TENANT";
 }
 
 export interface UserAdminRecord {
@@ -467,10 +467,10 @@ export function createAuthRepository(
             OR: [{ validTo: null }, { validTo: { gt: now } }],
           },
           select: {
+            id: true,
             organizationId: true,
             unitId: true,
             type: true,
-            validTo: true,
             organization: { select: { name: true, address: true } },
             unit: { select: { number: true } },
           },
@@ -486,13 +486,13 @@ export function createAuthRepository(
 
       return {
         memberships: memberships.map((membership) => ({
+          membershipId: membership.id,
           organizationId: membership.organizationId,
           organizationName: membership.organization?.name ?? null,
           organizationAddress: membership.organization?.address ?? null,
           unitId: membership.unitId,
           unitNumber: membership.unit?.number ?? null,
-          type: membership.type ?? null,
-          validTo: membership.validTo,
+          type: membership.type,
         })),
         admins: admins.map((admin) => ({
           organizationId: admin.organizationId,

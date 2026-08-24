@@ -46,13 +46,20 @@ const userResponseSchema = z
 
 const currentUserMembershipResponseSchema = z
   .object({
-    orgId: z.string().uuid(),
-    orgName: z.string().max(255).nullable(),
-    orgAddress: z.string().max(255).nullable(),
-    isAdmin: z.boolean(),
-    unitRole: z.enum(["OWNER", "TENANT"]).nullable(),
+    membershipId: z.string().uuid(),
+    unitRole: z.enum(["OWNER", "TENANT"]),
     unit: z.string().max(255).nullable(),
     unitId: z.string().uuid().nullable(),
+  })
+  .strict();
+
+const currentUserOrganizationResponseSchema = z
+  .object({
+    organizationId: z.string().uuid(),
+    organizationName: z.string().max(255).nullable(),
+    organizationAddress: z.string().max(255).nullable(),
+    isAdmin: z.boolean(),
+    memberships: z.array(currentUserMembershipResponseSchema),
   })
   .strict();
 
@@ -61,7 +68,7 @@ const currentUserResponseSchema = z
     id: z.string().uuid(),
     name: z.string().max(511).nullable(),
     email: z.string().email(),
-    memberships: z.array(currentUserMembershipResponseSchema),
+    organizations: z.array(currentUserOrganizationResponseSchema),
   })
   .strict();
 
