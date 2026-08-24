@@ -481,7 +481,11 @@ async def receipt(
             detail="decision does not exist for sealed motion",
         )
 
-    verify_root(leaves, decision.sealed_root)
+    if not verify_root(leaves, decision.sealed_root):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="rebuilt and provided root do not match",
+        )
 
     return Receipt(
         motion_id=motion.id,
@@ -564,13 +568,17 @@ async def published_roster(
 
     collapsed_units = {entry.unit_id: entry.weight for entry in entries}
 
-    verify_root(
+    if not verify_root(
         [
             roster_leaf(motion.id, unit_id, weight)
             for unit_id, weight in collapsed_units.items()
         ],
         roster.merkle_root,
-    )
+    ):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="rebuilt and provided root do not match",
+        )
 
     return RosterResponce(
         motion_id=motion.id,
