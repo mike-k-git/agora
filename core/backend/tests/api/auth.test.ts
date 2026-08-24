@@ -112,12 +112,13 @@ interface StoredUser {
 }
 
 interface StoredMembership {
+  membershipId: string;
   organizationId: string;
   organizationName: string | null;
   organizationAddress: string | null;
   unitId: string | null;
   unitNumber: string | null;
-  type: "OWNER" | "TENANT" | null;
+  type: "OWNER" | "TENANT";
   validTo: Date | null;
 }
 
@@ -255,13 +256,13 @@ class MemoryAuthRepository implements AuthRepository {
               now.getTime() < membership.validTo.getTime()),
         )
         .map(([, membership]) => ({
+          membershipId: membership.membershipId,
           organizationId: membership.organizationId,
           organizationName: membership.organizationName,
           organizationAddress: membership.organizationAddress,
           unitId: membership.unitId,
           unitNumber: membership.unitNumber,
           type: membership.type,
-          validTo: membership.validTo,
         })),
       admins: [...this.admins.entries()]
         .filter(([key]) => matches(key))
@@ -660,7 +661,7 @@ test("login creates a fixed refresh family and returns the exact no-store token 
     assert.deepEqual(meResponse.json(), {
       ...registeredUser,
       name: null,
-      memberships: [],
+      organizations: [],
     });
   });
 });
@@ -885,7 +886,7 @@ test("logout is idempotent, family-scoped, and leaves issued access tokens valid
     assert.deepEqual(existingAccessToken.json(), {
       ...user,
       name: null,
-      memberships: [],
+      organizations: [],
     });
     assert.equal(unknownLogout.statusCode, 204);
     assert.equal(activeLogout.statusCode, 204);
@@ -1103,6 +1104,7 @@ test("GET /auth/me merges memberships and admin rights across organizations", as
       anonymizedAt: null,
     });
     repository.seedMembership(userId, {
+      membershipId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       organizationId: "11111111-1111-4111-8111-111111111111",
       organizationName: "Alpha Tower",
       organizationAddress: "1 Main St",
@@ -1117,6 +1119,7 @@ test("GET /auth/me merges memberships and admin rights across organizations", as
       organizationAddress: "1 Main St",
     });
     repository.seedMembership(userId, {
+      membershipId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       organizationId: "33333333-3333-4333-8333-333333333333",
       organizationName: "Beta Gardens",
       organizationAddress: "9 Elm Ave",
@@ -1142,33 +1145,41 @@ test("GET /auth/me merges memberships and admin rights across organizations", as
       id: userId,
       name: "Ada Lovelace",
       email: "owner.admin@example.com",
-      memberships: [
+      organizations: [
         {
-          orgId: "11111111-1111-4111-8111-111111111111",
-          orgName: "Alpha Tower",
-          orgAddress: "1 Main St",
+          organizationId: "11111111-1111-4111-8111-111111111111",
+          organizationName: "Alpha Tower",
+          organizationAddress: "1 Main St",
           isAdmin: true,
-          unitRole: "OWNER",
-          unit: "3B",
-          unitId: "22222222-2222-4222-8222-222222222222",
+          memberships: [
+            {
+              membershipId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              unitRole: "OWNER",
+              unit: "3B",
+              unitId: "22222222-2222-4222-8222-222222222222",
+            },
+          ],
         },
         {
-          orgId: "33333333-3333-4333-8333-333333333333",
-          orgName: "Beta Gardens",
-          orgAddress: "9 Elm Ave",
+          organizationId: "33333333-3333-4333-8333-333333333333",
+          organizationName: "Beta Gardens",
+          organizationAddress: "9 Elm Ave",
           isAdmin: false,
-          unitRole: "TENANT",
-          unit: "1A",
-          unitId: "44444444-4444-4444-8444-444444444444",
+          memberships: [
+            {
+              membershipId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              unitRole: "TENANT",
+              unit: "1A",
+              unitId: "44444444-4444-4444-8444-444444444444",
+            },
+          ],
         },
         {
-          orgId: "55555555-5555-4555-8555-555555555555",
-          orgName: "Gamma Lofts",
-          orgAddress: "5 Oak Rd",
+          organizationId: "55555555-5555-4555-8555-555555555555",
+          organizationName: "Gamma Lofts",
+          organizationAddress: "5 Oak Rd",
           isAdmin: true,
-          unitRole: null,
-          unit: null,
-          unitId: null,
+          memberships: [],
         },
       ],
     });
@@ -1191,6 +1202,7 @@ test("GET /auth/me excludes ended memberships and keeps future ones until they e
     const { accessToken } = login.json<{ accessToken: string }>();
 
     repository.seedMembership(userId, {
+      membershipId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
       organizationId: "11111111-1111-4111-8111-111111111111",
       organizationName: "Ended Co",
       organizationAddress: null,
@@ -1200,11 +1212,12 @@ test("GET /auth/me excludes ended memberships and keeps future ones until they e
       validTo: new Date("2026-01-01T00:00:00.000Z"),
     });
     repository.seedMembership(userId, {
+      membershipId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
       organizationId: "22222222-2222-4222-8222-222222222222",
       organizationName: "Future Co",
       organizationAddress: null,
-      unitId: null,
-      unitNumber: null,
+      unitId: "66666666-6666-4666-8666-666666666666",
+      unitNumber: "2A",
       type: "TENANT",
       validTo: new Date("2027-01-01T00:00:00.000Z"),
     });
@@ -1223,15 +1236,20 @@ test("GET /auth/me excludes ended memberships and keeps future ones until they e
       id: userId,
       name: null,
       email: "timed@example.com",
-      memberships: [
+      organizations: [
         {
-          orgId: "22222222-2222-4222-8222-222222222222",
-          orgName: "Future Co",
-          orgAddress: null,
+          organizationId: "22222222-2222-4222-8222-222222222222",
+          organizationName: "Future Co",
+          organizationAddress: null,
           isAdmin: false,
-          unitRole: "TENANT",
-          unit: null,
-          unitId: null,
+          memberships: [
+            {
+              membershipId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+              unitRole: "TENANT",
+              unit: "2A",
+              unitId: "66666666-6666-4666-8666-666666666666",
+            },
+          ],
         },
       ],
     });
@@ -1250,7 +1268,7 @@ test("GET /auth/me excludes ended memberships and keeps future ones until they e
       id: userId,
       name: null,
       email: "timed@example.com",
-      memberships: [],
+      organizations: [],
     });
   });
 });
@@ -1314,7 +1332,7 @@ test("GET /auth/me composes the display name from stored name parts", async () =
   });
 });
 
-test("GET /auth/me keeps one entry per organization with the primary unit", async () => {
+test("GET /auth/me returns every active membership grouped by organization", async () => {
   await withTestApp(async ({ app, repository }) => {
     const registration = await app.inject({
       method: "POST",
@@ -1330,6 +1348,7 @@ test("GET /auth/me keeps one entry per organization with the primary unit", asyn
     const { accessToken } = login.json<{ accessToken: string }>();
 
     repository.seedMembership(userId, {
+      membershipId: "55555555-5555-4555-8555-555555555555",
       organizationId: "11111111-1111-4111-8111-111111111111",
       organizationName: "Delta Works",
       organizationAddress: null,
@@ -1339,6 +1358,7 @@ test("GET /auth/me keeps one entry per organization with the primary unit", asyn
       validTo: null,
     });
     repository.seedMembership(userId, {
+      membershipId: "66666666-6666-4666-8666-666666666666",
       organizationId: "11111111-1111-4111-8111-111111111111",
       organizationName: "Delta Works",
       organizationAddress: null,
@@ -1359,15 +1379,26 @@ test("GET /auth/me keeps one entry per organization with the primary unit", asyn
       id: userId,
       name: null,
       email: "multiunit@example.com",
-      memberships: [
+      organizations: [
         {
-          orgId: "11111111-1111-4111-8111-111111111111",
-          orgName: "Delta Works",
-          orgAddress: null,
+          organizationId: "11111111-1111-4111-8111-111111111111",
+          organizationName: "Delta Works",
+          organizationAddress: null,
           isAdmin: false,
-          unitRole: "OWNER",
-          unit: "10",
-          unitId: "44444444-4444-4444-8444-444444444444",
+          memberships: [
+            {
+              membershipId: "55555555-5555-4555-8555-555555555555",
+              unitRole: "OWNER",
+              unit: "10",
+              unitId: "44444444-4444-4444-8444-444444444444",
+            },
+            {
+              membershipId: "66666666-6666-4666-8666-666666666666",
+              unitRole: "TENANT",
+              unit: "1A",
+              unitId: "22222222-2222-4222-8222-222222222222",
+            },
+          ],
         },
       ],
     });

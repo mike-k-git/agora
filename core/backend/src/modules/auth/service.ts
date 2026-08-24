@@ -8,7 +8,6 @@ import type { RefreshCredentialService } from "./refresh-credential";
 import {
   EmailAlreadyExistsError,
   type AuthRepository,
-  type UserMembershipRecord,
 } from "./repository";
 
 export const REFRESH_FAMILY_TTL_SECONDS = 2_592_000;
@@ -19,20 +18,25 @@ export interface RegisteredUser {
 }
 
 export interface CurrentUserMembership {
-  orgId: string;
-  orgName: string | null;
-  orgAddress: string | null;
-  isAdmin: boolean;
-  unitRole: "OWNER" | "TENANT" | null;
+  membershipId: string;
   unit: string | null;
   unitId: string | null;
+  unitRole: "OWNER" | "TENANT";
+}
+
+export interface CurrentUserOrganization {
+  organizationId: string;
+  organizationName: string | null;
+  organizationAddress: string | null;
+  isAdmin: boolean;
+  memberships: CurrentUserMembership[];
 }
 
 export interface CurrentUser {
   id: string;
   name: string | null;
   email: string;
-  memberships: CurrentUserMembership[];
+  organizations: CurrentUserOrganization[];
 }
 
 export interface TokenBundleResult {
@@ -241,40 +245,43 @@ export function createAuthService({
         now(),
       );
 
-      const primaryOrder = (
-        left: UserMembershipRecord,
-        right: UserMembershipRecord,
-      ): number => {
-        const leftEnds =
-          left.validTo === null
-            ? Number.MAX_SAFE_INTEGER
-            : left.validTo.getTime();
-        const rightEnds =
-          right.validTo === null
-            ? Number.MAX_SAFE_INTEGER
-            : right.validTo.getTime();
+      const organizations = new Map<string, CurrentUserOrganization>();
 
-        return (
-          rightEnds - leftEnds ||
-          (left.unitNumber ?? "").localeCompare(right.unitNumber ?? "") ||
-          (left.unitId ?? "").localeCompare(right.unitId ?? "")
-        );
+      const ensureOrganization = (
+        organizationId: string,
+        organizationName: string | null,
+        organizationAddress: string | null,
+      ): CurrentUserOrganization => {
+        const existing = organizations.get(organizationId);
+
+        if (existing !== undefined) {
+          return existing;
+        }
+
+        const organization: CurrentUserOrganization = {
+          organizationId,
+          organizationName,
+          organizationAddress,
+          isAdmin: false,
+          memberships: [],
+        };
+        organizations.set(organizationId, organization);
+        return organization;
       };
 
-      const memberships = new Map<string, CurrentUserMembership>();
-
-      for (const membership of [...access.memberships].sort(primaryOrder)) {
+      for (const membership of access.memberships) {
         const orgId = membership.organizationId;
 
-        if (orgId === null || memberships.has(orgId)) {
+        if (orgId === null) {
           continue;
         }
 
-        memberships.set(orgId, {
+        ensureOrganization(
           orgId,
-          orgName: membership.organizationName,
-          orgAddress: membership.organizationAddress,
-          isAdmin: false,
+          membership.organizationName,
+          membership.organizationAddress,
+        ).memberships.push({
+          membershipId: membership.membershipId,
           unitRole: membership.type,
           unit: membership.unitNumber,
           unitId: membership.unitId,
@@ -288,21 +295,11 @@ export function createAuthService({
           continue;
         }
 
-        const existing = memberships.get(orgId);
-
-        if (existing === undefined) {
-          memberships.set(orgId, {
-            orgId,
-            orgName: admin.organizationName,
-            orgAddress: admin.organizationAddress,
-            isAdmin: true,
-            unitRole: null,
-            unit: null,
-            unitId: null,
-          });
-        } else {
-          existing.isAdmin = true;
-        }
+        ensureOrganization(
+          orgId,
+          admin.organizationName,
+          admin.organizationAddress,
+        ).isAdmin = true;
       }
 
       const nameParts = [user.firstName, user.lastName].filter(
@@ -314,11 +311,22 @@ export function createAuthService({
         id: user.id,
         name,
         email: user.email,
-        memberships: [...memberships.values()].sort(
-          (left, right) =>
-            (left.orgName ?? "").localeCompare(right.orgName ?? "") ||
-            (left.unit ?? "").localeCompare(right.unit ?? ""),
-        ),
+        organizations: [...organizations.values()]
+          .map((organization) => ({
+            ...organization,
+            memberships: [...organization.memberships].sort(
+              (left, right) =>
+                (left.unit ?? "").localeCompare(right.unit ?? "") ||
+                (left.unitId ?? "").localeCompare(right.unitId ?? "") ||
+                left.membershipId.localeCompare(right.membershipId),
+            ),
+          }))
+          .sort(
+            (left, right) =>
+              (left.organizationName ?? "").localeCompare(
+                right.organizationName ?? "",
+              ) || left.organizationId.localeCompare(right.organizationId),
+          ),
       };
     },
   };
