@@ -28,10 +28,9 @@ from app.main import app
 from app.models import ErasedSubject, Motion, MotionStatus, QuorumBasis, RosterEntry
 from app.schemas import RosterRow
 from tests.auth_helpers import SERVICE_PRIVATE_KEY, USER_PRIVATE_KEY, public_key
+from tests.payloads import DEFAULT_QUORUM_THRESHOLD, DEFAULT_THRESHOLD
 
 TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
-DEFAULT_THRESHOLD = Decimal("0.5000")
-DEFAULT_QUORUM_THRESHOLD = Decimal("0.5000")
 
 
 @pytest_asyncio.fixture
