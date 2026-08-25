@@ -24,11 +24,14 @@ import enum
 import json
 import uuid
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlsplit, urlunsplit
 
-from eth_typing import ChecksumAddress
+from eth_account.signers.local import LocalAccount
+from eth_typing import URI, ChecksumAddress
 from web3 import Account, AsyncWeb3
 from web3.contract import AsyncContract
+from web3.providers import AsyncHTTPProvider
 from web3.types import TxReceipt
 
 
@@ -46,7 +49,13 @@ class AnchorRevertedError(RuntimeError): ...
 class InsufficientFundsError(RuntimeError): ...
 
 
-def _redact_rpc_endpoint(uri: str) -> str:
+def writer_address(private_key: str) -> ChecksumAddress:
+    return cast(LocalAccount, Account.from_key(private_key)).address
+
+
+def _redact_rpc_endpoint(uri: URI | None) -> str:
+    if uri is None:
+        return "an unconfigured endpoint"
     parts = urlsplit(uri)
     hostname = parts.hostname or ""
     if ":" in hostname:
@@ -57,7 +66,7 @@ def _redact_rpc_endpoint(uri: str) -> str:
 
 
 async def verify(
-    w3: AsyncWeb3,
+    w3: AsyncWeb3[AsyncHTTPProvider],
     contract: AsyncContract,
     expected_chain_id: int,
     expected_writer: ChecksumAddress,
@@ -97,7 +106,7 @@ async def commit(
     *,
     nonce_lock: asyncio.Lock,
 ) -> TxReceipt:
-    account = Account.from_key(private_key)
+    writer = writer_address(private_key)
     subject_id = to_subject_id(motion_id)
     try:
         async with nonce_lock:
@@ -105,10 +114,8 @@ async def commit(
                 subject_id, kind, root
             ).build_transaction(
                 {
-                    "from": account.address,
-                    "nonce": await w3.eth.get_transaction_count(
-                        account.address, "pending"
-                    ),
+                    "from": writer,
+                    "nonce": await w3.eth.get_transaction_count(writer, "pending"),
                     "chainId": chain_id,
                 }
             )
@@ -136,7 +143,7 @@ async def commit(
 
 def connect(
     rpc_url: str, contract_address: ChecksumAddress, abi_path: Path
-) -> tuple[AsyncWeb3, AsyncContract]:
+) -> tuple[AsyncWeb3[AsyncHTTPProvider], AsyncContract]:
     w3 = AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(rpc_url))
     abi = json.loads(abi_path.read_text())["abi"]
     contract = w3.eth.contract(address=contract_address, abi=abi)
