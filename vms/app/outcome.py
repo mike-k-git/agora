@@ -1,6 +1,6 @@
 import uuid
 from decimal import Decimal
-from typing import Iterable, Mapping, Sequence
+from typing import Iterable, Mapping, Sequence, assert_never
 
 from app.merkle import WEIGHT_QUANT, canonical_weight
 from app.models import BallotEvent, Choice, Outcome, QuorumBasis
@@ -39,7 +39,7 @@ def quorum(
         numerator = sum(e.weight for e in live)
         denominator = sum(collapsed_units.values())
     else:
-        raise ValueError(f"unknown quorum basis: {basis!r}")
+        assert_never(basis)
 
     return numerator >= threshold * denominator
 
