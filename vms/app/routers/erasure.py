@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 from fastapi import APIRouter, HTTPException, status
@@ -11,6 +12,8 @@ from app.queries import translate_lock_timeout
 from app.schemas import AccountErased, LowercaseUUID
 
 router = APIRouter(prefix="/internal/v1/account-erasures", tags=["internal"])
+
+logger = logging.getLogger(__name__)
 
 
 async def _already_recorded(
@@ -78,6 +81,7 @@ async def record_erasure(
             await _clear_roster_identity(body.subject_id, session)
             await session.commit()
         except IntegrityError:
+            logger.warning("concurrent erasure insert for event %s, retrying", event_id)
             await session.rollback()
 
             if await _already_recorded(event_id, body, session):
