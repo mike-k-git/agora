@@ -1,30 +1,41 @@
 import asyncio
 import os
 import uuid
+from collections.abc import AsyncIterator
 from decimal import Decimal
 from pathlib import Path
+from typing import Protocol
 
 import pytest
 import pytest_asyncio
-from eth_account import Account
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from web3 import AsyncWeb3
+from web3.providers import AsyncHTTPProvider
 
 from app import main as app_main
-from app.chain import connect, verify
+from app.chain import connect, verify, writer_address
 from app.config import settings
 from app.db import ENGINE_ARGS, Base
 from app.deps import get_session
 from app.fixtures import FIXTURE_ROSTER
 from app.main import app
 from app.models import ErasedSubject, Motion, MotionStatus, QuorumBasis, RosterEntry
+from app.schemas import RosterRow
 from tests.auth_helpers import SERVICE_PRIVATE_KEY, USER_PRIVATE_KEY, public_key
 
 TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
+DEFAULT_THRESHOLD = Decimal("0.5000")
+DEFAULT_QUORUM_THRESHOLD = Decimal("0.5000")
 
 
 @pytest_asyncio.fixture
-async def db_engine():
+async def db_engine() -> AsyncIterator[AsyncEngine]:
     assert (
         "_test" in TEST_DATABASE_URL and str(settings.database_dsn) != TEST_DATABASE_URL
     ), "refusing to run destructive schema setup against a non-test database"
@@ -41,19 +52,21 @@ async def db_engine():
 
 
 @pytest_asyncio.fixture
-async def db_session(db_engine):
+async def db_session(db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
     maker = async_sessionmaker(db_engine, expire_on_commit=False)
     async with maker() as session:
         yield session
 
 
 @pytest_asyncio.fixture
-async def sessionmaker_factory(db_engine):
+async def sessionmaker_factory(
+    db_engine: AsyncEngine,
+) -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(db_engine, expire_on_commit=False)
 
 
 @pytest_asyncio.fixture
-async def client(db_engine):
+async def client(db_engine: AsyncEngine) -> AsyncIterator[AsyncClient]:
     maker = async_sessionmaker(db_engine, expire_on_commit=False)
 
     async def override_get_session():
@@ -76,7 +89,7 @@ async def client(db_engine):
 
 
 @pytest_asyncio.fixture
-async def chain():
+async def chain() -> AsyncIterator[AsyncWeb3[AsyncHTTPProvider]]:
     w3, contract = connect(
         settings.rpc_url,
         settings.anchor_contract_address,
@@ -88,7 +101,7 @@ async def chain():
         w3,
         contract,
         settings.chain_id,
-        Account.from_key(settings.anchor_wallet_private_key).address,
+        writer_address(settings.anchor_wallet_private_key),
     )
     app.state.w3, app.state.contract = w3, contract
     app.state.nonce_lock = asyncio.Lock()
@@ -98,17 +111,30 @@ async def chain():
         await w3.provider.disconnect()
 
 
+class MakeMotion(Protocol):
+    async def __call__(
+        self,
+        *,
+        id: uuid.UUID | None = ...,
+        threshold: Decimal = ...,
+        quorum_basis: QuorumBasis = ...,
+        quorum_threshold: Decimal = ...,
+        motion_status: MotionStatus = ...,
+        roster: list[RosterRow] = ...,
+    ) -> Motion: ...
+
+
 @pytest_asyncio.fixture
-async def make_motion(db_session):
+async def make_motion(db_session: AsyncSession) -> MakeMotion:
     async def _make_motion(
         *,
         id: uuid.UUID | None = None,
-        threshold=Decimal("0.5000"),
-        quorum_basis=QuorumBasis.headcount,
-        quorum_threshold=Decimal("0.5000"),
-        motion_status=MotionStatus.open,
-        roster=FIXTURE_ROSTER,
-    ):
+        threshold: Decimal = DEFAULT_THRESHOLD,
+        quorum_basis: QuorumBasis = QuorumBasis.headcount,
+        quorum_threshold: Decimal = DEFAULT_QUORUM_THRESHOLD,
+        motion_status: MotionStatus = MotionStatus.open,
+        roster: list[RosterRow] = FIXTURE_ROSTER,
+    ) -> Motion:
         motion = Motion(
             id=id if id else uuid.uuid4(),
             threshold=threshold,
@@ -134,10 +160,23 @@ async def make_motion(db_session):
     return _make_motion
 
 
+class MakeTombstone(Protocol):
+    async def __call__(
+        self,
+        *,
+        event_id: uuid.UUID,
+        subject_id: uuid.UUID,
+        erased_at: str = "2026-08-11T10:00:00.000Z",
+    ) -> None: ...
+
+
 @pytest_asyncio.fixture
-async def make_tombstone(db_session):
+async def make_tombstone(db_session: AsyncSession) -> MakeTombstone:
     async def _make_tombstone(
-        *, event_id, subject_id, erased_at="2026-08-11T10:00:00.000Z"
+        *,
+        event_id: uuid.UUID,
+        subject_id: uuid.UUID,
+        erased_at: str = "2026-08-11T10:00:00.000Z",
     ):
         db_session.add(
             ErasedSubject(
