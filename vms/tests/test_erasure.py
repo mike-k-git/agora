@@ -11,7 +11,6 @@ from sqlalchemy import select, update
 from app.deps import CHALLENGE_INVALID_TOKEN
 from app.merkle import WEIGHT_QUANT
 from app.models import BallotEvent, Choice, Decision, ErasedSubject, Motion, RosterEntry
-from app.routers import erasure as erasure_router
 from tests.auth_helpers import bearer, erasure_token, service_token, user_token
 
 
@@ -422,16 +421,7 @@ async def test_erased_stores_the_validated_payload(put_erasure, sessionmaker_fac
 
 
 @pytest_asyncio.fixture
-async def racing_erasure(monkeypatch, sessionmaker_factory, put_erasure):
-    real = erasure_router._already_recorded
-    calls = []
-
-    async def spy(*args, **kwargs):
-        calls.append(1)
-        return await real(*args, **kwargs)
-
-    monkeypatch.setattr(erasure_router, "_already_recorded", spy)
-
+async def racing_erasure(sessionmaker_factory, put_erasure):
     async def _race(
         *,
         subject_id: uuid.UUID,
@@ -460,31 +450,39 @@ async def racing_erasure(monkeypatch, sessionmaker_factory, put_erasure):
             )
             await asyncio.sleep(0.2)
             await competitor.commit()
-            return await task, calls
+            return await task
 
     return _race
 
 
-async def test_racing_erasures_with_different_event_ids_return_409(racing_erasure):
+async def test_racing_erasures_with_different_event_ids_return_409(
+    racing_erasure, caplog
+):
     subject_id = uuid.uuid4()
     event_id = uuid.uuid4()
     other_event_id = uuid.uuid4()
 
-    r, calls = await racing_erasure(
+    r = await racing_erasure(
         subject_id=subject_id, event_id=event_id, other_event_id=other_event_id
     )
-    assert len(calls) == 2
     assert r.status_code == status.HTTP_409_CONFLICT
     assert r.json()["detail"] == "subject_already_erased"
+    assert (
+        f"concurrent erasure insert for event {other_event_id}, retrying" in caplog.text
+    )
+    assert f"{subject_id}" not in caplog.text
 
 
-async def test_racing_erasures_for_the_same_request_do_not_error(racing_erasure):
+async def test_racing_erasures_for_the_same_request_do_not_error(
+    racing_erasure, caplog
+):
     subject_id = uuid.uuid4()
     event_id = uuid.uuid4()
 
-    r, calls = await racing_erasure(subject_id=subject_id, event_id=event_id)
-    assert len(calls) == 2
+    r = await racing_erasure(subject_id=subject_id, event_id=event_id)
     assert r.status_code == status.HTTP_204_NO_CONTENT
+    assert f"concurrent erasure insert for event {event_id}, retrying" in caplog.text
+    assert f"{subject_id}" not in caplog.text
 
 
 @pytest_asyncio.fixture
