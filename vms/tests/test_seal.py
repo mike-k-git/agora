@@ -5,38 +5,49 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
+from fastapi import status
+from httpx import AsyncClient
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import chain as real_chain
 from app.main import app
-from app.models import Decision, Motion, MotionStatus, Outcome, RosterCommitment
+from app.merkle import merkle_root
+from app.models import (
+    Decision,
+    Motion,
+    MotionStatus,
+    Outcome,
+    QuorumBasis,
+    RosterCommitment,
+    RosterEntry,
+)
 from app.queries import get_live_ballots, lock_motion
+from app.schemas import CastChoice
 from tests.auth_helpers import bearer, service_token, user_token
-from tests.merkle_helpers import fold_path, rebuild_leaf
+from tests.merkle_helpers import fold_path, rebuild_leaf, rebuild_roster_leaf
 
 _MISSING = [t for t in ("bash", "jq", "xxd", "sha256sum") if shutil.which(t) is None]
 
 SCRIPT = Path(__file__).parent.parent / "verifier.sh"
 
+SHARED_UNIT = uuid.UUID("d189490f-4895-4926-8422-16e958ef681c")
+COOWNER_A = uuid.UUID("8aa0c58e-3f4d-4488-a178-68a855dd17fc")
+COOWNER_B = uuid.UUID("4c97a9dc-6b29-4e79-9a6e-b4c03adb1045")
+SINGLE_UNIT_C = uuid.UUID("1136c45e-d1d8-4ab5-8c67-70b51639e48b")
+USER_C = uuid.UUID("fafea134-f720-4834-9855-35a9c2b8cc75")
+SINGLE_UNIT_D = uuid.UUID("b0bc05df-fa78-41b1-a923-0cc13bf1d0f7")
+USER_D = uuid.UUID("57496bfd-e18a-44b5-b6a8-b42c7dbe0b0a")
+SILENT_UNIT = uuid.UUID("79dfa874-b2ef-4bfa-aa96-ee2504d5023d")
+SILENT_USER = uuid.UUID("5642877f-1a37-4a2c-a9ba-5c3c6502eefa")
+
 
 @pytest.mark.skipif(bool(_MISSING), reason=f"verifier.sh needs: {', '.join(_MISSING)}")
 async def test_receipt_verifier_with_shell_oracle(client, chain, db_session, auth_keys):
-    shared_unit = uuid.UUID("d189490f-4895-4926-8422-16e958ef681c")
-    coowner_a = uuid.UUID("8aa0c58e-3f4d-4488-a178-68a855dd17fc")
-    coowner_b = uuid.UUID("4c97a9dc-6b29-4e79-9a6e-b4c03adb1045")
-
-    single_unit_c = uuid.UUID("1136c45e-d1d8-4ab5-8c67-70b51639e48b")
-    user_c = uuid.UUID("fafea134-f720-4834-9855-35a9c2b8cc75")
-
-    single_unit_d = uuid.UUID("b0bc05df-fa78-41b1-a923-0cc13bf1d0f7")
-    user_d = uuid.UUID("57496bfd-e18a-44b5-b6a8-b42c7dbe0b0a")
-
-    silent_unit = uuid.UUID("79dfa874-b2ef-4bfa-aa96-ee2504d5023d")
-    silent_user = uuid.UUID("5642877f-1a37-4a2c-a9ba-5c3c6502eefa")
-
     motion_id = uuid.uuid4()
 
     payload = {
@@ -46,28 +57,28 @@ async def test_receipt_verifier_with_shell_oracle(client, chain, db_session, aut
         "threshold": "0.5",
         "roster": [
             {
-                "user_id": f"{coowner_a!s}",
-                "unit_id": f"{shared_unit!s}",
+                "user_id": str(COOWNER_A),
+                "unit_id": str(SHARED_UNIT),
                 "weight": "2.5",
             },
             {
-                "user_id": f"{coowner_b!s}",
-                "unit_id": f"{shared_unit!s}",
+                "user_id": str(COOWNER_B),
+                "unit_id": str(SHARED_UNIT),
                 "weight": "2.5",
             },
             {
-                "user_id": f"{user_c!s}",
-                "unit_id": f"{single_unit_c!s}",
+                "user_id": str(USER_C),
+                "unit_id": str(SINGLE_UNIT_C),
                 "weight": "1.0",
             },
             {
-                "user_id": f"{user_d!s}",
-                "unit_id": f"{single_unit_d!s}",
+                "user_id": str(USER_D),
+                "unit_id": str(SINGLE_UNIT_D),
                 "weight": "1.0",
             },
             {
-                "user_id": f"{silent_user!s}",
-                "unit_id": f"{silent_unit!s}",
+                "user_id": str(SILENT_USER),
+                "unit_id": str(SILENT_UNIT),
                 "weight": "1.0",
             },
         ],
@@ -80,28 +91,28 @@ async def test_receipt_verifier_with_shell_oracle(client, chain, db_session, aut
     casts_coowner_a = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers=bearer(user_token(coowner_a)),
+        headers=bearer(user_token(COOWNER_A)),
     )
     assert casts_coowner_a.status_code == 201
 
     casts_user_c = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers=bearer(user_token(user_c)),
+        headers=bearer(user_token(USER_C)),
     )
     assert casts_user_c.status_code == 201
 
     casts_user_d = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "no"},
-        headers=bearer(user_token(user_d)),
+        headers=bearer(user_token(USER_D)),
     )
     assert casts_user_d.status_code == 201
 
     casts_coowner_b = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers=bearer(user_token(coowner_b)),
+        headers=bearer(user_token(COOWNER_B)),
     )
     assert casts_coowner_b.status_code == 200
 
@@ -111,7 +122,7 @@ async def test_receipt_verifier_with_shell_oracle(client, chain, db_session, aut
     assert seal.status_code == 200, seal.text
 
     receipt = await client.get(
-        f"/motions/{motion_id!s}/receipt/{single_unit_d!s}",
+        f"/motions/{motion_id!s}/receipt/{SINGLE_UNIT_D}",
         headers=bearer(service_token()),
     )
     assert receipt.status_code == 200
@@ -146,19 +157,6 @@ async def test_receipt_verifier_with_shell_oracle(client, chain, db_session, aut
 
 
 async def test_full_flow(client, chain, db_session, auth_keys):
-    shared_unit = uuid.UUID("d189490f-4895-4926-8422-16e958ef681c")
-    coowner_a = uuid.UUID("8aa0c58e-3f4d-4488-a178-68a855dd17fc")
-    coowner_b = uuid.UUID("4c97a9dc-6b29-4e79-9a6e-b4c03adb1045")
-
-    single_unit_c = uuid.UUID("1136c45e-d1d8-4ab5-8c67-70b51639e48b")
-    user_c = uuid.UUID("fafea134-f720-4834-9855-35a9c2b8cc75")
-
-    single_unit_d = uuid.UUID("b0bc05df-fa78-41b1-a923-0cc13bf1d0f7")
-    user_d = uuid.UUID("57496bfd-e18a-44b5-b6a8-b42c7dbe0b0a")
-
-    silent_unit = uuid.UUID("79dfa874-b2ef-4bfa-aa96-ee2504d5023d")
-    silent_user = uuid.UUID("5642877f-1a37-4a2c-a9ba-5c3c6502eefa")
-
     motion_id = uuid.uuid4()
 
     payload = {
@@ -168,28 +166,28 @@ async def test_full_flow(client, chain, db_session, auth_keys):
         "threshold": "0.5",
         "roster": [
             {
-                "user_id": f"{coowner_a!s}",
-                "unit_id": f"{shared_unit!s}",
+                "user_id": str(COOWNER_A),
+                "unit_id": str(SHARED_UNIT),
                 "weight": "2.5",
             },
             {
-                "user_id": f"{coowner_b!s}",
-                "unit_id": f"{shared_unit!s}",
+                "user_id": str(COOWNER_B),
+                "unit_id": str(SHARED_UNIT),
                 "weight": "2.5",
             },
             {
-                "user_id": f"{user_c!s}",
-                "unit_id": f"{single_unit_c!s}",
+                "user_id": str(USER_C),
+                "unit_id": str(SINGLE_UNIT_C),
                 "weight": "1.0",
             },
             {
-                "user_id": f"{user_d!s}",
-                "unit_id": f"{single_unit_d!s}",
+                "user_id": str(USER_D),
+                "unit_id": str(SINGLE_UNIT_D),
                 "weight": "1.0",
             },
             {
-                "user_id": f"{silent_user!s}",
-                "unit_id": f"{silent_unit!s}",
+                "user_id": str(SILENT_USER),
+                "unit_id": str(SILENT_UNIT),
                 "weight": "1.0",
             },
         ],
@@ -204,28 +202,28 @@ async def test_full_flow(client, chain, db_session, auth_keys):
     casts_coowner_a = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers=bearer(user_token(coowner_a)),
+        headers=bearer(user_token(COOWNER_A)),
     )
     assert casts_coowner_a.status_code == 201
 
     casts_user_c = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers=bearer(user_token(user_c)),
+        headers=bearer(user_token(USER_C)),
     )
     assert casts_user_c.status_code == 201
 
     casts_user_d = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "no"},
-        headers=bearer(user_token(user_d)),
+        headers=bearer(user_token(USER_D)),
     )
     assert casts_user_d.status_code == 201
 
     casts_coowner_b = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers=bearer(user_token(coowner_b)),
+        headers=bearer(user_token(COOWNER_B)),
     )
     assert casts_coowner_b.status_code == 200
 
@@ -257,7 +255,7 @@ async def test_full_flow(client, chain, db_session, auth_keys):
     published_units = [
         e["unit_id"]
         for e in published_roster_data["entries"]
-        if e["unit_id"] == str(shared_unit)
+        if e["unit_id"] == str(SHARED_UNIT)
     ]
     assert len(published_units) == 1
 
@@ -281,14 +279,14 @@ async def test_full_flow(client, chain, db_session, auth_keys):
     }
 
     no_receipt = await client.get(
-        f"/motions/{motion_id!s}/receipt/{silent_unit!s}",
+        f"/motions/{motion_id!s}/receipt/{SILENT_UNIT}",
         headers=bearer(service_token()),
     )
 
     assert no_receipt.status_code == 404
 
     receipt = await client.get(
-        f"/motions/{motion_id!s}/receipt/{single_unit_d!s}",
+        f"/motions/{motion_id!s}/receipt/{SINGLE_UNIT_D}",
         headers=bearer(service_token()),
     )
 
@@ -310,19 +308,6 @@ async def test_full_flow(client, chain, db_session, auth_keys):
 async def test_interleave_seal(
     make_motion, sessionmaker_factory, client, chain, db_session, auth_keys
 ):
-    shared_unit = uuid.UUID("d189490f-4895-4926-8422-16e958ef681c")
-    coowner_a = uuid.UUID("8aa0c58e-3f4d-4488-a178-68a855dd17fc")
-    coowner_b = uuid.UUID("4c97a9dc-6b29-4e79-9a6e-b4c03adb1045")
-
-    single_unit_c = uuid.UUID("1136c45e-d1d8-4ab5-8c67-70b51639e48b")
-    user_c = uuid.UUID("fafea134-f720-4834-9855-35a9c2b8cc75")
-
-    single_unit_d = uuid.UUID("b0bc05df-fa78-41b1-a923-0cc13bf1d0f7")
-    user_d = uuid.UUID("57496bfd-e18a-44b5-b6a8-b42c7dbe0b0a")
-
-    silent_unit = uuid.UUID("79dfa874-b2ef-4bfa-aa96-ee2504d5023d")
-    silent_user = uuid.UUID("5642877f-1a37-4a2c-a9ba-5c3c6502eefa")
-
     motion_id = uuid.uuid4()
 
     payload = {
@@ -332,28 +317,28 @@ async def test_interleave_seal(
         "threshold": "0.5",
         "roster": [
             {
-                "user_id": f"{coowner_a!s}",
-                "unit_id": f"{shared_unit!s}",
+                "user_id": str(COOWNER_A),
+                "unit_id": str(SHARED_UNIT),
                 "weight": "2.5",
             },
             {
-                "user_id": f"{coowner_b!s}",
-                "unit_id": f"{shared_unit!s}",
+                "user_id": str(COOWNER_B),
+                "unit_id": str(SHARED_UNIT),
                 "weight": "2.5",
             },
             {
-                "user_id": f"{user_c!s}",
-                "unit_id": f"{single_unit_c!s}",
+                "user_id": str(USER_C),
+                "unit_id": str(SINGLE_UNIT_C),
                 "weight": "1.0",
             },
             {
-                "user_id": f"{user_d!s}",
-                "unit_id": f"{single_unit_d!s}",
+                "user_id": str(USER_D),
+                "unit_id": str(SINGLE_UNIT_D),
                 "weight": "1.0",
             },
             {
-                "user_id": f"{silent_user!s}",
-                "unit_id": f"{silent_unit!s}",
+                "user_id": str(SILENT_USER),
+                "unit_id": str(SILENT_UNIT),
                 "weight": "1.0",
             },
         ],
@@ -368,14 +353,14 @@ async def test_interleave_seal(
     casts_coowner_a = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers=bearer(user_token(coowner_a)),
+        headers=bearer(user_token(COOWNER_A)),
     )
     assert casts_coowner_a.status_code == 201
 
     casts_user_c = await client.post(
         f"/motions/{motion_id!s}/ballots",
         json={"choice": "yes"},
-        headers=bearer(user_token(user_c)),
+        headers=bearer(user_token(USER_C)),
     )
     assert casts_user_c.status_code == 201
 
@@ -387,14 +372,14 @@ async def test_interleave_seal(
             client.post(
                 f"/motions/{motion_s1.id!s}/ballots",
                 json={"choice": "yes"},
-                headers=bearer(user_token(user_d)),
+                headers=bearer(user_token(USER_D)),
             )
         )
 
         task_2 = asyncio.create_task(
             client.delete(
                 f"/motions/{motion_s1.id!s}/ballots",
-                headers=bearer(user_token(user_c)),
+                headers=bearer(user_token(USER_C)),
             )
         )
 
@@ -423,14 +408,14 @@ async def test_interleave_seal(
         assert seal.status_code == 200
 
         no_receipt = await client.get(
-            f"/motions/{motion_s1.id!s}/receipt/{single_unit_d!s}",
+            f"/motions/{motion_s1.id!s}/receipt/{SINGLE_UNIT_D}",
             headers=bearer(service_token()),
         )
 
         assert no_receipt.status_code == 404
 
         receipt = await client.get(
-            f"/motions/{motion_s1.id!s}/receipt/{single_unit_c!s}",
+            f"/motions/{motion_s1.id!s}/receipt/{SINGLE_UNIT_C}",
             headers=bearer(service_token()),
         )
 
@@ -849,3 +834,293 @@ async def test_concurrent_seals_anchor_once(
     ).all()
 
     assert len(decisions) == 1
+
+
+async def _cast(
+    *, client: AsyncClient, motion_id: uuid.UUID, user_id: uuid.UUID, choice: CastChoice
+) -> httpx.Response:
+    return await client.post(
+        f"/motions/{motion_id}/ballots",
+        json={"choice": str(choice)},
+        headers=bearer(user_token(user_id)),
+    )
+
+
+async def _open(
+    *,
+    client: AsyncClient,
+    motion_id: uuid.UUID,
+    quorum_basis: QuorumBasis = QuorumBasis.headcount,
+    quorum_threshold: Decimal = Decimal("0.5000"),
+    threshold: Decimal = Decimal("0.5000"),
+    roster: list[dict[str, Any]],
+) -> httpx.Response:
+    payload = {
+        "id": str(motion_id),
+        "quorum_basis": str(quorum_basis),
+        "quorum_threshold": str(quorum_threshold),
+        "threshold": str(threshold),
+        "roster": roster,
+    }
+    return await client.post(
+        "/motions/open",
+        json=payload,
+        headers=bearer(service_token()),
+    )
+
+
+async def test_seal_refuses_a_roster_edited_after_open(
+    client, chain, sessionmaker_factory, auth_keys
+):
+    motion = uuid.uuid4()
+
+    roster = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    cast_coowner_a_vote = await _cast(
+        client=client, motion_id=motion, user_id=COOWNER_A, choice=CastChoice.yes
+    )
+    assert cast_coowner_a_vote.status_code == status.HTTP_201_CREATED
+
+    cast_user_c_vote = await _cast(
+        client=client, motion_id=motion, user_id=USER_C, choice=CastChoice.yes
+    )
+    assert cast_user_c_vote.status_code == status.HTTP_201_CREATED
+
+    cast_user_d_vote = await _cast(
+        client=client, motion_id=motion, user_id=USER_D, choice=CastChoice.no
+    )
+    assert cast_user_d_vote.status_code == status.HTTP_201_CREATED
+
+    async with sessionmaker_factory() as editor:
+        await editor.execute(
+            update(RosterEntry)
+            .where(
+                RosterEntry.motion_id == motion, RosterEntry.unit_id == SINGLE_UNIT_C
+            )
+            .values(weight=Decimal("2.000"))
+        )
+        await editor.commit()
+
+    seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    assert seal.status_code == status.HTTP_409_CONFLICT
+    assert seal.json()["detail"] == "roster_diverged_from_anchor"
+
+    async with sessionmaker_factory() as checker:
+        m = await checker.scalar(select(Motion).where(Motion.id == motion))
+        assert m is not None
+        assert m.motion_status == MotionStatus.open
+
+        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
+        assert d is None
+
+
+async def test_seal_refuses_disagreeing_co_owner_weights(
+    client, chain, sessionmaker_factory, auth_keys
+):
+    motion = uuid.uuid4()
+
+    roster = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    cast_coowner_a_vote = await _cast(
+        client=client, motion_id=motion, user_id=COOWNER_A, choice=CastChoice.yes
+    )
+    assert cast_coowner_a_vote.status_code == status.HTTP_201_CREATED
+
+    cast_user_c_vote = await _cast(
+        client=client, motion_id=motion, user_id=USER_C, choice=CastChoice.yes
+    )
+    assert cast_user_c_vote.status_code == status.HTTP_201_CREATED
+
+    cast_user_d_vote = await _cast(
+        client=client, motion_id=motion, user_id=USER_D, choice=CastChoice.no
+    )
+    assert cast_user_d_vote.status_code == status.HTTP_201_CREATED
+
+    async with sessionmaker_factory() as editor:
+        await editor.execute(
+            update(RosterEntry)
+            .where(RosterEntry.motion_id == motion, RosterEntry.user_id == COOWNER_B)
+            .values(weight=Decimal("2.000"))
+        )
+        await editor.commit()
+
+    seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    assert seal.status_code == status.HTTP_409_CONFLICT
+    assert seal.json()["detail"] == "roster_weights_disagree"
+
+    async with sessionmaker_factory() as checker:
+        m = await checker.scalar(select(Motion).where(Motion.id == motion))
+        assert m is not None
+        assert m.motion_status == MotionStatus.open
+
+        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
+        assert d is None
+
+
+async def test_seal_unchanged_for_a_roster_matching_its_anchor(
+    client, chain, sessionmaker_factory, auth_keys
+):
+    motion = uuid.uuid4()
+
+    roster = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    cast_coowner_a_vote = await _cast(
+        client=client, motion_id=motion, user_id=COOWNER_A, choice=CastChoice.yes
+    )
+    assert cast_coowner_a_vote.status_code == status.HTTP_201_CREATED
+
+    cast_user_c_vote = await _cast(
+        client=client, motion_id=motion, user_id=USER_C, choice=CastChoice.yes
+    )
+    assert cast_user_c_vote.status_code == status.HTTP_201_CREATED
+
+    cast_user_d_vote = await _cast(
+        client=client, motion_id=motion, user_id=USER_D, choice=CastChoice.no
+    )
+    assert cast_user_d_vote.status_code == status.HTTP_201_CREATED
+
+    seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    assert seal.status_code == status.HTTP_200_OK
+
+    collapsed_units = {
+        SHARED_UNIT: Decimal("2.5000"),
+        SINGLE_UNIT_C: Decimal("1.0000"),
+        SINGLE_UNIT_D: Decimal("1.0000"),
+        SILENT_UNIT: Decimal("1.0000"),
+    }
+
+    roster_leaves = [
+        rebuild_roster_leaf(str(motion), str(unit), str(weight))
+        for unit, weight in collapsed_units.items()
+    ]
+
+    root = merkle_root(roster_leaves)
+
+    async with sessionmaker_factory() as checker:
+        roster_commitment_root = await checker.scalar(
+            select(RosterCommitment.merkle_root).where(
+                RosterCommitment.motion_id == motion
+            )
+        )
+        assert roster_commitment_root == root.hex()
+
+        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
+        assert d is not None
+        assert d.outcome == Outcome.passed
+        assert d.quorum_met
+        assert d.tally_no == Decimal("1.0000")
+        assert d.tally_yes == Decimal("3.5000")
+
+
+async def test_seal_refuses_a_motion_with_no_commitment(
+    client, chain, sessionmaker_factory, auth_keys, make_motion
+):
+    motion = await make_motion()
+
+    seal = await client.post(
+        f"/motions/{motion.id}/seal", headers=bearer(service_token())
+    )
+    assert seal.status_code == status.HTTP_409_CONFLICT
+    assert seal.json()["detail"] == "no_roster_commitment"
+
+    async with sessionmaker_factory() as checker:
+        d = await checker.scalar(
+            select(Decision).where(Decision.motion_id == motion.id)
+        )
+        assert d is None
+
+    logs = await app.state.contract.events.Committed().get_logs(
+        from_block=0,
+        argument_filters={
+            "subjectId": real_chain.to_subject_id(motion.id),
+            "kind": real_chain.Kind.SEALED_ROOT,
+        },
+    )
+    assert len(logs) == 0
