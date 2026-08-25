@@ -42,7 +42,7 @@ from tests.merkle_helpers import (
     ],
 )
 async def test_numeric_constraints_on_open(
-    client, field_path, value, expected_status, expected_type, chain, auth_keys
+    client, field_path, value, expected_status, expected_type, chain
 ):
 
     payload = {
@@ -73,7 +73,7 @@ async def test_numeric_constraints_on_open(
     [("3.3"), ("3.3333"), ("100000"), ("100000.3333")],
     ids=["one-decimal", "four-decimal", "six-integer", "six-integer-four-decimal"],
 )
-async def test_roster_verifies_against_anchored_root(client, weight, chain, auth_keys):
+async def test_roster_verifies_against_anchored_root(client, weight, chain):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
@@ -120,7 +120,7 @@ async def test_roster_verifies_against_anchored_root(client, weight, chain, auth
     assert node(leaves[0], leaves[1]) == anchored_root
 
 
-async def test_same_open_twice(client, auth_keys, chain):
+async def test_same_open_twice(client, chain):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
@@ -164,7 +164,7 @@ async def test_same_open_twice(client, auth_keys, chain):
     assert len(logs) == 1
 
 
-async def test_re_open_with_different_roster(client, auth_keys, chain):
+async def test_re_open_with_different_roster(client, chain):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
@@ -209,7 +209,7 @@ async def test_re_open_with_different_roster(client, auth_keys, chain):
     assert len(logs) == 1
 
 
-async def test_re_open_with_different_threshold(client, auth_keys, chain):
+async def test_re_open_with_different_threshold(client, chain):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
@@ -254,7 +254,7 @@ async def test_re_open_with_different_threshold(client, auth_keys, chain):
     assert len(logs) == 1
 
 
-async def test_crash_recovery(client, auth_keys, chain, db_session: AsyncSession):
+async def test_crash_recovery(client, chain, db_session: AsyncSession):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     user_id = uuid.uuid4()
@@ -321,9 +321,7 @@ async def test_crash_recovery(client, auth_keys, chain, db_session: AsyncSession
     assert len(logs) == 1
 
 
-async def test_anchor_succeeds_but_receipt_is_lost(
-    client, auth_keys, chain, monkeypatch
-):
+async def test_anchor_succeeds_but_receipt_is_lost(client, chain, monkeypatch):
     real_commit = real_chain.commit
 
     async def anchor_then_die(*args, **kwargs):
@@ -371,7 +369,7 @@ async def test_anchor_succeeds_but_receipt_is_lost(
 
 
 async def test_broadcast_fails_then_retry_succeeds(
-    client, auth_keys, chain, monkeypatch, db_session: AsyncSession
+    client, chain, monkeypatch, db_session: AsyncSession
 ):
     real_commit = real_chain.commit
 
@@ -437,9 +435,7 @@ async def test_broadcast_fails_then_retry_succeeds(
     assert r2.json()["tx_hash"] == logs[0]["transactionHash"].hex()
 
 
-async def test_proof_row_conflict(
-    client, auth_keys, chain, monkeypatch, db_session: AsyncSession
-):
+async def test_proof_row_conflict(client, chain, monkeypatch, db_session: AsyncSession):
     real_commit = real_chain.commit
 
     async def anchor_then_lose_the_race(
@@ -511,7 +507,7 @@ async def test_proof_row_conflict(
 
 
 async def test_proof_row_conflict_different_root(
-    client, auth_keys, chain, monkeypatch, db_session: AsyncSession
+    client, chain, monkeypatch, db_session: AsyncSession
 ):
     real_commit = real_chain.commit
 
@@ -569,9 +565,7 @@ async def test_proof_row_conflict_different_root(
     assert r.json()["detail"] == "motion already has a proof row with a different root"
 
 
-async def test_concurrent_opens_anchor_once(
-    client, auth_keys, chain, db_session: AsyncSession
-):
+async def test_concurrent_opens_anchor_once(client, chain, db_session: AsyncSession):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
@@ -619,7 +613,7 @@ async def test_concurrent_opens_anchor_once(
 
 
 async def test_published_roster_refuses_disagreeing_weights(
-    client, auth_keys, chain, db_session: AsyncSession, sessionmaker_factory
+    client, chain, db_session: AsyncSession, sessionmaker_factory
 ):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()

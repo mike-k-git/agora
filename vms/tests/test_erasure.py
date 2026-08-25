@@ -14,8 +14,24 @@ from app.models import BallotEvent, Choice, Decision, ErasedSubject, Motion, Ros
 from tests.auth_helpers import bearer, erasure_token, service_token, user_token
 
 
+class PutErasure(Protocol):
+    async def __call__(
+        self,
+        *,
+        subject_id: uuid.UUID | str = ...,
+        event_id: uuid.UUID | str = ...,
+        token: Callable[[], str] = ...,
+        has_payload: bool = ...,
+        has_token: bool = ...,
+        erased_at: str = ...,
+        type: str = ...,
+        schema_version: int = ...,
+        extra: dict[str, object] | None = ...,
+    ) -> Response: ...
+
+
 @pytest_asyncio.fixture
-async def put_erasure(client, auth_keys):
+async def put_erasure(client: AsyncClient) -> PutErasure:
     async def _put(
         *,
         subject_id: uuid.UUID | str = "6b773d03-0649-4309-8b49-6c99034d0d29",
@@ -101,9 +117,7 @@ async def test_record_erasure_auth_checked_first(put_erasure):
     assert r.headers["WWW-Authenticate"] == 'Bearer realm="voting-engine"'
 
 
-async def test_erasure_token_is_not_valid_for_motion_open_and_seal(
-    client, auth_keys, chain
-):
+async def test_erasure_token_is_not_valid_for_motion_open_and_seal(client, chain):
     motion_id = uuid.uuid4()
     open_motion_payload = _open_motion_payload(
         motion_id, users=(uuid.uuid4(), uuid.uuid4())
@@ -254,7 +268,7 @@ async def test_new_event_id_for_tombstoned_subject_returns_409(
 
 
 async def test_erasure_touches_only_roster_user_id(
-    client, auth_keys, sessionmaker_factory, chain, put_erasure
+    client, sessionmaker_factory, chain, put_erasure
 ):
     motion_1 = uuid.uuid4()
     motion_2 = uuid.uuid4()
@@ -486,7 +500,7 @@ async def test_racing_erasures_for_the_same_request_do_not_error(
 
 
 @pytest_asyncio.fixture
-async def blocked_by_erasure(client, chain, sessionmaker_factory, auth_keys):
+async def blocked_by_erasure(client, chain, sessionmaker_factory):
     async def _block(
         *,
         motion_id: uuid.UUID,
@@ -527,7 +541,7 @@ async def blocked_by_erasure(client, chain, sessionmaker_factory, auth_keys):
 
 
 async def test_cast_blocked_by_erasure_answers_403(
-    client, sessionmaker_factory, auth_keys, blocked_by_erasure
+    client, sessionmaker_factory, blocked_by_erasure
 ):
     motion_id = uuid.uuid4()
     user_id = uuid.uuid4()
@@ -554,7 +568,7 @@ async def test_cast_blocked_by_erasure_answers_403(
 
 
 async def test_withdraw_blocked_by_erasure_answers_403(
-    client, sessionmaker_factory, auth_keys, blocked_by_erasure
+    client, sessionmaker_factory, blocked_by_erasure
 ):
     motion_id = uuid.uuid4()
     user_id = uuid.uuid4()
@@ -582,7 +596,7 @@ async def test_withdraw_blocked_by_erasure_answers_403(
 
 
 async def test_erasure_that_never_commits_times_cast_out_with_503(
-    client, chain, sessionmaker_factory, auth_keys
+    client, chain, sessionmaker_factory
 ):
     motion_id = uuid.uuid4()
     user_id = uuid.uuid4()
@@ -625,7 +639,7 @@ async def test_erasure_that_never_commits_times_cast_out_with_503(
 
 
 async def test_open_stores_null_for_tombstoned_subject(
-    client, chain, put_erasure, sessionmaker_factory, caplog, auth_keys
+    client, chain, put_erasure, sessionmaker_factory, caplog
 ):
     user_id_1 = uuid.uuid4()
     erase_user_1 = await put_erasure(subject_id=user_id_1)
@@ -681,9 +695,7 @@ async def test_open_stores_null_for_tombstoned_subject(
     assert f"{user_id_1}" not in caplog.text
 
 
-async def test_open_replay_with_tombstoned_user_returns_200(
-    client, chain, put_erasure, auth_keys
-):
+async def test_open_replay_with_tombstoned_user_returns_200(client, chain, put_erasure):
     user_id_1 = uuid.uuid4()
     user_id_2 = uuid.uuid4()
     motion_id = uuid.uuid4()
@@ -709,7 +721,7 @@ async def test_open_replay_with_tombstoned_user_returns_200(
 
 
 async def test_open_replay_with_modified_tombstoned_user_weight_returns_409(
-    client, chain, put_erasure, auth_keys
+    client, chain, put_erasure
 ):
     user_id_1 = uuid.uuid4()
     user_id_2 = uuid.uuid4()
@@ -738,7 +750,7 @@ async def test_open_replay_with_modified_tombstoned_user_weight_returns_409(
 
 
 async def test_erasure_of_already_frozen_motion_does_not_change_quorum_denominator(
-    client, chain, put_erasure, auth_keys, sessionmaker_factory
+    client, chain, put_erasure, sessionmaker_factory
 ):
     user_id_1 = uuid.uuid4()
     user_id_2 = uuid.uuid4()
@@ -781,7 +793,7 @@ async def test_erasure_of_already_frozen_motion_does_not_change_quorum_denominat
 
 
 async def test_erasure_waits_for_in_flight_cast_and_returns_204(
-    client, chain, sessionmaker_factory, put_erasure, auth_keys
+    client, chain, sessionmaker_factory, put_erasure
 ):
     motion_id = uuid.uuid4()
     user_id = uuid.uuid4()
@@ -848,7 +860,7 @@ async def test_reject_additional_fields(put_erasure):
 
 
 async def test_cast_from_tombstoned_subject_returns_403(
-    client, chain, auth_keys, make_tombstone, sessionmaker_factory
+    client, chain, make_tombstone, sessionmaker_factory
 ):
     erased, kept, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 
@@ -898,7 +910,7 @@ async def test_cast_from_tombstoned_subject_returns_403(
 
 
 async def test_withdraw_from_tombstoned_subject_returns_403(
-    client, chain, auth_keys, make_tombstone, sessionmaker_factory
+    client, chain, make_tombstone, sessionmaker_factory
 ):
     erased, kept, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 
@@ -939,7 +951,7 @@ async def test_withdraw_from_tombstoned_subject_returns_403(
 
 
 async def test_erasure_blocked_past_the_bound_returns_503(
-    client, chain, sessionmaker_factory, put_erasure, auth_keys
+    client, chain, sessionmaker_factory, put_erasure
 ):
     motion_id = uuid.uuid4()
     user_id = uuid.uuid4()
@@ -973,7 +985,7 @@ async def test_erasure_blocked_past_the_bound_returns_503(
 
 
 async def test_open_replay_after_raced_erasure_returns_200(
-    client, chain, auth_keys, make_tombstone, sessionmaker_factory, caplog
+    client, chain, make_tombstone, sessionmaker_factory, caplog
 ):
     erased, kept, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 
@@ -1011,7 +1023,7 @@ async def test_open_replay_after_raced_erasure_returns_200(
 
 
 async def test_erasure_replay_clears_a_raced_roster_row(
-    client, chain, auth_keys, make_tombstone, put_erasure, sessionmaker_factory
+    client, chain, make_tombstone, put_erasure, sessionmaker_factory
 ):
     erased, kept = uuid.uuid4(), uuid.uuid4()
     motion_id, event_id = uuid.uuid4(), uuid.uuid4()
@@ -1073,7 +1085,7 @@ async def test_erasure_replay_clears_a_raced_roster_row(
 
 
 async def test_event_id_conflict_leaves_a_raced_roster_row(
-    client, chain, auth_keys, make_tombstone, put_erasure, sessionmaker_factory
+    client, chain, make_tombstone, put_erasure, sessionmaker_factory
 ):
     erased, kept = uuid.uuid4(), uuid.uuid4()
     motion_id, event_id = uuid.uuid4(), uuid.uuid4()

@@ -76,9 +76,7 @@ async def drained_wallet(chain):
         )
 
 
-async def test_sealed_motion_on_chain_null(
-    chain, db_session: AsyncSession, auth_keys, client
-):
+async def test_sealed_motion_on_chain_null(chain, db_session: AsyncSession, client):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
@@ -113,9 +111,7 @@ async def test_sealed_motion_on_chain_null(
     assert spy.touched is False
 
 
-async def test_anchoring_motion_without_proof_row(
-    client, chain, monkeypatch, auth_keys
-):
+async def test_anchoring_motion_without_proof_row(client, chain, monkeypatch):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
@@ -152,9 +148,7 @@ async def test_anchoring_motion_without_proof_row(
     assert r2.json()["on_chain"] is True
 
 
-async def test_anchoring_motion_with_nothing_on_chain(
-    client, chain, monkeypatch, auth_keys
-):
+async def test_anchoring_motion_with_nothing_on_chain(client, chain, monkeypatch):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
@@ -176,9 +170,7 @@ async def test_anchoring_motion_with_nothing_on_chain(
     assert r2.json()["on_chain"] is False
 
 
-async def test_sealing_motion_with_nothing_on_chain(
-    client, chain, monkeypatch, auth_keys
-):
+async def test_sealing_motion_with_nothing_on_chain(client, chain, monkeypatch):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
@@ -204,7 +196,7 @@ async def test_sealing_motion_with_nothing_on_chain(
     assert r3.json()["on_chain"] is False
 
 
-async def test_rpc_raises_during_anchoring(chain, monkeypatch, client, auth_keys):
+async def test_rpc_raises_during_anchoring(chain, monkeypatch, client):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
@@ -226,7 +218,7 @@ async def test_rpc_raises_during_anchoring(chain, monkeypatch, client, auth_keys
     assert r2.json()["on_chain"] is None
 
 
-async def test_open_motion(chain, client, auth_keys, db_session: AsyncSession):
+async def test_open_motion(chain, client, db_session: AsyncSession):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
@@ -251,9 +243,7 @@ async def test_open_motion(chain, client, auth_keys, db_session: AsyncSession):
     assert r2.json()["on_chain"] is None
 
 
-async def test_anchor_transaction_reverted(
-    chain, monkeypatch, client, auth_keys, db_session
-):
+async def test_anchor_transaction_reverted(chain, monkeypatch, client, db_session):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
     tx_hash = secrets.token_bytes(32)
@@ -278,7 +268,7 @@ async def test_anchor_transaction_reverted(
 
 
 async def test_anchor_insufficient_funds(
-    chain, client, auth_keys, drained_wallet, caplog, db_session: AsyncSession
+    chain, client, drained_wallet, caplog, db_session: AsyncSession
 ):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)

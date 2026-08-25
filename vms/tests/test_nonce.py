@@ -5,9 +5,7 @@ from copy import deepcopy
 from tests.auth_helpers import bearer, service_token
 
 
-async def test_concurrent_anchors_do_not_share_a_nonce(
-    chain, monkeypatch, client, auth_keys
-):
+async def test_concurrent_anchors_do_not_share_a_nonce(chain, monkeypatch, client):
     real_count = chain.eth.get_transaction_count
 
     async def slow_count(*args, **kwargs):

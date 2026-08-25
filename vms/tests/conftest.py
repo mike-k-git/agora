@@ -61,10 +61,18 @@ async def client(db_engine):
             yield session
 
     app.dependency_overrides[get_session] = override_get_session
+    app.state.user_key = public_key(USER_PRIVATE_KEY)
+    app.state.service_key = public_key(SERVICE_PRIVATE_KEY)
+    app.state.erasure_key = public_key(SERVICE_PRIVATE_KEY)
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        yield ac
-    app.dependency_overrides.clear()
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            yield ac
+    finally:
+        app.dependency_overrides.clear()
+        app.state.user_key = ""
+        app.state.service_key = ""
+        app.state.erasure_key = ""
 
 
 @pytest_asyncio.fixture
@@ -88,17 +96,6 @@ async def chain():
         yield w3
     finally:
         await w3.provider.disconnect()
-
-
-@pytest_asyncio.fixture
-async def auth_keys():
-    app.state.user_key = public_key(USER_PRIVATE_KEY)
-    app.state.service_key = public_key(SERVICE_PRIVATE_KEY)
-    app.state.erasure_key = public_key(SERVICE_PRIVATE_KEY)
-    yield
-    app.state.user_key = ""
-    app.state.service_key = ""
-    app.state.erasure_key = ""
 
 
 @pytest_asyncio.fixture

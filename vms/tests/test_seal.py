@@ -47,7 +47,7 @@ SILENT_USER = uuid.UUID("5642877f-1a37-4a2c-a9ba-5c3c6502eefa")
 
 
 @pytest.mark.skipif(bool(_MISSING), reason=f"verifier.sh needs: {', '.join(_MISSING)}")
-async def test_receipt_verifier_with_shell_oracle(client, chain, db_session, auth_keys):
+async def test_receipt_verifier_with_shell_oracle(client, chain, db_session):
     motion_id = uuid.uuid4()
 
     payload = {
@@ -156,7 +156,7 @@ async def test_receipt_verifier_with_shell_oracle(client, chain, db_session, aut
     assert proc.returncode == 1, err.decode()
 
 
-async def test_full_flow(client, chain, db_session, auth_keys):
+async def test_full_flow(client, chain, db_session):
     motion_id = uuid.uuid4()
 
     payload = {
@@ -306,7 +306,7 @@ async def test_full_flow(client, chain, db_session, auth_keys):
 
 
 async def test_interleave_seal(
-    make_motion, sessionmaker_factory, client, chain, db_session, auth_keys
+    make_motion, sessionmaker_factory, client, chain, db_session
 ):
     motion_id = uuid.uuid4()
 
@@ -425,7 +425,7 @@ async def test_interleave_seal(
         assert len(await get_live_ballots(motion_id, db_session)) == 2
 
 
-async def test_seal_twice(client, auth_keys, chain):
+async def test_seal_twice(client, chain):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
@@ -478,7 +478,7 @@ async def test_seal_twice(client, auth_keys, chain):
 
 
 async def test_crash_between_sealing_and_anchor(
-    client, auth_keys, chain, db_session: AsyncSession
+    client, chain, db_session: AsyncSession
 ):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
@@ -541,9 +541,7 @@ async def test_crash_between_sealing_and_anchor(
     assert r2.json()["tx_hash"] == r3.json()["anchored_tx"]
 
 
-async def test_anchor_succeeds_but_receipt_is_lost(
-    client, chain, monkeypatch, auth_keys
-):
+async def test_anchor_succeeds_but_receipt_is_lost(client, chain, monkeypatch):
     real_commit = real_chain.commit
 
     async def anchor_then_die(*args, **kwargs):
@@ -603,7 +601,7 @@ async def test_anchor_succeeds_but_receipt_is_lost(
 
 
 async def test_broadcast_fails_then_retry_succeeds(
-    client, auth_keys, chain, monkeypatch, db_session
+    client, chain, monkeypatch, db_session
 ):
     real_commit = real_chain.commit
 
@@ -681,9 +679,7 @@ async def test_broadcast_fails_then_retry_succeeds(
     assert r3.json()["tx_hash"] == sealed_log["transactionHash"].hex()
 
 
-async def test_proof_row_conflict(
-    client, auth_keys, chain, monkeypatch, db_session: AsyncSession
-):
+async def test_proof_row_conflict(client, chain, monkeypatch, db_session: AsyncSession):
     real_commit = real_chain.commit
 
     async def anchor_then_lose_the_race(
@@ -779,9 +775,7 @@ async def test_proof_row_conflict(
     assert decisions[0].tally_yes == Decimal("12")
 
 
-async def test_concurrent_seals_anchor_once(
-    client, auth_keys, chain, db_session: AsyncSession
-):
+async def test_concurrent_seals_anchor_once(client, chain, db_session: AsyncSession):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
@@ -870,7 +864,7 @@ async def _open(
 
 
 async def test_seal_refuses_a_roster_edited_after_open(
-    client, chain, sessionmaker_factory, auth_keys
+    client, chain, sessionmaker_factory
 ):
     motion = uuid.uuid4()
 
@@ -944,7 +938,7 @@ async def test_seal_refuses_a_roster_edited_after_open(
 
 
 async def test_seal_refuses_disagreeing_co_owner_weights(
-    client, chain, sessionmaker_factory, auth_keys
+    client, chain, sessionmaker_factory
 ):
     motion = uuid.uuid4()
 
@@ -1016,7 +1010,7 @@ async def test_seal_refuses_disagreeing_co_owner_weights(
 
 
 async def test_seal_unchanged_for_a_roster_matching_its_anchor(
-    client, chain, sessionmaker_factory, auth_keys
+    client, chain, sessionmaker_factory
 ):
     motion = uuid.uuid4()
 
@@ -1100,7 +1094,7 @@ async def test_seal_unchanged_for_a_roster_matching_its_anchor(
 
 
 async def test_seal_refuses_a_motion_with_no_commitment(
-    client, chain, sessionmaker_factory, auth_keys, make_motion
+    client, chain, sessionmaker_factory, make_motion
 ):
     motion = await make_motion()
 
