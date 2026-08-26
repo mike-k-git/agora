@@ -1,5 +1,7 @@
 from hashlib import sha256
 
+from tests.payloads import ReceiptResponseBody
+
 
 def node(left: bytes, right: bytes) -> bytes:
     return sha256(b"\x01" + left + right).digest()
@@ -24,13 +26,13 @@ def fold_path(
     return leaf
 
 
-def commitment(receipt) -> bytes:
+def commitment(receipt: ReceiptResponseBody) -> bytes:
     u = receipt["unit_id"].encode()
     msg = b"".join([u, bytes.fromhex(receipt["salt"])])
     return sha256(msg).digest()
 
 
-def rebuild_leaf(receipt) -> bytes:
+def rebuild_leaf(receipt: ReceiptResponseBody) -> bytes:
     return sha256(
         b"\x00"
         + receipt["motion_id"].encode()
@@ -40,7 +42,7 @@ def rebuild_leaf(receipt) -> bytes:
     ).digest()
 
 
-def rebuild_roster_leaf(motion_id, unit_id, weight_str) -> bytes:
+def rebuild_roster_leaf(motion_id: str, unit_id: str, weight_str: str) -> bytes:
     return sha256(
         b"\x02" + motion_id.encode() + unit_id.encode() + weight_str.encode()
     ).digest()

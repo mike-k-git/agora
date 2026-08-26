@@ -1,6 +1,8 @@
 import uuid
 from decimal import Decimal
-from typing import TypedDict
+from typing import Literal, TypedDict
+
+from app.models import QuorumBasis
 
 DEFAULT_THRESHOLD = Decimal("0.5000")
 DEFAULT_QUORUM_THRESHOLD = Decimal("0.5000")
@@ -14,10 +16,49 @@ class RosterEntryPayload(TypedDict):
 
 class MotionPayload(TypedDict):
     id: str
-    quorum_basis: str
+    quorum_basis: QuorumBasis
     quorum_threshold: str
     threshold: str
     roster: list[RosterEntryPayload]
+
+
+class SignedRootResponseBody(TypedDict):
+    root: str
+    signature: str
+
+
+class ReceiptResponseBody(TypedDict):
+    motion_id: str
+    unit_id: str
+    choice: Literal["yes"] | Literal["no"] | Literal["withdrawn"]
+    weight: str
+    salt: str
+    leaf_index: int
+    leaf_count: int
+    merkle_path: list[str]
+    signed_root: SignedRootResponseBody
+
+
+class TallyResponseBody(TypedDict):
+    motion_id: str
+    outcome: Literal["passed"] | Literal["failed"] | Literal["no_quorum"]
+    tally_yes: str
+    tally_no: str
+    quorum_met: bool
+    sealed_root: str
+    anchored_tx: str
+    sealed_at: str
+
+
+class RosterEntryResponseBody(TypedDict):
+    unit_id: str
+    weight: str
+
+
+class RosterResponseBody(TypedDict):
+    motion_id: str
+    frozen_at: str
+    entries: list[RosterEntryResponseBody]
 
 
 def open_motion_payload(
@@ -31,7 +72,7 @@ def open_motion_payload(
     unit_id2 = uuid.uuid4()
     return {
         "id": str(motion_id),
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": str(quorum_threshold),
         "threshold": str(threshold),
         "roster": [
