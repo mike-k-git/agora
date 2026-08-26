@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from web3 import AsyncWeb3
+from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 
 from app import main as app_main
@@ -88,7 +89,7 @@ async def client(db_engine: AsyncEngine) -> AsyncIterator[AsyncClient]:
 
 
 @pytest_asyncio.fixture
-async def chain() -> AsyncIterator[AsyncWeb3[AsyncHTTPProvider]]:
+async def anvil() -> AsyncIterator[tuple[AsyncWeb3[AsyncHTTPProvider], AsyncContract]]:
     w3, contract = connect(
         settings.rpc_url,
         settings.anchor_contract_address,
@@ -105,9 +106,23 @@ async def chain() -> AsyncIterator[AsyncWeb3[AsyncHTTPProvider]]:
     app.state.w3, app.state.contract = w3, contract
     app.state.nonce_lock = asyncio.Lock()
     try:
-        yield w3
+        yield w3, contract
     finally:
         await w3.provider.disconnect()
+
+
+@pytest_asyncio.fixture
+async def chain(
+    anvil: tuple[AsyncWeb3[AsyncHTTPProvider], AsyncContract],
+) -> AsyncWeb3[AsyncHTTPProvider]:
+    return anvil[0]
+
+
+@pytest_asyncio.fixture
+async def contract(
+    anvil: tuple[AsyncWeb3[AsyncHTTPProvider], AsyncContract],
+) -> AsyncContract:
+    return anvil[1]
 
 
 class MakeMotion(Protocol):
