@@ -1,12 +1,14 @@
 import asyncio
 import logging
-from typing import Awaitable, Callable
+from collections.abc import Awaitable
+from typing import Callable, cast
 
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from web3 import AsyncWeb3
 from web3.contract import AsyncContract
+from web3.providers import AsyncHTTPProvider
 
 from app import chain
 from app.config import settings
@@ -19,7 +21,7 @@ logger = logging.getLogger(__name__)
 async def anchor_and_record(
     *,
     session: AsyncSession,
-    w3: AsyncWeb3,
+    w3: AsyncWeb3[AsyncHTTPProvider],
     contract: AsyncContract,
     motion: Motion,
     kind: chain.Kind,
@@ -33,9 +35,12 @@ async def anchor_and_record(
     motion_id = motion.id
 
     async def look_at_chain() -> str | None:
-        existing = await contract.functions.commitments(
-            chain.to_subject_id(motion_id), kind
-        ).call()
+        existing = cast(
+            bytes,
+            await contract.functions.commitments(
+                chain.to_subject_id(motion_id), kind
+            ).call(),
+        )
         if existing == bytes(32):
             return None
         if existing != root:
@@ -45,15 +50,13 @@ async def anchor_and_record(
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "local root does not match on-chain root"
             )
-        logs = await contract.events.Committed().get_logs(
-            from_block=0, argument_filters={"subjectId": chain.to_subject_id(motion_id)}
-        )
+        logs = await chain.committed_logs(contract, motion_id, from_block=0)
 
         anchored = [log for log in logs if log["args"]["kind"] == kind]
         if not anchored:
             logger.error(
                 "local root matches on-chain root but no Committed "
-                "log found for motion %s",
+                + "log found for motion %s",
                 motion_id,
             )
             raise HTTPException(
@@ -98,8 +101,8 @@ async def anchor_and_record(
                     )
                     raise HTTPException(
                         status.HTTP_503_SERVICE_UNAVAILABLE,
-                        detail=f"anchor wallet has insufficient funds, motion is "
-                        f"in '{motion.motion_status.value}'",
+                        detail="anchor wallet has insufficient funds, motion is "
+                        + f"in '{motion.motion_status.value}'",
                     ) from exc
                 logger.error(
                     "anchoring did not complete, motion %s is in '%s'",
@@ -108,8 +111,8 @@ async def anchor_and_record(
                 )
                 raise HTTPException(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=f"anchoring did not complete, motion is "
-                    f"in '{motion.motion_status.value}'",
+                    detail="anchoring did not complete, motion is "
+                    + f"in '{motion.motion_status.value}'",
                 ) from exc
             logger.warning(
                 "adopted on-chain anchor for motion %s, tx %s", motion_id, tx
