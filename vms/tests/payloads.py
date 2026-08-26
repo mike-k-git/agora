@@ -30,7 +30,7 @@ class SignedRootResponseBody(TypedDict):
 class ReceiptResponseBody(TypedDict):
     motion_id: str
     unit_id: str
-    choice: Literal["yes"] | Literal["no"] | Literal["withdrawn"]
+    choice: Literal["yes", "no", "withdrawn"]
     weight: str
     salt: str
     leaf_index: int
@@ -41,7 +41,7 @@ class ReceiptResponseBody(TypedDict):
 
 class TallyResponseBody(TypedDict):
     motion_id: str
-    outcome: Literal["passed"] | Literal["failed"] | Literal["no_quorum"]
+    outcome: Literal["passed", "failed", "no_quorum"]
     tally_yes: str
     tally_no: str
     quorum_met: bool
@@ -59,6 +59,14 @@ class RosterResponseBody(TypedDict):
     motion_id: str
     frozen_at: str
     entries: list[RosterEntryResponseBody]
+
+
+class BallotReceiptResponseBody(TypedDict):
+    motion_id: str
+    unit_id: str
+    choice: Literal["yes", "no", "withdrawn"]
+    salt: str
+    leaf_hash: str
 
 
 def open_motion_payload(
