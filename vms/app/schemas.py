@@ -66,7 +66,7 @@ class Receipt(BaseModel):
         return canonical_weight(v)
 
 
-class TallyResponce(BaseModel):
+class TallyResponse(BaseModel):
     motion_id: uuid.UUID
     outcome: Outcome
     tally_yes: Decimal
@@ -86,7 +86,7 @@ class RosterEntryRead(BaseModel):
         return canonical_weight(v)
 
 
-class RosterResponce(BaseModel):
+class RosterResponse(BaseModel):
     motion_id: uuid.UUID
     frozen_at: datetime
     entries: list[RosterEntryRead]

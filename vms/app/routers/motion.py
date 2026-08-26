@@ -54,9 +54,9 @@ from app.schemas import (
     MotionState,
     Receipt,
     RosterEntryRead,
-    RosterResponce,
+    RosterResponse,
     SignedRoot,
-    TallyResponce,
+    TallyResponse,
     TxHash,
 )
 from app.signing import sign
@@ -539,7 +539,7 @@ async def published_tally(
             detail="decision does not exist for sealed motion",
         )
 
-    return TallyResponce(
+    return TallyResponse(
         motion_id=motion.id,
         outcome=decision.outcome,
         tally_yes=decision.tally_yes,
@@ -601,7 +601,7 @@ async def published_roster(
             detail="rebuilt and provided root do not match",
         )
 
-    return RosterResponce(
+    return RosterResponse(
         motion_id=motion.id,
         frozen_at=roster.frozen_at,
         entries=[
