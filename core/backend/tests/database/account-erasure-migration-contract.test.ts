@@ -81,6 +81,35 @@ async function waitForMigrationLockRetry(
   throw new Error("Migration never retried its complete table lock set");
 }
 
+function isDatabaseInUse(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "55006"
+  );
+}
+
+async function dropWhenDatabaseIsIdle(
+  databaseName: string,
+  quotedName: string,
+): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    try {
+      await adminPool.query(`DROP DATABASE IF EXISTS ${quotedName}`);
+      return;
+    } catch (error) {
+      if (!isDatabaseInUse(error)) {
+        throw error;
+      }
+    }
+
+    await delay(10);
+  }
+
+  throw new Error(`Database ${databaseName} did not become idle before cleanup`);
+}
+
 async function withUpgradeDatabase(
   callback: (pool: Pool, migration: string) => Promise<void>,
 ): Promise<void> {
@@ -97,13 +126,7 @@ async function withUpgradeDatabase(
     await callback(pool, await loadMigration(migrationNames[2]));
   } finally {
     await pool.end();
-    await adminPool.query(
-      `SELECT pg_terminate_backend(pid)
-       FROM pg_stat_activity
-       WHERE datname = $1 AND pid <> pg_backend_pid()`,
-      [temporaryName],
-    );
-    await adminPool.query(`DROP DATABASE IF EXISTS ${quotedName}`);
+    await dropWhenDatabaseIsIdle(temporaryName, quotedName);
   }
 }
 
