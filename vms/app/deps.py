@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from web3 import AsyncWeb3
 from web3.contract import AsyncContract
+from web3.providers import AsyncHTTPProvider
 
 from app.auth import verify_token
 from app.config import USER_TOKEN_MAX_LIFETIME, TokenPolicy, settings
@@ -28,11 +29,11 @@ async def get_session() -> AsyncIterable[AsyncSession]:
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 
-def get_w3(request: Request) -> AsyncWeb3:
+def get_w3(request: Request) -> AsyncWeb3[AsyncHTTPProvider]:
     return request.app.state.w3
 
 
-W3Dep = Annotated[AsyncWeb3, Depends(get_w3)]
+W3Dep = Annotated[AsyncWeb3[AsyncHTTPProvider], Depends(get_w3)]
 
 
 def get_contract(request: Request) -> AsyncContract:

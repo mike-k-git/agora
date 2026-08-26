@@ -6,6 +6,7 @@ from eth_account import Account
 from eth_typing import ChecksumAddress
 from web3 import AsyncWeb3, Web3
 from web3.contract import AsyncContract
+from web3.providers import AsyncHTTPProvider
 
 from app import main as app_main
 from app.chain import ChainVerificationError, connect, verify
@@ -18,7 +19,9 @@ OTHER_WRITER = Web3.to_checksum_address("0x70997970C51812dc3A010C7d01b50e0d17dc7
 UNDEPLOYED = Web3.to_checksum_address("0x000000000000000000000000000000000000dEaD")
 
 
-def _contract(w3: AsyncWeb3, address: ChecksumAddress) -> AsyncContract:
+def _contract(
+    w3: AsyncWeb3[AsyncHTTPProvider], address: ChecksumAddress
+) -> AsyncContract:
     return w3.eth.contract(address=address, abi=ABI)
 
 
