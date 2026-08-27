@@ -24,6 +24,8 @@ omUxQ6qcdvxXfmI+tfzfcgSqXSWTw8+ewA==
 
 # sub is a uuid | str union because the service sub is the plain string "core"
 
+DEFAULT_EXP_DELTA = timedelta(minutes=4)
+
 
 def mint(
     private_pem: str,
@@ -32,7 +34,7 @@ def mint(
     aud: str,
     typ: str,
     sub: uuid.UUID | str,
-    exp_delta=timedelta(minutes=4),  # under USER_TOKEN_MAX_LIFETIME, off its boundary
+    exp_delta: timedelta = DEFAULT_EXP_DELTA,  # under USER_TOKEN_MAX_LIFETIME
     iat: bool = False,
 ) -> str:
     now = datetime.now(tz=UTC)
@@ -62,9 +64,7 @@ def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def user_token(
-    sub: uuid.UUID | str, exp_delta: timedelta = timedelta(minutes=4)
-) -> str:
+def user_token(sub: uuid.UUID | str, exp_delta: timedelta = DEFAULT_EXP_DELTA) -> str:
     return mint(
         USER_PRIVATE_KEY,
         iss="core",

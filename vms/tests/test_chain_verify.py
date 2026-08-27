@@ -1,20 +1,20 @@
 import json
 from pathlib import Path
+from typing import NoReturn, cast
 
 import pytest
-from eth_account import Account
-from eth_typing import ChecksumAddress
+from eth_typing import ABI, ChecksumAddress
 from web3 import AsyncWeb3, Web3
 from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 
 from app import main as app_main
-from app.chain import ChainVerificationError, connect, verify
+from app.chain import ChainVerificationError, connect, verify, writer_address
 from app.config import settings
 
 ABI_PATH = Path(app_main.__file__).parent / "Anchors.abi.json"
-ABI = json.loads(ABI_PATH.read_text())["abi"]
-WRITER = Account.from_key(settings.anchor_wallet_private_key).address
+ABI_CODE = cast(ABI, json.loads(ABI_PATH.read_text())["abi"])
+WRITER = writer_address(settings.anchor_wallet_private_key)
 OTHER_WRITER = Web3.to_checksum_address("0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
 UNDEPLOYED = Web3.to_checksum_address("0x000000000000000000000000000000000000dEaD")
 
@@ -22,10 +22,10 @@ UNDEPLOYED = Web3.to_checksum_address("0x000000000000000000000000000000000000dEa
 def _contract(
     w3: AsyncWeb3[AsyncHTTPProvider], address: ChecksumAddress
 ) -> AsyncContract:
-    return w3.eth.contract(address=address, abi=ABI)
+    return w3.eth.contract(address=address, abi=ABI_CODE)
 
 
-async def test_wrong_chain_id(chain):
+async def test_wrong_chain_id(chain: AsyncWeb3[AsyncHTTPProvider]):
     with pytest.raises(ChainVerificationError, match="expected 999"):
         await verify(
             chain,
@@ -35,7 +35,7 @@ async def test_wrong_chain_id(chain):
         )
 
 
-async def test_empty_code(chain):
+async def test_empty_code(chain: AsyncWeb3[AsyncHTTPProvider]):
     with pytest.raises(ChainVerificationError, match="no contract at"):
         await verify(
             chain,
@@ -45,7 +45,7 @@ async def test_empty_code(chain):
         )
 
 
-async def test_wrong_writer(chain):
+async def test_wrong_writer(chain: AsyncWeb3[AsyncHTTPProvider]):
     with pytest.raises(ChainVerificationError, match="contract authorizes"):
         await verify(
             chain,
@@ -58,7 +58,7 @@ async def test_wrong_writer(chain):
         )
 
 
-async def test_correct_stack_passes(chain):
+async def test_correct_stack_passes(chain: AsyncWeb3[AsyncHTTPProvider]):
     await verify(
         chain,
         _contract(
@@ -70,7 +70,7 @@ async def test_correct_stack_passes(chain):
     )
 
 
-async def test_wrong_chain_id_and_empty_code(chain):
+async def test_wrong_chain_id_and_empty_code(chain: AsyncWeb3[AsyncHTTPProvider]):
     with pytest.raises(ChainVerificationError, match="expected 999"):
         await verify(
             chain,
@@ -80,10 +80,12 @@ async def test_wrong_chain_id_and_empty_code(chain):
         )
 
 
-async def test_lifespan_wires_verify_and_fails_closed(monkeypatch):
-    calls = []
+async def test_lifespan_wires_verify_and_fails_closed(monkeypatch: pytest.MonkeyPatch):
+    calls: list[int] = []
 
-    async def fake_verify(*args, **kwargs):
+    async def fake_verify(*args: object, **kwargs: object) -> NoReturn:
+        _ = args
+        _ = kwargs
         calls.append(1)
         raise ChainVerificationError("fake_verify raises")
 
@@ -96,7 +98,9 @@ async def test_lifespan_wires_verify_and_fails_closed(monkeypatch):
     assert calls == [1]
 
 
-async def test_verify_redacts_endpoint_on_unreachable_rpc(monkeypatch):
+async def test_verify_redacts_endpoint_on_unreachable_rpc(
+    monkeypatch: pytest.MonkeyPatch,
+):
     w3, contract = connect(
         "https://user:pass@host.example:8545/v1/abc?key=xyz",
         settings.anchor_contract_address,
@@ -114,7 +118,9 @@ async def test_verify_redacts_endpoint_on_unreachable_rpc(monkeypatch):
         await verify(w3, contract, settings.chain_id, WRITER)
 
 
-async def test_verify_redacts_endpoint_on_unreachable_v6_rpc(monkeypatch):
+async def test_verify_redacts_endpoint_on_unreachable_v6_rpc(
+    monkeypatch: pytest.MonkeyPatch,
+):
     w3, contract = connect(
         "https://user:pass@[::1]:8545/v1/abc?key=xyz",
         settings.anchor_contract_address,

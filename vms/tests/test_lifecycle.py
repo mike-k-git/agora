@@ -1,15 +1,25 @@
 import uuid
 from decimal import Decimal
+from typing import cast
 
+import pytest
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Decision, Outcome
+from app.models import Decision, Outcome, QuorumBasis
 from tests.auth_helpers import bearer, service_token, user_token
 from tests.merkle_helpers import fold_path, rebuild_leaf
+from tests.payloads import (
+    MotionPayload,
+    ReceiptResponseBody,
+    RosterResponseBody,
+    TallyResponseBody,
+)
 
 
-async def test_lifecycle(client, chain, db_session: AsyncSession):
+@pytest.mark.usefixtures("chain")
+async def test_lifecycle(client: AsyncClient, db_session: AsyncSession):
     shared_unit = uuid.UUID("d189490f-4895-4926-8422-16e958ef681c")
     coowner_a = uuid.UUID("8aa0c58e-3f4d-4488-a178-68a855dd17fc")
     coowner_b = uuid.UUID("4c97a9dc-6b29-4e79-9a6e-b4c03adb1045")
@@ -25,9 +35,9 @@ async def test_lifecycle(client, chain, db_session: AsyncSession):
 
     motion_id = uuid.uuid4()
 
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.45",
         "threshold": "0.5",
         "roster": [
@@ -143,7 +153,7 @@ async def test_lifecycle(client, chain, db_session: AsyncSession):
 
     assert published_roster.status_code == 200
 
-    published_roster_data = published_roster.json()
+    published_roster_data = cast(RosterResponseBody, published_roster.json())
 
     published_units = [
         e["unit_id"]
@@ -158,7 +168,7 @@ async def test_lifecycle(client, chain, db_session: AsyncSession):
 
     assert tally.status_code == 200
 
-    tally_data = tally.json()
+    tally_data = cast(TallyResponseBody, tally.json())
 
     assert tally_data.keys() == {
         "motion_id",
@@ -185,7 +195,7 @@ async def test_lifecycle(client, chain, db_session: AsyncSession):
 
     assert receipt.status_code == 200
 
-    receipt_data = receipt.json()
+    receipt_data = cast(ReceiptResponseBody, receipt.json())
 
     assert receipt_data["choice"] == "yes"
     assert receipt_data["weight"] == "2.5000"
