@@ -1,24 +1,32 @@
+import asyncio
 import logging
 import secrets
 import uuid
-from typing import Any, NoReturn
+from collections.abc import AsyncIterator
+from typing import NoReturn, cast, final
 
+import pytest
 import pytest_asyncio
 from eth_account import Account
+from eth_account.signers.local import LocalAccount
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from web3 import AsyncHTTPProvider, AsyncWeb3
+from web3.contract import AsyncContract
 
 from app import chain as real_chain
 from app.config import settings
 from app.deps import get_contract
 from app.main import app
-from app.models import Decision, Motion, MotionStatus, RosterCommitment
+from app.models import Decision, Motion, MotionStatus, QuorumBasis, RosterCommitment
 from tests.auth_helpers import bearer, service_token
+from tests.payloads import MotionPayload
 
 
 class _SpyContract:
     def __init__(self) -> None:
-        self.touched = False
+        self.touched: bool = False
 
     @property
     def functions(self) -> NoReturn:
@@ -32,20 +40,21 @@ class _DeadCall:
 
 
 class _DeadFunction:
-    def commitments(self, subject_id: bytes, kind: int) -> _DeadCall:
+    def commitments(self, _subject_id: bytes, _kind: int) -> _DeadCall:
         return _DeadCall()
 
 
+@final
 class _DeadContract:
     functions = _DeadFunction()
 
 
-def _payload(motion_id: uuid.UUID) -> dict[str, Any]:
+def _payload(motion_id: uuid.UUID) -> MotionPayload:
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
     return {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
@@ -64,19 +73,22 @@ def _payload(motion_id: uuid.UUID) -> dict[str, Any]:
 
 
 @pytest_asyncio.fixture
-async def drained_wallet(chain):
-    acc = Account.from_key(settings.anchor_wallet_private_key)
+async def drained_wallet(chain: AsyncWeb3[AsyncHTTPProvider]) -> AsyncIterator[None]:
+    acc = cast(LocalAccount, Account.from_key(settings.anchor_wallet_private_key))
     before = await chain.eth.get_balance(acc.address)
-    await chain.provider.make_request("anvil_setBalance", [acc.address, "0x0"])
+    _ = await chain.provider.make_request("anvil_setBalance", [acc.address, "0x0"])
     try:
         yield
     finally:
-        await chain.provider.make_request(
+        _ = await chain.provider.make_request(
             "anvil_setBalance", [acc.address, hex(before)]
         )
 
 
-async def test_sealed_motion_on_chain_null(chain, db_session: AsyncSession, client):
+@pytest.mark.usefixtures("chain")
+async def test_sealed_motion_on_chain_null(
+    db_session: AsyncSession, client: AsyncClient
+):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
@@ -111,13 +123,20 @@ async def test_sealed_motion_on_chain_null(chain, db_session: AsyncSession, clie
     assert spy.touched is False
 
 
-async def test_anchoring_motion_without_proof_row(client, chain, monkeypatch):
+async def test_anchoring_motion_without_proof_row(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    contract: AsyncContract,
+    monkeypatch: pytest.MonkeyPatch,
+):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
-    real_commit = real_chain.commit
+    real_commit: real_chain.Commit = real_chain.commit
 
-    async def die_before_broadcast(*args, **kwargs):
+    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
+        _ = args
+        _ = kwargs
         raise RuntimeError("broadcast fails")
 
     monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
@@ -129,15 +148,15 @@ async def test_anchoring_motion_without_proof_row(client, chain, monkeypatch):
 
     # It is safe to use arbitrary bytes here, because there is no stored root
     # for a motion in `ancoring` and with no proof row.
-    await real_commit(
+    _ = await real_commit(
         chain,
-        app.state.contract,
+        contract,
         motion_id,
         real_chain.Kind.ROSTER_ROOT,
         secrets.token_bytes(32),
         settings.anchor_wallet_private_key,
         settings.chain_id,
-        nonce_lock=app.state.nonce_lock,
+        nonce_lock=cast(asyncio.Lock, app.state.nonce_lock),
     )
 
     r2 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))
@@ -148,11 +167,17 @@ async def test_anchoring_motion_without_proof_row(client, chain, monkeypatch):
     assert r2.json()["on_chain"] is True
 
 
-async def test_anchoring_motion_with_nothing_on_chain(client, chain, monkeypatch):
+@pytest.mark.usefixtures("chain")
+async def test_anchoring_motion_with_nothing_on_chain(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
-    async def die_before_broadcast(*args, **kwargs):
+    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
+        _ = args
+        _ = kwargs
         raise RuntimeError("broadcast fails")
 
     monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
@@ -170,11 +195,16 @@ async def test_anchoring_motion_with_nothing_on_chain(client, chain, monkeypatch
     assert r2.json()["on_chain"] is False
 
 
-async def test_sealing_motion_with_nothing_on_chain(client, chain, monkeypatch):
+@pytest.mark.usefixtures("chain")
+async def test_sealing_motion_with_nothing_on_chain(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
-    async def die_before_broadcast(*args, **kwargs):
+    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
+        _ = args
+        _ = kwargs
         raise RuntimeError("broadcast fails")
 
     r1 = await client.post(
@@ -196,11 +226,16 @@ async def test_sealing_motion_with_nothing_on_chain(client, chain, monkeypatch):
     assert r3.json()["on_chain"] is False
 
 
-async def test_rpc_raises_during_anchoring(chain, monkeypatch, client):
+@pytest.mark.usefixtures("chain")
+async def test_rpc_raises_during_anchoring(
+    monkeypatch: pytest.MonkeyPatch, client: AsyncClient
+):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
-    async def die_before_broadcast(*args, **kwargs):
+    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
+        _ = args
+        _ = kwargs
         raise RuntimeError("broadcast fails")
 
     monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
@@ -218,7 +253,8 @@ async def test_rpc_raises_during_anchoring(chain, monkeypatch, client):
     assert r2.json()["on_chain"] is None
 
 
-async def test_open_motion(chain, client, db_session: AsyncSession):
+@pytest.mark.usefixtures("chain")
+async def test_open_motion(client: AsyncClient, db_session: AsyncSession):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
@@ -243,15 +279,24 @@ async def test_open_motion(chain, client, db_session: AsyncSession):
     assert r2.json()["on_chain"] is None
 
 
-async def test_anchor_transaction_reverted(chain, monkeypatch, client, db_session):
+async def test_anchor_transaction_reverted(
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
     tx_hash = secrets.token_bytes(32)
 
-    async def swallow_broadcast(*args, **kwargs):
+    async def swallow_broadcast(*args: object, **kwargs: object):
+        _ = args
+        _ = kwargs
         return tx_hash
 
-    async def reverted_receipt(*args, **kwargs):
+    async def reverted_receipt(*args: object, **kwargs: object):
+        _ = args
+        _ = kwargs
         return {"status": 0, "transactionHash": tx_hash}
 
     monkeypatch.setattr(chain.eth, "send_raw_transaction", swallow_broadcast)
@@ -267,8 +312,11 @@ async def test_anchor_transaction_reverted(chain, monkeypatch, client, db_sessio
     assert motion and motion.motion_status == MotionStatus.anchoring
 
 
+@pytest.mark.usefixtures("drained_wallet")
 async def test_anchor_insufficient_funds(
-    chain, client, drained_wallet, caplog, db_session: AsyncSession
+    client: AsyncClient,
+    caplog: pytest.LogCaptureFixture,
+    db_session: AsyncSession,
 ):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
