@@ -11,6 +11,7 @@ from fastapi import FastAPI
 
 from app.chain import connect, verify, writer_address
 from app.config import settings
+from app.deps import AppState, set_app_state
 from app.routers import erasure, motion
 
 
@@ -25,34 +26,41 @@ def load_es256_public_key(path: Path) -> EllipticCurvePublicKey:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.w3, app.state.contract = connect(
+    w3, contract = connect(
         settings.rpc_url,
         settings.anchor_contract_address,
         Path(__file__).parent / "Anchors.abi.json",
     )
 
     await verify(
-        app.state.w3,
-        app.state.contract,
+        w3,
+        contract,
         settings.chain_id,
         writer_address(settings.anchor_wallet_private_key),
     )
 
-    app.state.user_key = load_es256_public_key(settings.user_token.public_key_file)
+    user_key = load_es256_public_key(settings.user_token.public_key_file)
 
-    app.state.service_key = load_es256_public_key(
-        settings.service_token.public_key_file
+    service_key = load_es256_public_key(settings.service_token.public_key_file)
+
+    erasure_key = load_es256_public_key(settings.erasure_token.public_key_file)
+    nonce_lock = asyncio.Lock()
+
+    set_app_state(
+        app,
+        AppState(
+            w3=w3,
+            contract=contract,
+            user_key=user_key,
+            service_key=service_key,
+            erasure_key=erasure_key,
+            nonce_lock=nonce_lock,
+        ),
     )
-
-    app.state.erasure_key = load_es256_public_key(
-        settings.erasure_token.public_key_file
-    )
-    app.state.nonce_lock = asyncio.Lock()
-
     try:
         yield
     finally:
-        await app.state.w3.provider.disconnect()
+        await w3.provider.disconnect()
 
 
 DESCRIPTION = """

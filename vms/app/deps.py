@@ -3,11 +3,11 @@ import uuid
 from collections.abc import AsyncIterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, cast
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,10 +15,33 @@ from web3 import AsyncWeb3
 from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 
-from app.auth import verify_token
+from app.auth import Claims, verify_token
 from app.config import USER_TOKEN_MAX_LIFETIME, TokenPolicy, settings
 from app.db import AsyncSessionLocal
 from app.models import Motion
+
+
+@dataclass(frozen=True, slots=True)
+class AppState:
+    w3: AsyncWeb3[AsyncHTTPProvider]
+    contract: AsyncContract
+    nonce_lock: asyncio.Lock
+    user_key: EllipticCurvePublicKey
+    service_key: EllipticCurvePublicKey
+    erasure_key: EllipticCurvePublicKey
+
+
+def app_state(request: Request) -> AppState:
+    return cast(AppState, cast(object, cast(FastAPI, request.app).state))
+
+
+def set_app_state(app: FastAPI, state: AppState) -> None:
+    app.state.w3 = state.w3
+    app.state.contract = state.contract
+    app.state.user_key = state.user_key
+    app.state.service_key = state.service_key
+    app.state.erasure_key = state.erasure_key
+    app.state.nonce_lock = state.nonce_lock
 
 
 async def get_session() -> AsyncIterable[AsyncSession]:
@@ -30,21 +53,21 @@ SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 
 def get_w3(request: Request) -> AsyncWeb3[AsyncHTTPProvider]:
-    return request.app.state.w3
+    return app_state(request).w3
 
 
 W3Dep = Annotated[AsyncWeb3[AsyncHTTPProvider], Depends(get_w3)]
 
 
 def get_contract(request: Request) -> AsyncContract:
-    return request.app.state.contract
+    return app_state(request).contract
 
 
 ContractDep = Annotated[AsyncContract, Depends(get_contract)]
 
 
 def get_nonce_lock(request: Request) -> asyncio.Lock:
-    return request.app.state.nonce_lock
+    return app_state(request).nonce_lock
 
 
 NonceLockDep = Annotated[asyncio.Lock, Depends(get_nonce_lock)]
@@ -89,7 +112,7 @@ def _verify_token(
     policy: TokenPolicy,
     key: EllipticCurvePublicKey,
     max_lifetime: timedelta | None = None,
-) -> dict[str, Any]:
+) -> Claims:
     try:
         claims = verify_token(
             creds.credentials,
@@ -118,7 +141,7 @@ async def current_caller(request: Request, creds: Creds) -> Caller:
     claims = _verify_token(
         creds,
         settings.user_token,
-        request.app.state.user_key,
+        app_state(request).user_key,
         USER_TOKEN_MAX_LIFETIME,
     )
     try:
@@ -135,12 +158,16 @@ async def current_caller(request: Request, creds: Creds) -> Caller:
 
 
 async def current_service(request: Request, creds: Creds) -> str:
-    claims = _verify_token(creds, settings.service_token, request.app.state.service_key)
+    claims = _verify_token(
+        creds, settings.service_token, app_state(request).service_key
+    )
     return claims["sub"]
 
 
 async def current_erasure_caller(request: Request, creds: Creds) -> str:
-    claims = _verify_token(creds, settings.erasure_token, request.app.state.erasure_key)
+    claims = _verify_token(
+        creds, settings.erasure_token, app_state(request).erasure_key
+    )
     return claims["sub"]
 
 
