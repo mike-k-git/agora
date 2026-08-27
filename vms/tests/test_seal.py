@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import NoReturn, Protocol, cast
+from typing import NoReturn, cast
 
 import httpx
 import pytest
@@ -31,7 +31,7 @@ from app.models import (
 from app.queries import get_live_ballots, lock_motion
 from app.schemas import CastChoice
 from tests.auth_helpers import bearer, service_token, user_token
-from tests.conftest import MakeMotion
+from tests.conftest import MakeMotion, commit_stub
 from tests.merkle_helpers import fold_path, rebuild_leaf, rebuild_roster_leaf
 from tests.payloads import (
     DEFAULT_QUORUM_THRESHOLD,
@@ -175,9 +175,9 @@ async def test_receipt_verifier_with_shell_oracle(
 async def test_full_flow(client: AsyncClient, db_session: AsyncSession):
     motion_id = uuid.uuid4()
 
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.7",
         "threshold": "0.5",
         "roster": [
@@ -329,9 +329,9 @@ async def test_interleave_seal(
 ):
     motion_id = uuid.uuid4()
 
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.7",
         "threshold": "0.5",
         "roster": [
@@ -449,9 +449,9 @@ async def test_seal_twice(client: AsyncClient, contract: AsyncContract):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
@@ -500,9 +500,9 @@ async def test_crash_between_sealing_and_anchor(
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
@@ -558,8 +558,9 @@ async def test_crash_between_sealing_and_anchor(
 async def test_anchor_succeeds_but_receipt_is_lost(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, contract: AsyncContract
 ):
-    real_commit = real_chain.commit
+    real_commit: real_chain.Commit = real_chain.commit
 
+    @commit_stub
     async def anchor_then_die(
         w3: AsyncWeb3[AsyncHTTPProvider],
         contract: AsyncContract,
@@ -631,8 +632,9 @@ async def test_broadcast_fails_then_retry_succeeds(
     db_session: AsyncSession,
     contract: AsyncContract,
 ):
-    real_commit = real_chain.commit
+    real_commit: real_chain.Commit = real_chain.commit
 
+    @commit_stub
     async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
         _ = args
         _ = kwargs
@@ -702,21 +704,6 @@ async def test_broadcast_fails_then_retry_succeeds(
     assert r3.json()["tx_hash"] == sealed_log["transactionHash"].hex()
 
 
-class AnchorThenLoseTheRace(Protocol):
-    async def __call__(
-        self,
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        root: bytes,
-        private_key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> TxReceipt: ...
-
-
 @pytest.mark.usefixtures("chain")
 async def test_proof_row_conflict(
     client: AsyncClient,
@@ -724,8 +711,9 @@ async def test_proof_row_conflict(
     db_session: AsyncSession,
     contract: AsyncContract,
 ):
-    real_commit = real_chain.commit
+    real_commit: real_chain.Commit = real_chain.commit
 
+    @commit_stub
     async def anchor_then_lose_the_race(
         w3: AsyncWeb3[AsyncHTTPProvider],
         contract: AsyncContract,
@@ -768,9 +756,9 @@ async def test_proof_row_conflict(
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
@@ -830,9 +818,9 @@ async def test_concurrent_seals_anchor_once(
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
