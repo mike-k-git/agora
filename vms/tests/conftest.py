@@ -20,7 +20,7 @@ from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 
 from app import main as app_main
-from app.chain import connect, verify, writer_address
+from app.chain import Commit, connect, verify, writer_address
 from app.config import settings
 from app.db import ENGINE_ARGS, Base
 from app.deps import get_session
@@ -204,3 +204,7 @@ async def make_tombstone(db_session: AsyncSession) -> MakeTombstone:
         await db_session.commit()
 
     return _make_tombstone
+
+
+def commit_stub(f: Commit) -> Commit:
+    return f

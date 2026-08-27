@@ -24,12 +24,12 @@ import enum
 import json
 import uuid
 from pathlib import Path
-from typing import cast
+from typing import Protocol, cast
 from urllib.parse import urlsplit, urlunsplit
 
 from eth_account.datastructures import SignedTransaction
 from eth_account.signers.local import LocalAccount
-from eth_typing import URI, BlockIdentifier, ChecksumAddress
+from eth_typing import ABI, URI, BlockIdentifier, ChecksumAddress
 from web3 import Account, AsyncWeb3
 from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
@@ -114,6 +114,22 @@ async def verify(
         )
 
 
+class Commit(Protocol):
+    async def __call__(
+        self,
+        w3: AsyncWeb3[AsyncHTTPProvider],
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: Kind,
+        root: bytes,
+        private_key: str,
+        chain_id: int,
+        /,
+        *,
+        nonce_lock: asyncio.Lock,
+    ) -> TxReceipt: ...
+
+
 async def commit(
     w3: AsyncWeb3[AsyncHTTPProvider],
     contract: AsyncContract,
@@ -166,6 +182,10 @@ def connect(
     rpc_url: str, contract_address: ChecksumAddress, abi_path: Path
 ) -> tuple[AsyncWeb3[AsyncHTTPProvider], AsyncContract]:
     w3 = AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(rpc_url))
-    abi = json.loads(abi_path.read_text())["abi"]
+    abi = cast(ABI, json.loads(abi_path.read_text())["abi"])
     contract = w3.eth.contract(address=contract_address, abi=abi)
     return w3, contract
+
+
+# fails if Commit and commit drift apart; the stubs in tests/ replace one with the other
+_: Commit = commit
