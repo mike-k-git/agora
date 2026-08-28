@@ -51,6 +51,7 @@ function makeCreateInput(overrides: {
   unitId: string;
 }) {
   return {
+    actorUserId: overrides.userId,
     id: randomUUID(),
     userId: overrides.userId,
     organizationId: overrides.organizationId,
@@ -134,7 +135,7 @@ test("an ended membership frees the unit for a new assignment", async () => {
     );
     membershipIds.push(first.id);
 
-    const ended = await repository.updateMembership(first.id, {
+    const ended = await repository.updateMembership(userId, first.id, {
       validTo: FIXED_NOW,
       updatedAt: FIXED_NOW,
     });
@@ -160,6 +161,44 @@ test("an ended membership frees the unit for a new assignment", async () => {
   }
 });
 
+test("a future-ended membership still blocks a duplicate assignment", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createMembershipsRepository(database.prisma);
+  const { organizationId, unitId, userId } =
+    await seedOrganizationUnitUser(database);
+  const membershipIds: string[] = [];
+  const future = new Date("2026-06-02T12:00:00.000Z");
+
+  try {
+    const first = await repository.createMembership(
+      makeCreateInput({ userId, organizationId, unitId }),
+    );
+    membershipIds.push(first.id);
+
+    const ended = await repository.updateMembership(userId, first.id, {
+      validTo: future,
+      updatedAt: FIXED_NOW,
+    });
+    assert.equal(ended.kind, "updated");
+
+    await assert.rejects(
+      repository.createMembership(
+        makeCreateInput({ userId, organizationId, unitId }),
+      ),
+      (error: unknown) => error instanceof ActiveMembershipExistsError,
+    );
+  } finally {
+    await cleanupMembershipRows(
+      database,
+      membershipIds,
+      organizationId,
+      unitId,
+      [userId],
+    );
+    await database.disconnect();
+  }
+});
+
 test("reactivating an ended membership conflicts with an active one", async () => {
   const database = createDatabaseClient(databaseUrl);
   const repository = createMembershipsRepository(database.prisma);
@@ -172,7 +211,7 @@ test("reactivating an ended membership conflicts with an active one", async () =
       makeCreateInput({ userId, organizationId, unitId }),
     );
     membershipIds.push(first.id);
-    await repository.updateMembership(first.id, {
+    await repository.updateMembership(userId, first.id, {
       validTo: FIXED_NOW,
       updatedAt: FIXED_NOW,
     });
@@ -183,7 +222,7 @@ test("reactivating an ended membership conflicts with an active one", async () =
     membershipIds.push(second.id);
 
     await assert.rejects(
-      repository.updateMembership(first.id, {
+      repository.updateMembership(userId, first.id, {
         validTo: null,
         updatedAt: FIXED_NOW,
       }),
@@ -214,7 +253,7 @@ test("role changes and missing memberships are reported", async () => {
     );
     membershipIds.push(created.id);
 
-    const changed = await repository.updateMembership(created.id, {
+    const changed = await repository.updateMembership(userId, created.id, {
       type: "TENANT",
       updatedAt: FIXED_NOW,
     });
@@ -223,7 +262,7 @@ test("role changes and missing memberships are reported", async () => {
       assert.equal(changed.membership.type, "TENANT");
     }
 
-    const missing = await repository.updateMembership(randomUUID(), {
+    const missing = await repository.updateMembership(userId, randomUUID(), {
       type: "TENANT",
       updatedAt: FIXED_NOW,
     });

@@ -147,7 +147,7 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
     return unit === undefined ? null : this.toSummary(unit);
   }
 
-  async createUnit(input: CreateUnitInput) {
+  async createUnit(_actorUserId: string, input: CreateUnitInput) {
     this.assertUnitNumberUniqueness(input.organizationId, input.number);
     const unit: StoredUnit = {
       id: input.id,
@@ -159,7 +159,11 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
     return this.toSummary(unit);
   }
 
-  async updateOrganization(organizationId: string, input: UpdateOrganizationInput) {
+  async updateOrganization(
+    _actorUserId: string,
+    organizationId: string,
+    input: UpdateOrganizationInput,
+  ) {
     const organization = this.organizations.get(organizationId);
 
     if (organization === undefined) {
@@ -180,7 +184,11 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
     };
   }
 
-  async updateUnit(unitId: string, input: UpdateUnitInput) {
+  async updateUnit(
+    _actorUserId: string,
+    unitId: string,
+    input: UpdateUnitInput,
+  ) {
     const unit = this.units.get(unitId);
 
     if (unit === undefined) {
@@ -198,7 +206,7 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
     return this.toSummary(unit);
   }
 
-  async deleteUnit(unitId: string) {
+  async deleteUnit(_actorUserId: string, unitId: string) {
     if (this.referencedUnitIds.has(unitId)) {
       return "referenced";
     }

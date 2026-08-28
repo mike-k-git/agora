@@ -142,7 +142,7 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
     return unit === undefined ? null : this.toSummary(unit);
   }
 
-  async createUnit(input: CreateUnitInput) {
+  async createUnit(_actorUserId: string, input: CreateUnitInput) {
     const duplicate = [...this.units.values()].some(
       (unit) =>
         unit.organizationId === input.organizationId &&
@@ -163,7 +163,11 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
     return this.toSummary(unit);
   }
 
-  async updateOrganization(organizationId: string, input: UpdateOrganizationInput) {
+  async updateOrganization(
+    _actorUserId: string,
+    organizationId: string,
+    input: UpdateOrganizationInput,
+  ) {
     const organization = this.organizations.get(organizationId);
 
     if (organization === undefined) {
@@ -184,7 +188,11 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
     };
   }
 
-  async updateUnit(unitId: string, input: UpdateUnitInput) {
+  async updateUnit(
+    _actorUserId: string,
+    unitId: string,
+    input: UpdateUnitInput,
+  ) {
     const unit = this.units.get(unitId);
 
     if (unit === undefined) {
@@ -212,7 +220,7 @@ throw new UnitNumberExistsError();
     return this.toSummary(unit);
   }
 
-  async deleteUnit(unitId: string) {
+  async deleteUnit(_actorUserId: string, unitId: string) {
     if (this.referencedUnitIds.has(unitId)) {
       return "referenced";
     }
@@ -276,8 +284,8 @@ const unusedAuth: AuthService = {
   async verifyAccessToken(token) {
     return token;
   },
-  async getCurrentUser() {
-    throw new Error("Auth should not be used by organizations tests");
+  async getCurrentUser(userId) {
+    return { id: userId, email: "organizations@example.com" };
   },
   async eraseAccount() {
     throw new Error("Auth should not be used by organizations tests");

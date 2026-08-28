@@ -1,4 +1,10 @@
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
+import {
+  DEFAULT_USER_LIFECYCLE_TIMEOUTS,
+  withActiveUserLifecycle,
+  type UserLifecycleTimeouts,
+} from "../auth/user-lifecycle";
+import { acquireMembershipIdentityLock } from "../memberships/repository";
 
 export type MembershipTypeValue = "OWNER" | "TENANT";
 export type InviteStatusValue = "PENDING" | "CLAIMED" | "REVOKED";
@@ -8,9 +14,9 @@ export interface InviteRecord {
   email: string;
   organizationId: string;
   unitId: string;
-  role: MembershipTypeValue | null;
+  role: MembershipTypeValue;
   tokenHash: string;
-  status: InviteStatusValue | null;
+  status: InviteStatusValue;
   expiresAt: Date;
   claimedByUserId: string | null;
   claimedAt: Date | null;
@@ -20,6 +26,7 @@ export interface InviteRecord {
 }
 
 export interface CreateInviteInput {
+  actorUserId: string;
   id: string;
   email: string;
   organizationId: string;
@@ -38,7 +45,7 @@ export interface MembershipRecord {
   unitId: string | null;
   unitNumber: string | null;
   userEmail: string | null;
-  type: MembershipTypeValue | null;
+  type: MembershipTypeValue;
   validFrom: Date | null;
   validTo: Date | null;
   createdAt: Date | null;
@@ -89,7 +96,11 @@ export interface InvitationsRepository {
   findInviteById(inviteId: string): Promise<InviteRecord | null>;
   findInviteByTokenHash(tokenHash: string): Promise<InviteRecord | null>;
   listInvites(organizationId: string): Promise<InviteRecord[]>;
-  revokeInvite(inviteId: string, revokedAt: Date): Promise<RevokeInviteResult>;
+  revokeInvite(
+    inviteId: string,
+    revokedAt: Date,
+    actorUserId: string,
+  ): Promise<RevokeInviteResult>;
   listMemberships(organizationId: string): Promise<MembershipRecord[]>;
   claimInvite(input: ClaimInviteInput): Promise<ClaimInviteResult>;
 }
@@ -138,7 +149,7 @@ interface MembershipRow {
   userId: string | null;
   organizationId: string | null;
   unitId: string | null;
-  type: MembershipTypeValue | null;
+  type: MembershipTypeValue;
   validFrom: Date | null;
   validTo: Date | null;
   createdAt: Date | null;
@@ -179,27 +190,36 @@ const membershipSelect = {
 
 export function createInvitationsRepository(
   prisma: PrismaClient,
+  lifecycleTimeouts: UserLifecycleTimeouts = DEFAULT_USER_LIFECYCLE_TIMEOUTS,
 ): InvitationsRepository {
   return {
     async createInvite(input) {
       try {
-        return await prisma.invite.create({
-          data: {
-            id: input.id,
-            email: input.email,
-            organizationId: input.organizationId,
-            unitId: input.unitId,
-            role: input.role,
-            tokenHash: input.tokenHash,
-            status: "PENDING",
-            expiresAt: input.expiresAt,
-            claimedByUserId: null,
-            claimedAt: null,
-            revokedAt: null,
-            createdAt: input.createdAt,
-            updatedAt: input.updatedAt,
-          },
-        });
+        const create = (transaction: Prisma.TransactionClient) =>
+          transaction.invite.create({
+            data: {
+              id: input.id,
+              email: input.email,
+              organizationId: input.organizationId,
+              unitId: input.unitId,
+              role: input.role,
+              tokenHash: input.tokenHash,
+              status: "PENDING",
+              expiresAt: input.expiresAt,
+              claimedByUserId: null,
+              claimedAt: null,
+              revokedAt: null,
+              createdAt: input.createdAt,
+              updatedAt: input.updatedAt,
+            },
+          });
+
+        return await withActiveUserLifecycle(
+          prisma,
+          input.actorUserId,
+          create,
+          lifecycleTimeouts,
+        );
       } catch (error) {
         if (
           getConstraintName(error) === "invites_organization_id_email_pending_key"
@@ -222,8 +242,8 @@ export function createInvitationsRepository(
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       });
     },
-    async revokeInvite(inviteId, revokedAt) {
-      return prisma.$transaction(async (transaction) => {
+    async revokeInvite(inviteId, revokedAt, actorUserId) {
+      const revoke = async (transaction: Prisma.TransactionClient) => {
         const revoked = await transaction.invite.updateMany({
           where: { id: inviteId, status: "PENDING" },
           data: { status: "REVOKED", revokedAt, updatedAt: revokedAt },
@@ -245,7 +265,14 @@ export function createInvitationsRepository(
         return invite.status === "CLAIMED"
           ? ("claimed" as const)
           : ("already-revoked" as const);
-      });
+      };
+
+      return withActiveUserLifecycle(
+        prisma,
+        actorUserId,
+        revoke,
+        lifecycleTimeouts,
+      );
     },
     async listMemberships(organizationId) {
       const memberships = await prisma.membership.findMany({
@@ -260,7 +287,9 @@ export function createInvitationsRepository(
       return memberships.map(toMembershipRecord);
     },
     async claimInvite(input) {
-      return prisma.$transaction(
+      return withActiveUserLifecycle(
+        prisma,
+        input.userId,
         async (transaction): Promise<ClaimInviteResult> => {
           const invite = await transaction.invite.findUnique({
             where: { tokenHash: input.tokenHash },
@@ -275,6 +304,12 @@ export function createInvitationsRepository(
           if (invite === null) {
             return { kind: "invalid" };
           }
+
+          await acquireMembershipIdentityLock(
+            transaction,
+            input.userId,
+            invite.unitId,
+          );
 
           const existingMembership = await transaction.membership.findFirst({
             where: {
@@ -336,7 +371,7 @@ export function createInvitationsRepository(
             throw error;
           }
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+        lifecycleTimeouts,
       );
     },
   };

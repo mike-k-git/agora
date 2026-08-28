@@ -42,14 +42,23 @@ export function createAuthenticate(
       throw notAuthenticated();
     }
 
+    let userId: string;
+
     try {
-      request.authentication = {
-        userId: await auth.verifyAccessToken(match[1]),
-      };
+      userId = await auth.verifyAccessToken(match[1]);
     } catch {
       reply.header("www-authenticate", invalidTokenChallenge);
       throw notAuthenticated();
     }
+
+    const user = await auth.getCurrentUser(userId);
+
+    if (user === null) {
+      reply.header("www-authenticate", invalidTokenChallenge);
+      throw notAuthenticated();
+    }
+
+    request.authentication = { userId };
   };
 }
 

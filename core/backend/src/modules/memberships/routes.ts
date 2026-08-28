@@ -43,7 +43,7 @@ const membershipSchema = z
     unitId: z.string().uuid().nullable(),
     unitNumber: z.string().max(255).nullable(),
     userEmail: z.string().email().nullable(),
-    type: membershipTypeSchema.nullable(),
+    type: membershipTypeSchema,
     validFrom: z.string().datetime().nullable(),
     validTo: z.string().datetime().nullable(),
     createdAt: z.string().datetime().nullable(),
