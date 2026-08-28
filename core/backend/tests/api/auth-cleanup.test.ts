@@ -62,6 +62,9 @@ function createFakeRepository(
     async findPublicUserById() {
       throw new Error("Not part of the cleanup contract");
     },
+    async findUserOrganizationAccess() {
+      throw new Error("Not part of the cleanup contract");
+    },
     async rotateRefreshSession() {
       throw new Error("Not part of the cleanup contract");
     },

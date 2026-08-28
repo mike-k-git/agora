@@ -23,6 +23,29 @@ export interface CredentialUser {
 export interface PublicUser {
   id: string;
   email: string | null;
+  firstName: string | null;
+  lastName: string | null;
+}
+
+export interface UserMembershipRecord {
+  membershipId: string;
+  organizationId: string | null;
+  organizationName: string | null;
+  organizationAddress: string | null;
+  unitId: string | null;
+  unitNumber: string | null;
+  type: "OWNER" | "TENANT";
+}
+
+export interface UserAdminRecord {
+  organizationId: string | null;
+  organizationName: string | null;
+  organizationAddress: string | null;
+}
+
+export interface UserOrganizationAccess {
+  memberships: UserMembershipRecord[];
+  admins: UserAdminRecord[];
 }
 
 export interface EraseAccountInput {
@@ -106,6 +129,10 @@ export interface AuthRepository extends AccountErasureRepository {
   ): Promise<CreateRefreshSessionResult>;
   findCredentialsByEmail(email: string): Promise<CredentialUser | null>;
   findPublicUserById(userId: string): Promise<PublicUser | null>;
+  findUserOrganizationAccess(
+    userId: string,
+    now: Date,
+  ): Promise<UserOrganizationAccess>;
   rotateRefreshSession(
     input: RotateRefreshSessionInput,
   ): Promise<RotateRefreshSessionResult>;
@@ -356,7 +383,12 @@ export function createAuthRepository(
             createdAt: now,
             updatedAt: now,
           },
-          select: { id: true, email: true },
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+          },
         });
       } catch (error) {
         if (isEmailUniqueViolation(error)) {
@@ -419,8 +451,55 @@ export function createAuthRepository(
     findPublicUserById(userId) {
       return prisma.user.findFirst({
         where: { id: userId, anonymizedAt: null },
-        select: { id: true, email: true },
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+        },
       });
+    },
+    async findUserOrganizationAccess(userId, now) {
+      const [memberships, admins] = await Promise.all([
+        prisma.membership.findMany({
+          where: {
+            userId,
+            OR: [{ validTo: null }, { validTo: { gt: now } }],
+          },
+          select: {
+            id: true,
+            organizationId: true,
+            unitId: true,
+            type: true,
+            organization: { select: { name: true, address: true } },
+            unit: { select: { number: true } },
+          },
+        }),
+        prisma.organizationAdmin.findMany({
+          where: { userId },
+          select: {
+            organizationId: true,
+            organization: { select: { name: true, address: true } },
+          },
+        }),
+      ]);
+
+      return {
+        memberships: memberships.map((membership) => ({
+          membershipId: membership.id,
+          organizationId: membership.organizationId,
+          organizationName: membership.organization?.name ?? null,
+          organizationAddress: membership.organization?.address ?? null,
+          unitId: membership.unitId,
+          unitNumber: membership.unit?.number ?? null,
+          type: membership.type,
+        })),
+        admins: admins.map((admin) => ({
+          organizationId: admin.organizationId,
+          organizationName: admin.organization?.name ?? null,
+          organizationAddress: admin.organization?.address ?? null,
+        })),
+      };
     },
     async rotateRefreshSession(input) {
       try {
@@ -715,6 +794,12 @@ export function createAuthRepository(
             await transaction.organizationAdmin.deleteMany({
               where: { userId: input.userId },
             });
+            await transaction.invite.deleteMany({
+              where: { claimedByUserId: input.userId },
+            });
+            await transaction.organizationRequest.deleteMany({
+              where: { requesterUserId: input.userId },
+            });
             await transaction.membership.updateMany({
               where: { userId: input.userId, validTo: null },
               data: { validTo: erasedAt, updatedAt: erasedAt },
@@ -726,7 +811,13 @@ export function createAuthRepository(
                 schemaVersion: 1,
                 subjectId: input.userId,
                 erasedAt,
-                delivery: { create: { status: "PENDING" } },
+                delivery: {
+                  create: {
+                    status: "PENDING",
+                    nextAttemptAt: erasedAt,
+                    attemptCount: 0,
+                  },
+                },
               },
             });
 

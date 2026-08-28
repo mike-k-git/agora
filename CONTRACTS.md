@@ -67,28 +67,42 @@ Paths are as the backend registers them. nginx serves Core under `api/core`, so 
 ```json
 {
   "id": "string",
-  "name": "string",
+  "name": "string | null",
   "email": "string",
-  "memberships": [
+  "organizations": [
     {
-      "orgId": "string",
-      "orgName": "string",
-      "orgAddress": "string",
+      "organizationId": "string",
+      "organizationName": "string | null",
+      "organizationAddress": "string | null",
       "isAdmin": "boolean",
-      "unitRole": "OWNER | TENANT | null",
-      "unit": "string | null",
-      "unitId": "string | null"
+      "memberships": [
+        {
+          "membershipId": "string",
+          "unitRole": "OWNER | TENANT",
+          "unit": "string | null",
+          "unitId": "string | null"
+        }
+      ]
     }
   ]
 }
 ```
+
+`organizations[]` contains one entry per organization in which the user has
+current access. `isAdmin` is an organization-level administrator relation and
+is independent from the nested unit memberships. `memberships[]` contains
+every current membership for that organization; each membership has exactly
+one role, either `OWNER` or `TENANT`. A user may therefore administer one
+organization, own multiple units in another, and be a tenant in additional
+units in that same organization. An administrator with no unit membership has
+an empty nested `memberships` array.
 
 **Error responses**:
 | Code | Condition |
 |---|---|
 | 401 | Invalid or expired access token |
 
-**Frontend behavior on empty memberships**: show a "waiting for an admin" stale page, gated by a single check at the point identity is established. This can happen when the user is new and the admin has not assigned any units for this user yet.
+**Frontend behavior on empty organizations**: show a "waiting for an admin" stale page, gated by a single check at the point identity is established. This can happen when the user is new and the admin has not assigned any units for this user yet.
 
 **Open questions / TODOs**:
 - [ ] `name`: backend's `User` model stores `firstName`/`lastName` separately; no single `name` field exists. Backend should concatenate server-side before responding (handle the case where one part is null) rather than pushing this formatting onto the frontend.
@@ -98,15 +112,15 @@ Paths are as the backend registers them. nginx serves Core under `api/core`, so 
 
 ### Implementation note — how `/auth/login` and `/auth/me` combine into one session
 
-The frontend's session cookie holds a single `AuthIdentity` object (`userId`, `name`, `email`, `panel`, `activeOrgId`, `memberships`). `signSession()`/`getSession()` — see `src/lib/auth/session.ts` and `src/lib/api/types.ts` — both need to be extended to include `accessToken` and `refreshToken` alongside the existing identity fields — a schema change to the signed payload, not just a new call site.
+The frontend's session cookie holds a single `AuthIdentity` object (`userId`, `name`, `email`, `panel`, `activeOrgId`, `organizations`). `signSession()`/`getSession()` — see `src/lib/auth/session.ts` and `src/lib/api/types.ts` — both need to be extended to include `accessToken` and `refreshToken` alongside the existing identity fields — a schema change to the signed payload, not just a new call site.
 
 Concretely: `src/lib/auth/actions.ts`'s `login()` calls `authProvider.login(email, password)` and expects back a ready-to-sign `AuthIdentity` (or `null`) — it does not know or care whether that came from one backend call or several, and it must not change.
 
 The real `AuthProvider` implementation (replacing `mockAuthProvider` in `src/lib/auth/provider.ts`) is therefore responsible for:
 
 1. Calling `POST /login` to get the token bundle.
-2. Calling `GET /me`, authenticated with the resulting `accessToken`, to get `{ id, name, email, memberships }`.
-3. If `memberships` is empty (new user, or invite not yet fulfilled) — redirect to a stale page reading "Waiting for admin to add your unit." From there the user can't see any other page a normal logged-in user would see. Otherwise (if `memberships` is not empty) — derive `panel` and `activeOrgId` from `memberships`, using the same fallback logic currently in `src/lib/mock/store.ts`'s `buildIdentity()` (prefer resident panel if usable, else admin; prefer first membership in the resulting panel's scope) — this logic should be **ported** into the real `AuthProvider`, not re-implemented from scratch.
+2. Calling `GET /me`, authenticated with the resulting `accessToken`, to get `{ id, name, email, organizations }`.
+3. If `organizations` is empty (new user, or invite not yet fulfilled) — redirect to a stale page reading "Waiting for admin to add your unit." From there the user can't see any other page a normal logged-in user would see. Otherwise (if `organizations` is not empty) — derive `panel` and `activeOrgId` from `organizations`, using the same fallback logic currently in `src/lib/mock/store.ts`'s `buildIdentity()` (prefer resident panel if usable, else admin; prefer the first organization in the resulting panel's scope) — this logic should be **ported** into the real `AuthProvider`, not re-implemented from scratch.
 4. Returning one assembled `AuthIdentity` object combining all of the above.
 
 `actions.ts` calls `signSession(identity)` on whatever `AuthProvider.login()` returns and stores it in the cookie — it has no knowledge of tokens, and that must remain true. The access/refresh tokens themselves still need to be retained somewhere (likely inside the same cookie payload, alongside identity, per `upstream.ts`'s existing comments about future bearer-token attachment) so that `proxyJson()` can eventually attach them to backend-bound requests.

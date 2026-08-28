@@ -149,6 +149,32 @@ test("environment bounds lifecycle timeouts below the database query timeout", (
   }
 });
 
+test("environment requires erasure delivery transport settings when enabled", () => {
+  const baseEnvironment = {
+    NODE_ENV: "test",
+    DATABASE_URL: "postgresql://agora:password@localhost:5432/agora_test",
+    CORE_ACCESS_TOKEN_SECRET: randomBytes(32).toString("base64"),
+    ERASURE_DELIVERY_ENABLED: "true",
+  };
+
+  assert.throws(
+    () => parseEnvironment(baseEnvironment),
+    /VMS_URL|VMS_SERVICE_PRIVATE_KEY_BASE64/u,
+  );
+
+  assert.throws(
+    () =>
+      parseEnvironment({
+        ...baseEnvironment,
+        VMS_URL: "http://vms:8000",
+        VMS_SERVICE_PRIVATE_KEY_BASE64: "c2VydmljZS1rZXk=",
+        ERASURE_DELIVERY_REQUEST_TIMEOUT_MS: "5000",
+        ERASURE_DELIVERY_LEASE_SECONDS: "4",
+      }),
+    /ERASURE_DELIVERY_LEASE_SECONDS/u,
+  );
+});
+
 test("lifecycle transactions keep server timeouts authoritative", () => {
   assert.deepEqual(USER_LIFECYCLE_TRANSACTION_OPTIONS, {
     isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
@@ -441,6 +467,9 @@ test("login persists only the refresh digest before issuing the access token", a
     async findPublicUserById() {
       return null;
     },
+    async findUserOrganizationAccess() {
+      throw new Error("Not used by this test");
+    },
     async rotateRefreshSession() {
       throw new Error("Not used by this test");
     },
@@ -532,6 +561,9 @@ test("login fails generically when the account is invalidated before session cre
     async findPublicUserById() {
       return null;
     },
+    async findUserOrganizationAccess() {
+      throw new Error("Not used by this test");
+    },
     async rotateRefreshSession() {
       throw new Error("Not used by this test");
     },
@@ -599,6 +631,9 @@ test("login performs one real or dummy password verification", async () => {
     },
     async findPublicUserById() {
       return null;
+    },
+    async findUserOrganizationAccess() {
+      throw new Error("Not used by this test");
     },
     async rotateRefreshSession() {
       throw new Error("Not used by this test");

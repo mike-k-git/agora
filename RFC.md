@@ -347,7 +347,10 @@ that lock multiple users.
 the user row `FOR UPDATE` and, in one transaction, nulls email, first and last
 name, password hash, OAuth provider and subject, and TOTP secret; sets
 `anonymized_at` and `updated_at`; deletes every refresh-token row; and removes
-every current organization-admin assignment for the account. It also closes
+every current organization-admin assignment for the account. It also deletes
+invites the account claimed and any organization-request rows it submitted
+(transient onboarding data without governance-retention value), leaving
+unclaimed invites addressed to the same email untouched. It closes
 each active membership by setting `valid_to` and `updated_at` to the erasure
 timestamp while retaining the membership row, and inserts one immutable
 `core.account-erased.v1` outbox event. The event contains only a stable event
@@ -715,7 +718,7 @@ remains planned until issue #60's HTTP slice lands.
 | `POST` | `/auth/login` | Public | Starts an independent 30-day family and returns `{ accessToken, refreshToken, tokenType: "Bearer", expiresIn: 900, refreshExpiresAt }`, where `refreshExpiresAt` is ISO-8601; uses `Cache-Control: no-store` |
 | `POST` | `/auth/refresh` | Refresh credential in strict JSON body | Atomically rotates one generation and returns the same token bundle with the unchanged family expiry and `Cache-Control: no-store`; invalid credentials return a generic `401` |
 | `POST` | `/auth/logout` | Refresh credential in strict JSON body | Idempotently revokes the identified family and returns `204`; other login families and issued access tokens are unchanged |
-| `GET` | `/auth/me` | Core access token | Returns the token subject's current `{ id, email }` |
+| `GET` | `/auth/me` | Core access token | Returns the token subject's current identity and complete organization access: `{ id, name, email, organizations[] }`, with one organization entry per current organization access and every current `OWNER`/`TENANT` membership nested under its organization |
 | `POST` | `/auth/account-erasure` | Core access token and current password in strict JSON body | **Planned:** for a password-backed account, synchronously pseudonymizes the token subject, closes active memberships, removes refresh sessions and current admin assignments, durably queues VMS erasure, and returns `204` with `Cache-Control: no-store` |
 
 Missing access bearer credentials use the `Bearer realm="agora-core"`
@@ -752,6 +755,11 @@ membership(user_id, organization_id, unit_id, type, valid_from, valid_to)
 `valid_to IS NULL` means currently active. When an owner sells or a tenant
 moves out, the departing row gets `valid_to = now()` and a new row is
 inserted.
+
+`type` is exactly one of `OWNER` or `TENANT`. A user may hold memberships in
+multiple units and organizations, but may hold at most one active membership
+for a given unit. Organization administrator access is a separate
+organization-level relation and may coexist with any unit memberships.
 
 ---
 

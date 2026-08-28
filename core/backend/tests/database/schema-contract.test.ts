@@ -47,7 +47,8 @@ after(async () => {
 
 const expectedColumnSpecs: Record<string, string> = {
   account_erasure_deliveries:
-    "event_id:uuid status:account_erasure_delivery_status",
+    "event_id:uuid status:account_erasure_delivery_status " +
+    "next_attempt_at:timestamptz attempt_count:int4 last_error_code:varchar",
   account_erasure_events:
     "id:uuid type:varchar schema_version:int4 subject_id:uuid erased_at:timestamptz",
   attachments:
@@ -144,7 +145,16 @@ const requiredColumns = new Set([
   "organization_requests.requester_user_id",
   "organization_requests.organization_name",
   "organization_requests.status",
+  "account_erasure_deliveries.next_attempt_at",
+  "account_erasure_deliveries.attempt_count",
 ]);
+
+const expectedColumnDefaults: Record<string, string> = {
+  "account_erasure_deliveries.next_attempt_at": "CURRENT_TIMESTAMP",
+  "account_erasure_deliveries.attempt_count": "0",
+  "invites.status": "'PENDING'::invite_status",
+  "organization_requests.status": "'PENDING'::organization_request_status",
+};
 
 test("migration matches the approved tables, columns, keys, and types", async () => {
   const columns = await pool.query<{
@@ -186,14 +196,11 @@ test("migration matches the approved tables, columns, keys, and types", async ()
   for (const column of columns.rows) {
     const columnKey = `${column.tableName}.${column.columnName}`;
 
-    const expectedDefault: string | null =
-      columnKey === "invites.status"
-        ? "'PENDING'::invite_status"
-        : columnKey === "organization_requests.status"
-          ? "'PENDING'::organization_request_status"
-          : null;
-
-    assert.equal(column.columnDefault, expectedDefault);
+    assert.equal(
+      column.columnDefault,
+      expectedColumnDefaults[columnKey] ?? null,
+      `unexpected default for ${columnKey}`,
+    );
     assert.equal(
       column.isNullable,
       requiredColumns.has(columnKey) ? "NO" : "YES",
@@ -375,7 +382,7 @@ test("migration defines the approved foreign-key relationships", async () => {
 
 test("migration defines the authentication lookup indexes", async () => {
   const expectedIndexNames = [
-    "account_erasure_deliveries_status_event_id_idx",
+    "account_erasure_deliveries_status_next_attempt_event_id_idx",
     "account_erasure_events_subject_id_key",
     "invites_email_idx",
     "invites_organization_id_email_pending_key",
@@ -435,8 +442,8 @@ test("migration defines the authentication lookup indexes", async () => {
       ]),
     ),
     {
-      account_erasure_deliveries_status_event_id_idx: {
-        columns: ["status", "event_id"],
+      account_erasure_deliveries_status_next_attempt_event_id_idx: {
+        columns: ["status", "next_attempt_at", "event_id"],
         isUnique: false,
         tableName: "account_erasure_deliveries",
       },

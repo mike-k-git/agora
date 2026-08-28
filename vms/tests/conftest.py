@@ -1,3 +1,4 @@
+import asyncio
 import os
 import uuid
 from decimal import Decimal
@@ -82,6 +83,7 @@ async def chain():
         Account.from_key(settings.anchor_wallet_private_key).address,
     )
     app.state.w3, app.state.contract = w3, contract
+    app.state.nonce_lock = asyncio.Lock()
     try:
         yield w3
     finally:

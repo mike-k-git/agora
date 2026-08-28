@@ -17,6 +17,28 @@ export interface RegisteredUser {
   email: string;
 }
 
+export interface CurrentUserMembership {
+  membershipId: string;
+  unit: string | null;
+  unitId: string | null;
+  unitRole: "OWNER" | "TENANT";
+}
+
+export interface CurrentUserOrganization {
+  organizationId: string;
+  organizationName: string | null;
+  organizationAddress: string | null;
+  isAdmin: boolean;
+  memberships: CurrentUserMembership[];
+}
+
+export interface CurrentUser {
+  id: string;
+  name: string | null;
+  email: string;
+  organizations: CurrentUserOrganization[];
+}
+
 export interface TokenBundleResult {
   accessToken: string;
   refreshToken: string;
@@ -30,7 +52,7 @@ export interface AuthService {
   logout(refreshToken: string): Promise<void>;
   eraseAccount(userId: string, password: string): Promise<void>;
   verifyAccessToken(token: string): Promise<string>;
-  getCurrentUser(userId: string): Promise<RegisteredUser | null>;
+  getCurrentUser(userId: string): Promise<CurrentUser | null>;
 }
 
 interface AuthServiceDependencies {
@@ -218,7 +240,94 @@ export function createAuthService({
         return null;
       }
 
-      return { id: user.id, email: user.email };
+      const access = await repository.findUserOrganizationAccess(
+        userId,
+        now(),
+      );
+
+      const organizations = new Map<string, CurrentUserOrganization>();
+
+      const ensureOrganization = (
+        organizationId: string,
+        organizationName: string | null,
+        organizationAddress: string | null,
+      ): CurrentUserOrganization => {
+        const existing = organizations.get(organizationId);
+
+        if (existing !== undefined) {
+          return existing;
+        }
+
+        const organization: CurrentUserOrganization = {
+          organizationId,
+          organizationName,
+          organizationAddress,
+          isAdmin: false,
+          memberships: [],
+        };
+        organizations.set(organizationId, organization);
+        return organization;
+      };
+
+      for (const membership of access.memberships) {
+        const orgId = membership.organizationId;
+
+        if (orgId === null) {
+          continue;
+        }
+
+        ensureOrganization(
+          orgId,
+          membership.organizationName,
+          membership.organizationAddress,
+        ).memberships.push({
+          membershipId: membership.membershipId,
+          unitRole: membership.type,
+          unit: membership.unitNumber,
+          unitId: membership.unitId,
+        });
+      }
+
+      for (const admin of access.admins) {
+        const orgId = admin.organizationId;
+
+        if (orgId === null) {
+          continue;
+        }
+
+        ensureOrganization(
+          orgId,
+          admin.organizationName,
+          admin.organizationAddress,
+        ).isAdmin = true;
+      }
+
+      const nameParts = [user.firstName, user.lastName].filter(
+        (part) => part !== null && part !== "",
+      );
+      const name = nameParts.length === 0 ? null : nameParts.join(" ");
+
+      return {
+        id: user.id,
+        name,
+        email: user.email,
+        organizations: [...organizations.values()]
+          .map((organization) => ({
+            ...organization,
+            memberships: [...organization.memberships].sort(
+              (left, right) =>
+                (left.unit ?? "").localeCompare(right.unit ?? "") ||
+                (left.unitId ?? "").localeCompare(right.unitId ?? "") ||
+                left.membershipId.localeCompare(right.membershipId),
+            ),
+          }))
+          .sort(
+            (left, right) =>
+              (left.organizationName ?? "").localeCompare(
+                right.organizationName ?? "",
+              ) || left.organizationId.localeCompare(right.organizationId),
+          ),
+      };
     },
   };
 }
