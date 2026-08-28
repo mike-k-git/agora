@@ -8,6 +8,7 @@ import {
   type DatabaseClient,
 } from "../../src/database/prisma";
 import { getPostgresErrorCode } from "../../src/database/errors";
+import { createAccountErasureDeliveryRepository } from "../../src/modules/auth/erasure-delivery-repository";
 import { createAuthRepository } from "../../src/modules/auth/repository";
 import { createRefreshCredentialService } from "../../src/modules/auth/refresh-credential";
 import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
@@ -567,6 +568,65 @@ test("an erasure event cannot commit without durable delivery state", async () =
   }
 });
 
+test("delivery claims lease pending events and makes a second worker skip the lease", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const createdAt = new Date("2026-08-12T13:00:00.000Z");
+  const fixture = await createFixture(database, createdAt);
+  const repository = createAccountErasureDeliveryRepository(database.prisma);
+  const leaseUntil = new Date(createdAt.getTime() + 60_000);
+
+  try {
+    await database.prisma.accountErasureEvent.create({
+      data: {
+        id: fixture.eventId,
+        type: "core.account-erased.v1",
+        schemaVersion: 1,
+        subjectId: fixture.userId,
+        erasedAt: createdAt,
+        delivery: {
+          create: {
+            status: "PENDING",
+            nextAttemptAt: createdAt,
+            attemptCount: 0,
+          },
+        },
+      },
+    });
+
+    const first = await repository.claimPending(10, createdAt, leaseUntil);
+    assert.equal(first.length, 1);
+    assert.equal(first[0]?.eventId, fixture.eventId);
+    assert.equal(first[0]?.subjectId, fixture.userId);
+    assert.equal(first[0]?.attemptCount, 0);
+
+    const second = await repository.claimPending(10, createdAt, leaseUntil);
+    assert.deepEqual(second, []);
+
+    const leased = await database.prisma.accountErasureDelivery.findUniqueOrThrow({
+      where: { eventId: fixture.eventId },
+    });
+    assert.equal(leased.attemptCount, 1);
+    assert.equal(leased.nextAttemptAt.getTime(), leaseUntil.getTime());
+
+    await repository.markDelivered(fixture.eventId);
+    const delivered =
+      await database.prisma.accountErasureDelivery.findUniqueOrThrow({
+        where: { eventId: fixture.eventId },
+      });
+    assert.equal(delivered.status, "DELIVERED");
+
+    assert.equal(
+      await repository.requeueTerminal(fixture.eventId, createdAt),
+      true,
+    );
+    const replay = await repository.claimPending(10, createdAt, leaseUntil);
+    assert.equal(replay.length, 1);
+  } finally {
+    await deleteFixture(database, fixture);
+    await database.disconnect();
+  }
+});
+
 test("account erasure rolls back when immutable enqueue fails", async () => {
   const database = createDatabaseClient(databaseUrl);
   const createdAt = new Date("2026-08-12T13:00:00.000Z");
@@ -581,7 +641,13 @@ test("account erasure rolls back when immutable enqueue fails", async () => {
         schemaVersion: 1,
         subjectId: fixture.userId,
         erasedAt: createdAt,
-        delivery: { create: { status: "PENDING" } },
+        delivery: {
+          create: {
+            status: "PENDING",
+            nextAttemptAt: createdAt,
+            attemptCount: 0,
+          },
+        },
       },
     });
 

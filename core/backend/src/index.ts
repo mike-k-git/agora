@@ -2,6 +2,8 @@ import { buildApp } from "./app";
 import { getEnvironment } from "./config/environment";
 import { createDatabaseClient } from "./database/prisma";
 import { createRefreshCleanupService } from "./modules/auth/cleanup";
+import { createErasureDeliveryService } from "./modules/auth/erasure-delivery";
+import { createAccountErasureDeliveryRepository } from "./modules/auth/erasure-delivery-repository";
 import { createAccessTokenService } from "./modules/auth/access-token";
 import { createPasswordService } from "./modules/auth/password";
 import { createRefreshCredentialService } from "./modules/auth/refresh-credential";
@@ -16,6 +18,7 @@ import { createOrganizationRequestsRepository } from "./modules/organization-req
 import { createOrganizationRequestsService } from "./modules/organization-requests/service";
 import { createOrganizationsRepository } from "./modules/organizations/repository";
 import { createOrganizationsService } from "./modules/organizations/service";
+import { createVmsErasureClient } from "./modules/auth/vms-erasure-client";
 
 async function start(): Promise<void> {
   const environment = getEnvironment();
@@ -67,6 +70,26 @@ async function start(): Promise<void> {
     enabled: environment.REFRESH_CLEANUP_ENABLED,
     logger: app.log,
   });
+  const erasureDelivery =
+    environment.ERASURE_DELIVERY_ENABLED &&
+    environment.VMS_URL !== undefined &&
+    environment.VMS_SERVICE_PRIVATE_KEY_BASE64 !== undefined
+      ? createErasureDeliveryService({
+          repository: createAccountErasureDeliveryRepository(database.prisma),
+          client: createVmsErasureClient({
+            baseUrl: environment.VMS_URL,
+            privateKeyBase64: environment.VMS_SERVICE_PRIVATE_KEY_BASE64,
+            issuer: "core",
+            requestTimeoutMs: environment.ERASURE_DELIVERY_REQUEST_TIMEOUT_MS,
+          }),
+          logger: app.log,
+          intervalSeconds: environment.ERASURE_DELIVERY_INTERVAL_SECONDS,
+          batchSize: environment.ERASURE_DELIVERY_BATCH_SIZE,
+          leaseSeconds: environment.ERASURE_DELIVERY_LEASE_SECONDS,
+          maxBackoffSeconds: environment.ERASURE_DELIVERY_MAX_BACKOFF_SECONDS,
+          enabled: true,
+        })
+      : undefined;
   let shutdownStarted = false;
 
   async function shutdown(signal: NodeJS.Signals): Promise<void> {
@@ -81,6 +104,13 @@ async function start(): Promise<void> {
       await refreshCleanup.stop();
     } catch (error) {
       app.log.error({ err: error }, "Refresh cleanup shutdown failed");
+      process.exitCode = 1;
+    }
+
+    try {
+      await erasureDelivery?.stop();
+    } catch (error) {
+      app.log.error({ err: error }, "Account erasure delivery shutdown failed");
       process.exitCode = 1;
     }
 
@@ -109,6 +139,7 @@ async function start(): Promise<void> {
   try {
     await app.listen({ host: "0.0.0.0", port: environment.PORT });
     refreshCleanup.start();
+    erasureDelivery?.start();
   } catch (error) {
     app.log.error({ err: error }, "Core backend startup failed");
     await database.disconnect();
