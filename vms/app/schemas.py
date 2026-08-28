@@ -3,7 +3,7 @@ import re
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Any, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_serializer
 from pydantic.alias_generators import to_camel
@@ -36,7 +36,7 @@ class BallotCreate(BaseModel):
 
 
 class BallotReceipt(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)
 
     motion_id: uuid.UUID
     unit_id: uuid.UUID
@@ -103,7 +103,7 @@ class TxHash(BaseModel):
     tx_hash: str
 
 
-def _reject_uppercase(v: Any) -> Any:
+def _reject_uppercase(v: object) -> object:
     if isinstance(v, str) and v != str(uuid.UUID(v)):
         raise ValueError("uuid must be lowercase and hyphenated")
     return v
@@ -112,12 +112,12 @@ def _reject_uppercase(v: Any) -> Any:
 LowercaseUUID = Annotated[uuid.UUID, BeforeValidator(_reject_uppercase)]
 
 
-def _reject_malformed_erased_at(v: Any) -> Any:
+def _reject_malformed_erased_at(v: object) -> object:
     if isinstance(v, str):
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", v):
             raise ValueError("timestamp must be formatted as 2026-08-11T10:00:00.000Z")
         try:
-            datetime.strptime(v, "%Y-%m-%dT%H:%M:%S.%fZ")
+            _ = datetime.strptime(v, "%Y-%m-%dT%H:%M:%S.%fZ")
         except ValueError as exc:
             raise ValueError("timestamp must be valid date time") from exc
     return v
@@ -127,7 +127,7 @@ FormattedErasedAt = Annotated[str, BeforeValidator(_reject_malformed_erased_at)]
 
 
 class AccountErased(BaseModel):
-    model_config = ConfigDict(
+    model_config: ClassVar[ConfigDict] = ConfigDict(
         alias_generator=to_camel, populate_by_name=False, extra="forbid"
     )
 

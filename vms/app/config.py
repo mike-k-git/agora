@@ -1,5 +1,6 @@
 from datetime import timedelta
 from pathlib import Path
+from typing import ClassVar
 
 from eth_typing import ChecksumAddress
 from pydantic import (
@@ -32,7 +33,9 @@ class TokenPolicy(BaseModel):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore", env_nested_delimiter="__")
+    model_config: ClassVar[SettingsConfigDict] = SettingsConfigDict(
+        extra="ignore", env_nested_delimiter="__"
+    )
 
     database_dsn: PostgresDsn = Field(
         default=...,

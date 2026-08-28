@@ -1,6 +1,7 @@
 import uuid
+from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
-from typing import Iterable, Mapping, Sequence, assert_never
+from typing import assert_never
 
 from app.merkle import WEIGHT_QUANT, canonical_weight
 from app.models import BallotEvent, Choice, Outcome, QuorumBasis

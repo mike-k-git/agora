@@ -16,6 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.schema import SchemaItem
 
 from app.db import Base
 
@@ -46,7 +47,7 @@ class Outcome(enum.StrEnum):
 
 
 class Motion(Base):
-    __tablename__ = "motion"
+    __tablename__: str = "motion"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     threshold: Mapped[Decimal] = mapped_column(Numeric(5, 4))
@@ -60,8 +61,8 @@ class Motion(Base):
 
 
 class RosterEntry(Base):
-    __tablename__ = "roster_entry"
-    __table_args__ = (
+    __tablename__: str = "roster_entry"
+    __table_args__: tuple[SchemaItem, ...] = (
         UniqueConstraint("motion_id", "user_id", name="uc_roster_user_idempotency"),
         Index("ix_roster_entry_user_id", "user_id"),
     )
@@ -74,7 +75,7 @@ class RosterEntry(Base):
 
 
 class RosterCommitment(Base):
-    __tablename__ = "roster_commitment"
+    __tablename__: str = "roster_commitment"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     motion_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("motion.id"), unique=True)
@@ -87,7 +88,7 @@ class RosterCommitment(Base):
 
 
 class BallotEvent(Base):
-    __tablename__ = "ballot_event"
+    __tablename__: str = "ballot_event"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     motion_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("motion.id"))
@@ -104,7 +105,7 @@ class BallotEvent(Base):
 
 
 class Decision(Base):
-    __tablename__ = "decision"
+    __tablename__: str = "decision"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     motion_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("motion.id"), unique=True)
@@ -122,8 +123,10 @@ class Decision(Base):
 
 
 class ErasedSubject(Base):
-    __tablename__ = "erased_subject"
-    __table_args__ = (Index("ix_erased_subject_event_id", "event_id", unique=True),)
+    __tablename__: str = "erased_subject"
+    __table_args__: tuple[SchemaItem, ...] = (
+        Index("ix_erased_subject_event_id", "event_id", unique=True),
+    )
 
     subject_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     erased_at: Mapped[str] = mapped_column(String(24))
