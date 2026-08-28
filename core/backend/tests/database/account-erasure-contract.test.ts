@@ -26,11 +26,14 @@ if (!databaseName.endsWith("_test")) {
 
 interface Fixture {
   activeMembershipId: string;
+  claimedInviteId: string;
   closedMembershipId: string;
   eventId: string;
   email: string;
   organizationId: string;
+  organizationRequestId: string;
   passwordHash: string;
+  pendingInviteId: string;
   userId: string;
 }
 
@@ -184,6 +187,9 @@ async function createFixture(
   const unitId = randomUUID();
   const activeMembershipId = randomUUID();
   const closedMembershipId = randomUUID();
+  const claimedInviteId = randomUUID();
+  const pendingInviteId = randomUUID();
+  const organizationRequestId = randomUUID();
   const passwordHash = "$argon2id$fixture-hash";
   const email = `erase-${userId}@example.com`;
   const previouslyClosedAt = new Date(createdAt.getTime() + 10_000);
@@ -243,6 +249,47 @@ async function createFixture(
       },
     ],
   });
+  await database.prisma.invite.createMany({
+    data: [
+      {
+        id: claimedInviteId,
+        email,
+        organizationId,
+        unitId,
+        role: "OWNER",
+        tokenHash: randomUUID().replaceAll("-", ""),
+        status: "CLAIMED",
+        claimedByUserId: userId,
+        claimedAt: createdAt,
+        expiresAt: new Date(createdAt.getTime() + 3_600_000),
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        id: pendingInviteId,
+        email,
+        organizationId,
+        unitId,
+        role: "TENANT",
+        tokenHash: randomUUID().replaceAll("-", ""),
+        status: "PENDING",
+        claimedByUserId: null,
+        expiresAt: new Date(createdAt.getTime() + 3_600_000),
+        createdAt,
+        updatedAt: createdAt,
+      },
+    ],
+  });
+  await database.prisma.organizationRequest.create({
+    data: {
+      id: organizationRequestId,
+      requesterUserId: userId,
+      organizationName: "D11 request",
+      status: "PENDING",
+      createdAt,
+      updatedAt: createdAt,
+    },
+  });
   await database.prisma.refreshToken.createMany({
     data: [
       {
@@ -268,11 +315,14 @@ async function createFixture(
 
   return {
     activeMembershipId,
+    claimedInviteId,
     closedMembershipId,
     eventId: randomUUID(),
     email,
     organizationId,
+    organizationRequestId,
     passwordHash,
+    pendingInviteId,
     userId,
   };
 }
@@ -317,6 +367,12 @@ async function deleteFixture(
   });
   await database.prisma.membership.deleteMany({
     where: { userId: fixture.userId },
+  });
+  await database.prisma.invite.deleteMany({
+    where: { id: { in: [fixture.claimedInviteId, fixture.pendingInviteId] } },
+  });
+  await database.prisma.organizationRequest.deleteMany({
+    where: { id: fixture.organizationRequestId },
   });
   await database.prisma.user.deleteMany({ where: { id: fixture.userId } });
   await database.prisma.unit.deleteMany({
@@ -369,6 +425,23 @@ test("account erasure atomically pseudonymizes Core and queues one immutable eve
       }),
       0,
     );
+    assert.equal(
+      await database.prisma.invite.count({
+        where: { claimedByUserId: fixture.userId },
+      }),
+      0,
+    );
+    assert.equal(
+      await database.prisma.organizationRequest.count({
+        where: { requesterUserId: fixture.userId },
+      }),
+      0,
+    );
+    const pendingInvite = await database.prisma.invite.findUniqueOrThrow({
+      where: { id: fixture.pendingInviteId },
+    });
+    assert.equal(pendingInvite.status, "PENDING");
+    assert.equal(pendingInvite.claimedByUserId, null);
 
     const memberships = await database.prisma.membership.findMany({
       where: { userId: fixture.userId },
@@ -535,6 +608,18 @@ test("account erasure rolls back when immutable enqueue fails", async () => {
     assert.equal(
       await database.prisma.organizationAdmin.count({
         where: { userId: fixture.userId },
+      }),
+      1,
+    );
+    assert.equal(
+      await database.prisma.invite.count({
+        where: { claimedByUserId: fixture.userId },
+      }),
+      1,
+    );
+    assert.equal(
+      await database.prisma.organizationRequest.count({
+        where: { requesterUserId: fixture.userId },
       }),
       1,
     );
