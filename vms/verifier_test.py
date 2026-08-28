@@ -1,18 +1,12 @@
 # tests/verifier_test.py
-import json
-from pathlib import Path
-
 import pytest
 
+from tests.vectors import VECTORS, VectorsVerifyInclusion
 from verifier import fold_path
 
-VECTORS = json.loads(
-    (Path(__file__).cwd() / "tests/vectors/leaf_vectors.json").read_text()
-)["verify_inclusion"]
 
-
-@pytest.mark.parametrize("v", VECTORS)
-def test_fold_reproduces_root(v):
+@pytest.mark.parametrize("v", VECTORS["verify_inclusion"])
+def test_fold_reproduces_root(v: VectorsVerifyInclusion):
     got = fold_path(
         bytes.fromhex(v["leaf_hex"]),
         v["leaf_index"],
@@ -23,7 +17,7 @@ def test_fold_reproduces_root(v):
 
 
 def test_tampered_path_fails():
-    v = VECTORS[1]  # index 0, full-depth path
+    v = VECTORS["verify_inclusion"][1]  # index 0, full-depth path
     bad = [bytes.fromhex(p) for p in v["path"]]
     bad[0] = bytes([bad[0][0] ^ 1]) + bad[0][1:]  # flip one byte
     assert fold_path(
