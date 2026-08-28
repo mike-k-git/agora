@@ -17,11 +17,12 @@ current development stack is suitable for real personal data.
 
 ## Required Live Erasure
 
-- RFC D11 defines a Core erasure operation that is not implemented yet. Its
-  backend, active-account barrier, migration, durable outbox delivery, VMS
-  consumer, capability lifetime bound, and contract tests must land before the
-  real-data deployment gate can be replaced.
-- Once implemented, Core erasure removes the documented personal and sign-in
+- RFC D11's Core erasure operation is implemented through the HTTP endpoint,
+  active-account barrier, migration, durable outbox delivery, and Core
+  contract tests. The real-data deployment gate remains active until the VMS
+  consumer, capability lifetime bound, production retention/restore controls,
+  and joint verification are complete.
+- The implemented Core operation removes the documented personal and sign-in
   fields from the account row, credentials, refresh sessions, and current admin
   assignments immediately from the live database transaction and closes active
   memberships. The same transaction queues an immutable VMS erasure event; a

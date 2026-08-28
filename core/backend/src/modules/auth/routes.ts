@@ -82,6 +82,10 @@ const refreshRequestSchema = z
   .object({ refreshToken: refreshCredentialSchema })
   .strict();
 
+const accountErasureRequestSchema = z
+  .object({ password: passwordSchema })
+  .strict();
+
 const tokenBundleResponseSchema = z
   .object({
     accessToken: z.string().min(1),
@@ -102,6 +106,16 @@ const tokenBundleResponseSchema = z
   });
 
 const detailErrorSchema = z.object({ detail: z.string() }).strict();
+
+const accountErasureResponseSchema = z.null().meta({
+  headers: {
+    "Cache-Control": {
+      description: "Prevents storage of the account-erasure response.",
+      type: "string",
+      enum: ["no-store"],
+    },
+  },
+});
 
 interface AuthRouteOptions {
   auth: AuthService;
@@ -236,6 +250,41 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
     },
     async (request, reply) => {
       await auth.logout(request.body.refreshToken);
+      return reply.code(204).send(null);
+    },
+  );
+
+  app.post(
+    "/auth/account-erasure",
+    {
+      preHandler: authenticate,
+      schema: {
+        operationId: "eraseCoreAccount",
+        summary: "Erase the authenticated Core account",
+        description:
+          "Pseudonymizes the authenticated password-backed account and durably queues its VMS erasure event.",
+        tags: ["Authentication"],
+        security: [{ CoreAccessToken: [] }],
+        body: accountErasureRequestSchema,
+        response: {
+          204: accountErasureResponseSchema,
+          400: detailErrorSchema,
+          401: detailErrorSchema,
+          503: detailErrorSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const authentication = request.authentication;
+
+      if (authentication === null) {
+        throw new Error(
+          "Authentication pre-handler did not set request identity",
+        );
+      }
+
+      await auth.eraseAccount(authentication.userId, request.body.password);
+      reply.header("cache-control", "no-store");
       return reply.code(204).send(null);
     },
   );

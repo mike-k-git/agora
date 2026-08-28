@@ -996,6 +996,17 @@ test("bearer middleware distinguishes missing and invalid credentials", async ()
       url: "/auth/me",
       headers: { authorization: "Bearer token with spaces" },
     });
+    const missingErasureCredentials = await app.inject({
+      method: "POST",
+      url: "/auth/account-erasure",
+      payload: { password: "password-123" },
+    });
+    const invalidErasureToken = await app.inject({
+      method: "POST",
+      url: "/auth/account-erasure",
+      headers: { authorization: "Bearer definitely-not-a-jwt" },
+      payload: { password: "password-123" },
+    });
 
     assert.equal(missingCredentials.statusCode, 401);
     assert.equal(
@@ -1012,6 +1023,16 @@ test("bearer middleware distinguishes missing and invalid credentials", async ()
     );
     assert.equal(
       malformedBearer.headers["www-authenticate"],
+      'Bearer realm="agora-core", error="invalid_token"',
+    );
+    assert.equal(missingErasureCredentials.statusCode, 401);
+    assert.equal(
+      missingErasureCredentials.headers["www-authenticate"],
+      'Bearer realm="agora-core"',
+    );
+    assert.equal(invalidErasureToken.statusCode, 401);
+    assert.equal(
+      invalidErasureToken.headers["www-authenticate"],
       'Bearer realm="agora-core", error="invalid_token"',
     );
     assert.deepEqual(invalidToken.json(), { detail: "Not authenticated." });
@@ -1085,6 +1106,180 @@ test("GET /auth/me rejects a valid token after account anonymization", async () 
       protectedResponse.headers["www-authenticate"],
       'Bearer realm="agora-core", error="invalid_token"',
     );
+  });
+});
+
+test("POST /auth/account-erasure pseudonymizes the account and invalidates credentials", async () => {
+  await withTestApp(async ({ app, repository }) => {
+    const registrationResponse = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: {
+        email: "erase-me@example.com",
+        password: "password-123",
+      },
+    });
+    const user = registrationResponse.json<{ id: string; email: string }>();
+    const loginResponse = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: {
+        email: user.email,
+        password: "password-123",
+      },
+    });
+    const login = loginResponse.json<{
+      accessToken: string;
+      refreshToken: string;
+    }>();
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/account-erasure",
+      headers: { authorization: `Bearer ${login.accessToken}` },
+      payload: { password: "password-123" },
+    });
+
+    assert.equal(response.statusCode, 204);
+    assert.equal(response.payload, "");
+    assert.equal(response.headers["cache-control"], "no-store");
+    assert.equal(response.headers["www-authenticate"], undefined);
+    assert.equal(repository.users.get(user.id)?.email, null);
+    assert.equal(repository.users.get(user.id)?.passwordHash, null);
+    assert.notEqual(repository.users.get(user.id)?.anonymizedAt, null);
+    assert.equal(repository.refreshSessions.size, 0);
+
+    const accessResponse = await app.inject({
+      method: "GET",
+      url: "/auth/me",
+      headers: { authorization: `Bearer ${login.accessToken}` },
+    });
+    const refreshResponse = await app.inject({
+      method: "POST",
+      url: "/auth/refresh",
+      payload: { refreshToken: login.refreshToken },
+    });
+
+    assert.equal(accessResponse.statusCode, 401);
+    assert.deepEqual(accessResponse.json(), { detail: "Not authenticated." });
+    assert.equal(
+      accessResponse.headers["www-authenticate"],
+      'Bearer realm="agora-core", error="invalid_token"',
+    );
+    assert.equal(refreshResponse.statusCode, 401);
+    assert.deepEqual(refreshResponse.json(), {
+      detail: "Refresh credential is invalid.",
+    });
+    assert.equal(refreshResponse.headers["www-authenticate"], undefined);
+  });
+});
+
+test("account erasure uses a generic authorization failure without a bearer challenge", async () => {
+  await withTestApp(async ({ app, repository }) => {
+    const registrationResponse = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: {
+        email: "wrong-erasure-password@example.com",
+        password: "password-123",
+      },
+    });
+    const user = registrationResponse.json<{ id: string; email: string }>();
+    const loginResponse = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: user.email, password: "password-123" },
+    });
+    const { accessToken, refreshToken } = loginResponse.json<{
+      accessToken: string;
+      refreshToken: string;
+    }>();
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/auth/account-erasure",
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { password: "wrong-password" },
+    });
+
+    assert.equal(response.statusCode, 401);
+    assert.deepEqual(response.json(), {
+      detail: "Account erasure could not be authorized.",
+    });
+    assert.equal(response.headers["www-authenticate"], undefined);
+    assert.equal(repository.users.get(user.id)?.email, user.email);
+    assert.equal(repository.users.get(user.id)?.anonymizedAt, null);
+    assert.equal(repository.refreshSessions.size, 1);
+
+    const meResponse = await app.inject({
+      method: "GET",
+      url: "/auth/me",
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(meResponse.statusCode, 200);
+    const refreshResponse = await app.inject({
+      method: "POST",
+      url: "/auth/refresh",
+      payload: { refreshToken },
+    });
+    assert.equal(refreshResponse.statusCode, 200);
+  });
+});
+
+test("account erasure rejects malformed bodies before erasure", async () => {
+  await withTestApp(async ({ app, repository }) => {
+    const registrationResponse = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: {
+        email: "malformed-erasure@example.com",
+        password: "password-123",
+      },
+    });
+    const user = registrationResponse.json<{ id: string; email: string }>();
+    const loginResponse = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: user.email, password: "password-123" },
+    });
+    const { accessToken } = loginResponse.json<{ accessToken: string }>();
+    const invalidPayloads = [
+      {},
+      { password: "short" },
+      { password: "password-123", extra: true },
+      { password: null },
+    ];
+
+    for (const payload of invalidPayloads) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/auth/account-erasure",
+        headers: { authorization: `Bearer ${accessToken}` },
+        payload,
+      });
+
+      assert.equal(response.statusCode, 400);
+      assert.deepEqual(response.json(), {
+        detail: "The request contains invalid input.",
+      });
+    }
+
+    const malformedJson = await app.inject({
+      method: "POST",
+      url: "/auth/account-erasure",
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        "content-type": "application/json",
+      },
+      payload: '{"password":',
+    });
+
+    assert.equal(malformedJson.statusCode, 400);
+    assert.deepEqual(malformedJson.json(), {
+      detail: "The request contains invalid input.",
+    });
+    assert.equal(repository.users.get(user.id)?.anonymizedAt, null);
+    assert.equal(repository.refreshSessions.size, 1);
   });
 });
 
@@ -1478,6 +1673,13 @@ test("authentication secrets are not written to request logs", async () => {
         url: "/auth/refresh",
         payload: { refreshToken: login.refreshToken },
       });
+      const erasureResponse = await app.inject({
+        method: "POST",
+        url: "/auth/account-erasure",
+        headers: { authorization: `Bearer ${refreshed.accessToken}` },
+        payload: { password: rawPassword },
+      });
+      assert.equal(erasureResponse.statusCode, 204);
     },
     { logger: { level: "info", stream } },
   );
@@ -1514,9 +1716,14 @@ test("OpenAPI documents public session routes and bearer protection for me", asy
       assert.ok(schema.paths?.["/auth/login"]?.post);
       assert.ok(schema.paths?.["/auth/refresh"]?.post);
       assert.ok(schema.paths?.["/auth/logout"]?.post);
+      assert.ok(schema.paths?.["/auth/account-erasure"]?.post);
       assert.deepEqual(schema.paths?.["/auth/me"]?.get?.security, [
         { CoreAccessToken: [] },
       ]);
+      assert.deepEqual(
+        schema.paths?.["/auth/account-erasure"]?.post?.security,
+        [{ CoreAccessToken: [] }],
+      );
       assert.equal(
         schema.paths?.["/auth/register"]?.post?.security,
         undefined,
@@ -1526,6 +1733,9 @@ test("OpenAPI documents public session routes and bearer protection for me", asy
       assert.equal(schema.paths?.["/auth/logout"]?.post?.security, undefined);
       assert.ok(schema.paths?.["/auth/refresh"]?.post?.responses?.["401"]);
       assert.ok(schema.paths?.["/auth/logout"]?.post?.responses?.["204"]);
+      assert.ok(
+        schema.paths?.["/auth/account-erasure"]?.post?.responses?.["204"],
+      );
 
       function asRecord(
         value: unknown,
@@ -1536,11 +1746,14 @@ test("OpenAPI documents public session routes and bearer protection for me", asy
         return value as Record<string, unknown>;
       }
 
-      function assertNoStoreResponse(documentedResponse: unknown): void {
+      function assertNoStoreResponse(
+        documentedResponse: unknown,
+        description = "Prevents storage of issued credentials.",
+      ): void {
         const response = asRecord(documentedResponse, "documented response");
         const headers = asRecord(response.headers, "response headers");
         assert.deepEqual(headers["Cache-Control"], {
-          description: "Prevents storage of issued credentials.",
+          description,
           schema: { type: "string", enum: ["no-store"] },
         });
       }
@@ -1585,6 +1798,36 @@ test("OpenAPI documents public session routes and bearer protection for me", asy
       );
       assertRefreshRequest(
         schema.paths?.["/auth/logout"]?.post?.requestBody,
+      );
+      const erasureRequest = asRecord(
+        schema.paths?.["/auth/account-erasure"]?.post?.requestBody,
+        "account-erasure request",
+      );
+      const erasureContent = asRecord(
+        erasureRequest.content,
+        "account-erasure request content",
+      );
+      const erasureJson = asRecord(
+        erasureContent["application/json"],
+        "account-erasure JSON content",
+      );
+      const erasureBody = asRecord(
+        erasureJson.schema,
+        "account-erasure request body schema",
+      );
+      const erasureProperties = asRecord(
+        erasureBody.properties,
+        "account-erasure request properties",
+      );
+      assert.deepEqual(erasureBody.required, ["password"]);
+      assert.equal(erasureBody.additionalProperties, false);
+      assert.equal(
+        asRecord(erasureProperties.password, "account-erasure password").type,
+        "string",
+      );
+      assertNoStoreResponse(
+        schema.paths?.["/auth/account-erasure"]?.post?.responses?.["204"],
+        "Prevents storage of the account-erasure response.",
       );
       assert.deepEqual(schema.components?.securitySchemes?.CoreAccessToken, {
         type: "http",
