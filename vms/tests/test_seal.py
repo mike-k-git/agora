@@ -1,5 +1,6 @@
 import asyncio
 import json
+import secrets
 import shutil
 import uuid
 from datetime import UTC, datetime
@@ -9,10 +10,12 @@ from typing import Any
 
 import httpx
 import pytest
+from eth_utils.address import to_checksum_address
 from fastapi import status
 from httpx import AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from web3.exceptions import BadFunctionCallOutput
 
 from app import chain as real_chain
 from app.main import app
@@ -942,6 +945,14 @@ async def test_seal_refuses_a_roster_edited_after_open(
         d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
         assert d is None
 
+        logs = await app.state.contract.events.Committed().get_logs(
+            from_block=0,
+            argument_filters={"subjectId": real_chain.to_subject_id(motion)},
+        )
+
+        assert len(logs) == 1
+        assert logs[0]["args"]["kind"] == real_chain.Kind.ROSTER_ROOT
+
 
 async def test_seal_refuses_disagreeing_co_owner_weights(
     client, chain, sessionmaker_factory, auth_keys
@@ -1124,3 +1135,345 @@ async def test_seal_refuses_a_motion_with_no_commitment(
         },
     )
     assert len(logs) == 0
+
+
+async def test_seal_refuses_disagreeing_stored_anchor(
+    client, chain, sessionmaker_factory, auth_keys
+):
+    motion = uuid.uuid4()
+
+    roster = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as editor:
+        await editor.execute(
+            update(RosterCommitment)
+            .where(RosterCommitment.motion_id == motion)
+            .values(merkle_root=secrets.token_hex(32))
+        )
+        await editor.commit()
+
+    seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    assert seal.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert seal.json()["detail"] == "stored_anchor_disagrees"
+
+    async with sessionmaker_factory() as checker:
+        m = await checker.scalar(select(Motion).where(Motion.id == motion))
+        assert m is not None
+        assert m.motion_status == MotionStatus.open
+
+        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
+        assert d is None
+
+
+async def test_seal_refuses_tampered_roster(
+    client, chain, sessionmaker_factory, auth_keys
+):
+    motion = uuid.uuid4()
+
+    roster = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    entries = await client.get(
+        f"/motions/{motion}/roster", headers=bearer(service_token())
+    )
+    assert entries.status_code == status.HTTP_200_OK
+
+    leaves = [
+        rebuild_roster_leaf(
+            str(motion),
+            e["unit_id"],
+            "2.0000" if e["unit_id"] == str(SINGLE_UNIT_C) else e["weight"],
+        )
+        for e in entries.json()["entries"]
+    ]
+
+    async with sessionmaker_factory() as checker:
+        commitment = await checker.scalar(
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion)
+        )
+        assert commitment is not None
+        assert merkle_root(leaves) != bytes.fromhex(commitment.merkle_root)
+
+    async with sessionmaker_factory() as editor:
+        await editor.execute(
+            update(RosterEntry)
+            .where(
+                RosterEntry.motion_id == motion, RosterEntry.unit_id == SINGLE_UNIT_C
+            )
+            .values(weight=Decimal("2.0000"))
+        )
+        await editor.execute(
+            update(RosterCommitment)
+            .where(RosterCommitment.motion_id == motion)
+            .values(merkle_root=merkle_root(leaves).hex())
+        )
+        await editor.commit()
+
+    seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    assert seal.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert seal.json()["detail"] == "stored_anchor_disagrees"
+
+    async with sessionmaker_factory() as checker:
+        m = await checker.scalar(select(Motion).where(Motion.id == motion))
+        assert m is not None
+        assert m.motion_status == MotionStatus.open
+
+        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
+        assert d is None
+
+
+async def test_seal_refuses_missing_commitment_row(
+    client, chain, sessionmaker_factory, auth_keys
+):
+    motion = uuid.uuid4()
+
+    roster = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as editor:
+        await editor.execute(
+            delete(RosterCommitment).where(RosterCommitment.motion_id == motion)
+        )
+        await editor.commit()
+
+    seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    assert seal.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert seal.json()["detail"] == "no_roster_row"
+
+    async with sessionmaker_factory() as checker:
+        m = await checker.scalar(select(Motion).where(Motion.id == motion))
+        assert m is not None
+        assert m.motion_status == MotionStatus.open
+
+        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
+        assert d is None
+
+
+async def test_seal_refuses_missing_anchor_on_chain(
+    client, chain, sessionmaker_factory, auth_keys, make_motion
+):
+    motion = await make_motion()
+
+    async with sessionmaker_factory() as editor:
+        await editor.execute(
+            insert(RosterCommitment).values(
+                id=uuid.uuid4(),
+                motion_id=motion.id,
+                merkle_root=secrets.token_hex(32),
+                signature=secrets.token_hex(32),
+                anchored_tx=secrets.token_hex(32),
+            )
+        )
+        await editor.commit()
+
+    seal = await client.post(
+        f"/motions/{motion.id}/seal", headers=bearer(service_token())
+    )
+    assert seal.status_code == status.HTTP_409_CONFLICT
+    assert seal.json()["detail"] == "no_roster_commitment"
+
+    async with sessionmaker_factory() as checker:
+        m = await checker.scalar(select(Motion).where(Motion.id == motion.id))
+        assert m is not None
+        assert m.motion_status == MotionStatus.open
+
+        d = await checker.scalar(
+            select(Decision).where(Decision.motion_id == motion.id)
+        )
+        assert d is None
+
+
+async def test_seal_refuses_unreachable_node(
+    client, chain, sessionmaker_factory, auth_keys, monkeypatch
+):
+    motion = uuid.uuid4()
+
+    roster = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    async def unavailable_chain(*args, **kwargs):
+        raise real_chain.ChainUnavailableError("roster anchor unreadable")
+
+    monkeypatch.setattr(real_chain, "read_roster_anchor", unavailable_chain)
+
+    seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    assert seal.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert seal.json()["detail"] == "chain_unavailable"
+
+    async with sessionmaker_factory() as checker:
+        m = await checker.scalar(select(Motion).where(Motion.id == motion))
+        assert m is not None
+        assert m.motion_status == MotionStatus.open
+
+        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
+        assert d is None
+
+
+async def test_seal_refuses_provider_error(
+    client, chain, sessionmaker_factory, auth_keys, monkeypatch
+):
+    motion = uuid.uuid4()
+
+    roster = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    no_code_address = app.state.w3.eth.contract(
+        address=to_checksum_address("0x70997970C51812dc3A010C7d01b50e0d17dc79C8"),
+        abi=app.state.contract.abi,
+    )
+    monkeypatch.setattr(app.state, "contract", no_code_address)
+
+    with pytest.raises(
+        BadFunctionCallOutput,
+        match="is contract deployed",
+    ):
+        await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+
+    async with sessionmaker_factory() as checker:
+        m = await checker.scalar(select(Motion).where(Motion.id == motion))
+        assert m is not None
+        assert m.motion_status == MotionStatus.open
+
+        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
+        assert d is None

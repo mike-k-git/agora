@@ -380,8 +380,30 @@ async def seal(
     roster_commitment = await session.scalar(
         select(RosterCommitment).where(RosterCommitment.motion_id == motion.id)
     )
-    if roster_commitment is None:
+
+    try:
+        roster_anchor = await chain.read_roster_anchor(contract, motion_id)
+    except chain.ChainUnavailableError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail="chain_unavailable"
+        ) from exc
+
+    # on-chain check with 409 first, motion is not opened
+    # db check with 500 second, data is tampered
+    # db check with 500 third, local and on-chain anchors disagree
+    if roster_anchor == bytes(32):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="no_roster_commitment")
+
+    if roster_commitment is None:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="no_roster_row"
+        )
+
+    if bytes.fromhex(roster_commitment.merkle_root) != roster_anchor:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="stored_anchor_disagrees",
+        )
 
     roster_entries = (
         await session.scalars(
@@ -400,7 +422,7 @@ async def seal(
         roster_leaf(motion.id, unit_id, weight)
         for unit_id, weight in collapsed_units.items()
     ]
-    if not verify_root(roster_leaves, roster_commitment.merkle_root):
+    if not verify_root(roster_leaves, roster_anchor.hex()):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             detail="roster_diverged_from_anchor",
