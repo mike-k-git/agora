@@ -172,5 +172,4 @@ async def current_erasure_caller(request: Request, creds: Creds) -> str:
 
 
 CurrentUserDep = Annotated[Caller, Depends(current_caller)]
-CurrentServiceDep = Annotated[str, Depends(current_service)]
 ErasureCallerDep = Annotated[str, Depends(current_erasure_caller)]
