@@ -1,11 +1,10 @@
-import { fetchOrgUnits } from "@/lib/api/core-residents";
+import { fetchOrgUnits, readableBuildings } from "@/lib/api/core-residents";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { withScope } from "@/lib/api/handler";
 import { byBuildingThen, compareRecordNumber } from "@/lib/api/ordering";
 import type { UnitSummary } from "@/lib/api/types";
 import { upstreamAuth } from "@/lib/api/upstream";
-import { can, denialMessage, roleOf } from "@/lib/auth/permissions";
-import { ApiError, listUnits } from "@/lib/mock/store";
+import { listUnits } from "@/lib/mock/store";
 
 /**
  * The resident directory, for one building or for every building the panel
@@ -28,25 +27,9 @@ export async function GET() {
   return withScope(async (viewer) => {
     if (mockDataEnabled()) return listUnits(viewer);
 
-    // Rights are held per building — an administrator of one is an ordinary
-    // resident in every other — so the capability is resolved against each
-    // membership rather than against `viewer.role`. In the all-buildings scope
-    // `viewer.role` is the panel's coarse role (`roleOf` sees no membership and
-    // answers "admin"), which would wave through buildings where this account
-    // administers nothing.
-    const managed = viewer.memberships.filter((m) =>
-      can(roleOf(viewer.panel, m), "resident:view"),
-    );
-
-    // Nothing to read anywhere is a refusal, not an empty directory: an empty
-    // list would tell a resident their building has no units in it.
-    if (managed.length === 0) {
-      throw new ApiError(403, denialMessage("resident:view"));
-    }
-
     const auth = await upstreamAuth(viewer);
     const perBuilding = await Promise.all(
-      managed.map((membership) => fetchOrgUnits(membership, auth)),
+      readableBuildings(viewer).map((membership) => fetchOrgUnits(membership, auth)),
     );
 
     return byBuildingThen<UnitSummary>(perBuilding.flat(), (a, b) =>

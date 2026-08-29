@@ -3,8 +3,10 @@ import "server-only";
 import { z } from "zod";
 
 import { compareRecordNumber } from "@/lib/api/ordering";
-import type { OrgMembership, UnitSummary } from "@/lib/api/types";
+import type { OrgMembership, UnitDetail, UnitSummary } from "@/lib/api/types";
 import { proxyJson } from "@/lib/api/upstream";
+import { can, denialMessage, roleOf } from "@/lib/auth/permissions";
+import type { ScopedViewer } from "@/lib/auth/viewer";
 import { t } from "@/lib/i18n";
 import { ApiError } from "@/lib/mock/store";
 
@@ -136,6 +138,77 @@ function toUnitSummary(
 }
 
 /**
+ * The buildings this request may read the directory of.
+ *
+ * Rights are held per building — an administrator of one is an ordinary
+ * resident in every other — so the capability is resolved against each
+ * membership rather than against `viewer.role`. In the all-buildings scope
+ * `viewer.role` is the panel's coarse role (`roleOf` sees no membership and
+ * answers "admin"), which would wave through buildings where this account
+ * administers nothing.
+ *
+ * Nothing readable anywhere is a refusal, not an empty directory: an empty list
+ * would tell a resident their building has no units in it.
+ */
+export function readableBuildings(viewer: ScopedViewer): OrgMembership[] {
+  const managed = viewer.memberships.filter((membership) =>
+    can(roleOf(viewer.panel, membership), "resident:view"),
+  );
+
+  if (managed.length === 0) {
+    throw new ApiError(403, denialMessage("resident:view"));
+  }
+
+  return managed;
+}
+
+type OrganizationDetail = z.infer<typeof organizationDetailSchema>;
+
+function orgPathOf(orgId: string): string {
+  return `/organizations/${encodeURIComponent(orgId)}`;
+}
+
+async function fetchOrganization(
+  orgId: string,
+  auth: { accessToken?: string },
+): Promise<OrganizationDetail> {
+  const path = orgPathOf(orgId);
+  return parse(organizationDetailSchema, await proxyJson<unknown>(path, auth), `GET ${path}`);
+}
+
+async function fetchMemberships(
+  orgId: string,
+  auth: { accessToken?: string },
+): Promise<CoreMembership[]> {
+  const path = `${orgPathOf(orgId)}/memberships`;
+  return parse(z.array(membershipSchema), await proxyJson<unknown>(path, auth), `GET ${path}`);
+}
+
+/**
+ * The session's name for a building wins over the upstream one: it is what the
+ * switcher shows, and a badge that disagrees with the switcher reads as two
+ * different buildings.
+ */
+function orgRefOf(membership: OrgMembership, detail: OrganizationDetail) {
+  return { id: membership.orgId, name: membership.orgName || (detail.name ?? "") };
+}
+
+/** Occupants of each unit that are in force right now, keyed by unit. */
+function occupantsByUnit(
+  memberships: CoreMembership[],
+  now = Date.now(),
+): Map<string, CoreMembership[]> {
+  const byUnit = new Map<string, CoreMembership[]>();
+  for (const record of memberships) {
+    if (record.unitId === null || !inForce(record, now)) continue;
+    const bucket = byUnit.get(record.unitId);
+    if (bucket) bucket.push(record);
+    else byUnit.set(record.unitId, [record]);
+  }
+  return byUnit;
+}
+
+/**
  * The resident directory of one building, ordered by unit number.
  *
  * The two upstream reads are issued together: they are independent, and one
@@ -147,35 +220,72 @@ export async function fetchOrgUnits(
   membership: OrgMembership,
   auth: { accessToken?: string },
 ): Promise<UnitSummary[]> {
-  const orgPath = `/organizations/${encodeURIComponent(membership.orgId)}`;
-
-  const [detailBody, membershipsBody] = await Promise.all([
-    proxyJson<unknown>(orgPath, auth),
-    proxyJson<unknown>(`${orgPath}/memberships`, auth),
+  const [detail, memberships] = await Promise.all([
+    fetchOrganization(membership.orgId, auth),
+    fetchMemberships(membership.orgId, auth),
   ]);
 
-  const detail = parse(organizationDetailSchema, detailBody, `GET ${orgPath}`);
-  const memberships = parse(
-    z.array(membershipSchema),
-    membershipsBody,
-    `GET ${orgPath}/memberships`,
-  );
-
-  // The session's name for the building wins over the upstream one: it is what
-  // the switcher shows, and a badge that disagrees with the switcher reads as
-  // two different buildings.
-  const org = { id: membership.orgId, name: membership.orgName || (detail.name ?? "") };
-
-  const now = Date.now();
-  const byUnit = new Map<string, CoreMembership[]>();
-  for (const record of memberships) {
-    if (record.unitId === null || !inForce(record, now)) continue;
-    const bucket = byUnit.get(record.unitId);
-    if (bucket) bucket.push(record);
-    else byUnit.set(record.unitId, [record]);
-  }
+  const org = orgRefOf(membership, detail);
+  const byUnit = occupantsByUnit(memberships);
 
   return detail.units
     .map((unit) => toUnitSummary(unit, org, byUnit.get(unit.id) ?? []))
     .sort((a, b) => compareRecordNumber(a.unitNumber, b.unitNumber));
+}
+
+/**
+ * One unit, for the detail screen.
+ *
+ * `GET /units/{unitId}` does not exist upstream — `PATCH` and `DELETE` on that
+ * path do, the read does not — so the unit is found the same way the directory
+ * is assembled, from the building it belongs to.
+ *
+ * **Which building that is, is not in the request.** The browser passes a unit
+ * id and nothing else (`docs/BACKEND-CONTRACT.md` §3.2), so the search runs over
+ * the buildings the session may read: their unit lists are fetched together,
+ * and only the building that actually contains the unit is asked for its
+ * occupants. That is one round trip per readable building plus one, rather than
+ * two per building, and it is why the two reads are not issued together here.
+ *
+ * A unit in a building the viewer cannot read is a `404`, not a `403`: saying
+ * "you may not see this one" confirms it exists, and cross-building lookups are
+ * answered as absence (§3.3).
+ */
+export async function fetchUnitDetail(
+  memberships: OrgMembership[],
+  unitId: string,
+  auth: { accessToken?: string },
+): Promise<UnitDetail> {
+  const details = await Promise.all(
+    memberships.map((membership) => fetchOrganization(membership.orgId, auth)),
+  );
+
+  const index = details.findIndex((detail) =>
+    detail.units.some((unit) => unit.id === unitId),
+  );
+  if (index === -1) {
+    throw new ApiError(404, "Unit not found.");
+  }
+
+  const membership = memberships[index];
+  const detail = details[index];
+  const unit = detail.units.find((candidate) => candidate.id === unitId);
+  if (!unit) {
+    throw new ApiError(404, "Unit not found.");
+  }
+
+  const occupants = occupantsByUnit(await fetchMemberships(membership.orgId, auth));
+
+  return {
+    ...toUnitSummary(unit, orgRefOf(membership, detail), occupants.get(unitId) ?? []),
+    // Any tenure of the viewer's in this unit makes it theirs. Someone holding
+    // two units sees both marked, and an owner who also rents it is still its
+    // occupant.
+    isOwnUnit: membership.units.some((tenure) => tenure.unitId === unitId),
+    // Motions do not exist upstream at all, so there is no participation
+    // history to read and none is invented. The screen renders its empty state,
+    // which says the unit has taken part in nothing yet — true, and the only
+    // thing that can be said.
+    participation: [],
+  };
 }
