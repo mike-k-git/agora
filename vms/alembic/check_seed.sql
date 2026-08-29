@@ -46,13 +46,13 @@ VALUES ('cccccccc-0000-0000-0000-000000000001', :'motion_sealed', :'unit_1', :'u
        ('cccccccc-0000-0000-0000-000000000004', :'motion_open',   :'unit_1', :'user_x', 2.5000);
 
 
-INSERT INTO ballot_event (id, motion_id, unit_id, user_id, choice, weight, salt, leaf_hash, cast_at)
-VALUES ('eeeeeeee-0000-0000-0000-000000000001', :'motion_sealed', :'unit_1', :'user_x',
+INSERT INTO ballot_event (id, motion_id, unit_id, choice, weight, salt, leaf_hash, cast_at)
+VALUES ('eeeeeeee-0000-0000-0000-000000000001', :'motion_sealed', :'unit_1',
         'yes', 2.5000,
         'd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4',
         'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3',
         '2026-08-11T09:00:00Z'),
-       ('eeeeeeee-0000-0000-0000-000000000002', :'motion_sealed', :'unit_2', :'user_y',
+       ('eeeeeeee-0000-0000-0000-000000000002', :'motion_sealed', :'unit_2',
         'no', 1.0000,
         'd5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5',
         'c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4',
