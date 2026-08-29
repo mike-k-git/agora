@@ -516,9 +516,40 @@ export type UnitParticipation = {
   ownChoice: VoteChoice | null;
 };
 
+/**
+ * Someone invited to a unit who has not accepted yet.
+ *
+ * An invitation is not an assignment. Nobody is put into a building by another
+ * person's click: the invitation names an address and a role, and the person
+ * decides. Until they do, the unit is unchanged and this is all there is to
+ * show for it.
+ */
+export type UnitInvite = {
+  inviteId: string;
+  email: string;
+  role: ResidentRole;
+  expiresAt: string;
+};
+
+/**
+ * A freshly created invitation, and the credential that claims it.
+ *
+ * `claimToken` is returned **once**, at creation, and never again — only its
+ * hash is stored. Whoever holds it can claim the unit, under whatever account
+ * they are signed into, because the backend does not check the address it was
+ * addressed to. It is a credential, not a convenience link, and the screen that
+ * shows it says so.
+ */
+export type CreatedInvite = {
+  invite: UnitInvite;
+  claimToken: string;
+};
+
 export type UnitDetail = UnitSummary & {
   isOwnUnit: boolean;
   participation: UnitParticipation[];
+  /** Invitations to this unit that are still waiting to be accepted. */
+  pendingInvites: UnitInvite[];
 };
 
 /* ------------------------------------------------------------------ */

@@ -3,7 +3,14 @@ import "server-only";
 import { z } from "zod";
 
 import { compareRecordNumber } from "@/lib/api/ordering";
-import type { OrgMembership, UnitDetail, UnitSummary } from "@/lib/api/types";
+import type {
+  CreatedInvite,
+  OrgMembership,
+  ResidentRole,
+  UnitDetail,
+  UnitInvite,
+  UnitSummary,
+} from "@/lib/api/types";
 import { proxyJson } from "@/lib/api/upstream";
 import { can, denialMessage, roleOf } from "@/lib/auth/permissions";
 import type { ScopedViewer } from "@/lib/auth/viewer";
@@ -162,6 +169,30 @@ export function readableBuildings(viewer: ScopedViewer): OrgMembership[] {
   return managed;
 }
 
+const inviteSchema = z
+  .object({
+    id: z.string(),
+    email: z.string(),
+    unitId: z.string(),
+    role: z.enum(["OWNER", "TENANT"]),
+    status: z.enum(["PENDING", "CLAIMED", "REVOKED"]),
+    expiresAt: z.string(),
+  })
+  .loose();
+
+const createdInviteSchema = inviteSchema.extend({ claimToken: z.string() });
+
+type CoreInvite = z.infer<typeof inviteSchema>;
+
+function toUnitInvite(invite: CoreInvite): UnitInvite {
+  return {
+    inviteId: invite.id,
+    email: invite.email,
+    role: invite.role === "OWNER" ? "owner" : "tenant",
+    expiresAt: invite.expiresAt,
+  };
+}
+
 type OrganizationDetail = z.infer<typeof organizationDetailSchema>;
 
 function orgPathOf(orgId: string): string {
@@ -266,50 +297,72 @@ export async function createOrgUnit(
 }
 
 /**
- * One unit, for the detail screen.
+ * Finds which of the viewer's buildings a unit is in.
  *
- * `GET /units/{unitId}` does not exist upstream — `PATCH` and `DELETE` on that
- * path do, the read does not — so the unit is found the same way the directory
- * is assembled, from the building it belongs to.
+ * The browser sends a unit id and may not name a building
+ * (`docs/BACKEND-CONTRACT.md` §3.2), and Core has no endpoint that answers
+ * "which building is this unit in" — `GET /units/{id}` does not exist, only
+ * PATCH and DELETE do. So the buildings the session may read are asked for
+ * their unit lists at once, and the one that has it wins.
  *
- * **Which building that is, is not in the request.** The browser passes a unit
- * id and nothing else (`docs/BACKEND-CONTRACT.md` §3.2), so the search runs over
- * the buildings the session may read: their unit lists are fetched together,
- * and only the building that actually contains the unit is asked for its
- * occupants. That is one round trip per readable building plus one, rather than
- * two per building, and it is why the two reads are not issued together here.
- *
- * A unit in a building the viewer cannot read is a `404`, not a `403`: saying
+ * A unit in a building the viewer cannot read is `404`, not `403`: saying
  * "you may not see this one" confirms it exists, and cross-building lookups are
  * answered as absence (§3.3).
+ */
+async function findUnitBuilding(
+  memberships: OrgMembership[],
+  unitId: string,
+  auth: { accessToken?: string },
+): Promise<{
+  membership: OrgMembership;
+  detail: OrganizationDetail;
+  unit: OrganizationDetail["units"][number];
+}> {
+  const details = await Promise.all(
+    memberships.map((membership) => fetchOrganization(membership.orgId, auth)),
+  );
+
+  for (const [index, detail] of details.entries()) {
+    const unit = detail.units.find((candidate) => candidate.id === unitId);
+    if (unit) return { membership: memberships[index], detail, unit };
+  }
+
+  throw new ApiError(404, "Unit not found.");
+}
+
+async function fetchInvites(
+  orgId: string,
+  auth: { accessToken?: string },
+): Promise<CoreInvite[]> {
+  const path = `${orgPathOf(orgId)}/invites`;
+  return parse(z.array(inviteSchema), await proxyJson<unknown>(path, auth), `GET ${path}`);
+}
+
+/**
+ * One unit, for the detail screen.
+ *
+ * Assembled rather than proxied, from the building that turns out to hold it:
+ * its occupants come from the membership list and its outstanding invitations
+ * from the invite list, both of which are per building and admin-only.
  */
 export async function fetchUnitDetail(
   memberships: OrgMembership[],
   unitId: string,
   auth: { accessToken?: string },
 ): Promise<UnitDetail> {
-  const details = await Promise.all(
-    memberships.map((membership) => fetchOrganization(membership.orgId, auth)),
-  );
+  const { membership, detail, unit } = await findUnitBuilding(memberships, unitId, auth);
 
-  const index = details.findIndex((detail) =>
-    detail.units.some((unit) => unit.id === unitId),
-  );
-  if (index === -1) {
-    throw new ApiError(404, "Unit not found.");
-  }
-
-  const membership = memberships[index];
-  const detail = details[index];
-  const unit = detail.units.find((candidate) => candidate.id === unitId);
-  if (!unit) {
-    throw new ApiError(404, "Unit not found.");
-  }
-
-  const occupants = occupantsByUnit(await fetchMemberships(membership.orgId, auth));
+  const [memberRows, invites] = await Promise.all([
+    fetchMemberships(membership.orgId, auth),
+    fetchInvites(membership.orgId, auth),
+  ]);
 
   return {
-    ...toUnitSummary(unit, orgRefOf(membership, detail), occupants.get(unitId) ?? []),
+    ...toUnitSummary(
+      unit,
+      orgRefOf(membership, detail),
+      occupantsByUnit(memberRows).get(unitId) ?? [],
+    ),
     // Any tenure of the viewer's in this unit makes it theirs. Someone holding
     // two units sees both marked, and an owner who also rents it is still its
     // occupant.
@@ -319,5 +372,69 @@ export async function fetchUnitDetail(
     // which says the unit has taken part in nothing yet — true, and the only
     // thing that can be said.
     participation: [],
+    pendingInvites: invites
+      .filter((invite) => invite.unitId === unitId && invite.status === "PENDING")
+      .map(toUnitInvite),
   };
+}
+
+/**
+ * Invites somebody to a unit.
+ *
+ * This is what "assign a resident" actually is against Core, and the difference
+ * is not cosmetic. `POST /organizations/{id}/memberships` — the endpoint that
+ * would place a person directly — takes a **`userId`**, and nothing in the API
+ * turns an email into one: there is no lookup endpoint, and the membership list
+ * serializes `userEmail` without the id. An administrator knows the person by
+ * their address, so the invitation is the only path that exists.
+ *
+ * It is also the more honest one. Somebody joining a building accepts; they are
+ * not placed in it by another person's click.
+ *
+ * The claim token comes back once and is never retrievable again, so the caller
+ * has to put it in front of the administrator immediately.
+ */
+export async function createUnitInvite(
+  memberships: OrgMembership[],
+  unitId: string,
+  input: { email: string; role: ResidentRole },
+  auth: { accessToken?: string },
+): Promise<CreatedInvite> {
+  const { membership } = await findUnitBuilding(memberships, unitId, auth);
+  const path = `${orgPathOf(membership.orgId)}/invites`;
+
+  const body = await proxyJson<unknown>(path, {
+    ...auth,
+    method: "POST",
+    body: JSON.stringify({
+      email: input.email,
+      unitId,
+      role: input.role === "owner" ? "OWNER" : "TENANT",
+    }),
+  });
+
+  const created = parse(createdInviteSchema, body, `POST ${path}`);
+  return { invite: toUnitInvite(created), claimToken: created.claimToken };
+}
+
+/**
+ * Withdraws an invitation that has not been accepted.
+ *
+ * Upstream this is `DELETE /invites/{id}`, which needs no building — the id is
+ * enough, and Core checks that the caller administers the invite's own
+ * organization. The unit is still resolved first so that the same access rule
+ * as everything else on this screen decides whether the request happens at all.
+ */
+export async function revokeUnitInvite(
+  memberships: OrgMembership[],
+  unitId: string,
+  inviteId: string,
+  auth: { accessToken?: string },
+): Promise<void> {
+  await findUnitBuilding(memberships, unitId, auth);
+
+  await proxyJson<unknown>(`/invites/${encodeURIComponent(inviteId)}`, {
+    ...auth,
+    method: "DELETE",
+  });
 }

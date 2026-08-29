@@ -94,8 +94,9 @@ Legend: ✅ wired and working · 🟡 wired, upstream incomplete · ❌ upstream
 | — | — | `GET /auth/me` | ✅ returns the account and every building it may act in; read again on each building and panel switch |
 | `register` (Server Action) | — | `POST /auth/register` | 🟡 creates an account with no membership. Invite claim exists upstream, not wired |
 | `getUnits` | `/api/residents` | `GET /organizations/{id}` + `/memberships` | 🟡 no weight, no name, no status |
-| `getUnit` | `/api/residents/{unitId}` | `GET /units/{unitId}` | ❌ only PATCH/DELETE exist |
-| `assignResident` | `/api/residents/{unitId}/{role}` | `PUT /units/{unitId}/{role}` | ❌ Core uses `POST /organizations/{id}/memberships` |
+| `getUnit` | `/api/residents/{unitId}` | `GET /organizations/{id}` + `/memberships` + `/invites` | ✅ assembled; `GET /units/{id}` does not exist |
+| `inviteResident` | `/api/residents/{unitId}/invites` | `POST /organizations/{id}/invites` | ✅ the only path there is — see §2 |
+| `revokeInvite` | `/api/residents/{unitId}/invites/{id}` | `DELETE /invites/{id}` | ✅ |
 | `removeResident` | `/api/residents/{unitId}/{role}` | `DELETE /units/{unitId}/{role}` | ❌ Core uses `PATCH /memberships/{id}` |
 | `getSession` | `/api/session` | — | ✅ local, reads the cookie |
 | `getDashboard` | `/api/dashboard` | `GET /dashboard` | ❌ |

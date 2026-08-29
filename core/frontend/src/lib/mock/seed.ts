@@ -220,6 +220,47 @@ export const units: UnitRecord[] = [
 ];
 
 /* ------------------------------------------------------------------ */
+/* Invitations                                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * An invitation to a unit, waiting to be accepted.
+ *
+ * The demo keeps the whole token rather than a hash of it, because there is
+ * nothing here to protect: the store lives in one process, resets on restart,
+ * and its accounts are printed on the sign-in page. Core hashes it, and the
+ * shape of the flow is the same either way.
+ */
+export type InviteRecord = {
+  id: string;
+  organizationId: string;
+  unitId: string;
+  email: string;
+  role: "OWNER" | "TENANT";
+  status: "PENDING" | "CLAIMED" | "REVOKED";
+  token: string;
+  expiresAt: string;
+  createdAt: string;
+};
+
+export const invites: InviteRecord[] = [
+  // 4B is the vacant unit of Building 1, and this is somebody being asked to
+  // take it. It exists so the administrator's screen has a waiting invitation
+  // to show without one having to be created first.
+  {
+    id: "i-1",
+    organizationId: BUILDING_1,
+    unitId: "u-8",
+    email: "berta@agora.test",
+    role: "OWNER",
+    status: "PENDING",
+    token: "qX3mJ8vLpR2sT7wY0zA5bC9dE4fG1hI6jK8lM3nO2pQ",
+    expiresAt: at(6),
+    createdAt: at(-1),
+  },
+];
+
+/* ------------------------------------------------------------------ */
 /* Clauses                                                             */
 /* ------------------------------------------------------------------ */
 

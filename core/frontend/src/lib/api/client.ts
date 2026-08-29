@@ -5,6 +5,7 @@ import type {
   ChatAnswer,
   ClauseDetail,
   ClauseSummary,
+  CreatedInvite,
   CreateMotionInput,
   CreateProposalInput,
   CreateUnitInput,
@@ -159,10 +160,11 @@ export const api = {
   createUnit: (input: CreateUnitInput) =>
     post<UnitSummary>("/api/residents", input),
   getUnit: (unitId: string) => request<UnitDetail>(`/api/residents/${unitId}`),
-  assignResident: (unitId: string, role: ResidentRole, email: string) =>
-    request<UnitDetail>(`/api/residents/${unitId}/${role}`, {
-      method: "PUT",
-      body: JSON.stringify({ email }),
+  inviteResident: (unitId: string, role: ResidentRole, email: string) =>
+    post<CreatedInvite>(`/api/residents/${unitId}/invites`, { email, role }),
+  revokeInvite: (unitId: string, inviteId: string) =>
+    request<UnitDetail>(`/api/residents/${unitId}/invites/${inviteId}`, {
+      method: "DELETE",
     }),
   removeResident: (unitId: string, role: ResidentRole) =>
     request<UnitDetail>(`/api/residents/${unitId}/${role}`, { method: "DELETE" }),

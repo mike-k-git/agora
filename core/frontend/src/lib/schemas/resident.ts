@@ -3,14 +3,17 @@ import { z } from "zod";
 import { t } from "@/lib/i18n";
 
 /**
- * Assignment is by email, and the same schema validates the request body on the
- * server — one definition, both sides.
+ * An invitation is addressed by email, and the same schema validates the form
+ * and the request body — one definition, both sides.
+ *
+ * The role is not here: it comes from the seat the button was under, not from
+ * something the person typed.
  */
-export const assignResidentSchema = z.object({
+export const inviteResidentSchema = z.object({
   email: z.email("Enter a valid email address."),
 });
 
-export type AssignResidentValues = z.infer<typeof assignResidentSchema>;
+export type InviteResidentValues = z.infer<typeof inviteResidentSchema>;
 
 /**
  * A new unit, as the form holds it and as the handler validates it — one

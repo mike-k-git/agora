@@ -1,14 +1,13 @@
 import { mockDataEnabled } from "@/lib/api/data-mode";
-import { parseBody, withScope } from "@/lib/api/handler";
+import { withScope } from "@/lib/api/handler";
 import type { UnitDetail } from "@/lib/api/types";
 import { proxyJson, upstreamAuth } from "@/lib/api/upstream";
-import { assignResidentSchema } from "@/lib/schemas/resident";
-import { ApiError, assignResident, removeResident } from "@/lib/mock/store";
+import { ApiError, removeResident } from "@/lib/mock/store";
 
 /**
  * `owner` and `tenant` are the only two seats a unit has, so they are path
- * segments rather than a body field: `PUT .../u-3/tenant` reads as the sentence
- * it performs, and an unknown seat is a 404 before any handler runs.
+ * segments rather than a body field: `DELETE .../u-3/tenant` reads as the
+ * sentence it performs, and an unknown seat is a 404 before any handler runs.
  */
 function parseRole(role: string): "owner" | "tenant" {
   if (role !== "owner" && role !== "tenant") {
@@ -17,31 +16,14 @@ function parseRole(role: string): "owner" | "tenant" {
   return role;
 }
 
-export async function PUT(
-  request: Request,
-  { params }: { params: Promise<{ unitId: string; role: string }> },
-) {
-  const { unitId, role } = await params;
-
-  return withScope(async (viewer) => {
-    const seat = parseRole(role);
-    const { email } = await parseBody(request, assignResidentSchema);
-    if (mockDataEnabled()) return assignResident(viewer, unitId, seat, email);
-
-    // The seat is addressed, not created: assigning it twice is the same
-    // request twice, hence PUT. An email with no account is expected to raise
-    // an invite upstream rather than fail — see `docs/BACKEND-CONTRACT.md` §2.1.
-    return proxyJson<UnitDetail>(
-      `/units/${encodeURIComponent(unitId)}/${seat}`,
-      {
-        ...(await upstreamAuth(viewer)),
-        method: "PUT",
-        body: JSON.stringify({ email }),
-      },
-    );
-  });
-}
-
+/**
+ * Ends somebody's tenure of a unit.
+ *
+ * Still addressed by seat, and still pointed at a route Core does not serve —
+ * ending a membership upstream is `PATCH /memberships/{id}` with a `validTo`,
+ * which needs the membership id rather than a role. That is the next change;
+ * the demo store works today.
+ */
 export async function DELETE(
   _request: Request,
   { params }: { params: Promise<{ unitId: string; role: string }> },

@@ -11,6 +11,8 @@
 
 import "server-only";
 
+import { randomBytes } from "node:crypto";
+
 import type {
   AccountSettings,
   AppNotification,
@@ -18,6 +20,7 @@ import type {
   ClauseDetail,
   ClauseSummary,
   ClauseVersion,
+  CreatedInvite,
   CreateMotionInput,
   CreateProposalInput,
   CreateUnitInput,
@@ -36,6 +39,7 @@ import type {
   SearchResult,
   UnitBallot,
   UnitDetail,
+  UnitInvite,
   UnitMembership,
   UnitParticipation,
   UnitSummary,
@@ -73,6 +77,7 @@ type Db = {
   accounts: seed.AccountRecord[];
   memberships: seed.MembershipRecord[];
   units: seed.UnitRecord[];
+  invites: seed.InviteRecord[];
   clauses: seed.ClauseRecord[];
   motions: seed.MotionRecord[];
   ballots: seed.BallotRecord[];
@@ -90,6 +95,7 @@ function createDb(): Db {
     accounts: [...seed.accounts],
     memberships: [...seed.memberships],
     units: [...seed.units],
+    invites: [...seed.invites],
     clauses: [...seed.clauses],
     motions: [...seed.motions],
     ballots: [...seed.ballots],
@@ -107,6 +113,19 @@ const db: Db = (globalForDb.__agoraDb ??= createDb());
 
 function newId(prefix: string): string {
   return `${prefix}-${db.nextId++}-${Date.now().toString(36)}`;
+}
+
+/** How long an invitation stays claimable, matching Core's `INVITE_TTL_SECONDS`. */
+const INVITE_TTL_MS = 604_800 * 1000;
+
+/** One invitation, as the unit screen shows it. */
+function toUnitInvite(invite: seed.InviteRecord): UnitInvite {
+  return {
+    inviteId: invite.id,
+    email: invite.email,
+    role: invite.role === "OWNER" ? "owner" : "tenant",
+    expiresAt: invite.expiresAt,
+  };
 }
 
 /** The building a record belongs to, in the shape summaries carry. */
@@ -1196,7 +1215,14 @@ function getUnitIn(viewer: Viewer, unitId: string): UnitDetail {
       };
     });
 
-  return { ...toUnitSummary(unit), isOwnUnit, participation };
+  return {
+    ...toUnitSummary(unit),
+    isOwnUnit,
+    participation,
+    pendingInvites: db.invites
+      .filter((invite) => invite.unitId === unit.id && invite.status === "PENDING")
+      .map(toUnitInvite),
+  };
 }
 
 /**
@@ -1243,23 +1269,23 @@ function createUnitIn(viewer: Viewer, input: CreateUnitInput): UnitSummary {
 }
 
 /**
- * Puts a person into a unit, or takes them out of it.
+ * Invites somebody to a unit, and withdraws an invitation.
  *
- * Assignment is by email against an account that already exists. Inviting
- * someone who has never signed up belongs to the backend — it needs to send
- * mail and mint a single-use link — so this refuses with a message that says
- * so rather than half-creating an account nobody can sign into.
+ * Assignment used to happen here directly, against the demo's fixed cast of
+ * accounts. It does not any more, and not because the demo cannot: it is
+ * because Core cannot. `POST /organizations/{id}/memberships` needs a `userId`
+ * that nothing in the API will hand out, so an invitation is the only way an
+ * administrator can add anyone — and the demo is a second implementation of the
+ * same rules, not a nicer version of them.
  *
- * A unit is active exactly when it has an owner. That is what "inactive" means
- * in this model (a flat between sales), so the status follows the assignment
- * rather than being a separate switch someone has to remember to flip.
+ * It is also the truer model. Somebody joining a building accepts; they are not
+ * placed in it by another person's click.
  */
-function assignResidentIn(
+function createInviteIn(
   viewer: Viewer,
   unitId: string,
-  role: ResidentRole,
-  email: string,
-): UnitDetail {
+  input: { email: string; role: ResidentRole },
+): CreatedInvite {
   requireCan(viewer, "resident:assign");
 
   const unit = db.units.find((u) => u.id === unitId);
@@ -1267,64 +1293,70 @@ function assignResidentIn(
     throw new ApiError(404, "Unit not found.");
   }
 
-  const account = db.accounts.find(
-    (a) => a.email.toLowerCase() === email.trim().toLowerCase(),
-  );
-  if (!account) {
-    throw new ApiError(
-      404,
-      "No account uses that email. Invitations by email are not available yet — ask them to create an account first.",
-    );
-  }
+  const email = input.email.trim().toLowerCase();
 
-  // One person, one unit per building: the session derives a single unit for
-  // each membership, so a second one here would silently be ignored.
-  const heldElsewhere = db.units.find(
-    (u) =>
-      u.organizationId === unit.organizationId &&
-      u.id !== unit.id &&
-      (u.ownerAccountId === account.id || u.tenantAccountId === account.id),
+  // Core holds a partial unique index on (organization, email) over pending
+  // invites, so a second one is a 409 there. Refusing here as well keeps the
+  // two implementations from disagreeing about what an administrator may do.
+  const pending = db.invites.some(
+    (invite) =>
+      invite.organizationId === viewer.orgId &&
+      invite.email === email &&
+      invite.status === "PENDING",
   );
-  if (heldElsewhere) {
+  if (pending) {
     throw new ApiError(
       409,
-      `${account.name} already holds unit ${heldElsewhere.unitNumber} in this building.`,
+      "A pending invite already exists for this email in the organization.",
     );
   }
 
-  const other = role === "owner" ? unit.tenantAccountId : unit.ownerAccountId;
-  if (other === account.id) {
-    throw new ApiError(409, "The same person cannot own and rent the same unit.");
-  }
-
-  if (role === "owner") {
-    unit.ownerAccountId = account.id;
-    unit.status = "active";
-  } else {
-    unit.tenantAccountId = account.id;
-  }
-
-  // Being placed in a unit is what makes someone part of the building.
-  if (
-    !db.memberships.some(
-      (m) => m.accountId === account.id && m.organizationId === unit.organizationId,
-    )
-  ) {
-    db.memberships.push({
-      accountId: account.id,
-      organizationId: unit.organizationId,
-      isAdmin: false,
-    });
-  }
+  const record: seed.InviteRecord = {
+    id: newId("i"),
+    organizationId: viewer.orgId,
+    unitId,
+    email,
+    role: input.role === "owner" ? "OWNER" : "TENANT",
+    status: "PENDING",
+    token: randomBytes(32).toString("base64url"),
+    expiresAt: new Date(Date.now() + INVITE_TTL_MS).toISOString(),
+    createdAt: new Date().toISOString(),
+  };
+  db.invites.push(record);
 
   recordUnitChange(
     viewer,
     unit,
-    `Assigned ${account.name} as ${role} of unit ${unit.unitNumber}`,
+    `Invited ${email} as ${input.role} of unit ${unit.unitNumber}`,
   );
+
+  return { invite: toUnitInvite(record), claimToken: record.token };
+}
+
+function revokeInviteIn(viewer: Viewer, unitId: string, inviteId: string): UnitDetail {
+  requireCan(viewer, "resident:assign");
+
+  const invite = db.invites.find(
+    (candidate) => candidate.id === inviteId && candidate.unitId === unitId,
+  );
+  if (!invite || invite.organizationId !== viewer.orgId) {
+    throw new ApiError(404, "The invite was not found.");
+  }
+  if (invite.status === "CLAIMED") {
+    throw new ApiError(409, "A claimed invite cannot be revoked.");
+  }
+
+  invite.status = "REVOKED";
   return getUnitIn(viewer, unitId);
 }
 
+/**
+ * Takes a person out of a unit.
+ *
+ * A unit is active exactly when it has an owner. That is what "inactive" means
+ * in this model — a flat between sales — so the status follows the assignment
+ * rather than being a separate switch someone has to remember to flip.
+ */
 function removeResidentIn(
   viewer: Viewer,
   unitId: string,
@@ -1728,17 +1760,27 @@ export function createUnit(
   );
 }
 
-export function assignResident(
+export function createInvite(
   scoped: ScopedViewer,
   unitId: string,
-  role: ResidentRole,
-  email: string,
-): UnitDetail {
-  return assignResidentIn(
+  input: { email: string; role: ResidentRole },
+): CreatedInvite {
+  return createInviteIn(
     viewerIn(scoped, unitOrg(unitId), UNIT_NOT_FOUND),
     unitId,
-    role,
-    email,
+    input,
+  );
+}
+
+export function revokeInvite(
+  scoped: ScopedViewer,
+  unitId: string,
+  inviteId: string,
+): UnitDetail {
+  return revokeInviteIn(
+    viewerIn(scoped, unitOrg(unitId), UNIT_NOT_FOUND),
+    unitId,
+    inviteId,
   );
 }
 
