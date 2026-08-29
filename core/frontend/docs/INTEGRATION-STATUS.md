@@ -97,7 +97,7 @@ Legend: ✅ wired and working · 🟡 wired, upstream incomplete · ❌ upstream
 | `getUnit` | `/api/residents/{unitId}` | `GET /organizations/{id}` + `/memberships` + `/invites` | ✅ assembled; `GET /units/{id}` does not exist |
 | `inviteResident` | `/api/residents/{unitId}/invites` | `POST /organizations/{id}/invites` | ✅ the only path there is — see §2 |
 | `revokeInvite` | `/api/residents/{unitId}/invites/{id}` | `DELETE /invites/{id}` | ✅ |
-| `removeResident` | `/api/residents/{unitId}/{role}` | `DELETE /units/{unitId}/{role}` | ❌ Core uses `PATCH /memberships/{id}` |
+| `endMembership` | `/api/residents/{unitId}/memberships/{id}` | `PATCH /memberships/{id}` with `validTo` | ✅ the tenure ends, the row stays |
 | `getSession` | `/api/session` | — | ✅ local, reads the cookie |
 | `getDashboard` | `/api/dashboard` | `GET /dashboard` | ❌ |
 | `getMotions` | `/api/motions` | `GET /motions?scope=` | ❌ |

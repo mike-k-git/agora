@@ -545,9 +545,33 @@ export type CreatedInvite = {
   claimToken: string;
 };
 
+/**
+ * Somebody who holds this unit right now.
+ *
+ * A list rather than two named seats, because the backend does not enforce the
+ * two-seat shape this app draws: nothing stops a unit from having two active
+ * owners, and `UnitSummary.ownerName` shows whichever one is found first. The
+ * detail screen lists them all, so a second owner is visible rather than
+ * silently dropped.
+ *
+ * `membershipId` is what ends a tenure. Ending it is a `validTo`, not a
+ * deletion: who lived where is part of the governance record and outlives the
+ * living there.
+ */
+export type UnitOccupant = {
+  membershipId: string;
+  /** The email, which is all Core serves to identify a neighbour. */
+  email: string | null;
+  role: ResidentRole;
+  /** When the tenure began, when the backend records it. */
+  since: string | null;
+};
+
 export type UnitDetail = UnitSummary & {
   isOwnUnit: boolean;
   participation: UnitParticipation[];
+  /** Everyone holding this unit right now, owners and tenants together. */
+  occupants: UnitOccupant[];
   /** Invitations to this unit that are still waiting to be accepted. */
   pendingInvites: UnitInvite[];
 };

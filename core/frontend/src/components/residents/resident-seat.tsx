@@ -17,7 +17,12 @@ import {
 } from "@/components/ui/dialog";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
-import type { CreatedInvite, ResidentRole, UnitDetail } from "@/lib/api/types";
+import type {
+  CreatedInvite,
+  ResidentRole,
+  UnitDetail,
+  UnitOccupant,
+} from "@/lib/api/types";
 import { formatDate } from "@/lib/format";
 import { inviteResidentSchema, type InviteResidentValues } from "@/lib/schemas/resident";
 import { routes } from "@/lib/routes";
@@ -96,11 +101,11 @@ export function ResidentSeat({
 }) {
   const queryClient = useQueryClient();
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [removeOpen, setRemoveOpen] = useState(false);
+  const [removing, setRemoving] = useState<UnitOccupant | null>(null);
   const [created, setCreated] = useState<CreatedInvite | null>(null);
 
   const copy = COPY[role];
-  const holder = role === "owner" ? unit.ownerName : unit.tenantName;
+  const occupants = unit.occupants.filter((occupant) => occupant.role === role);
   const pending = unit.pendingInvites.filter((invite) => invite.role === role);
 
   const {
@@ -143,11 +148,11 @@ export function ResidentSeat({
   });
 
   const remove = useMutation({
-    mutationFn: () => api.removeResident(unit.id, role),
+    mutationFn: (membershipId: string) => api.endMembership(unit.id, membershipId),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.resident(unit.id), updated);
       onChanged();
-      setRemoveOpen(false);
+      setRemoving(null);
     },
   });
 
@@ -159,25 +164,40 @@ export function ResidentSeat({
 
   return (
     <div className="border-b border-border px-4 py-3 last:border-b-0">
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="w-16 shrink-0 text-xs text-muted-foreground">{copy.label}</span>
-
-        <span className="min-w-0 flex-1 truncate text-sm">
-          {holder ?? <span className="text-muted-foreground">{copy.empty}</span>}
+      <div className="flex flex-wrap items-start gap-3">
+        <span className="w-16 shrink-0 pt-1.5 text-xs text-muted-foreground">
+          {copy.label}
         </span>
 
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => setInviteOpen(true)}>
-            <UserPlus aria-hidden />
-            {copy.invite}
-          </Button>
-          {holder ? (
-            <Button variant="ghost" size="sm" onClick={() => setRemoveOpen(true)}>
-              <UserMinus aria-hidden />
-              {copy.remove}
-            </Button>
-          ) : null}
+        {/* A list, not a name: a unit can hold more than one active membership
+            of a role upstream, and a second owner has to be visible to be
+            removable. */}
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          {occupants.length === 0 ? (
+            <span className="pt-1 text-sm text-muted-foreground">{copy.empty}</span>
+          ) : (
+            occupants.map((occupant) => (
+              <div key={occupant.membershipId} className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-sm">
+                  {occupant.email ?? t.common.notAvailable}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setRemoving(occupant)}
+                >
+                  <UserMinus aria-hidden />
+                  {copy.remove}
+                </Button>
+              </div>
+            ))
+          )}
         </div>
+
+        <Button variant="outline" size="sm" onClick={() => setInviteOpen(true)}>
+          <UserPlus aria-hidden />
+          {copy.invite}
+        </Button>
       </div>
 
       {pending.map((entry) => (
@@ -276,23 +296,33 @@ export function ResidentSeat({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={removeOpen} onOpenChange={setRemoveOpen}>
+      <Dialog
+        open={removing !== null}
+        onOpenChange={(next) => (next ? null : setRemoving(null))}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t.residents.removeTitle}</DialogTitle>
-            <DialogDescription>{copy.removeDescription}</DialogDescription>
+            <DialogDescription>
+              {removing
+                ? fill(t.residents.removeWho, {
+                    who: removing.email ?? t.common.notAvailable,
+                  })
+                : null}{" "}
+              {copy.removeDescription}
+            </DialogDescription>
           </DialogHeader>
 
           {remove.isError ? <FormError>{remove.error.message}</FormError> : null}
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setRemoveOpen(false)}>
+            <Button variant="outline" onClick={() => setRemoving(null)}>
               {t.common.cancel}
             </Button>
             <Button
               variant="destructive"
               loading={remove.isPending}
-              onClick={() => remove.mutate()}
+              onClick={() => removing && remove.mutate(removing.membershipId)}
             >
               {t.residents.removeConfirm}
             </Button>

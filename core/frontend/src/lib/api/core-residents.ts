@@ -9,6 +9,7 @@ import type {
   ResidentRole,
   UnitDetail,
   UnitInvite,
+  UnitOccupant,
   UnitSummary,
 } from "@/lib/api/types";
 import { proxyJson } from "@/lib/api/upstream";
@@ -58,6 +59,7 @@ const organizationDetailSchema = z
 
 const membershipSchema = z
   .object({
+    id: z.string(),
     unitId: z.string().nullable(),
     userEmail: z.string().nullable(),
     type: z.enum(["OWNER", "TENANT"]).nullable(),
@@ -190,6 +192,23 @@ function toUnitInvite(invite: CoreInvite): UnitInvite {
     email: invite.email,
     role: invite.role === "OWNER" ? "owner" : "tenant",
     expiresAt: invite.expiresAt,
+  };
+}
+
+/**
+ * One occupant, as the detail screen wants them.
+ *
+ * Core's membership row is the tenure itself, so its `id` is what ends it.
+ * `userEmail` is nullable upstream — a membership whose user was erased keeps
+ * the row and loses the address — and the screen shows the gap rather than
+ * inventing a name for it.
+ */
+function toOccupant(membership: CoreMembership): UnitOccupant {
+  return {
+    membershipId: membership.id,
+    email: membership.userEmail,
+    role: membership.type === "OWNER" ? "owner" : "tenant",
+    since: membership.validFrom,
   };
 }
 
@@ -357,12 +376,11 @@ export async function fetchUnitDetail(
     fetchInvites(membership.orgId, auth),
   ]);
 
+  const occupants = occupantsByUnit(memberRows).get(unitId) ?? [];
+
   return {
-    ...toUnitSummary(
-      unit,
-      orgRefOf(membership, detail),
-      occupantsByUnit(memberRows).get(unitId) ?? [],
-    ),
+    ...toUnitSummary(unit, orgRefOf(membership, detail), occupants),
+    occupants: occupants.map(toOccupant),
     // Any tenure of the viewer's in this unit makes it theirs. Someone holding
     // two units sees both marked, and an owner who also rents it is still its
     // occupant.
@@ -415,6 +433,32 @@ export async function createUnitInvite(
 
   const created = parse(createdInviteSchema, body, `POST ${path}`);
   return { invite: toUnitInvite(created), claimToken: created.claimToken };
+}
+
+/**
+ * Ends somebody's tenure of a unit.
+ *
+ * Upstream this is `PATCH /memberships/{id}` with a `validTo`, and the shape is
+ * the right one: the row stays and stops applying. Who lived where is part of
+ * the governance record — the ballots that unit cast were cast by whoever held
+ * it at the time — so a tenure is closed, never deleted.
+ *
+ * `validTo` is sent as now rather than omitted, because "ended" needs a moment
+ * to be true from, and the caller's clock is the only one this app has.
+ */
+export async function endUnitMembership(
+  memberships: OrgMembership[],
+  unitId: string,
+  membershipId: string,
+  auth: { accessToken?: string },
+): Promise<void> {
+  await findUnitBuilding(memberships, unitId, auth);
+
+  await proxyJson<unknown>(`/memberships/${encodeURIComponent(membershipId)}`, {
+    ...auth,
+    method: "PATCH",
+    body: JSON.stringify({ validTo: new Date().toISOString() }),
+  });
 }
 
 /**

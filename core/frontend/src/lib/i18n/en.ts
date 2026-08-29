@@ -439,7 +439,8 @@ export const en = {
     inviteRevokeDescription:
       "The link stops working. You can invite the same address again afterwards.",
     inviteRevokeConfirm: "Withdraw",
-    removeTitle: "Remove this resident",
+    removeTitle: "End this tenure",
+    removeWho: "{who} stops holding this unit.",
     removeDescriptionOwner:
       "The unit becomes inactive until a new owner is assigned, and takes no part in votes meanwhile. Ballots already cast stay in the record.",
     removeDescriptionTenant:

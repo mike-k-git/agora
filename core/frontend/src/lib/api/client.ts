@@ -166,8 +166,10 @@ export const api = {
     request<UnitDetail>(`/api/residents/${unitId}/invites/${inviteId}`, {
       method: "DELETE",
     }),
-  removeResident: (unitId: string, role: ResidentRole) =>
-    request<UnitDetail>(`/api/residents/${unitId}/${role}`, { method: "DELETE" }),
+  endMembership: (unitId: string, membershipId: string) =>
+    request<UnitDetail>(`/api/residents/${unitId}/memberships/${membershipId}`, {
+      method: "DELETE",
+    }),
 
   getNotifications: () => request<AppNotification[]>("/api/notifications"),
   markNotificationsRead: (notificationId: string | null) =>

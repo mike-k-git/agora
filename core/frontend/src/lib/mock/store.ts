@@ -41,6 +41,7 @@ import type {
   UnitDetail,
   UnitInvite,
   UnitMembership,
+  UnitOccupant,
   UnitParticipation,
   UnitSummary,
   VoteChoice,
@@ -1159,6 +1160,35 @@ function nameOf(accountId: string | null): string | null {
   return db.accounts.find((a) => a.id === accountId)?.name ?? null;
 }
 
+/**
+ * Who holds this unit right now.
+ *
+ * The demo has two seats per unit and Core does not, so this list is at most
+ * two long here and can be longer against a real backend. The identity of a
+ * tenure is the seat, matching `tenureOf` — the same string the session carries
+ * as `membershipId`, so ending one from this screen names the same thing the
+ * session does.
+ */
+function occupantsOf(unit: seed.UnitRecord): UnitOccupant[] {
+  const seats: { accountId: string | null; role: ResidentRole }[] = [
+    { accountId: unit.ownerAccountId, role: "owner" },
+    { accountId: unit.tenantAccountId, role: "tenant" },
+  ];
+
+  return seats.flatMap(({ accountId, role }) =>
+    accountId
+      ? [
+          {
+            membershipId: `${unit.id}:${role}`,
+            email: db.accounts.find((a) => a.id === accountId)?.email ?? null,
+            role,
+            since: null,
+          },
+        ]
+      : [],
+  );
+}
+
 function toUnitSummary(unit: seed.UnitRecord): UnitSummary {
   return {
     id: unit.id,
@@ -1219,6 +1249,7 @@ function getUnitIn(viewer: Viewer, unitId: string): UnitDetail {
     ...toUnitSummary(unit),
     isOwnUnit,
     participation,
+    occupants: occupantsOf(unit),
     pendingInvites: db.invites
       .filter((invite) => invite.unitId === unit.id && invite.status === "PENDING")
       .map(toUnitInvite),
@@ -1357,10 +1388,10 @@ function revokeInviteIn(viewer: Viewer, unitId: string, inviteId: string): UnitD
  * in this model — a flat between sales — so the status follows the assignment
  * rather than being a separate switch someone has to remember to flip.
  */
-function removeResidentIn(
+function endMembershipIn(
   viewer: Viewer,
   unitId: string,
-  role: ResidentRole,
+  membershipId: string,
 ): UnitDetail {
   requireCan(viewer, "resident:remove");
 
@@ -1369,9 +1400,17 @@ function removeResidentIn(
     throw new ApiError(404, "Unit not found.");
   }
 
+  // The tenure is named, not the seat: a unit can hold more than one of a role
+  // upstream, so "remove the owner" is not a question with one answer.
+  const occupant = occupantsOf(unit).find((o) => o.membershipId === membershipId);
+  if (!occupant) {
+    throw new ApiError(404, "The membership was not found.");
+  }
+
+  const role = occupant.role;
   const removedId = role === "owner" ? unit.ownerAccountId : unit.tenantAccountId;
   if (!removedId) {
-    throw new ApiError(409, `This unit has no ${role}.`);
+    throw new ApiError(404, "The membership was not found.");
   }
   const removedName = nameOf(removedId) ?? "Someone";
 
@@ -1784,15 +1823,15 @@ export function revokeInvite(
   );
 }
 
-export function removeResident(
+export function endMembership(
   scoped: ScopedViewer,
   unitId: string,
-  role: ResidentRole,
+  membershipId: string,
 ): UnitDetail {
-  return removeResidentIn(
+  return endMembershipIn(
     viewerIn(scoped, unitOrg(unitId), UNIT_NOT_FOUND),
     unitId,
-    role,
+    membershipId,
   );
 }
 
