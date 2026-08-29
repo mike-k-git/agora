@@ -69,16 +69,17 @@ src/
     │   ├── client.ts       Browser → /api/**. Every call the UI can make
     │   ├── handler.ts      withSession / withScope. Wraps every Route Handler
     │   ├── upstream.ts     BFF → Core. proxyJson, error translation
-    │   ├── core-residents.ts  Adapter: Core's shape → UnitSummary
+    │   ├── core-residents.ts  Adapter: Core's organization/membership/invite reads → units
     │   ├── ordering.ts     Cross-building sorting, shared by both data paths
     │   └── data-mode.ts    The USE_MOCK_DATA switch
     │
     ├── auth/
     │   ├── session.ts      The session cookie: sign, read, clear, refresh the credential
     │   ├── secret.ts       Cookie name, TTL, signing secret. Edge-runtime safe
-    │   ├── provider.ts     Who decides whether a password is right
-    │   ├── core-client.ts  Core auth: login, register, refresh, logout, me
-    │   ├── actions.ts      Server Actions: login, register, logout, switches
+    │   ├── provider.ts     Who decides whether a password is right, and what a session carries
+    │   ├── identity.ts     selectScope: which panel and which building, shared by both providers
+    │   ├── core-client.ts  Core auth: login, register, refresh, logout, me, claim
+    │   ├── actions.ts      Server Actions: login, register, logout, claim, switches
     │   ├── viewer.ts       Session → Viewer / ScopedViewer for one request
     │   └── permissions.ts  THE capability matrix. Server and client read the same one
     │
@@ -113,26 +114,19 @@ identical either way.
 
 Every Route Handler is wrapped in exactly one of these:
 
-- **`withScope`** — the viewer may be looking at *all* their buildings. 18
+- **`withScope`** — the viewer may be looking at *all* their buildings. Most
   handlers use it. The building switcher offers "all buildings" to anyone with
   more than one, so every list it can be pointed at spans them.
-- **`withSession`** — this endpoint is meaningless without exactly one
-  building. 3 handlers use it (chat, settings, session). It refuses the
-  aggregate scope with a `409`.
+- **`withSession`** — meaningless without exactly one building: chat, settings,
+  the session itself, the dashboard. It refuses the aggregate scope with `409`.
 
 **A `ScopedViewer` is not a licence to read everything.** Its `role` is the
 *panel's* coarse role — in the aggregate scope `roleOf` sees no membership and
 answers `"admin"` for the admin panel. Rights are held per building, so a
-handler needing a capability must resolve it against each membership:
-
-```ts
-const managed = viewer.memberships.filter((m) =>
-  can(roleOf(viewer.panel, m), "resident:view"),
-);
-```
-
-Checking `viewer.role` once would wave through buildings where the account
-administers nothing.
+handler needing a capability resolves it against each membership:
+`readableBuildings` in `core-residents.ts` for a list, `membershipFor` in
+`viewer.ts` when the request names one building. Checking `viewer.role` once
+would wave through buildings where the account administers nothing.
 
 ---
 
@@ -279,11 +273,12 @@ real thing.
 It exists so the product can be demonstrated and the UI developed against every
 state — including ones the backend cannot produce yet.
 
-**It is also a liability.** Every behaviour change has to be made twice, and
-It is also the only way to see the governance half of the product: a Core login
-now carries its buildings and units, but motions, bylaws, proposals and
-notifications have no endpoints upstream at all. See
-`docs/BACKEND-CONTRACT.md` §2.2.
+**It is also a liability.** Every behaviour change has to be made twice, and the
+two paths can silently disagree.
+
+It earns that cost today: a Core login now carries its buildings and units, but
+motions, bylaws, proposals and notifications have no endpoints upstream at all,
+so the demo store is the only way to see the governance half of the product.
 
 ---
 

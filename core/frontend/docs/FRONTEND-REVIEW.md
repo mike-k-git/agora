@@ -138,7 +138,8 @@ pure and cheap to test:
 | `isAuthIdentity` in `types.ts` | forged cookie accepted |
 | `panelMemberships`, `activeMembership` | one building's data rendered under another |
 | `toViewer` / `toScopedViewer` | scope widened silently |
-| `fetchOrgUnits` in `core-residents.ts` | ended tenancies shown as current |
+| `inForce` in `core-residents.ts` | ended tenancies shown as current |
+| `selectScope` in `identity.ts` | a session lands in a panel it cannot act in |
 
 None of these need a DOM, a server, or a database. Vitest plus twenty test
 cases would cover every leak-shaped mistake in the app.
@@ -193,12 +194,11 @@ Both instances found so far were load-bearing — someone acted on them:
 |---|---|---|
 | `CLAUDE.md` | access control lives in `src/middleware.ts` | the file is `src/proxy.ts` (Next 16 renamed it); no `middleware.ts` exists |
 | `CLAUDE.md` | the frontend is `agora-frontend/` | it is `core/frontend/` |
-| `handler.ts` (fixed) | only two endpoints span buildings | eighteen do |
 | `BACKEND-CONTRACT.md` (fixed) | `users` has no name column | `first_name` and `last_name` exist |
 
-The third one cost a round trip with the backend author, who read it as
-normative and argued from it. `CLAUDE.md` is outside this directory and cannot
-be edited from here — **it needs fixing by hand.**
+The last one cost a round trip with the backend author, who read it as normative
+and argued from it. `CLAUDE.md` is outside this directory and cannot be edited
+from here — **it needs fixing by hand.**
 
 ### 2.6 Dependency drift
 
@@ -209,65 +209,48 @@ type definitions describe a runtime two majors behind the one the app runs on.
 
 ## 3. Features that are already unblocked
 
-Work that needs no backend change — Core shipped it and the frontend has not
-picked it up. Ordered by value per hour.
+Work that needs no backend change. Ordered by value per hour.
 
-### 3.1 Invite claim — *small*
-
-Core ships `POST /invites/claim` and `POST /organizations/{id}/invites`. The
-registration form has an invite-code field that is **hard-coded to refuse**:
-
-```ts
-if (parsed.data.inviteCode) {
-  return { ok: false, message: "Invite codes are not accepted yet…" };
-}
-```
-
-Wiring it closes the dead end in `BACKEND-CONTRACT.md` §1.4 — today a new
-account belongs to no building and can see nothing. This is the difference
-between a product someone can join and one that needs an operator with SQL
-access.
-
-### 3.2 Building setup — *medium*
-
-`POST /organizations/{id}/units`, `PATCH /units/{id}` and `DELETE /units/{id}`
-all exist. There is no UI for any of them, so buildings are still populated by
-hand against the database.
-
-An administrator who cannot create their own units cannot onboard without us.
-
-### 3.3 Organization onboarding — *medium*
+### 3.1 Organization onboarding — *medium, blocked*
 
 `POST /organizations/requests` plus superuser review is shipped end to end on
-Core. The frontend has no screen for either side, and
-`BACKEND-CONTRACT.md` §5 still describes this as an open question — it is not
-open any more, it is unimplemented here.
+Core. Neither side has a screen here, and the review half cannot be built at
+all: nothing reports superuser status, so the dashboard cannot decide whether to
+render. `BACKEND-CONTRACT.md` §5 describes the decision; it is unimplemented,
+not open.
 
-### 3.4 Resident management against real endpoints — *small, blocked*
+One correction to that section: the request endpoint **requires a session**, so
+the form belongs behind sign-in rather than on the public site.
 
-`assignResident` and `removeResident` point at paths Core never built. See
-`docs/INTEGRATION-STATUS.md` §2 — the blocker is a naming decision, not work.
+### 3.2 Renaming and retiring units — *small*
+
+`PATCH /units/{id}` and `DELETE /units/{id}` exist and nothing calls them.
+Creating units and managing residents landed; editing a unit's number and taking
+one out of service did not. `DELETE` answers `409` when memberships or invites
+reference the unit, which is the behaviour a confirmation dialog needs.
+
+Done since this list was written: invite claim, building setup (unit creation),
+and resident management against real endpoints — all three were §3 items.
 
 ---
 
 ## 4. What to do next
 
-Done since this list was first written: the refresh cycle, upstream logout, and
-the production gate on the auth bridge (1.1–1.3).
+Done since this list was first written: the refresh cycle, upstream logout, the
+removal of the auth bridge (1.1–1.3), and the whole identity and
+building-administration surface.
 
 What is left, in order:
 
-1. **Test `permissions.ts` and `types.ts`** (2.1). Now the top item. These are
-   pure functions where a mistake is a data leak rather than a bug, and there
-   is still no runner. *Needs a dependency — Vitest — so it needs agreeing
-   first.*
+1. **Test `permissions.ts` and `types.ts`** (2.1). Pure functions where a
+   mistake is a data leak rather than a bug, and there is still no runner.
+   *Needs a dependency — Vitest — so it needs agreeing first.*
 2. **Generate API types from Core's OpenAPI document** (2.3). Removes a whole
    class of drift permanently and pays off more with every endpoint added.
    *Also a dependency (`openapi-typescript`).*
 3. **Rate limit the login Server Action** (1.5), and ask Core for
-   `@fastify/rate-limit`. Registration being open is what makes 1.3 reachable
-   at all.
+   `@fastify/rate-limit`. Registration being open is what made 1.3 reachable.
 4. **Add Prettier** (2.4). One afternoon, ends a whole category of review
    comment.
 
-Then the feature work in §3, which needs nothing from Core.
+Then §3, which needs nothing from Core.

@@ -80,73 +80,61 @@ to sign out.
 
 **This is the backend's actual knowledge, made visible.** It used to be where
 *every* Core login ended, because `/auth/me` answered `{id, email}`. That is
-fixed; if a session with units still lands here, it is a bug rather than the
-current state.
-
-> An earlier version filled the gap from the demo store, matching by email.
-> Since Core registration is public and unverified, registering a seeded demo
-> address was enough to be handed that account's administrator rights. Guessing
-> an email is not authorisation, so it was removed. Memberships come from Core
-> or they do not come at all.
+fixed: a session with units landing here is now a bug, not the current state.
 
 ### "So seeding a building into the database will fix it?"
 
 Yes, if you seed it where `/auth/me` looks: a row in `organization_admins`, or a
-membership in force with a `unit_id`. The session is built from what the
-endpoint returns, not from the database directly — but the endpoint now reads
-both relations, so a correctly seeded account walks into the app on its next
-sign-in.
+membership in force with a `unit_id`. The supported way is to be invited — an
+administrator creates an invitation for your address, hands you the link, and
+you paste it on `/welcome`.
 
-The supported way is to have an administrator invite you:
-`POST /organizations/{id}/invites` with your email, a unit and a role, then
-claim the token it returns.
+### Once you are in a building
 
-### What to expect once you are in a building
-
-- the panels you can use are decided by what you hold: a unit puts you in the
-  resident panel, an `organization_admins` row in the admin one, and most people
-  have exactly one of the two
-- the building switcher lists the buildings that mean something in the panel you
-  are standing in, and switching **re-reads your rights from Core** rather than
-  trusting the cookie
-- the resident directory reads real units and real occupants
+- a unit puts you in the resident panel, an `organization_admins` row in the
+  admin one, and most people have exactly one of the two
+- the building switcher lists what means something in the panel you are standing
+  in, and switching **re-reads your rights from Core** rather than trusting the
+  cookie
+- an administrator can run the building: add units, invite residents, withdraw
+  an invitation, end a tenure
 - everything governance-shaped — motions, bylaws, proposals, notifications,
-  search, the dashboard — still answers `501`, because Core has no endpoints for
-  any of it. That half of the product runs only in the demo store
+  search, the dashboard — answers `501`, because Core has no endpoints for any
+  of it. That half runs only in the demo store
 
 ---
 
-## 4. What works against a real backend today
+## 4. Against a real backend
 
 | | |
 |---|---|
-| Registration | ✅ creates an account |
-| Login | ✅ password verified by Core |
-| Session identity | ✅ name, every building, every unit held in it, administrator rights per building |
-| Building and panel switching | ✅ rights re-read from Core on every switch |
-| Session refresh | ✅ rotates every 15 minutes, invisibly |
-| Staying signed in while working | ✅ idle window slides on activity, capped by Core's refresh family |
-| Sign-out | ✅ revokes the refresh family upstream |
-| Resident directory | 🟡 reachable for the first time. Written and traced against a real Core, never exercised by a real session — treat surprises as expected |
-| Unit detail | ❌ `GET /units/{unitId}` does not exist upstream |
+| Registration, login, sign-out | ✅ |
+| Session identity | ✅ name, every building, every unit held in it, admin rights per building |
+| Building and panel switching | ✅ rights re-read from Core on each switch |
+| Session refresh | ✅ rotates every 15 minutes, invisibly; idle window slides on activity |
+| Resident directory and unit detail | ✅ assembled from the organization, membership and invite reads |
+| Add a unit, invite, withdraw, end a tenure | ✅ |
+| Accept an invitation | ✅ from `/welcome`, by link or pasted code |
 | Everything governance-shaped | ❌ no endpoints exist |
 
-### Acceptance checklist for a real Core
+Two things to know before you use invitations: **nothing sends the link** — Core
+has no mailer, so the administrator copies it — and **the link is a credential**,
+because Core does not check the invited address when it is claimed.
+
+### Acceptance checklist
 
 Worth walking once after any change to the session:
 
 1. an account with no buildings lands on `/welcome` and can sign out
-2. an account with one building and one unit reaches the dashboard, switcher
-   showing a single entry
-3. an administrator of A who lives in B is offered both panels, and the active
-   building follows the panel
-4. an administrator with no unit cannot enter the resident panel, and nothing
-   crashes when they try
-5. two units in one building show as `Owner · 1B +1` and produce two ballots
-6. a building with no address renders without an empty line, and one with no
-   name does not throw
-7. a membership revoked between two clicks produces a clear refusal on the next
-   switch, not a `401`
+2. one building, one unit → dashboard, switcher with a single entry
+3. admin of A who lives in B → both panels, active building follows the panel
+4. admin with no unit → resident panel unavailable, nothing crashes
+5. two units in one building → `Owner · 1B +1`, and two ballots
+6. a building with no address renders without an empty line; one with no name
+   does not throw
+7. a membership revoked between two clicks → a clear refusal on the next switch,
+   not a `401`
+8. invite → copy link → claim as another account → the unit shows the new holder
 
 ---
 
@@ -173,13 +161,11 @@ docker restart agora-core-frontend-1
 ```
 
 **A session cookie outlives a deploy.** It lives up to an idle hour, so a
-change to what the session carries can leave an old cookie verifying but
-useless. The app now detects that and asks you to sign in again; if you are ever
-stuck signed-in-but-broken, clear the `session` cookie.
-
-That applies to this change in particular: a membership now carries `units[]`
-instead of a single role and unit, so every cookie issued before it fails
-validation and is answered with a sign-in prompt. One sign-in, once.
+change to what the session carries leaves an old cookie verifying but useless —
+a membership now carries `units[]` rather than one role and unit, so every
+cookie issued before that fails validation. The app detects it and asks for one
+more sign-in; if you are ever stuck signed-in-but-broken, clear the `session`
+cookie.
 
 **`/login` and `/register` redirect you away when you already have a session.**
 That is deliberate. If both look "missing", you are signed in — the header menu

@@ -59,8 +59,8 @@ to 2.6 are that list.
 
 ### 1.1 `GET /auth/me` carries the caller's access — **delivered**
 
-This was the entry at the top of this document for months, and it is done. The
-endpoint answers the account **and every building it may act in**:
+The entry at the top of this document for months, and done. The endpoint answers
+the account **and every building it may act in**:
 
 ```json
 {
@@ -81,32 +81,29 @@ endpoint answers the account **and every building it may act in**:
 }
 ```
 
-What Core guarantees, verified against the merged code rather than the PR
-description: one entry per building with its units grouped underneath;
-`isAdmin` independent of units, so an administrator who lives elsewhere arrives
-with `memberships: []`; only memberships in force (`validTo === null || validTo
-> now`); and a deterministic order — organizations by name then id, memberships
-by unit, unit id, then membership id. `POST /auth/register` was deliberately
-left answering `{id, email}`.
+Guaranteed, read from the merged code: one entry per building with its units
+grouped underneath; `isAdmin` independent of units, so an administrator who
+lives elsewhere arrives with `memberships: []`; only memberships in force
+(`validTo === null || validTo > now`); a deterministic order — organizations by
+name then id, memberships by unit, unit id, membership id.
+`POST /auth/register` deliberately still answers `{id, email}`.
 
-#### Why the shape is nested, and why it must stay that way
+One gap in that filter: `validFrom` is **not** checked, so a membership dated to
+start next month is already in the response, while the resident directory reads
+both ends of the window. The two can legitimately disagree by one row.
 
-The first revision of this endpoint served a **flat list: one row per building,
-one unit per row.** It was rejected in review, and the reason is the whole point
-of the shape:
+#### Why the shape is nested — do not flatten it back
+
+The first revision served a flat list, one row per building and one unit per
+row. Review rejected it, and the reason is the whole point of the shape:
 
 > a person who owns 1A and rents 5B in the same building received one of the two
 > roles and lost the other.
 
-That is silent data loss in the one structure every capability check reads. A
-person can hold several units in one building, the tenures carry different
-rights, and each one carries its own ballot (§2.2). Grouping the memberships
-under the organization is what makes the pair representable.
-
-**Do not flatten this back**, on either side. The frontend mirrors the nesting
-in `OrgMembership.units` and the mapping happens once, at the boundary, in
-`src/lib/auth/provider.ts`. A "simplification" here re-introduces exactly the
-defect that review caught.
+Silent data loss, in the one structure every capability check reads. Each tenure
+carries its own rights and its own ballot (§2.2). The frontend mirrors the
+nesting in `OrgMembership.units`, mapped once at the boundary in
+`src/lib/auth/provider.ts`. A "simplification" here reintroduces the defect.
 
 #### Two nullable fields the frontend defends against
 
@@ -120,19 +117,12 @@ defect that review caught.
   the API, narrowing the schema to a required uuid would be welcome; if it is
   reachable, what it means belongs in `CONTRACTS.md`.
 
-#### Empty memberships: the frontend has always lived there
+#### Empty memberships are a valid session
 
-Issue #91 specifies that an account with no buildings gets `200` and
-`organizations: []`, "so the frontend 'waiting for an admin' screen can take
-over". That screen is `routes.welcome`, and it used to be where *every* Core
-login ended. It is now what it was designed to be: where a **new** account
-waits.
-
-A session with no memberships and `activeOrgId: null` is valid. `src/proxy.ts`
-routes it to the welcome page, which says who you are signed in as, that a
-building has to be granted before there is anything to see, that an invitation
-will do it, and offers a way out. Requesting a building of your own (§5) is
-shown and disabled until that flow has a screen.
+An account with no buildings gets `200` and `organizations: []` (issue #91), and
+`src/proxy.ts` routes it to `routes.welcome` — where it can paste an invitation
+code and join one. That page used to catch *every* Core login; it now catches
+only new accounts, which is what it was built for.
 
 #### What is still owed here
 
@@ -144,17 +134,14 @@ shown and disabled until that flow has a screen.
 
 ### 1.2 `POST /auth/refresh` — **consumed**
 
-Nothing is asked of Core here. Recorded because the frontend now depends on
-three properties of the backend's implementation, and changing any of them
-breaks sessions silently.
+Nothing is asked here. Recorded because the frontend depends on three
+properties of the implementation, and changing any of them breaks sessions
+silently.
 
-Login and refresh return the same bundle:
-`{accessToken, refreshToken, tokenType, expiresIn, refreshExpiresAt}`. The
-frontend keeps all of it in its own httpOnly cookie and, when the access token
-is within 30 seconds of expiry, spends the refresh credential and re-issues the
-cookie (`getUpstreamCredential` in `src/lib/auth/session.ts`).
-
-What the frontend relies on:
+Login and refresh return the same bundle. The frontend keeps all of it in its
+own httpOnly cookie and, 30 seconds before the access token expires, spends the
+refresh credential and re-issues the cookie (`getUpstreamCredential` in
+`src/lib/auth/session.ts`).
 
 | Behaviour | What breaks if it changes |
 |---|---|
@@ -175,21 +162,15 @@ backend is down is worse off than one whose family outlives the click.
 
 Relies on the endpoint being **idempotent**, which it documents itself as being.
 
-### 1.4 Registration is a dead end — **and PR #90 supplies the way out**
+### 1.4 Registration, and the way out of it
 
-`POST /auth/register` creates a user with no membership. That account can log
-in and then reach nothing, because every screen is scoped to a building.
+`POST /auth/register` creates a user with no membership, and that account can
+sign in and reach nothing. Two paths lead out, for different people:
 
-This is no longer an open product question. Two paths now exist upstream and
-Monday's meeting picked both, for different people:
-
-| Who | Path | Frontend state |
+| Who | Path | State |
 |---|---|---|
-| a resident joining an existing building | `POST /organizations/{id}/invites` → `POST /invites/claim` | **not wired.** The register form has an invite-code field hard-coded to refuse |
-| someone with no building at all | `POST /organizations/requests` → superuser review (§5) | **not wired.** No screen on either side |
-
-Nothing is blocked on Core. Both are frontend work — see
-`docs/INTEGRATION-STATUS.md` §4.
+| joining an existing building | `POST /organizations/{id}/invites` → `POST /invites/claim` | **wired.** An administrator invites, the person claims from `/welcome` |
+| nobody's building yet | `POST /organizations/requests` → superuser review (§5) | **not wired**, and cannot be: nothing reports superuser status |
 
 ---
 
@@ -227,9 +208,11 @@ from the session.
 | `GET /organizations/{id}/memberships` | who occupies those units | **administrator only** — a resident of the same building must not receive it |
 | `POST /organizations/{id}/units` | building setup | |
 | `PATCH` / `DELETE /units/{id}` | editing and retiring a unit | administrator of that unit's organization |
-| `POST /organizations/{id}/memberships` | `assignResident` | administrator only |
-| `PATCH /memberships/{id}` | `removeResident` — ends a membership by setting `validTo` | administrator only |
-| `POST /organizations/{id}/invites` | assigning an email with no account | the invite path, not a failed assignment |
+| `POST /organizations/{id}/invites` | **inviting a resident — the only assignment path there is** | administrator only |
+| `GET /organizations/{id}/invites` | the pending invitations shown on a unit | administrator only |
+| `DELETE /invites/{id}` | withdrawing one | administrator only |
+| `PATCH /memberships/{id}` | ending a tenure by setting `validTo` | administrator only |
+| `POST /organizations/{id}/memberships` | **nothing** — it needs a `userId` no client can obtain | see below |
 
 The join lives in `src/lib/api/core-residents.ts`: units from the organization
 detail, occupants from the membership list, matched on `unitId` and filtered to
@@ -264,17 +247,34 @@ and they are separate decisions:
    the admin log, since changing a weight changes the outcome of every future
    vote.
 
+#### Why assignment is an invitation
+
+`POST /organizations/{id}/memberships` takes `{userId, unitId, role}`, and the
+frontend can never produce a `userId`: no endpoint accepts an email and returns
+a user, and the membership list serializes `userEmail` without the id. An
+administrator knows the person by their address, so the invitation is the only
+path that exists — and the honest one, since somebody joining a building
+accepts rather than being placed in it.
+
+Two consequences to close:
+
+- **Nothing delivers the token.** Core has no mailer, so the claim credential
+  comes back in the response body and an administrator passes it on by hand.
+- **The token is a bearer credential.** `claimInvite` finds the invite by token
+  hash and never compares the invited address with the caller's, so whoever
+  opens the link joins the unit under whatever account they are signed into.
+  The UI labels it as one; that is a mitigation, not a fix.
+
 #### Still missing
 
-- `GET /units/{unitId}` — the unit detail screen. `PATCH` and `DELETE` on that
-  path exist; the read does not, so `src/app/api/residents/[unitId]/route.ts`
-  reports the route as unimplemented. It also needs the unit's participation
-  history, which depends on motions (§2.2) existing at all.
+- `GET /units/{unitId}` — `PATCH` and `DELETE` on that path exist, the read does
+  not. The frontend assembles the unit from the organization detail plus the
+  membership and invite lists, so this is a cost rather than a blocker. The
+  unit's participation history has no source at all and depends on motions
+  (§2.2) existing.
 - `POST /organizations/{id}/admins` — granting administrator rights. The table
   is there, no endpoint writes it.
-- `POST /organizations` — see §5; PR #90 answers it with the request/review
-  flow (`POST /organizations/requests`), which the frontend does not implement
-  yet.
+- Nothing reports **superuser status**, which blocks §5 entirely.
 
 ### 2.2 Motions — the centre of the product
 
@@ -531,7 +531,7 @@ one.
 |---|---|
 | `POST /organizations` | not called by this app, ever. Organizations come into existence through review |
 | the `superuser` role in `permissions.ts` | stops being a placeholder. It is the role the dashboard renders under |
-| the request form | belongs on the public site, reachable without a session — the requester has no building and therefore no session worth having |
+| the request form | behind sign-in. `POST /organizations/requests` requires a session — the requester has an account, just no building — so the public-site placement this section originally assumed is wrong |
 | the review dashboard | a third surface. Not the resident panel, not the admin panel — panels are per building, and this is above buildings |
 
 ### What Core still owes
