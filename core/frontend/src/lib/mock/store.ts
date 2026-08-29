@@ -1382,6 +1382,95 @@ function revokeInviteIn(viewer: Viewer, unitId: string, inviteId: string): UnitD
 }
 
 /**
+ * Accepts an invitation, which is how an account gains its first building.
+ *
+ * The token is the whole credential and the invited address is not checked
+ * against the person claiming it — that is Core's behaviour (`claimInvite` in
+ * `core/backend/src/modules/invitations/repository.ts` looks the invite up by
+ * token hash and nothing else), and the demo mirrors it rather than being
+ * quietly stricter. It is also why the screen that hands out the link calls it
+ * a credential.
+ *
+ * One divergence, and it is structural: a unit here has one owner seat and one
+ * tenant seat, while upstream a unit can hold several memberships of a role. A
+ * claim onto a seat somebody else holds is refused rather than silently
+ * replacing them.
+ */
+function claimInviteIn(identity: AuthIdentity, token: string): AuthIdentity {
+  const account = db.accounts.find((a) => a.id === identity.userId);
+  if (!account) throw new ApiError(404, "Account not found.");
+
+  const invite = db.invites.find((candidate) => candidate.token === token);
+  if (!invite) throw new ApiError(400, "The claim token is invalid.");
+
+  if (invite.status !== "PENDING" || Date.parse(invite.expiresAt) <= Date.now()) {
+    throw new ApiError(409, "The invite is no longer claimable.");
+  }
+
+  const unit = db.units.find((u) => u.id === invite.unitId);
+  if (!unit) throw new ApiError(404, "The unit was not found.");
+
+  const seat = invite.role === "OWNER" ? unit.ownerAccountId : unit.tenantAccountId;
+  if (seat === account.id) {
+    throw new ApiError(409, "You already hold an active membership for this unit.");
+  }
+  if (seat) {
+    throw new ApiError(
+      409,
+      `Unit ${unit.unitNumber} already has a ${invite.role.toLowerCase()}.`,
+    );
+  }
+
+  if (invite.role === "OWNER") {
+    unit.ownerAccountId = account.id;
+    // An owned unit takes part again: no owner, no vote.
+    unit.status = "active";
+  } else {
+    unit.tenantAccountId = account.id;
+  }
+
+  invite.status = "CLAIMED";
+
+  // Being placed in a unit is what makes someone part of the building.
+  if (
+    !db.memberships.some(
+      (m) => m.accountId === account.id && m.organizationId === unit.organizationId,
+    )
+  ) {
+    db.memberships.push({
+      accountId: account.id,
+      organizationId: unit.organizationId,
+      isAdmin: false,
+    });
+  }
+
+  db.notifications.unshift({
+    id: newId("n"),
+    organizationId: unit.organizationId,
+    recipientUnitId: null,
+    type: "UNIT_LIST_CHANGED",
+    title: `Unit ${unit.unitNumber} was updated`,
+    body: "The register of owners and tenants has changed.",
+    href: routes.residents,
+    createdAt: new Date().toISOString(),
+  });
+  db.adminLog.unshift({
+    id: newId("l"),
+    organizationId: unit.organizationId,
+    actor: account.name,
+    action: `Accepted an invitation as ${invite.role.toLowerCase()} of unit ${unit.unitNumber}`,
+    createdAt: new Date().toISOString(),
+  });
+
+  // The session is rebuilt rather than patched: this may be the moment a whole
+  // building appears, and with it a panel the account could not use before.
+  return buildIdentity(account, {
+    panel: identity.panel,
+    activeOrgId: identity.activeOrgId ?? undefined,
+  });
+}
+
+/**
  * Takes a person out of a unit.
  *
  * A unit is active exactly when it has an owner. That is what "inactive" means
@@ -1797,6 +1886,10 @@ export function createUnit(
     viewerIn(scoped, input.orgId, "That building is not available in this panel."),
     input,
   );
+}
+
+export function claimInvite(identity: AuthIdentity, token: string): AuthIdentity {
+  return claimInviteIn(identity, token);
 }
 
 export function createInvite(

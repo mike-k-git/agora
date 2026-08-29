@@ -5,8 +5,10 @@ import { ApiError } from "@/lib/mock/store";
 import { coreLogout } from "@/lib/auth/core-client";
 import { authProvider } from "@/lib/auth/provider";
 import {
+  claimInviteSchema,
   loginSchema,
   registerSchema,
+  type ClaimInviteInput,
   type LoginInput,
   type RegisterInput,
 } from "@/lib/auth/schemas";
@@ -110,6 +112,33 @@ export async function logout(): Promise<ActionResult> {
 
   await clearSessionCookie();
   return { ok: true };
+}
+
+/**
+ * Accepts an invitation and re-issues the session with what it granted.
+ *
+ * The cookie has to be rewritten, not refreshed by a page load: the account was
+ * carrying no memberships a moment ago, and `src/proxy.ts` routes on exactly
+ * that. Until the new identity is signed into the cookie, the app still knows
+ * the person as somebody with nowhere to go.
+ */
+export async function claimInvite(input: ClaimInviteInput): Promise<ActionResult> {
+  const parsed = claimInviteSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, message: "That does not look like an invitation code." };
+  }
+
+  const session = await getSession();
+  if (!session) return { ok: false, message: "Your session has expired." };
+
+  try {
+    const next = await authProvider.claimInvite(session, parsed.data.token);
+    await issueSession(next, await getUpstreamCredential());
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
 }
 
 /**

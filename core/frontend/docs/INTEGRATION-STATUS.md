@@ -92,7 +92,8 @@ Legend: ✅ wired and working · 🟡 wired, upstream incomplete · ❌ upstream
 | — | `upstreamAuth`, on demand | `POST /auth/refresh` | ✅ rotates, collapses concurrent spends, re-issues the cookie |
 | `logout` (Server Action) | — | `POST /auth/logout` | ✅ revokes the family, best-effort |
 | — | — | `GET /auth/me` | ✅ returns the account and every building it may act in; read again on each building and panel switch |
-| `register` (Server Action) | — | `POST /auth/register` | 🟡 creates an account with no membership. Invite claim exists upstream, not wired |
+| `register` (Server Action) | — | `POST /auth/register` | ✅ creates an account with no membership; the welcome page claims an invitation into one |
+| `claimInvite` (Server Action) | — | `POST /invites/claim` | ✅ re-issues the session with the building it granted |
 | `getUnits` | `/api/residents` | `GET /organizations/{id}` + `/memberships` | 🟡 no weight, no name, no status |
 | `getUnit` | `/api/residents/{unitId}` | `GET /organizations/{id}` + `/memberships` + `/invites` | ✅ assembled; `GET /units/{id}` does not exist |
 | `inviteResident` | `/api/residents/{unitId}/invites` | `POST /organizations/{id}/invites` | ✅ the only path there is — see §2 |
@@ -189,6 +190,7 @@ remains the only way to see it, and it needs no backend.
 | # | | Effort |
 |---|---|---|
 | ~~1~~ | ~~`GET /auth/me` returns the caller's memberships~~ | **done** — PR #95, and the shape is nested for the reason in `BACKEND-CONTRACT.md` §1.1 |
+| 1b | **Check the invited address when an invitation is claimed.** `claimInvite` looks the invite up by token hash alone, so the link is a bearer credential: whoever opens it joins the unit under whatever account they are signed into | small, and it is a real hole |
 | 2 | Decide where **voting weight** lives. Nothing anywhere holds it, and the residents screen prints "—" | needs a product decision first |
 | 3 | Select `first_name`/`last_name` in the membership serializer, so the directory names neighbours rather than addressing them | trivial |
 | 4 | `GET /units/{unitId}` — the read is missing while PATCH and DELETE exist | small |
@@ -204,7 +206,7 @@ remains the only way to see it, and it needs no backend.
 |---|---|---|
 | ~~1~~ | ~~Consume `POST /auth/refresh`~~ | **done** — see `BACKEND-CONTRACT.md` §1.2 |
 | ~~2~~ | ~~Call `POST /auth/logout` on sign-out~~ | **done** — §1.3 |
-| 3 | Wire `POST /invites/claim` into registration. The form currently refuses invite codes; Core accepts them | small, and it closes §1.4's dead end |
+| ~~3~~ | ~~Wire `POST /invites/claim`~~ | **done** — the welcome page takes a code, and an invitation link fills it in |
 | 4 | Repoint `assignResident` at `POST /organizations/{id}/invites` and `removeResident` at `PATCH /memberships/{id}` | small — see §2, the userId question is settled |
 | 5 | The superuser review dashboard and the public request form (`BACKEND-CONTRACT.md` §5) | medium, blocked on Core reporting superuser status |
 | 6 | Building setup UI — units are creatable upstream, no screen exists | medium |

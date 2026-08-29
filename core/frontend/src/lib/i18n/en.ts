@@ -149,7 +149,11 @@ export const en = {
       "Agora is organised by building, and your account is not part of one yet. An administrator has to add you to a unit before there is anything to see.",
     welcomeInvitedTitle: "Were you invited?",
     welcomeInvitedBody:
-      "If an administrator sent you an invitation link, open it while signed in and you will be added automatically.",
+      "Paste the invitation code an administrator gave you. Opening their link while signed in fills this in for you.",
+    claimLabel: "Invitation code",
+    claimPlaceholder: "43 characters",
+    claimAction: "Join the building",
+    claimWorking: "Joining…",
     welcomeOwnOrgTitle: "Do you manage a building?",
     welcomeOwnOrgBody:
       "You can ask for a building of your own. Once it is approved you become its administrator and can add units and residents yourself.",

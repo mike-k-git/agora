@@ -222,6 +222,28 @@ export async function coreMe(accessToken: string): Promise<CoreCurrentUser> {
 }
 
 /**
+ * Accepts an invitation, which is how an account gains its first building.
+ *
+ * Not an `/auth` route, and here anyway: it changes what the session *is*,
+ * which is what this file is for. Everything else about a building goes through
+ * `src/lib/api/core-residents.ts`, but nothing there can alter the identity.
+ *
+ * The response is the membership that was created. It is discarded — the caller
+ * re-reads `GET /auth/me` rather than patching one row into the session, since
+ * the same claim may also be the moment a whole building appears.
+ */
+export async function coreClaimInvite(
+  accessToken: string,
+  token: string,
+): Promise<void> {
+  await proxyJson<unknown>("/invites/claim", {
+    accessToken,
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
+/**
  * Creates an account. It has no memberships and no session afterwards, so the
  * viewer still cannot enter any building — see `docs/BACKEND-CONTRACT.md`.
  */

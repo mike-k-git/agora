@@ -3,12 +3,18 @@ import "server-only";
 import type { AuthIdentity, OrgMembership, Panel } from "@/lib/api/types";
 import { canUsePanel } from "@/lib/api/types";
 import type { CoreOrganizationAccess } from "@/lib/auth/core-client";
-import { coreLogin, coreMe, coreRegister } from "@/lib/auth/core-client";
+import {
+  coreClaimInvite,
+  coreLogin,
+  coreMe,
+  coreRegister,
+} from "@/lib/auth/core-client";
 import { selectScope } from "@/lib/auth/identity";
 import { getUpstreamCredential, type UpstreamCredential } from "@/lib/auth/session";
 import {
   ApiError,
   authenticate,
+  claimInvite,
   switchOrganization,
   switchPanel,
 } from "@/lib/mock/store";
@@ -48,6 +54,15 @@ export type AuthProvider = {
   register(email: string, password: string): Promise<void>;
 
   /**
+   * Accepts an invitation and returns the identity it produced.
+   *
+   * The session changes shape here — an account with nothing gains a building,
+   * a panel and a unit — so the caller has to re-issue the cookie. That is why
+   * this is a provider method rather than an ordinary data route.
+   */
+  claimInvite(identity: AuthIdentity, token: string): Promise<AuthIdentity>;
+
+  /**
    * Re-resolves the identity against a different building. Must reject
    * buildings the account does not belong to — the switcher is a client
    * control and cannot be trusted.
@@ -85,6 +100,10 @@ const mockAuthProvider: AuthProvider = {
         "registration needs the Core backend: unset USE_MOCK_DATA",
       ),
     );
+  },
+
+  async claimInvite(identity, token) {
+    return claimInvite(identity, token);
   },
 
   async setActiveOrganization(identity, orgId) {
@@ -197,6 +216,27 @@ const coreAuthProvider: AuthProvider = {
     // having never asked for an account they cannot yet use. They sign in when
     // they choose to — see `docs/BACKEND-CONTRACT.md` §1.4.
     await coreRegister(email, password);
+  },
+
+  async claimInvite(identity, token) {
+    const credential = await getUpstreamCredential();
+    if (!credential) {
+      throw new ApiError(401, "Your session has expired. Sign in again.");
+    }
+
+    await coreClaimInvite(credential.accessToken, token);
+
+    // Re-read rather than patch: the claim may have produced the account's
+    // first building, and with it a panel it could not stand in a moment ago.
+    const memberships = await readAccess();
+    return {
+      ...identity,
+      memberships,
+      ...selectScope(memberships, {
+        panel: identity.panel,
+        activeOrgId: identity.activeOrgId ?? undefined,
+      }),
+    };
   },
 
   async setActiveOrganization(identity, orgId) {
