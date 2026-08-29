@@ -396,7 +396,15 @@ scope explicit rather than implicit in a token. What Core must still enforce is
 that the caller may see the organization named in the path, which
 `findOrganizationForAdmin` already does.
 
-The one exception at the browser boundary is `/bylaws/options?orgId=` (§2.3).
+Creation is the exception at the browser boundary, and it is unavoidable: a
+motion or a unit that does not exist yet cannot carry its own building, and the
+session may be pointed at every building at once. `POST /api/motions` and
+`POST /api/residents` therefore take an `orgId` in the body — and immediately
+resolve it against the viewer's own memberships (`membershipFor` in
+`src/lib/auth/viewer.ts`, `viewerIn` in the demo store), so the id is a request
+and never a grant. A building the account does not hold answers `404`.
+
+`/bylaws/options?orgId=` (§2.3) is the one read that does the same.
 
 ### 3.3 Cross-building access returns 404
 

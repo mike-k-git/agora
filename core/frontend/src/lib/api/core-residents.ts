@@ -234,6 +234,38 @@ export async function fetchOrgUnits(
 }
 
 /**
+ * Adds a unit to a building.
+ *
+ * The one write in this file, and the only one of the directory's operations
+ * Core serves directly. It answers with `{id, name, number}` — the unit and
+ * nothing about who is in it, which is correct, because nobody is yet.
+ *
+ * An empty name is dropped rather than sent: Core's schema is
+ * `trim().min(1)` on an optional field, so `""` is a 400 while an absent field
+ * is what "no name" means.
+ */
+export async function createOrgUnit(
+  membership: OrgMembership,
+  input: { number: string; name?: string },
+  auth: { accessToken?: string },
+): Promise<UnitSummary> {
+  const path = `${orgPathOf(membership.orgId)}/units`;
+  const name = input.name?.trim();
+
+  const body = await proxyJson<unknown>(path, {
+    ...auth,
+    method: "POST",
+    body: JSON.stringify(name ? { number: input.number, name } : { number: input.number }),
+  });
+
+  return toUnitSummary(
+    parse(unitSchema, body, `POST ${path}`),
+    { id: membership.orgId, name: membership.orgName ?? "" },
+    [],
+  );
+}
+
+/**
  * One unit, for the detail screen.
  *
  * `GET /units/{unitId}` does not exist upstream — `PATCH` and `DELETE` on that

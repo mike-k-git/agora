@@ -7,6 +7,7 @@ import type {
   ClauseSummary,
   CreateMotionInput,
   CreateProposalInput,
+  CreateUnitInput,
   DashboardSummary,
   MotionDetail,
   MotionSummary,
@@ -155,6 +156,8 @@ export const api = {
     post<Proposal>(`/api/proposals/${proposalId}/archive`, { reason }),
 
   getUnits: () => request<UnitSummary[]>("/api/residents"),
+  createUnit: (input: CreateUnitInput) =>
+    post<UnitSummary>("/api/residents", input),
   getUnit: (unitId: string) => request<UnitDetail>(`/api/residents/${unitId}`),
   assignResident: (unitId: string, role: ResidentRole, email: string) =>
     request<UnitDetail>(`/api/residents/${unitId}/${role}`, {

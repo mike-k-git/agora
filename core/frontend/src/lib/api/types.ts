@@ -489,6 +489,24 @@ export type UnitSummary = {
   votingWeight: number | null;
 };
 
+/**
+ * A new unit in a building.
+ *
+ * `orgId` is explicit for the same reason `CreateMotionInput.orgId` is: the
+ * session may be scoped to every building at once, and a unit has to be added
+ * to one in particular. The handler checks it against the viewer's own
+ * memberships, so naming a building is a request, not an authorisation.
+ *
+ * `name` is optional and `number` is not, matching Core: the number is what the
+ * building calls the unit and what the directory sorts by; a name is a label
+ * somebody may add on top of it.
+ */
+export type CreateUnitInput = {
+  orgId: string;
+  number: string;
+  name?: string;
+};
+
 export type UnitParticipation = {
   motionId: string;
   motionTitle: string;

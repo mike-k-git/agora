@@ -20,6 +20,7 @@ import type {
   ClauseVersion,
   CreateMotionInput,
   CreateProposalInput,
+  CreateUnitInput,
   DashboardSummary,
   MotionAmendment,
   MotionDetail,
@@ -1199,6 +1200,49 @@ function getUnitIn(viewer: Viewer, unitId: string): UnitDetail {
 }
 
 /**
+ * Adds a unit to a building.
+ *
+ * A unit arrives empty, and in this model a unit without an owner is inactive:
+ * it takes part in no vote until somebody is assigned to it. That is the same
+ * rule `assignResidentIn` applies from the other direction, not a special case
+ * for new units.
+ *
+ * Its weight is `0` because nothing has given it a share. The quotas of a
+ * building already add up to 100 and there is no endpoint anywhere — here or on
+ * Core, which has no weight column at all — that reallocates them. `0` is what
+ * "no share has been allocated" means in a model where shares are numbers; it
+ * is not a claim that this unit was denied one.
+ */
+function createUnitIn(viewer: Viewer, input: CreateUnitInput): UnitSummary {
+  requireCan(viewer, "unit:create");
+
+  const number = input.number.trim();
+  const duplicate = db.units.some(
+    (u) => u.organizationId === viewer.orgId && u.unitNumber === number,
+  );
+  if (duplicate) {
+    throw new ApiError(
+      409,
+      "A unit with this number already exists in the organization.",
+    );
+  }
+
+  const unit: seed.UnitRecord = {
+    id: newId("u"),
+    organizationId: viewer.orgId,
+    unitNumber: number,
+    ownerAccountId: null,
+    tenantAccountId: null,
+    status: "inactive",
+    weight: 0,
+  };
+  db.units.push(unit);
+
+  recordUnitChange(viewer, unit, `Added unit ${unit.unitNumber}`);
+  return toUnitSummary(unit);
+}
+
+/**
  * Puts a person into a unit, or takes them out of it.
  *
  * Assignment is by email against an account that already exists. Inviting
@@ -1672,6 +1716,16 @@ function unitOrg(unitId: string): string {
 
 export function getUnit(scoped: ScopedViewer, unitId: string): UnitDetail {
   return getUnitIn(viewerIn(scoped, unitOrg(unitId), UNIT_NOT_FOUND), unitId);
+}
+
+export function createUnit(
+  scoped: ScopedViewer,
+  input: CreateUnitInput,
+): UnitSummary {
+  return createUnitIn(
+    viewerIn(scoped, input.orgId, "That building is not available in this panel."),
+    input,
+  );
 }
 
 export function assignResident(

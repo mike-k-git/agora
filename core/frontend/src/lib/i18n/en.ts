@@ -403,6 +403,16 @@ export const en = {
     /** Read out where a percentage would be when no weight is on record. */
     weightUnknownLabel: "Share of the vote not recorded",
     yourUnit: "Your unit",
+    addUnit: "Add unit",
+    addUnitTitle: "Add a unit",
+    addUnitDescription:
+      "A new unit starts empty. It takes part in no vote until an owner is assigned to it.",
+    unitNumber: "Number",
+    unitNumberPlaceholder: "3B",
+    unitNumberHint: "How the building refers to it. Unique within the building.",
+    unitName: "Name (optional)",
+    unitNamePlaceholder: "Attic flat",
+    addUnitConfirm: "Add unit",
     assignOwner: "Assign owner",
     assignTenant: "Assign tenant",
     replaceOwner: "Replace owner",

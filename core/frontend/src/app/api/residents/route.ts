@@ -1,10 +1,16 @@
-import { fetchOrgUnits, readableBuildings } from "@/lib/api/core-residents";
+import {
+  createOrgUnit,
+  fetchOrgUnits,
+  readableBuildings,
+} from "@/lib/api/core-residents";
 import { mockDataEnabled } from "@/lib/api/data-mode";
-import { withScope } from "@/lib/api/handler";
+import { parseBody, withScope } from "@/lib/api/handler";
 import { byBuildingThen, compareRecordNumber } from "@/lib/api/ordering";
 import type { UnitSummary } from "@/lib/api/types";
 import { upstreamAuth } from "@/lib/api/upstream";
-import { listUnits } from "@/lib/mock/store";
+import { membershipFor } from "@/lib/auth/viewer";
+import { createUnitSchema } from "@/lib/schemas/resident";
+import { createUnit, listUnits } from "@/lib/mock/store";
 
 /**
  * The resident directory, for one building or for every building the panel
@@ -35,5 +41,24 @@ export async function GET() {
     return byBuildingThen<UnitSummary>(perBuilding.flat(), (a, b) =>
       compareRecordNumber(a.unitNumber, b.unitNumber),
     );
+  });
+}
+
+/**
+ * Adds a unit to a building.
+ *
+ * The building is named in the body, which is the exception §3.2 allows for
+ * creation: a unit that does not exist yet cannot carry its own building, and
+ * the session may be pointed at all of them at once. `membershipFor` turns that
+ * name into a membership of the viewer's own before anything is created, so the
+ * id is a request rather than a grant.
+ */
+export async function POST(request: Request) {
+  return withScope(async (viewer) => {
+    const input = await parseBody(request, createUnitSchema);
+    if (mockDataEnabled()) return createUnit(viewer, input);
+
+    const membership = membershipFor(viewer, input.orgId, "unit:create");
+    return createOrgUnit(membership, input, await upstreamAuth(viewer));
   });
 }

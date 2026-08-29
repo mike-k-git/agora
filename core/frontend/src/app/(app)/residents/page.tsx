@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
+import { AddUnitDialog } from "@/components/residents/add-unit-dialog";
 import { OrgBadge } from "@/components/org-badge";
 import { PageContainer, PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
@@ -88,6 +89,7 @@ function UnitRow({
 export default function ResidentsPage() {
   const { org } = useAuth();
   const canView = useCan("resident:view");
+  const canAddUnit = useCan("unit:create");
 
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.residents,
@@ -119,7 +121,11 @@ export default function ResidentsPage() {
 
   return (
     <PageContainer>
-      <PageHeader title={t.residents.title} description={t.residents.subtitle} />
+      <PageHeader
+        title={t.residents.title}
+        description={t.residents.subtitle}
+        actions={canAddUnit ? <AddUnitDialog /> : null}
+      />
 
       <div className="mt-6">
         {isPending ? <LoadingState rows={5} /> : null}
