@@ -187,13 +187,15 @@ remains the only way to see it, and it needs no backend.
 
 | # | | Effort |
 |---|---|---|
-| 1 | `GET /auth/me` returns `memberships[]` — one row per building with `isAdmin`, `unitRole`, `unit`, `unitId`, plus the user's name. Or the same fields on `GET /organizations` | small — data is stored, the union is already computed |
-| 2 | Decide where **voting weight** lives. Nothing anywhere holds it, and the residents screen currently prints "—" | needs a product decision first |
-| 3 | Select `first_name`/`last_name` in the membership serializer | trivial |
+| ~~1~~ | ~~`GET /auth/me` returns the caller's memberships~~ | **done** — PR #95, and the shape is nested for the reason in `BACKEND-CONTRACT.md` §1.1 |
+| 2 | Decide where **voting weight** lives. Nothing anywhere holds it, and the residents screen prints "—" | needs a product decision first |
+| 3 | Select `first_name`/`last_name` in the membership serializer, so the directory names neighbours rather than addressing them | trivial |
 | 4 | `GET /units/{unitId}` — the read is missing while PATCH and DELETE exist | small |
-| 5 | Accept an email on the membership-assignment endpoint | small |
-| 6 | Report **superuser status** — `BACKEND-CONTRACT.md` §5's dashboard cannot decide whether to render without it. Same change as #1 | small |
-| 7 | Motions — the centre of the product, and entirely unbuilt | large |
+| 5 | Make the assignment path usable by a client: accept an email on `POST /organizations/{id}/memberships`, or accept that invitations are the only path (§2) | small |
+| 6 | Deliver invite tokens. Core mints a claim credential and nothing sends it, so an administrator passes it on by hand | medium — needs mail |
+| 7 | Report **superuser status** on `/auth/me` — `BACKEND-CONTRACT.md` §5's dashboard cannot decide whether to render without it | small |
+| 8 | Confirm whether `unitId: null` is reachable on a membership. If not, narrow the schema to a required uuid | trivial |
+| 9 | Motions — the centre of the product, and entirely unbuilt | large |
 
 ### Frontend
 
@@ -201,10 +203,11 @@ remains the only way to see it, and it needs no backend.
 |---|---|---|
 | ~~1~~ | ~~Consume `POST /auth/refresh`~~ | **done** — see `BACKEND-CONTRACT.md` §1.2 |
 | ~~2~~ | ~~Call `POST /auth/logout` on sign-out~~ | **done** — §1.3 |
-| 3 | Wire `POST /invites/claim` into registration. The form currently refuses invite codes; Core now accepts them | small, and it closes §1.4's dead end |
-| 4 | Repoint `assignResident` / `removeResident` at Core's membership endpoints | small, blocked on §2's naming decision |
+| 3 | Wire `POST /invites/claim` into registration. The form currently refuses invite codes; Core accepts them | small, and it closes §1.4's dead end |
+| 4 | Repoint `assignResident` at `POST /organizations/{id}/invites` and `removeResident` at `PATCH /memberships/{id}` | small — see §2, the userId question is settled |
 | 5 | The superuser review dashboard and the public request form (`BACKEND-CONTRACT.md` §5) | medium, blocked on Core reporting superuser status |
 | 6 | Building setup UI — units are creatable upstream, no screen exists | medium |
+| 7 | Unit detail assembled from the organization detail and the membership list, since `GET /units/{id}` does not exist | small |
 | ~~7~~ | ~~Delete `AGORA_AUTH_BRIDGE`~~ | **done** — the mechanism is gone, not gated |
 
 ### Both, together

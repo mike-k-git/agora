@@ -23,122 +23,124 @@ of truth and is kept exhaustive. This document covers what each endpoint is
 
 ## Where things stand
 
-Last checked against `origin/feat/organizations-memberships-schema` (PR #90).
+Last checked against `origin/main` (`db14dbd`) on 2026-08-29.
 
 | | |
 |---|---|
-| Auth | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `GET /auth/me`, `GET /health`, `GET /ready` |
+| Auth | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/account-erasure`, `GET /auth/me`, `GET /health`, `GET /ready` |
 | Organizations | `GET /organizations`, `GET /organizations/{id}`, `PATCH /organizations/{id}`, `POST /organizations/{id}/units`, `PATCH /units/{id}`, `DELETE /units/{id}` |
 | Memberships | `GET`/`POST /organizations/{id}/memberships`, `PATCH /memberships/{id}` |
 | Invites | `POST`/`GET /organizations/{id}/invites`, `DELETE /invites/{id}`, `POST /invites/claim` |
 | Onboarding | `POST /organizations/requests`, `GET /organization-requests`, `PATCH /organization-requests/{id}` |
-| Frontend connector | the full auth cycle — login, refresh, logout (§1.2, §1.3) — and the resident directory (§2.1) |
-| Blocking | `GET /auth/me` still returns `{id, email}` and nothing else |
+| Frontend connector | the full auth cycle — login, refresh, logout (§1.2, §1.3), the session identity (§1.1) and the resident directory (§2.1) |
+| Blocking | nothing in auth. Superuser status is still unreported, which blocks §5 alone |
 | Governance endpoints | none — motions, proposals, bylaws, aggregates and chat all answer `501` |
 
 The frontend authenticates against the real backend and takes the identity
-exactly as Core gives it. Since that is an id and an email, **every account that
-signs in belongs to no building**, and lands on a page that says so. Section 1
-is what turns those sessions into ones that can reach the app.
+exactly as Core gives it. That is now the account, its name, and every building
+it may act in, so a real login reaches the app: the panels are decided, the
+switcher has entries, and §2.1's fan-out has buildings to fan out over.
 
 An earlier version filled the gap from the demo store, matched by email. It is
 gone: `POST /auth/register` is public and unverified, so guessing a seeded
 address was enough to be handed that account's administrator rights. Guessing an
-email is not authorisation.
+email is not authorisation. Memberships come from Core or they do not come at
+all — which is now a statement about where they come from rather than about
+their absence.
 
-**The building blocks now exist; the session does not.** PR #90 shipped the
-organization, unit, membership and invite surfaces, and §2.1 below records how
-the resident directory is assembled from them. What it did not ship is a way
-for this app to learn, in one call, which buildings the viewer belongs to and
-which of them they administer. Until that lands, §2.1's fan-out has nothing to
-fan out over: the endpoints it calls are built and working, and no session can
-reach them.
+**What is missing has changed in kind.** It is no longer identity but
+governance: motions, proposals, bylaws and notifications have no endpoints, so
+the half of the product that votes exists only in the demo store. Sections 2.2
+to 2.6 are that list.
 
 ---
 
 ## 1. Auth — blocking
 
-### 1.1 Extend `GET /auth/me` — highest priority
+### 1.1 `GET /auth/me` carries the caller's access — **delivered**
 
-Today it answers `{id, email}`. The session needs everything in `AuthIdentity`
-(`src/lib/api/types.ts`). Missing:
+This was the entry at the top of this document for months, and it is done. The
+endpoint answers the account **and every building it may act in**:
 
-| Field | Why the frontend needs it | Must enforce |
-|---|---|---|
-| `name` | shown in the header menu and on every record the viewer authored | — |
-| `memberships[].orgId` / `orgName` | lists span buildings when "all buildings" is selected; a record that cannot say where it is from is unreadable | only buildings this account belongs to |
-| `memberships[].orgAddress` | distinguishes two buildings with the same name | **column does not exist** — see §4 |
-| `memberships[].isAdmin` | decides whether the admin panel is offered at all | held **per building** — admin of one says nothing about another |
-| `memberships[].unitRole` | `OWNER` / `TENANT` / `null`; decides which votes the unit is eligible for | derived from the unit, not stored on the membership |
-| `memberships[].unit` / `unitId` | shown as "Unit 3B"; `unitId` scopes the ballot | |
+```json
+{
+  "id": "uuid",
+  "name": "string | null",
+  "email": "string",
+  "organizations": [
+    {
+      "organizationId": "uuid",
+      "organizationName": "string | null",
+      "organizationAddress": "string | null",
+      "isAdmin": true,
+      "memberships": [
+        { "membershipId": "uuid", "unitRole": "OWNER", "unit": "3B", "unitId": "uuid | null" }
+      ]
+    }
+  ]
+}
+```
 
-#### Empty memberships: **the frontend is ready, and already lives there**
+What Core guarantees, verified against the merged code rather than the PR
+description: one entry per building with its units grouped underneath;
+`isAdmin` independent of units, so an administrator who lives elsewhere arrives
+with `memberships: []`; only memberships in force (`validTo === null || validTo
+> now`); and a deterministic order — organizations by name then id, memberships
+by unit, unit id, then membership id. `POST /auth/register` was deliberately
+left answering `{id, email}`.
+
+#### Why the shape is nested, and why it must stay that way
+
+The first revision of this endpoint served a **flat list: one row per building,
+one unit per row.** It was rejected in review, and the reason is the whole point
+of the shape:
+
+> a person who owns 1A and rents 5B in the same building received one of the two
+> roles and lost the other.
+
+That is silent data loss in the one structure every capability check reads. A
+person can hold several units in one building, the tenures carry different
+rights, and each one carries its own ballot (§2.2). Grouping the memberships
+under the organization is what makes the pair representable.
+
+**Do not flatten this back**, on either side. The frontend mirrors the nesting
+in `OrgMembership.units` and the mapping happens once, at the boundary, in
+`src/lib/auth/provider.ts`. A "simplification" here re-introduces exactly the
+defect that review caught.
+
+#### Two nullable fields the frontend defends against
+
+- `organizationName` is nullable. No API write path can produce null — the
+  request form and `PATCH` both require `min(1)` — but the column allows it, and
+  a name is what the building switcher sorts by. The frontend renders a
+  placeholder and sorts on the rendered label rather than throwing.
+- `unitId` is nullable **inside a non-empty membership**: a row can name a role
+  and no unit. That combination grants the resident panel and no ballot, so it
+  is branched on explicitly rather than skipped. If it is unreachable through
+  the API, narrowing the schema to a required uuid would be welcome; if it is
+  reachable, what it means belongs in `CONTRACTS.md`.
+
+#### Empty memberships: the frontend has always lived there
 
 Issue #91 specifies that an account with no buildings gets `200` and
-`memberships: []`, "so the frontend 'waiting for an admin' screen can take
-over". That screen exists — `routes.welcome` — and it is not an edge case: it is
-where **every** Core login lands today, because Core reports no memberships at
-all.
+`organizations: []`, "so the frontend 'waiting for an admin' screen can take
+over". That screen is `routes.welcome`, and it used to be where *every* Core
+login ended. It is now what it was designed to be: where a **new** account
+waits.
 
-So nothing here blocks #91, and #91 needs no coordination with us. A session
-with `memberships: []` and `activeOrgId: null` is valid, `src/proxy.ts` routes
-it to the welcome page, and the moment `/auth/me` starts returning memberships
-those same sessions walk into the app instead. No frontend change is required
-for that transition.
+A session with no memberships and `activeOrgId: null` is valid. `src/proxy.ts`
+routes it to the welcome page, which says who you are signed in as, that a
+building has to be granted before there is anything to see, that an invitation
+will do it, and offers a way out. Requesting a building of your own (§5) is
+shown and disabled until that flow has a screen.
 
-What the welcome page offers: who you are signed in as, that a building has to
-be granted before there is anything to see, that an invitation link will do it,
-and a way to sign out. Requesting a building of your own (§5) is shown and
-disabled until that flow has a screen.
+#### What is still owed here
 
-**PR #90 does not close this, and `GET /organizations` is not a substitute.**
-That endpoint answers `{id, name, address}` per building — the switcher's
-labels, and nothing about the viewer's standing in them. Four of the six fields
-above are still unanswerable:
-
-| Field | Where it would have to come from |
+| | |
 |---|---|
-| `name` | `users.first_name` / `last_name` — **the columns exist**; no endpoint returns them |
-| `isAdmin` | `user.organizationAdmins` — the relation exists; no endpoint says which buildings it covers |
-| `unitRole` | `memberships.type`, filtered to the caller's own membership |
-| `unit` / `unitId` | the same row's `unit_id` and `units.number` |
-
-None of this needs a schema change. Every field above is already stored; what
-is missing is an endpoint that returns them together.
-
-`isAdmin` is the one that blocks the most. Every capability check in
-`src/lib/auth/permissions.ts` reads it, the admin panel is offered or withheld
-on it (`canUsePanel` in `src/lib/api/types.ts`), and §2.1's fan-out uses it to
-decide which buildings to even ask about. Nothing supplies it today, which is
-why every session stops at the welcome page.
-
-**And Core already computes it.** `visibleWhere` in
-`core/backend/src/modules/organizations/repository.ts` selects an organization
-when *either* `organizationAdmins` matches the user *or* a membership of theirs
-is in force. `GET /organizations` therefore already returns the union of the
-two relations — it just does not say which branch matched. Splitting that OR
-into two booleans on the row is the whole change.
-
-Cheapest fix, in the order we would prefer them:
-
-1. `GET /auth/me` returns `memberships[]` with all six fields — one call, one
-   source of truth, and every existing session graduates from the welcome page
-   to the app with no frontend change.
-2. Failing that, `GET /organizations` grows `isAdmin`, `unitRole`, `unit`,
-   `unitId` and the user's `name` per row. Same information, one more call at
-   login.
-
-Either way the shape must be **one row per building, with a flag** — not two
-lists. An account can administer a building it holds no unit in, and hold a
-unit in a building it does not administer; the frontend's `OrgMembership` is
-that union already, and splitting it into "admin orgs" and "resident orgs"
-would just move the join to the client.
-
-One consequence to design for: `organization_admins` has no validity window,
-unlike `memberships` with its `valid_from`/`valid_to`. Administrator rights are
-therefore binary and revoking them deletes the row, leaving no record that they
-were ever held. For a product whose point is an auditable decision trail, that
-is worth a second look before it matters.
+| **Superuser status** | `/auth/me` says nothing about it, so §5's review dashboard cannot decide whether to render and the whole onboarding flow stays unbuilt. Third time of asking |
+| **Names in the membership serializer** | `name` arrives for the *caller*; `GET /organizations/{id}/memberships` still selects only `userEmail`, so the resident directory names neighbours by address |
+| **A validity window on `organization_admins`** | `memberships` has `valid_from`/`valid_to`; the admin relation has neither, so revoking rights deletes the row and leaves no record they were held. For a product whose point is an auditable decision trail, worth a second look before it matters |
 
 ### 1.2 `POST /auth/refresh` — **consumed**
 

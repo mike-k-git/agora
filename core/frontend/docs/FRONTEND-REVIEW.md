@@ -63,10 +63,12 @@ authorisation.
 It was first contained — a production gate — and then deleted outright, which is
 the only honest fix. Memberships now come from Core or they do not come at all.
 
-The cost is that no Core login can reach the app until §1.1 ships, since Core
-reports no memberships. That is not a regression: it is what the backend
-actually knows, made visible. Sessions land on `routes.welcome`, which says so
-and offers a way out.
+The cost was that no Core login could reach the app at all, since Core reported
+no memberships. That cost is paid off: §1.1 shipped, `/auth/me` states the
+caller's access, and a real login resolves a panel and a building. An account
+that genuinely belongs nowhere still lands on `routes.welcome`, which says so
+and offers a way out — for a new account that is the right screen, not a
+symptom.
 
 **Anyone who wants a working app without a backend has `USE_MOCK_DATA=true`.**
 That mode was always the right tool for it, and it needs no Core account.

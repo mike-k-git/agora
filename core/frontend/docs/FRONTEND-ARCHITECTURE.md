@@ -280,9 +280,10 @@ It exists so the product can be demonstrated and the UI developed against every
 state — including ones the backend cannot produce yet.
 
 **It is also a liability.** Every behaviour change has to be made twice, and
-It is also the only way to see the app in motion right now: a Core login
-carries no memberships, so it lands on the welcome page. See
-`docs/BACKEND-CONTRACT.md` §1.1.
+It is also the only way to see the governance half of the product: a Core login
+now carries its buildings and units, but motions, bylaws, proposals and
+notifications have no endpoints upstream at all. See
+`docs/BACKEND-CONTRACT.md` §2.2.
 
 ---
 
