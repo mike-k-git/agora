@@ -3,13 +3,14 @@ import json
 import sys
 from hashlib import sha256
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from eth_account import Account
 from eth_account.messages import encode_defunct
 from eth_typing import ChecksumAddress
 
-from tests.payloads import ReceiptResponseBody
+if TYPE_CHECKING:
+    from tests.payloads import ReceiptResponseBody
 
 # Anvil's #0 address
 ANCHOR_WALLET_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
@@ -59,7 +60,7 @@ def main():
     _ = parser.add_argument("receipt", type=Path)
     args = parser.parse_args()
     receipt_path = cast(Path, args.receipt)
-    receipt = cast(ReceiptResponseBody, json.loads(receipt_path.read_text()))
+    receipt = cast("ReceiptResponseBody", json.loads(receipt_path.read_text()))
     leaf = rebuild_leaf(receipt)
     built = fold_path(
         leaf,
