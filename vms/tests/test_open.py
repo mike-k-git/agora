@@ -551,6 +551,7 @@ async def test_proof_row_conflict(
     assert len(logs) == 1
 
 
+@pytest.mark.usefixtures("chain")
 async def test_proof_row_conflict_different_root(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -673,6 +674,7 @@ async def test_concurrent_opens_anchor_once(
     assert len(roster_commitments) == 1
 
 
+@pytest.mark.usefixtures("chain")
 async def test_published_roster_refuses_disagreeing_weights(
     client: AsyncClient,
     sessionmaker_factory: async_sessionmaker[AsyncSession],

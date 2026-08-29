@@ -251,6 +251,7 @@ async def test_crash_between_broadcast_and_proof_recovers(
     assert row and row.anchored_tx == r1.json()["tx_hash"]
 
 
+@pytest.mark.usefixtures("chain")
 async def test_anchoring_motion_with_nothing_on_chain(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,

@@ -109,6 +109,9 @@ async def anvil() -> AsyncIterator[tuple[AsyncWeb3[AsyncHTTPProvider], AsyncCont
         yield w3, contract
     finally:
         await w3.provider.disconnect()
+        del app.state.w3
+        del app.state.contract
+        del app.state.nonce_lock
 
 
 @pytest_asyncio.fixture
