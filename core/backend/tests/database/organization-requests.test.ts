@@ -89,6 +89,7 @@ test("reviewRequest approves one request and rejects another against Postgres", 
   try {
     await seedRequestingUser(database, requesterUserId);
     await seedRequestingUser(database, secondRequesterUserId);
+    await seedRequestingUser(database, reviewerUserId);
 
     const approvedRequest = await seedPendingRequest(database, requesterUserId, approvedRequestId);
     const rejectedRequest = await seedPendingRequest(database, secondRequesterUserId, rejectedRequestId);

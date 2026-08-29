@@ -1,4 +1,9 @@
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
+import {
+  DEFAULT_USER_LIFECYCLE_TIMEOUTS,
+  withActiveUserLifecycle,
+  type UserLifecycleTimeouts,
+} from "../auth/user-lifecycle";
 
 export interface OrganizationSummary {
   id: string;
@@ -54,13 +59,18 @@ export interface OrganizationsRepository {
   ): Promise<OrganizationSummary | null>;
   listUnits(organizationId: string): Promise<UnitSummary[]>;
   findUnit(unitId: string): Promise<UnitSummary | null>;
-  createUnit(input: CreateUnitInput): Promise<UnitSummary>;
+  createUnit(actorUserId: string, input: CreateUnitInput): Promise<UnitSummary>;
   updateOrganization(
+    actorUserId: string,
     organizationId: string,
     input: UpdateOrganizationInput,
   ): Promise<OrganizationSummary | null>;
-  updateUnit(unitId: string, input: UpdateUnitInput): Promise<UnitSummary | null>;
-  deleteUnit(unitId: string): Promise<DeleteUnitResult>;
+  updateUnit(
+    actorUserId: string,
+    unitId: string,
+    input: UpdateUnitInput,
+  ): Promise<UnitSummary | null>;
+  deleteUnit(actorUserId: string, unitId: string): Promise<DeleteUnitResult>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -109,6 +119,7 @@ function isUnitNumberUniqueViolation(error: unknown): boolean {
 export function createOrganizationsRepository(
   prisma: PrismaClient,
   currentTime: () => Date = () => new Date(),
+  lifecycleTimeouts: UserLifecycleTimeouts = DEFAULT_USER_LIFECYCLE_TIMEOUTS,
 ): OrganizationsRepository {
   const visibleWhere = (userId: string) => ({
     OR: [
@@ -161,24 +172,30 @@ export function createOrganizationsRepository(
         select: { id: true, organizationId: true, name: true, number: true },
       });
     },
-    async createUnit(input) {
+    async createUnit(actorUserId, input) {
       try {
-        return await prisma.unit.create({
-          data: {
-            id: input.id,
-            organizationId: input.organizationId,
-            name: input.name,
-            number: input.number,
-            createdAt: input.createdAt,
-            updatedAt: input.updatedAt,
-          },
-          select: {
-            id: true,
-            organizationId: true,
-            name: true,
-            number: true,
-          },
-        });
+        return await withActiveUserLifecycle(
+          prisma,
+          actorUserId,
+          (transaction) =>
+            transaction.unit.create({
+              data: {
+                id: input.id,
+                organizationId: input.organizationId,
+                name: input.name,
+                number: input.number,
+                createdAt: input.createdAt,
+                updatedAt: input.updatedAt,
+              },
+              select: {
+                id: true,
+                organizationId: true,
+                name: true,
+                number: true,
+              },
+            }),
+          lifecycleTimeouts,
+        );
       } catch (error) {
         if (isUnitNumberUniqueViolation(error)) {
           throw new UnitNumberExistsError({ cause: error });
@@ -187,17 +204,23 @@ export function createOrganizationsRepository(
         throw error;
       }
     },
-    async updateOrganization(organizationId, input) {
+    async updateOrganization(actorUserId, organizationId, input) {
       try {
-        return await prisma.organization.update({
-          where: { id: organizationId },
-          data: {
-            name: input.name,
-            address: input.address,
-            updatedAt: currentTime(),
-          },
-          select: { id: true, name: true, address: true },
-        });
+        return await withActiveUserLifecycle(
+          prisma,
+          actorUserId,
+          (transaction) =>
+            transaction.organization.update({
+              where: { id: organizationId },
+              data: {
+                name: input.name,
+                address: input.address,
+                updatedAt: currentTime(),
+              },
+              select: { id: true, name: true, address: true },
+            }),
+          lifecycleTimeouts,
+        );
       } catch (error) {
         if (
           error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -209,17 +232,28 @@ export function createOrganizationsRepository(
         throw error;
       }
     },
-    async updateUnit(unitId, input) {
+    async updateUnit(actorUserId, unitId, input) {
       try {
-        return await prisma.unit.update({
-          where: { id: unitId },
-          data: {
-            name: input.name,
-            number: input.number,
-            updatedAt: input.updatedAt,
-          },
-          select: { id: true, organizationId: true, name: true, number: true },
-        });
+        return await withActiveUserLifecycle(
+          prisma,
+          actorUserId,
+          (transaction) =>
+            transaction.unit.update({
+              where: { id: unitId },
+              data: {
+                name: input.name,
+                number: input.number,
+                updatedAt: input.updatedAt,
+              },
+              select: {
+                id: true,
+                organizationId: true,
+                name: true,
+                number: true,
+              },
+            }),
+          lifecycleTimeouts,
+        );
       } catch (error) {
         if (
           error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -235,8 +269,10 @@ export function createOrganizationsRepository(
         throw error;
       }
     },
-    async deleteUnit(unitId) {
-      return prisma.$transaction(
+    async deleteUnit(actorUserId, unitId) {
+      return withActiveUserLifecycle(
+        prisma,
+        actorUserId,
         async (transaction) => {
           const referenced =
             (await transaction.membership.count({ where: { unitId } })) +
@@ -250,9 +286,11 @@ export function createOrganizationsRepository(
             where: { id: unitId },
           });
 
-          return deleted.count === 1 ? ("deleted" as const) : ("not-found" as const);
+          return deleted.count === 1
+            ? ("deleted" as const)
+            : ("not-found" as const);
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+        lifecycleTimeouts,
       );
     },
   };

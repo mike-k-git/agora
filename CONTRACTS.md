@@ -508,7 +508,7 @@ Unit reads are nested in `GET /organizations/:organizationId` (above). The follo
   "unitId": "string | null",
   "unitNumber": "string | null",
   "userEmail": "string | null",
-  "type": "OWNER | TENANT | null",
+  "type": "OWNER | TENANT",
   "validFrom": "string | null",
   "validTo": "string | null",
   "createdAt": "string | null"

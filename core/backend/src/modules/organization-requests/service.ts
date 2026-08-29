@@ -6,7 +6,10 @@ import type {
   OrganizationRequestRecord,
   OrganizationRequestStatusValue,
 } from "./repository";
-import { PendingOrganizationRequestExistsError } from "./repository";
+import {
+  InactiveOrganizationRequesterError,
+  PendingOrganizationRequestExistsError,
+} from "./repository";
 
 export interface CreateOrganizationRequestInput {
   name: string;
@@ -77,6 +80,14 @@ function alreadyReviewed(): ApplicationError {
   });
 }
 
+function requesterInactive(cause?: unknown): ApplicationError {
+  return new ApplicationError({
+    detail: "The organization requester is no longer active.",
+    statusCode: 409,
+    cause,
+  });
+}
+
 export function createOrganizationRequestsService({
   repository,
   superUserIds,
@@ -122,17 +133,27 @@ export function createOrganizationRequestsService({
       }
 
       const reviewedAt = now();
-      const result = await repository.reviewRequest(requestId, {
-        status: input.status,
-        reviewedByUserId: actorUserId,
-        reviewedAt,
-        rejectionReason:
-          input.status === "REJECTED" ? input.rejectionReason ?? null : null,
-        organizationId: input.status === "APPROVED" ? createId() : null,
-        adminId: input.status === "APPROVED" ? createId() : null,
-        createdAt: reviewedAt,
-        updatedAt: reviewedAt,
-      });
+      let result: Awaited<ReturnType<typeof repository.reviewRequest>>;
+
+      try {
+        result = await repository.reviewRequest(requestId, {
+          status: input.status,
+          reviewedByUserId: actorUserId,
+          reviewedAt,
+          rejectionReason:
+            input.status === "REJECTED" ? input.rejectionReason ?? null : null,
+          organizationId: input.status === "APPROVED" ? createId() : null,
+          adminId: input.status === "APPROVED" ? createId() : null,
+          createdAt: reviewedAt,
+          updatedAt: reviewedAt,
+        });
+      } catch (error) {
+        if (error instanceof InactiveOrganizationRequesterError) {
+          throw requesterInactive(error);
+        }
+
+        throw error;
+      }
 
       if (result.kind === "not-found") {
         throw requestNotFound();

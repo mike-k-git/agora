@@ -10,10 +10,11 @@ import pytest_asyncio
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
+from web3.types import RPCEndpoint
 
 from app import chain as real_chain
 from app.config import settings
@@ -21,6 +22,7 @@ from app.deps import get_contract
 from app.main import app
 from app.models import Decision, Motion, MotionStatus, QuorumBasis, RosterCommitment
 from tests.auth_helpers import bearer, service_token
+from tests.conftest import commit_stub
 from tests.payloads import MotionPayload
 
 
@@ -167,7 +169,88 @@ async def test_anchoring_motion_without_proof_row(
     assert r2.json()["on_chain"] is True
 
 
+async def test_replay_reads_logs_from_the_configured_deploy_block(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 200
+
+    tip = await chain.eth.get_block_number()
+    _ = await chain.provider.make_request(RPCEndpoint("anvil_mine"), [1])
+
+    _ = await db_session.execute(
+        delete(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    await db_session.commit()
+
+    monkeypatch.setattr(settings, "anchor_deploy_block", tip + 1)
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r2.status_code == 500
+    assert (
+        r2.json()["detail"]
+        == "local root matches on-chain root but no Committed log found"
+    )
+
+
 @pytest.mark.usefixtures("chain")
+async def test_crash_between_broadcast_and_proof_recovers(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    db_session: AsyncSession,
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    real_commit: real_chain.Commit = real_chain.commit
+
+    @commit_stub
+    async def anchor_and_die(
+        w3: AsyncWeb3[AsyncHTTPProvider],
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: real_chain.Kind,
+        root: bytes,
+        private_key: str,
+        chain_id: int,
+        *,
+        nonce_lock: asyncio.Lock,
+    ):
+        _ = await real_commit(
+            w3,
+            contract,
+            motion_id,
+            kind,
+            root,
+            private_key,
+            chain_id,
+            nonce_lock=nonce_lock,
+        )
+        raise RuntimeError("crash after broadcast, before proof row")
+
+    monkeypatch.setattr(real_chain, "commit", anchor_and_die)
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 200
+
+    row = await db_session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    assert row and row.anchored_tx == r1.json()["tx_hash"]
+
+
 async def test_anchoring_motion_with_nothing_on_chain(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,

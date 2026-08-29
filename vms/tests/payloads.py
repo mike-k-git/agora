@@ -74,7 +74,7 @@ def open_motion_payload(
     *,
     users: tuple[uuid.UUID, uuid.UUID],
     quorum_threshold: Decimal = DEFAULT_QUORUM_THRESHOLD,
-    threshold: Decimal = DEFAULT_THRESHOLD
+    threshold: Decimal = DEFAULT_THRESHOLD,
 ) -> MotionPayload:
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()

@@ -4,3 +4,4 @@ out = "out"
 libs = ["lib"]
 solc_version = "0.8.35"
 remappings = ["forge-std/=lib/forge-std/src/"]
+evm_version = "cancun"

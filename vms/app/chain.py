@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Protocol, cast
 from urllib.parse import urlsplit, urlunsplit
 
+import aiohttp
 from eth_account.datastructures import SignedTransaction
 from eth_account.signers.local import LocalAccount
 from eth_typing import ABI, URI, BlockIdentifier, ChecksumAddress
@@ -34,6 +35,8 @@ from web3 import Account, AsyncWeb3
 from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 from web3.types import EventData, TxReceipt
+
+from app.config import RECEIPT_TIMEOUT_SECONDS
 
 
 class Kind(enum.IntEnum):
@@ -48,6 +51,9 @@ class AnchorRevertedError(RuntimeError): ...
 
 
 class InsufficientFundsError(RuntimeError): ...
+
+
+class ChainUnavailableError(RuntimeError): ...
 
 
 def writer_address(private_key: str) -> ChecksumAddress:
@@ -162,7 +168,9 @@ async def commit(
                 "anchor wallet has insufficient funds"
             ) from exc
         raise
-    receipt = await w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
+    receipt = await w3.eth.wait_for_transaction_receipt(
+        tx_hash, timeout=RECEIPT_TIMEOUT_SECONDS
+    )
     if receipt["status"] != 1:
         raise AnchorRevertedError(
             f"anchor tx reverted: {receipt['transactionHash'].hex()}"
@@ -185,6 +193,18 @@ def connect(
     abi = cast(ABI, json.loads(abi_path.read_text())["abi"])
     contract = w3.eth.contract(address=contract_address, abi=abi)
     return w3, contract
+
+
+async def read_roster_anchor(contract: AsyncContract, motion_id: uuid.UUID) -> bytes:
+    try:
+        return cast(
+            bytes,
+            await contract.functions.commitments(
+                to_subject_id(motion_id), Kind.ROSTER_ROOT
+            ).call(),
+        )
+    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        raise ChainUnavailableError("roster anchor unreadable") from exc
 
 
 # fails if Commit and commit drift apart; the stubs in tests/ replace one with the other

@@ -17,6 +17,10 @@ from web3 import Web3
 JWT_ALGORITHMS = ["ES256"]
 JWT_LEEWAY = timedelta(seconds=30)
 USER_TOKEN_MAX_LIFETIME = timedelta(seconds=300)
+# Bounded below Nginx's 60s default upstream read timeout, so a slow anchor answers
+# this service's JSON 503 rather than a proxy 504. 30s is 15-20 Fuji blocks against a
+# measured 3.8s round trip (24-08-2026)
+RECEIPT_TIMEOUT_SECONDS = 30
 
 
 class TokenPolicy(BaseModel):
@@ -46,6 +50,7 @@ class Settings(BaseSettings):
     anchor_contract_address: ChecksumAddress = Field(default=...)
     rpc_url: str = Field(default=...)
     chain_id: int = Field(default=..., gt=0)
+    anchor_deploy_block: int = Field(default=0, ge=0)
 
     issuer: str = Field(default=...)
     user_token: TokenPolicy = Field(default=...)

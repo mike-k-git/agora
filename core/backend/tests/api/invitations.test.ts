@@ -271,8 +271,8 @@ const unusedAuth: AuthService = {
   async verifyAccessToken(token) {
     return token;
   },
-  async getCurrentUser() {
-    throw new Error("Auth should not be used by invitations tests");
+  async getCurrentUser(userId) {
+    return { id: userId, email: "invitations@example.com" };
   },
   async eraseAccount() {
     throw new Error("Auth should not be used by invitations tests");

@@ -1,20 +1,46 @@
 # vms — voting engine
+
 The stateless-of-domain voting microservice. It receives a motion +
 roster from Core, anchors the roster on-chain, accepts ballots, seals, computes
 the outcome per unit, and publishes independently verifiable receipts.
 
 ## What it is and deliberately isn't
- - Core hands it a motion + roster; it does the crypto/tally, not the policy.
- - Auth is ES256 verify-only: it holds Core's *public* keys and cannot mint tokens.
- - It owns no identity and no eligibility; it trusts the roster it's given.
 
+- Core hands it a motion + roster; it does the crypto/tally, not the policy.
+- Auth is ES256 verify-only: it holds Core's *public* keys and cannot mint tokens.
+- It owns no identity and no eligibility; it trusts the roster it's given.
 
 ## How it fits the stack
-Behind nginx at /api/vms. Core drives it with two tokens (service → open/seal/{reads},
- user → cast/withdraw). Its own Postgres (vms-db) + an anvil chain for anchoring.
- → running the whole stack: root README / `make dev`.
+
+Sits behind Nginx at `/api/vms`. Core drives VMS using two authentication tokens:
+a **service token** for `open`, `seal`, and reads, and a **user token** for `cast`
+and `withdraw`.
+
+VMS maintains its own PostgreSQL instance (`vms-db`) and anchors to an EVM chain
+using **Anvil** in development and **Avalanche Fuji** in production.
+
+- **Running the full stack**: See root 'README.md' or run `make dev`.
+
+## Anchoring contract on Fuji
+
+Deployed once out of band by the anchoring wallet. `Anchors.writer` is immutable and
+set to `msg.sender` at construction, so **only the deploying key can ever execute**
+`commit`.
+
+- **Address**: `0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` (Chain 43113)
+- **Deploy Tx**: `0x20baa23a55969ae4bbb3b04a56bdf1488b9d0a7006d5493108d0260b2827cfae`
+(Verified on Snowtrace, `evmVersion: cancun`)
+- **Deploy block**: `57930142`, pin as `ANCHOR_DEPLOY_BLOCK` to set the floor for
+anchor log scan.
+- **RPC Endpoint**: Must use [https://api.avax-test.network/ext/bc/C/rpc](https://api.avax-test.network/ext/bc/C/rpc).
+Third-party endpoints enforce strict block range limits on `eth_getLogs` that
+reject full log scans.
+- **Do Not Redeploy**: 'CREATE' addresses depend on the deployer's nonce, and
+Fuji state is persistent. Redeploying generates a new contract address; pin
+the values above instead.
 
 ## Key design
+
 - **Two-token ES256 auth** — service token opens/seals/{reads}, user token casts/withdraws; verify-only.
 - **Merkle anchoring** — roster committed at open, ballots at seal; leaves are pseudonymous
   (`commitment = hash(unit_id, salt)`); independently checkable via `verifier.sh`.
@@ -22,6 +48,7 @@ Behind nginx at /api/vms. Core drives it with two tokens (service → open/seal/
 - **Determinism** — total order `(cast_at, seq)` yields a reproducible winner on ties.
 
 ## API
+
 - POST /open
 - POST /{id}/ballots
 - DELETE /{id}/ballots
@@ -32,5 +59,7 @@ Behind nginx at /api/vms. Core drives it with two tokens (service → open/seal/
 Full list is available at `/docs`.
 
 ## Running & tests
+
 Run stack → root README (`make dev`)
 Host test suite → SETUP.md.
+

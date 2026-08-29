@@ -347,7 +347,10 @@ that lock multiple users.
 the user row `FOR UPDATE` and, in one transaction, nulls email, first and last
 name, password hash, OAuth provider and subject, and TOTP secret; sets
 `anonymized_at` and `updated_at`; deletes every refresh-token row; and removes
-every current organization-admin assignment for the account. It also closes
+every current organization-admin assignment for the account. It also deletes
+invites the account claimed and any organization-request rows it submitted
+(transient onboarding data without governance-retention value), leaving
+unclaimed invites addressed to the same email untouched. It closes
 each active membership by setting `valid_to` and `updated_at` to the erasure
 timestamp while retaining the membership row, and inserts one immutable
 `core.account-erased.v1` outbox event. The event contains only a stable event

@@ -8,6 +8,7 @@ import {
   type DatabaseClient,
 } from "../../src/database/prisma";
 import { getPostgresErrorCode } from "../../src/database/errors";
+import { createAccountErasureDeliveryRepository } from "../../src/modules/auth/erasure-delivery-repository";
 import { createAuthRepository } from "../../src/modules/auth/repository";
 import { createRefreshCredentialService } from "../../src/modules/auth/refresh-credential";
 import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
@@ -26,11 +27,14 @@ if (!databaseName.endsWith("_test")) {
 
 interface Fixture {
   activeMembershipId: string;
+  claimedInviteId: string;
   closedMembershipId: string;
   eventId: string;
   email: string;
   organizationId: string;
+  organizationRequestId: string;
   passwordHash: string;
+  pendingInviteId: string;
   userId: string;
 }
 
@@ -184,6 +188,9 @@ async function createFixture(
   const unitId = randomUUID();
   const activeMembershipId = randomUUID();
   const closedMembershipId = randomUUID();
+  const claimedInviteId = randomUUID();
+  const pendingInviteId = randomUUID();
+  const organizationRequestId = randomUUID();
   const passwordHash = "$argon2id$fixture-hash";
   const email = `erase-${userId}@example.com`;
   const previouslyClosedAt = new Date(createdAt.getTime() + 10_000);
@@ -243,6 +250,47 @@ async function createFixture(
       },
     ],
   });
+  await database.prisma.invite.createMany({
+    data: [
+      {
+        id: claimedInviteId,
+        email,
+        organizationId,
+        unitId,
+        role: "OWNER",
+        tokenHash: randomUUID().replaceAll("-", ""),
+        status: "CLAIMED",
+        claimedByUserId: userId,
+        claimedAt: createdAt,
+        expiresAt: new Date(createdAt.getTime() + 3_600_000),
+        createdAt,
+        updatedAt: createdAt,
+      },
+      {
+        id: pendingInviteId,
+        email,
+        organizationId,
+        unitId,
+        role: "TENANT",
+        tokenHash: randomUUID().replaceAll("-", ""),
+        status: "PENDING",
+        claimedByUserId: null,
+        expiresAt: new Date(createdAt.getTime() + 3_600_000),
+        createdAt,
+        updatedAt: createdAt,
+      },
+    ],
+  });
+  await database.prisma.organizationRequest.create({
+    data: {
+      id: organizationRequestId,
+      requesterUserId: userId,
+      organizationName: "D11 request",
+      status: "PENDING",
+      createdAt,
+      updatedAt: createdAt,
+    },
+  });
   await database.prisma.refreshToken.createMany({
     data: [
       {
@@ -268,11 +316,14 @@ async function createFixture(
 
   return {
     activeMembershipId,
+    claimedInviteId,
     closedMembershipId,
     eventId: randomUUID(),
     email,
     organizationId,
+    organizationRequestId,
     passwordHash,
+    pendingInviteId,
     userId,
   };
 }
@@ -317,6 +368,12 @@ async function deleteFixture(
   });
   await database.prisma.membership.deleteMany({
     where: { userId: fixture.userId },
+  });
+  await database.prisma.invite.deleteMany({
+    where: { id: { in: [fixture.claimedInviteId, fixture.pendingInviteId] } },
+  });
+  await database.prisma.organizationRequest.deleteMany({
+    where: { id: fixture.organizationRequestId },
   });
   await database.prisma.user.deleteMany({ where: { id: fixture.userId } });
   await database.prisma.unit.deleteMany({
@@ -369,6 +426,23 @@ test("account erasure atomically pseudonymizes Core and queues one immutable eve
       }),
       0,
     );
+    assert.equal(
+      await database.prisma.invite.count({
+        where: { claimedByUserId: fixture.userId },
+      }),
+      0,
+    );
+    assert.equal(
+      await database.prisma.organizationRequest.count({
+        where: { requesterUserId: fixture.userId },
+      }),
+      0,
+    );
+    const pendingInvite = await database.prisma.invite.findUniqueOrThrow({
+      where: { id: fixture.pendingInviteId },
+    });
+    assert.equal(pendingInvite.status, "PENDING");
+    assert.equal(pendingInvite.claimedByUserId, null);
 
     const memberships = await database.prisma.membership.findMany({
       where: { userId: fixture.userId },
@@ -494,6 +568,65 @@ test("an erasure event cannot commit without durable delivery state", async () =
   }
 });
 
+test("delivery claims lease pending events and makes a second worker skip the lease", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const createdAt = new Date("2026-08-12T13:00:00.000Z");
+  const fixture = await createFixture(database, createdAt);
+  const repository = createAccountErasureDeliveryRepository(database.prisma);
+  const leaseUntil = new Date(createdAt.getTime() + 60_000);
+
+  try {
+    await database.prisma.accountErasureEvent.create({
+      data: {
+        id: fixture.eventId,
+        type: "core.account-erased.v1",
+        schemaVersion: 1,
+        subjectId: fixture.userId,
+        erasedAt: createdAt,
+        delivery: {
+          create: {
+            status: "PENDING",
+            nextAttemptAt: createdAt,
+            attemptCount: 0,
+          },
+        },
+      },
+    });
+
+    const first = await repository.claimPending(10, createdAt, leaseUntil);
+    assert.equal(first.length, 1);
+    assert.equal(first[0]?.eventId, fixture.eventId);
+    assert.equal(first[0]?.subjectId, fixture.userId);
+    assert.equal(first[0]?.attemptCount, 0);
+
+    const second = await repository.claimPending(10, createdAt, leaseUntil);
+    assert.deepEqual(second, []);
+
+    const leased = await database.prisma.accountErasureDelivery.findUniqueOrThrow({
+      where: { eventId: fixture.eventId },
+    });
+    assert.equal(leased.attemptCount, 1);
+    assert.equal(leased.nextAttemptAt.getTime(), leaseUntil.getTime());
+
+    await repository.markDelivered(fixture.eventId);
+    const delivered =
+      await database.prisma.accountErasureDelivery.findUniqueOrThrow({
+        where: { eventId: fixture.eventId },
+      });
+    assert.equal(delivered.status, "DELIVERED");
+
+    assert.equal(
+      await repository.requeueTerminal(fixture.eventId, createdAt),
+      true,
+    );
+    const replay = await repository.claimPending(10, createdAt, leaseUntil);
+    assert.equal(replay.length, 1);
+  } finally {
+    await deleteFixture(database, fixture);
+    await database.disconnect();
+  }
+});
+
 test("account erasure rolls back when immutable enqueue fails", async () => {
   const database = createDatabaseClient(databaseUrl);
   const createdAt = new Date("2026-08-12T13:00:00.000Z");
@@ -508,7 +641,13 @@ test("account erasure rolls back when immutable enqueue fails", async () => {
         schemaVersion: 1,
         subjectId: fixture.userId,
         erasedAt: createdAt,
-        delivery: { create: { status: "PENDING" } },
+        delivery: {
+          create: {
+            status: "PENDING",
+            nextAttemptAt: createdAt,
+            attemptCount: 0,
+          },
+        },
       },
     });
 
@@ -535,6 +674,18 @@ test("account erasure rolls back when immutable enqueue fails", async () => {
     assert.equal(
       await database.prisma.organizationAdmin.count({
         where: { userId: fixture.userId },
+      }),
+      1,
+    );
+    assert.equal(
+      await database.prisma.invite.count({
+        where: { claimedByUserId: fixture.userId },
+      }),
+      1,
+    );
+    assert.equal(
+      await database.prisma.organizationRequest.count({
+        where: { requesterUserId: fixture.userId },
       }),
       1,
     );

@@ -301,7 +301,7 @@ async def test_erasure_touches_only_roster_user_id(
     assert motion_1_tally_before.status_code == status.HTTP_200_OK
 
     motion_1_user_1_receipt_before = await client.get(
-        f"/motions/{motion_1}/receipt/{payload_1["roster"][0]["unit_id"]}",
+        f"/motions/{motion_1}/receipt/{payload_1['roster'][0]['unit_id']}",
         headers=bearer(service_token()),
     )
     assert motion_1_user_1_receipt_before.status_code == status.HTTP_200_OK
@@ -322,7 +322,7 @@ async def test_erasure_touches_only_roster_user_id(
     )
 
     motion_1_user_1_receipt_after = await client.get(
-        f"/motions/{motion_1}/receipt/{payload_1["roster"][0]["unit_id"]}",
+        f"/motions/{motion_1}/receipt/{payload_1['roster'][0]['unit_id']}",
         headers=bearer(service_token()),
     )
 

@@ -26,11 +26,38 @@ services:
       dockerfile: Dockerfile.prod  # builds static files, served by nginx
     restart: unless-stopped
 
+  vms-preflight:
+    image: python:3.14-slim
+    restart: "no"
+    environment:
+      - RPC_URL=${BLOCKCHAIN_RPC_URL}
+      - ANCHOR_CONTRACT_ADDRESS=${ANCHOR_CONTRACT_ADDRESS}
+    command:
+      - python
+      - -c
+      - |
+        import json, os, sys, urllib.request
+        addr = os.environ["ANCHOR_CONTRACT_ADDRESS"]
+        body = {"jsonrpc": "2.0", "id": 1, "method": "eth_getCode",
+                "params": [addr, "latest"]}
+        req = urllib.request.Request(
+          os.environ["RPC_URL"], data=json.dumps(body).encode(),
+          headers={"Content-Type": "application/json"})
+        code = json.load(urllib.request.urlopen(req, timeout=10)).get("result")
+        if code in ("0x", "", None):
+          sys.exit(f"no contract at {addr}")
+
   vms:
     build:
       dockerfile: Dockerfile.prod
     restart: unless-stopped
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --root-path /api/vms
+    # One worker per anchor wallet: app.state.nonce_lock is an asyncio.Lock and
+    # does not span processes, so two workers sharing ANCHOR_WALLET_PRIVATE_KEY
+    # would each serialize only their own nonce read.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --root-path /api/vms
+    depends_on:
+      vms-preflight:
+        condition: service_completed_successfully
 
   elasticsearch:
     environment:

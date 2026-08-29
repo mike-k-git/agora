@@ -39,7 +39,7 @@ const organizationRequestSchema = z
     requesterUserId: z.string().uuid(),
     organizationName: z.string().max(255),
     address: z.string().max(255).nullable(),
-    status: organizationRequestStatusSchema.nullable(),
+    status: organizationRequestStatusSchema,
     reviewedByUserId: z.string().uuid().nullable(),
     reviewedAt: z.string().datetime().nullable(),
     rejectionReason: z.string().max(2_000).nullable(),

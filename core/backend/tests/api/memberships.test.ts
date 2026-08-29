@@ -50,8 +50,8 @@ const unusedAuth: AuthService = {
   async verifyAccessToken(token) {
     return token;
   },
-  async getCurrentUser() {
-    throw new Error("Auth should not be used by memberships tests");
+  async getCurrentUser(userId) {
+    return { id: userId, email: "memberships@example.com" };
   },
   async eraseAccount() {
     throw new Error("Auth should not be used by memberships tests");
@@ -142,6 +142,7 @@ class MemoryMembershipsRepository implements MembershipsRepository {
   }
 
   async updateMembership(
+    _actorUserId: string,
     membershipId: string,
     input: { type?: "OWNER" | "TENANT"; validTo?: Date | null; updatedAt: Date },
   ): Promise<UpdateMembershipResult> {
