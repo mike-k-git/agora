@@ -5,8 +5,9 @@ from typing import Any, NoReturn
 
 import pytest_asyncio
 from eth_account import Account
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from web3.types import RPCEndpoint
 
 from app import chain as real_chain
 from app.config import settings
@@ -150,6 +151,62 @@ async def test_anchoring_motion_without_proof_row(
     assert r2.json()["motion_status"] == MotionStatus.anchoring
     assert r2.json()["anchored_tx"] is None
     assert r2.json()["on_chain"] is True
+
+
+async def test_replay_reads_logs_from_the_configured_deploy_block(
+    client, chain, db_session, monkeypatch, auth_keys
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 200
+
+    tip = await chain.eth.get_block_number()
+    await chain.provider.make_request(RPCEndpoint("anvil_mine"), [1])
+
+    await db_session.execute(
+        delete(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    await db_session.commit()
+
+    monkeypatch.setattr(settings, "anchor_deploy_block", tip + 1)
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r2.status_code == 500
+    assert (
+        r2.json()["detail"]
+        == "local root matches on-chain root but no Committed log found"
+    )
+
+
+async def test_crash_between_broadcast_and_proof_recovers(
+    client, chain, monkeypatch, db_session, auth_keys
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    real_commit = real_chain.commit
+
+    async def anchor_end_die(*args, **kwargs):
+        await real_commit(*args, **kwargs)
+        raise RuntimeError("crash after broadcast, before proof row")
+
+    monkeypatch.setattr(real_chain, "commit", anchor_end_die)
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 200
+
+    row = await db_session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    assert row and row.anchored_tx == r1.json()["tx_hash"]
 
 
 async def test_anchoring_motion_with_nothing_on_chain(

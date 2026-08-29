@@ -31,6 +31,8 @@ from web3 import Account, AsyncWeb3
 from web3.contract import AsyncContract
 from web3.types import TxReceipt
 
+from app.config import RECEIPT_TIMEOUT_SECONDS
+
 
 class Kind(enum.IntEnum):
     ROSTER_ROOT = 0
@@ -120,7 +122,9 @@ async def commit(
                 "anchor wallet has insufficient funds"
             ) from exc
         raise
-    receipt = await w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
+    receipt = await w3.eth.wait_for_transaction_receipt(
+        tx_hash, timeout=RECEIPT_TIMEOUT_SECONDS
+    )
     if receipt["status"] != 1:
         raise AnchorRevertedError(
             f"anchor tx reverted: {receipt['transactionHash'].hex()}"

@@ -46,7 +46,8 @@ async def anchor_and_record(
                 status.HTTP_409_CONFLICT, "local root does not match on-chain root"
             )
         logs = await contract.events.Committed().get_logs(
-            from_block=0, argument_filters={"subjectId": chain.to_subject_id(motion_id)}
+            from_block=settings.anchor_deploy_block,
+            argument_filters={"subjectId": chain.to_subject_id(motion_id)},
         )
 
         anchored = [log for log in logs if log["args"]["kind"] == kind]

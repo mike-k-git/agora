@@ -63,6 +63,12 @@ prod:
 	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
 	@$(DC_PROD) up --build -d
 	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
+
+prod-vms:
+	$(call check_env,$(ENV_PROD))
+	@echo "\033[33m\n-- STARTING PROD VMS SUBGRAPH (detached) --\033[0m"
+	@$(DC_PROD) up --build -d --wait --wait-timeout 60 vms
+	@echo "\033[32m\n ----- vms and vms-db running in background -----\033[0m"
 ############## PROD TARGETS ##############
 
 ############## STOP TARGETS ##############
@@ -326,6 +332,7 @@ help:
 	@echo ""
 	@echo "\033[33mProd:\033[0m"
 	@echo "  \033[32mprod\033[0m              Build and start prod environment (background)"
+	@echo "  \033[32mprod-vms\033[0m          Build and start vms and vms-db (background)"
 	@echo ""
 	@echo "\033[33mRebuild:\033[0m"
 	@echo "  \033[32mre\033[0m                Stop, remove containers, restart dev (data preserved)"
@@ -423,7 +430,7 @@ hooks:
 
 ############## HOOK TARGETS ##############
 
-.PHONY: dev dev-detach dev-vms prod \
+.PHONY: dev dev-detach dev-vms prod prod-vms \
 				stop clean clean-volumes fclean prune-all \
 				re re-hard \
 				migrate migrate-core migrate-vms migrate-check-vms \
