@@ -21,6 +21,8 @@ USER_TOKEN_MAX_LIFETIME = timedelta(seconds=300)
 # this service's JSON 503 rather than a proxy 504. 30s is 15-20 Fuji blocks against a
 # measured 3.8s round trip (24-08-2026)
 RECEIPT_TIMEOUT_SECONDS = 30
+# In addition to RECEIPT_TIMEOUT_SECONDS under Nginx's 60s total read timeout
+ANCHOR_READ_TIMEOUT_SECONDS = 3
 
 
 class TokenPolicy(BaseModel):

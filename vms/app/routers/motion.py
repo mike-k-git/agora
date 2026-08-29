@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import secrets
 import uuid
@@ -10,7 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from app import chain
-from app.config import JWT_LEEWAY, settings
+from app.config import ANCHOR_READ_TIMEOUT_SECONDS, JWT_LEEWAY, settings
 from app.deps import (
     CHALLENGE_INVALID_TOKEN,
     ContractDep,
@@ -47,6 +48,7 @@ from app.queries import (
     latest_ballot,
     leaf_of,
     lock_motion,
+    verify_seal,
 )
 from app.schemas import (
     BallotCreate,
@@ -361,6 +363,20 @@ async def seal(
     motion: MotionDep,
     nonce_lock: NonceLockDep,
 ):
+    try:
+        roster_anchor = await asyncio.wait_for(
+            chain.read_roster_anchor(contract, motion_id),
+            timeout=ANCHOR_READ_TIMEOUT_SECONDS,
+        )
+    except (chain.ChainUnavailableError, asyncio.TimeoutError) as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail="chain_unavailable"
+        ) from exc
+
+    roster_commitment_id, collapsed_units = await verify_seal(
+        motion_id, roster_anchor, session
+    )
+
     motion = await lock_motion(motion_id=motion_id, session=session)
 
     if motion.motion_status == MotionStatus.sealed:
@@ -377,57 +393,6 @@ async def seal(
 
     if motion.motion_status not in (MotionStatus.open, MotionStatus.sealing):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
-
-    roster_commitment = await session.scalar(
-        select(RosterCommitment).where(RosterCommitment.motion_id == motion.id)
-    )
-
-    try:
-        roster_anchor = await chain.read_roster_anchor(contract, motion_id)
-    except chain.ChainUnavailableError as exc:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, detail="chain_unavailable"
-        ) from exc
-
-    # on-chain check with 409 first, motion is not opened
-    # db check with 500 second, data is tampered
-    # db check with 500 third, local and on-chain anchors disagree
-    if roster_anchor == bytes(32):
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="no_roster_commitment")
-
-    if roster_commitment is None:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="no_roster_row"
-        )
-
-    if bytes.fromhex(roster_commitment.merkle_root) != roster_anchor:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="stored_anchor_disagrees",
-        )
-
-    roster_entries = (
-        await session.scalars(
-            select(RosterEntry).where(RosterEntry.motion_id == motion.id)
-        )
-    ).all()
-
-    try:
-        collapsed_units = collapse((e.unit_id, e.weight) for e in roster_entries)
-    except ValueError as exc:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="roster_weights_disagree"
-        ) from exc
-
-    roster_leaves = [
-        roster_leaf(motion.id, unit_id, weight)
-        for unit_id, weight in collapsed_units.items()
-    ]
-    if not verify_root(roster_leaves, roster_anchor.hex()):
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail="roster_diverged_from_anchor",
-        )
 
     motion.motion_status = MotionStatus.sealing
 
@@ -467,7 +432,7 @@ async def seal(
             terminal_status=MotionStatus.sealed,
             build_proof=lambda tx: Decision(
                 motion_id=motion_id,
-                roster_commitment_id=roster_commitment.id,
+                roster_commitment_id=roster_commitment_id,
                 outcome=outcome,
                 tally_yes=yes,
                 tally_no=no,
