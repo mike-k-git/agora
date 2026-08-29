@@ -109,7 +109,6 @@ async def test_shared_unit_override(
 
     assert len(live_ballot_events) == 1
     assert live_ballot_events[0].choice == Choice.no
-    assert live_ballot_events[0].user_id == user_b
     assert live_ballot_events[0].unit_id == shared_unit
 
     all_ballot_events = (
@@ -121,7 +120,6 @@ async def test_shared_unit_override(
     ).all()
 
     assert len(all_ballot_events) == 2
-    assert all_ballot_events[0].user_id != all_ballot_events[1].user_id
 
     assert (
         all_ballot_events[0].weight
@@ -229,7 +227,6 @@ async def test_concurring_cast_is_noop(
     ).all()
 
     assert len(all_ballot_events) == 1
-    assert all_ballot_events[0].user_id == user_a
 
 
 async def test_coowner_can_override_with_withdrawal(
@@ -280,10 +277,8 @@ async def test_coowner_can_override_with_withdrawal(
     ).all()
 
     assert len(all_ballot_events) == 2
-    assert all_ballot_events[0].user_id == user_a
     assert all_ballot_events[0].choice == Choice.yes
     assert all_ballot_events[1].choice == Choice.withdrawn
-    assert all_ballot_events[1].user_id == user_b
 
 
 async def test_withdrawing_without_prior_ballot_is_noop(
@@ -624,7 +619,6 @@ async def test_seq_breaks_cast_at_tie(
     first = BallotEvent(
         motion_id=motion.id,
         unit_id=shared_unit,
-        user_id=user_a,
         choice=Choice.yes,
         weight=Decimal("2.5000"),
         salt="salt",
@@ -637,7 +631,6 @@ async def test_seq_breaks_cast_at_tie(
     second = BallotEvent(
         motion_id=motion.id,
         unit_id=shared_unit,
-        user_id=user_b,
         choice=Choice.no,
         weight=Decimal("2.5000"),
         salt="salt",
@@ -673,7 +666,6 @@ async def test_cast_on_tie(
     first = BallotEvent(
         motion_id=motion.id,
         unit_id=shared_unit,
-        user_id=user_a,
         choice=Choice.yes,
         weight=Decimal("2.5000"),
         salt="salt",
@@ -686,7 +678,6 @@ async def test_cast_on_tie(
     second = BallotEvent(
         motion_id=motion.id,
         unit_id=shared_unit,
-        user_id=user_b,
         choice=Choice.no,
         weight=Decimal("2.5000"),
         salt="salt",
@@ -734,7 +725,6 @@ async def test_withdraw_on_tie(
     first = BallotEvent(
         motion_id=motion.id,
         unit_id=shared_unit,
-        user_id=user_a,
         choice=Choice.withdrawn,
         weight=Decimal("2.5000"),
         salt="salt",
@@ -747,7 +737,6 @@ async def test_withdraw_on_tie(
     second = BallotEvent(
         motion_id=motion.id,
         unit_id=shared_unit,
-        user_id=user_b,
         choice=Choice.yes,
         weight=Decimal("2.5000"),
         salt="salt",

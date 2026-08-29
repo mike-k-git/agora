@@ -283,7 +283,6 @@ async def cast_ballot(
     ballot_event = BallotEvent(
         motion_id=motion.id,
         unit_id=entry.unit_id,
-        user_id=current_user.user_id,
         choice=choice,
         weight=weight,
         salt=salt.hex(),
@@ -336,7 +335,6 @@ async def withdraw(
     ballot_event = BallotEvent(
         motion_id=motion.id,
         unit_id=entry.unit_id,
-        user_id=current_user.user_id,
         choice=Choice.withdrawn,
         weight=weight,
         salt=salt.hex(),
