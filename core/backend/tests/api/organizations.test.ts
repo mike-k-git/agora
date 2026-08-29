@@ -285,7 +285,12 @@ const unusedAuth: AuthService = {
     return token;
   },
   async getCurrentUser(userId) {
-    return { id: userId, email: "organizations@example.com" };
+    return {
+      id: userId,
+      name: null,
+      email: "organizations@example.com",
+      organizations: [],
+    };
   },
   async eraseAccount() {
     throw new Error("Auth should not be used by organizations tests");

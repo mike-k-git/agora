@@ -110,6 +110,41 @@ an empty nested `memberships` array.
 
 ---
 
+### [CORE] [POST] `/auth/account-erasure`
+
+**Auth required**: yes — valid Core access token; the token subject is the only account that can be erased
+
+**Request body**:
+```json
+{ "password": "string" }
+```
+
+The body is strict and accepts no account identifier or additional fields. The
+password must be a well-formed Unicode string between 8 and 128 characters,
+preserved exactly without trimming or normalization.
+
+**Success response (204)**: no body; `Cache-Control: no-store`
+
+Core commits the account pseudonymization and durable VMS erasure enqueue
+before returning. A successful response confirms that the Core transaction and
+queue write committed; it does not mean that VMS has already converged.
+
+**Error responses**:
+| Code | Condition |
+|---|---|
+| 400 | Request body malformed, password outside 8–128 characters, or an unknown field is present |
+| 401 | Invalid or expired access token: `{ "detail": "Not authenticated." }` with the normal bearer challenge; valid token with a wrong, missing, or no longer usable password: `{ "detail": "Account erasure could not be authorized." }` without a bearer challenge |
+| 503 | Core lifecycle lock or statement timeout; `{ "detail": "The request could not be completed. Please retry." }` |
+
+Erasure is irreversible. Core retains the pseudonymous account ID and
+governance history, rejects the former access token after commit, deletes all
+refresh credentials, and does not provide an administrative erasure variant.
+The separate VMS consumer contract is tracked under issue #81.
+
+**Open questions / TODOs**: none for the Core HTTP slice.
+
+---
+
 ### Implementation note — how `/auth/login` and `/auth/me` combine into one session
 
 The frontend's session cookie holds a single `AuthIdentity` object (`userId`, `name`, `email`, `panel`, `activeOrgId`, `organizations`). `signSession()`/`getSession()` — see `src/lib/auth/session.ts` and `src/lib/api/types.ts` — both need to be extended to include `accessToken` and `refreshToken` alongside the existing identity fields — a schema change to the signed payload, not just a new call site.

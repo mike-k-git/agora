@@ -709,8 +709,8 @@ All endpoints require authentication unless noted. Errors follow `{ "detail": ".
 
 Core paths use no proxy prefix when registered. Through Nginx they are exposed
 below `/api/core`, for example `/api/core/auth/refresh`. The table contains
-implemented paths and accepted contracts for upcoming paths; account erasure
-remains planned until issue #60's HTTP slice lands.
+implemented paths and accepted contracts for upcoming paths; the VMS
+account-erasure consumer remains planned separately under issue #81.
 
 | Method | Path | Authentication | Contract |
 |---|---|---|---|
@@ -719,7 +719,7 @@ remains planned until issue #60's HTTP slice lands.
 | `POST` | `/auth/refresh` | Refresh credential in strict JSON body | Atomically rotates one generation and returns the same token bundle with the unchanged family expiry and `Cache-Control: no-store`; invalid credentials return a generic `401` |
 | `POST` | `/auth/logout` | Refresh credential in strict JSON body | Idempotently revokes the identified family and returns `204`; other login families and issued access tokens are unchanged |
 | `GET` | `/auth/me` | Core access token | Returns the token subject's current identity and complete organization access: `{ id, name, email, organizations[] }`, with one organization entry per current organization access and every current `OWNER`/`TENANT` membership nested under its organization |
-| `POST` | `/auth/account-erasure` | Core access token and current password in strict JSON body | **Planned:** for a password-backed account, synchronously pseudonymizes the token subject, closes active memberships, removes refresh sessions and current admin assignments, durably queues VMS erasure, and returns `204` with `Cache-Control: no-store` |
+| `POST` | `/auth/account-erasure` | Core access token and current password in strict JSON body | For a password-backed account, synchronously pseudonymizes the token subject, closes active memberships, removes refresh sessions and current admin assignments, durably queues VMS erasure, and returns `204` with `Cache-Control: no-store` |
 
 Missing access bearer credentials use the `Bearer realm="agora-core"`
 challenge. Unreadable, expired, or otherwise invalid access tokens add
