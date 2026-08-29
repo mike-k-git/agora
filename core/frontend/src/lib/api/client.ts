@@ -131,8 +131,8 @@ export const api = {
   getMotion: (motionId: string) => request<MotionDetail>(`/api/motions/${motionId}`),
   createMotion: (input: CreateMotionInput & { publish: boolean }) =>
     post<MotionSummary>("/api/motions", input),
-  vote: (motionId: string, choice: VoteChoice) =>
-    post<MotionDetail>(`/api/motions/${motionId}/vote`, { choice }),
+  vote: (motionId: string, choice: VoteChoice, unitId: string) =>
+    post<MotionDetail>(`/api/motions/${motionId}/vote`, { choice, unitId }),
   cancelMotion: (motionId: string, reason: string) =>
     post<MotionDetail>(`/api/motions/${motionId}/cancel`, { reason }),
   sealMotion: (motionId: string) => post<MotionDetail>(`/api/motions/${motionId}/seal`, {}),

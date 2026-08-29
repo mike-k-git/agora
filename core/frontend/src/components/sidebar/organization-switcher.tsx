@@ -15,19 +15,9 @@ import {
 import { useAuth } from "@/context/auth-context";
 import { setActiveOrganization } from "@/lib/auth/actions";
 import { ALL_BUILDINGS, type OrgMembership } from "@/lib/api/types";
+import { buildingLabel, compareBuildings, tenureLabel } from "@/lib/format";
 import { fill, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-
-/** "Owner · 3B" / "Tenant · 1B" / "No unit assigned". */
-function roleLabel(membership: OrgMembership): string {
-  if (membership.unitRole === "OWNER") {
-    return fill(t.organization.roleOwner, { unit: membership.unit ?? "" });
-  }
-  if (membership.unitRole === "TENANT") {
-    return fill(t.organization.roleTenant, { unit: membership.unit ?? "" });
-  }
-  return t.organization.roleNoUnit;
-}
 
 /**
  * The building name, styled to stand apart from the Agora wordmark above it.
@@ -48,11 +38,11 @@ function ActiveBuilding({
       <Icon className="size-4 shrink-0 text-primary" aria-hidden />
       <span className="min-w-0 flex-1 text-left">
         <span className="block truncate text-sm leading-tight font-semibold text-primary">
-          {membership ? membership.orgName : t.organization.allBuildings}
+          {membership ? buildingLabel(membership) : t.organization.allBuildings}
         </span>
         <span className="block truncate text-xs leading-tight text-muted-foreground">
           {membership
-            ? `${roleLabel(membership)}${membership.isAdmin ? t.organization.adminSuffix : ""}`
+            ? `${tenureLabel(membership)}${membership.isAdmin ? t.organization.adminSuffix : ""}`
             : fill(t.organization.allBuildingsCount, { count })}
         </span>
       </span>
@@ -75,7 +65,7 @@ export function OrganizationSwitcher() {
   const canSwitch = scope.length > 1;
 
   // Session order is join order; the list reads better alphabetically.
-  const listed = [...scope].sort((a, b) => a.orgName.localeCompare(b.orgName));
+  const listed = [...scope].sort(compareBuildings);
 
   function onSelect(orgId: string) {
     if (orgId === session.activeOrgId) return;
@@ -150,16 +140,20 @@ export function OrganizationSwitcher() {
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">
-                      {membership.orgName}
+                      {buildingLabel(membership)}
                     </span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {membership.orgAddress}
-                    </span>
+                    {/* Omitted rather than rendered empty: an address line with
+                        nothing in it leaves a gap that reads as a layout fault. */}
+                    {membership.orgAddress ? (
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {membership.orgAddress}
+                      </span>
+                    ) : null}
                     <span className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
                       {membership.isAdmin ? (
                         <ShieldCheck className="size-3 text-primary" aria-hidden />
                       ) : null}
-                      {roleLabel(membership)}
+                      {tenureLabel(membership)}
                     </span>
                   </span>
                 </DropdownMenuItem>

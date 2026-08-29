@@ -19,6 +19,9 @@ const DEMO_ACCOUNTS = [
   { email: "admin@agora.test", role: t.auth.demoRoleAdmin },
   { email: "owner@agora.test", role: t.auth.demoRoleOwner },
   { email: "tenant@agora.test", role: t.auth.demoRoleTenant },
+  // Two units in one building. Listed because it is the only way to reach that
+  // case in the demo, and it is the case most of the identity model exists for.
+  { email: "marc@agora.test", role: t.auth.demoRoleMultiUnit },
 ];
 
 export function LoginForm() {

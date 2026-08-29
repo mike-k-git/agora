@@ -33,12 +33,15 @@ import type {
   Reaction,
   ResidentRole,
   SearchResult,
+  UnitBallot,
   UnitDetail,
+  UnitMembership,
   UnitParticipation,
   UnitSummary,
   VoteChoice,
 } from "@/lib/api/types";
 import { ALL_BUILDINGS, canUsePanel, panelMemberships } from "@/lib/api/types";
+import { selectScope } from "@/lib/auth/identity";
 import { byBuildingThen, compareRecordNumber } from "@/lib/api/ordering";
 import { can, denialMessage, roleOf, type Capability } from "@/lib/auth/permissions";
 import type { ScopedViewer, Viewer } from "@/lib/auth/viewer";
@@ -115,13 +118,42 @@ function orgRef(orgId: string): OrgRef {
 /* Identity                                                            */
 /* ------------------------------------------------------------------ */
 
-/** The account's unit inside one specific building. */
-function unitOf(accountId: string, orgId: string): seed.UnitRecord | undefined {
-  return db.units.find(
+/**
+ * Every unit the account holds inside one specific building.
+ *
+ * Several is the normal case, not an edge one: owning a flat and renting
+ * another in the same building is an ordinary arrangement, and each tenure
+ * carries its own ballot. Returning one of them would silently disenfranchise
+ * the other.
+ */
+function unitsOf(accountId: string, orgId: string): seed.UnitRecord[] {
+  return db.units.filter(
     (u) =>
       u.organizationId === orgId &&
       (u.ownerAccountId === accountId || u.tenantAccountId === accountId),
   );
+}
+
+/**
+ * The tenure that unit represents for this account.
+ *
+ * Tenancy wins when an account happens to hold both seats of one unit — an
+ * owner living in their own flat is an owner, and the seed does not produce
+ * that row, but the rule has to be written down rather than left to the order
+ * of two conditions.
+ */
+function tenureOf(unit: seed.UnitRecord, accountId: string): UnitMembership {
+  const unitRole = unit.tenantAccountId === accountId ? "TENANT" : "OWNER";
+
+  return {
+    // The demo store has no membership table of its own: a tenure is a seat in
+    // a unit, so the seat is its identity. Core mints a real uuid here, and
+    // nothing reads this value except as an opaque key.
+    membershipId: `${unit.id}:${unitRole.toLowerCase()}`,
+    unitId: unit.id,
+    unit: unit.unitNumber,
+    unitRole,
+  };
 }
 
 function membershipsOf(account: seed.AccountRecord): OrgMembership[] {
@@ -131,20 +163,15 @@ function membershipsOf(account: seed.AccountRecord): OrgMembership[] {
       const org = db.organizations.find((o) => o.id === membership.organizationId);
       if (!org) return [];
 
-      const unit = unitOf(account.id, org.id);
       return [
         {
           orgId: org.id,
           orgName: org.name,
           orgAddress: org.address,
           isAdmin: membership.isAdmin,
-          unitRole: !unit
-            ? null
-            : unit.tenantAccountId === account.id
-              ? ("TENANT" as const)
-              : ("OWNER" as const),
-          unit: unit?.unitNumber ?? null,
-          unitId: unit?.id ?? null,
+          units: unitsOf(account.id, org.id).map((unit) =>
+            tenureOf(unit, account.id),
+          ),
         },
       ];
     });
@@ -159,11 +186,12 @@ function membershipsOf(account: seed.AccountRecord): OrgMembership[] {
  * stored once, inside `memberships` — the active building is named by id, not
  * copied out.
  *
- * Both requested values are treated as preferences, not instructions. A panel
- * the account cannot use falls back to the one it can; a building outside the
- * resulting panel falls back to that panel's first membership, which is join
- * order. That keeps a stale request (a demotion between two clicks) from
- * producing a session that validation would reject outright.
+ * The choice of panel and building is `selectScope`, shared with the Core
+ * provider so that the same account resolves the same way whichever backend is
+ * serving it. What is not shared is what follows: this store throws where the
+ * Core provider returns a scopeless session. An account with no building is a
+ * valid new account upstream and a broken fixture here, and the two callers are
+ * entitled to different answers about their own data.
  */
 export function buildIdentity(
   account: seed.AccountRecord,
@@ -174,28 +202,13 @@ export function buildIdentity(
     throw new ApiError(403, "This account does not belong to any building yet.");
   }
 
-  // Residency is the default hat: most people never open the admin panel, and
-  // an administrator who also owns a unit should land on their own building.
-  const panel: Panel =
-    preferred.panel && canUsePanel(memberships, preferred.panel)
-      ? preferred.panel
-      : canUsePanel(memberships, "resident")
-        ? "resident"
-        : "admin";
-
-  const scope = panelMemberships(memberships, panel);
-  if (scope.length === 0) {
+  const { panel, activeOrgId } = selectScope(memberships, preferred);
+  if (activeOrgId === null) {
     throw new ApiError(
       403,
       "This account is not assigned to a unit and administers no building.",
     );
   }
-
-  const activeOrgId =
-    preferred.activeOrgId === ALL_BUILDINGS ||
-    scope.some((m) => m.orgId === preferred.activeOrgId)
-      ? (preferred.activeOrgId as string)
-      : scope[0].orgId;
 
   return {
     userId: account.id,
@@ -300,11 +313,48 @@ function requireCan(viewer: Viewer, capability: Capability): void {
   }
 }
 
-function requireUnit(viewer: Viewer): string {
-  if (!viewer.unitId) {
-    throw new ApiError(403, "Your account is not assigned to a unit yet.");
+/**
+ * The units the viewer can sign something with, in the active building.
+ *
+ * A tenure whose `unitId` is null is a real membership — it puts its holder in
+ * the resident panel — but it names nothing that can hold a ballot, an
+ * authorship or a reaction. It is dropped here, in one place, so that every
+ * caller gets the same answer to "which units are mine to act with".
+ */
+function signingUnits(viewer: Viewer): UnitMembership[] {
+  return viewer.units.filter((u) => u.unitId !== null);
+}
+
+/**
+ * Resolves the one unit an action is taken with, and refuses rather than
+ * guessing when there are several.
+ *
+ * Used by the surfaces where a unit is a byline rather than a vote — a proposal
+ * and a reaction are attributed to a unit, and nothing in the model says which
+ * of a person's two units authored an idea. Ballots do not come through here:
+ * a vote names its unit explicitly, because holding two units means casting two
+ * ballots.
+ */
+function requireSingleUnit(viewer: Viewer): string {
+  const units = signingUnits(viewer);
+
+  if (units.length === 0) {
+    throw new ApiError(
+      403,
+      viewer.units.length === 0
+        ? "Your account is not assigned to a unit yet."
+        : "Your membership of this building does not name a unit, so there is nothing to act with here.",
+    );
   }
-  return viewer.unitId;
+
+  if (units.length > 1) {
+    throw new ApiError(
+      409,
+      "You hold several units in this building. Which one this is from cannot be decided here.",
+    );
+  }
+
+  return units[0].unitId as string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -391,10 +441,37 @@ function rosterFor(motion: seed.MotionRecord): seed.UnitRecord[] {
   );
 }
 
-function isEligible(viewer: Viewer, motion: seed.MotionRecord): boolean {
-  const unit = db.units.find((u) => u.id === viewer.unitId);
-  if (!unit) return false;
-  return eligibleAccountFor(unit, motion.motionType) === viewer.userId;
+/**
+ * The viewer's own units that hold a ballot in this motion.
+ *
+ * Derived from the unit records rather than from `viewer.units`, because the
+ * records carry a fact the identity does not: a tenant vote falls to the owner
+ * when the unit has no tenant. Reading it from one place keeps "who may vote"
+ * and "whose ballot is this" from being two rules that drift apart.
+ *
+ * Several units means several ballots. The list is what the caller iterates.
+ */
+function ballotUnitsFor(
+  viewer: Viewer,
+  motion: seed.MotionRecord,
+): seed.UnitRecord[] {
+  return rosterFor(motion).filter(
+    (unit) => eligibleAccountFor(unit, motion.motionType) === viewer.userId,
+  );
+}
+
+/**
+ * The viewer's ballots in this motion, one per unit of theirs that votes in it.
+ *
+ * Order follows the roster, which is the seed's unit order — stable, and the
+ * order the voting panel draws its groups in.
+ */
+function myBallotsFor(viewer: Viewer, motion: seed.MotionRecord): UnitBallot[] {
+  return ballotUnitsFor(viewer, motion).map((unit) => ({
+    unitId: unit.id,
+    unit: unit.unitNumber,
+    choice: latestBallot(motion.id, unit.id)?.choice ?? null,
+  }));
 }
 
 /** Latest ballot wins — the ballot table is append-only. */
@@ -406,6 +483,11 @@ function latestBallot(motionId: string, unitId: string): seed.BallotRecord | und
 }
 
 function toMotionSummary(viewer: Viewer, motion: seed.MotionRecord): MotionSummary {
+  // Eligibility and the ballots are the same question asked twice: a viewer is
+  // eligible exactly when they hold a unit that votes here. Deriving one from
+  // the other keeps a card that says "not eligible" from also offering a ballot.
+  const ballots = myBallotsFor(viewer, motion);
+
   return {
     id: motion.id,
     org: orgRef(motion.organizationId),
@@ -415,8 +497,8 @@ function toMotionSummary(viewer: Viewer, motion: seed.MotionRecord): MotionSumma
     quorumThreshold: motion.quorumThreshold,
     opensAt: motion.opensAt,
     closesAt: motion.closesAt,
-    isEligible: isEligible(viewer, motion),
-    myVote: viewer.unitId ? (latestBallot(motion.id, viewer.unitId)?.choice ?? null) : null,
+    isEligible: ballots.length > 0,
+    myBallots: ballots,
   };
 }
 
@@ -539,20 +621,38 @@ function recomputeTally(motion: seed.MotionRecord): seed.DecisionRecord {
   };
 }
 
+/**
+ * Casts one ballot, for one unit.
+ *
+ * The unit is named by the caller rather than derived from the session, because
+ * a person holding two units in this building has two ballots and the server
+ * cannot know which one this click is. Naming it is safe because it is checked:
+ * only a unit on this motion's roster that the caller personally votes for is
+ * accepted, so a request cannot vote as somebody else's flat.
+ *
+ * Refusing an unknown unit with `403` rather than `404` is deliberate — the
+ * unit may well exist, and saying which is the case would answer a question
+ * about the building that the caller has no standing to ask.
+ */
 function castVoteIn(
   viewer: Viewer,
   motionId: string,
   choice: VoteChoice,
+  unitId: string,
 ): MotionDetail {
   requireCan(viewer, "motion:vote");
-  const unitId = requireUnit(viewer);
   const motion = findMotion(motionId);
   if (!motion || motion.organizationId !== viewer.orgId) {
     throw new ApiError(404, "Motion not found.");
   }
   if (motion.status !== "OPEN") throw new ApiError(409, "Voting is not open for this motion.");
-  if (!isEligible(viewer, motion)) {
+
+  const eligible = ballotUnitsFor(viewer, motion);
+  if (eligible.length === 0) {
     throw new ApiError(403, "Your unit is not eligible to vote on this motion.");
+  }
+  if (!eligible.some((unit) => unit.id === unitId)) {
+    throw new ApiError(403, "That unit does not hold a ballot in this motion.");
   }
 
   // Append-only: changing a vote inserts a new row rather than updating.
@@ -909,8 +1009,14 @@ function toProposal(viewer: Viewer, record: seed.ProposalRecord): Proposal {
     createdAt: record.createdAt,
     upCount: forProposal.filter((r) => r.reaction === "up").length,
     downCount: forProposal.filter((r) => r.reaction === "down").length,
+    // A reaction belongs to a unit, so someone holding two of them could hold
+    // two reactions to the same proposal. Whichever is found first is shown as
+    // theirs; `reactToProposalIn` refuses the ambiguous case outright, so the
+    // second one cannot come from this app.
     myReaction:
-      forProposal.find((r) => r.unitId === viewer.unitId)?.reaction ?? null,
+      forProposal.find((r) =>
+        viewer.units.some((u) => u.unitId === r.unitId),
+      )?.reaction ?? null,
     archiveReason: record.archiveReason,
     archivedAt: record.archivedAt,
   };
@@ -946,7 +1052,7 @@ function createProposalIn(
   input: CreateProposalInput,
 ): Proposal {
   requireCan(viewer, "proposal:create");
-  const unitId = requireUnit(viewer);
+  const unitId = requireSingleUnit(viewer);
   const record: seed.ProposalRecord = {
     id: newId("p"),
     organizationId: viewer.orgId,
@@ -969,7 +1075,7 @@ function reactToProposalIn(
   reaction: Reaction | null,
 ): Proposal {
   requireCan(viewer, "proposal:react");
-  const unitId = requireUnit(viewer);
+  const unitId = requireSingleUnit(viewer);
   const record = db.proposals.find((p) => p.id === proposalId);
   if (!record || record.organizationId !== viewer.orgId) {
     throw new ApiError(404, "Proposal not found.");
@@ -1066,7 +1172,9 @@ function getUnitIn(viewer: Viewer, unitId: string): UnitDetail {
     throw new ApiError(404, "Unit not found.");
   }
 
-  const isOwnUnit = viewer.unitId === unit.id;
+  // Any of the viewer's own units, not one designated primary unit: a person
+  // holding two flats sees the private column of each.
+  const isOwnUnit = viewer.units.some((u) => u.unitId === unit.id);
 
   // Only motions that are no longer open: revealing that a unit has already
   // voted in a live vote would leak information the roster does not publish.
@@ -1269,7 +1377,9 @@ function recordUnitChange(
  */
 function visibleNotifications(scoped: ScopedViewer): seed.NotificationRecord[] {
   const unitIds = new Set(
-    scoped.memberships.map((m) => m.unitId).filter((id): id is string => id !== null),
+    scoped.memberships.flatMap((m) =>
+      m.units.map((u) => u.unitId).filter((id): id is string => id !== null),
+    ),
   );
   const orgIds = new Set(scoped.memberships.map((m) => m.orgId));
 
@@ -1402,11 +1512,13 @@ export function castVote(
   scoped: ScopedViewer,
   motionId: string,
   choice: VoteChoice,
+  unitId: string,
 ): MotionDetail {
   return castVoteIn(
     viewerIn(scoped, motionOrg(motionId), MOTION_NOT_FOUND),
     motionId,
     choice,
+    unitId,
   );
 }
 

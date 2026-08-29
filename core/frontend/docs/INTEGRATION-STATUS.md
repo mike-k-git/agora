@@ -4,8 +4,7 @@ What the backend serves today, what this app calls, and where the two do not
 meet yet. A point-in-time reading, not a specification — the specification is
 `docs/BACKEND-CONTRACT.md`.
 
-Checked on 2026-08-15 against `origin/main` (`c46569d`) and
-`origin/feat/organizations-memberships-schema` (PR #90, `bebb95c`).
+Checked on 2026-08-29 against `origin/main` (`db14dbd`).
 
 ---
 
@@ -13,42 +12,46 @@ Checked on 2026-08-15 against `origin/main` (`c46569d`) and
 
 ### 1.1 On `main` today
 
-Auth and health. Nothing else.
-
-```
-core/backend/src/modules/
-├── auth/       register, login, refresh, logout, me
-└── health.ts   /health, /ready
-```
-
-The schema, however, is already broad: `main` carries models for
-`Organization`, `Unit`, `Invite`, `OrganizationAdmin`, `Membership`,
-`Notification`, `Proposal`, `Motion`, `Clause`, `Attachment`, `SuperUser` — and
-the enums `MotionStatus`, `VoteType`, `ClauseStatus`, `ProposalStatus`. Tables
-without endpoints.
-
-That gap is the shape of the whole project right now: **the data model is
-largely designed, the API surface is not.**
-
-### 1.2 What PR #90 adds
-
-Four new modules, ~8100 lines, of which roughly half are tests.
+Five modules. PR #90 merged (`eabaf27`) and PR #95 merged after it, so the
+building, unit, membership and invitation surface is no longer a branch.
 
 | Module | Endpoints |
 |---|---|
+| `auth` | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/account-erasure`, `GET /auth/me` |
 | `organizations` | `GET /organizations`, `GET`/`PATCH /organizations/{id}`, `POST /organizations/{id}/units`, `PATCH`/`DELETE /units/{id}` |
 | `memberships` | `POST /organizations/{id}/memberships`, `PATCH /memberships/{id}` |
 | `invitations` | `POST`/`GET /organizations/{id}/invites`, `DELETE /invites/{id}`, `POST /invites/claim`, `GET /organizations/{id}/memberships` |
 | `organization-requests` | `POST /organizations/requests`, `GET /organization-requests`, `PATCH /organization-requests/{id}` |
 
-Schema additions: three enums (`MembershipType`, `InviteStatus`,
-`OrganizationRequestStatus`), one model (`OrganizationRequest`), and
-`Organization.address`.
+Plus `health.ts` (`/health`, `/ready`).
 
-**The auth module is byte-identical to `main`.** `GET /auth/me` still answers
-`{id, email}`.
+The schema is still broader than the API: `Notification`, `Proposal`, `Motion`,
+`Clause`, `Attachment` and `SuperUser` are modelled and served by nothing. That
+gap is still the shape of the project — **the data model is largely designed,
+the API surface is being built out from the identity end** — but it is now a gap
+about governance, not about who the viewer is.
 
-Three things are worth calling out because they are easy to miss:
+### 1.2 What `GET /auth/me` now answers
+
+PR #95 is the change this branch was written for. The endpoint returns the
+account **and its complete access**:
+
+```
+{ id, name, email, organizations: [
+    { organizationId, organizationName, organizationAddress, isAdmin,
+      memberships: [ { membershipId, unitRole, unit, unitId } ] } ] }
+```
+
+One entry per building, with the units held in it grouped underneath.
+`isAdmin` is an organization-level relation independent of units, only active
+memberships are listed, and the ordering is deterministic. `POST /auth/register`
+was deliberately left on `{id, email}`.
+
+The nesting is not cosmetic — see `BACKEND-CONTRACT.md` §1.1 for why the flat
+first draft was rejected, and do not flatten it back.
+
+Three things about the rest of the surface are worth calling out because they
+are easy to miss:
 
 1. **The resident directory is `GET /organizations/{id}/memberships`**, and it
    lives in the *invitations* module, not memberships. `GET /organizations/{id}`
@@ -66,11 +69,12 @@ Three things are worth calling out because they are easy to miss:
 
 | Column | Consequence for the UI |
 |---|---|
-| `users.first_name` / `last_name` | every screen that names a person shows an email instead |
-| `organization_admins` rows | the frontend cannot learn which buildings the viewer administers |
-| `memberships.type`, `unit_id` | the frontend cannot learn the viewer's own unit or role |
+| `users.first_name` / `last_name` | **served on `/auth/me` as `name`.** Still absent from the membership serializer, so the resident directory names people by email |
+| `super_users` rows | nothing reports superuser status, so the request-review dashboard cannot decide whether to render |
+| voting weight | no column exists anywhere. The residents screen prints "—" rather than inventing a share |
 
-None of these need a migration. They need a serializer that selects them.
+`organization_admins` and `memberships.type` / `unit_id` used to be on this
+list. They are served now, and the whole identity model rests on them.
 
 ---
 
@@ -87,7 +91,7 @@ Legend: ✅ wired and working · 🟡 wired, upstream incomplete · ❌ upstream
 | `login` (Server Action) | — | `POST /auth/login` | ✅ |
 | — | `upstreamAuth`, on demand | `POST /auth/refresh` | ✅ rotates, collapses concurrent spends, re-issues the cookie |
 | `logout` (Server Action) | — | `POST /auth/logout` | ✅ revokes the family, best-effort |
-| — | — | `GET /auth/me` | 🟡 returns `{id, email}` only |
+| — | — | `GET /auth/me` | ✅ returns the account and every building it may act in; read again on each building and panel switch |
 | `register` (Server Action) | — | `POST /auth/register` | 🟡 creates an account with no membership. Invite claim exists upstream, not wired |
 | `getUnits` | `/api/residents` | `GET /organizations/{id}` + `/memberships` | 🟡 no weight, no name, no status |
 | `getUnit` | `/api/residents/{unitId}` | `GET /units/{unitId}` | ❌ only PATCH/DELETE exist |
@@ -98,7 +102,7 @@ Legend: ✅ wired and working · 🟡 wired, upstream incomplete · ❌ upstream
 | `getMotions` | `/api/motions` | `GET /motions?scope=` | ❌ |
 | `getMotion` | `/api/motions/{id}` | `GET /motions/{id}` | ❌ |
 | `createMotion` | `/api/motions` | `POST /motions` | ❌ |
-| `vote` | `/api/motions/{id}/vote` | `POST /motions/{id}/vote` | ❌ |
+| `vote` | `/api/motions/{id}/vote` | `POST /motions/{id}/vote` | ❌ sends `{choice, unitId}` — one ballot per unit, see §2.2 of the contract |
 | `cancelMotion` | `/api/motions/{id}/cancel` | `POST /motions/{id}/cancel` | ❌ |
 | `sealMotion` | `/api/motions/{id}/seal` | `POST /motions/{id}/seal` | ❌ |
 | `getClauses` | `/api/bylaws` | `GET /bylaws?includeRepealed=` | ❌ |
@@ -126,41 +130,54 @@ Core does not serve:
 | `DELETE /units/{unitId}/{role}` | `PATCH /memberships/{id}` with `{validTo}` |
 
 Core's shape is the better one — ending a membership by setting `validTo`
-preserves the record, and the frontend's `DELETE` would have destroyed it. But
-it needs a **`userId`**, and the frontend only ever has an email, because
-assigning by email is what an administrator can actually do. Either Core
-accepts an email and resolves it (inviting when there is no account, per
-`docs/BACKEND-CONTRACT.md` §2.1), or the frontend needs a user lookup endpoint
-— which is its own privacy question.
+preserves the record, and the frontend's `DELETE` would have destroyed it.
+Removal is therefore repointed at `PATCH /memberships/{id}` and the question is
+closed.
 
-**Recommendation: Core resolves the email.** `POST /invites` already does
-exactly this for an unknown address; making the membership endpoint accept the
-same input removes a lookup endpoint that would otherwise let any administrator
-enumerate accounts.
+Assignment is not, and the reason is sharper than "a naming mismatch".
+`POST /organizations/{id}/memberships` needs a **`userId`**, and **the frontend
+can never obtain one**: no endpoint accepts an email and returns a user, and
+`GET /organizations/{id}/memberships` — the only place a user appears in a
+response — serializes `userEmail` and not the id. An administrator knows the
+person by their address; there is no path from that address to the id the
+endpoint wants.
+
+So the assignment path is `POST /organizations/{id}/invites`, which takes the
+email, the unit and the role, and answers with a one-time claim token. That is
+the flow this app implements. It is also the honest one: a person is not
+*placed* in a building by somebody else's click — they accept.
+
+Two consequences the backend should know about:
+
+1. **Nothing delivers the token.** Core has no mailer, so the claim credential
+   is returned in the response body and the administrator passes it on by hand.
+   Workable, and not where this should end up.
+2. `POST /organizations/{id}/memberships` is, for now, an endpoint no client can
+   call. Accepting an email there would change that; so would returning `userId`
+   from the membership list, at the cost of making accounts enumerable to any
+   administrator.
 
 ---
 
-## 3. Why nothing works end to end yet
+## 3. The gap that used to block everything, and what is left
 
-Everything above rests on one gap.
+`AuthIdentity.memberships` is the spine of this app: it decides which panels are
+offered, which buildings the switcher lists, which building each request is
+scoped to, and — through `isAdmin` — every capability check. For most of this
+project's life Core could not supply it, so **every Core login landed on the
+welcome page** and stayed there. There was no substitute: memberships come from
+Core or the session has none.
 
-`AuthIdentity.memberships` is the spine of this app: it decides which panels
-are offered, which buildings the switcher lists, which building each request is
-scoped to, and — through `isAdmin` — every capability check. Core cannot supply
-it. There is no substitute: memberships come from Core or the session has
-none.
+That is now supplied. A real login resolves a panel, a building and a set of
+units, the switcher has something to switch between, and the resident directory
+— written and traced against a real Core without a single session ever reaching
+it — is reachable for the first time. Treat surprises there as expected rather
+than as regressions.
 
-**So every Core login lands on the welcome page** (`routes.welcome`), which
-says the account is not part of a building yet. The resident directory was built
-and verified against a real Core, and no session can reach it. The plumbing is
-proven; the identity is missing.
-
-To see the app in motion meanwhile, use `USE_MOCK_DATA=true` — that mode has
-always been the one for it and needs no backend at all.
-
-`docs/BACKEND-CONTRACT.md` §1.1 has the field list. The short version: none of
-it needs a migration, and Core already computes the admin/resident union in
-`visibleWhere`.
+What is still missing is different in kind. It is not identity but governance:
+motions, proposals, bylaws and notifications have no endpoints at all, and the
+whole voting half of the product runs only in the demo store. `USE_MOCK_DATA=true`
+remains the only way to see it, and it needs no backend.
 
 ---
 

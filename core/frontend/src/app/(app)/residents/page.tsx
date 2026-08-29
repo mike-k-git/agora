@@ -134,7 +134,9 @@ export default function ResidentsPage() {
               <UnitRow
                 key={unit.id}
                 unit={unit}
-                isOwnUnit={unit.id === org?.unitId}
+                // Any unit the viewer holds here, not one nominated as theirs:
+                // an owner of two flats recognises both rows as their own.
+                isOwnUnit={Boolean(org?.units.some((u) => u.unitId === unit.id))}
                 share={
                   unit.votingWeight === null
                     ? null

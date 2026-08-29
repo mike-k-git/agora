@@ -38,7 +38,12 @@ export function at(days: number, hour = 9): string {
 export type OrganizationRecord = {
   id: string;
   name: string;
-  address: string;
+  /**
+   * Nullable because the column upstream is. A building recorded without a
+   * street is still a building; Building 3 is seeded that way so the switcher's
+   * handling of a missing address has something to render.
+   */
+  address: string | null;
 };
 
 export const BUILDING_1 = "org-1";
@@ -51,7 +56,7 @@ export const organizations: OrganizationRecord[] = [
   // Small building, deliberately sparser than the other two: it is where the
   // demo administrator holds no rights at all, and several screens legitimately
   // have nothing to show.
-  { id: BUILDING_3, name: "Building 3", address: "31 Willow Road" },
+  { id: BUILDING_3, name: "Building 3", address: null },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -93,9 +98,20 @@ export const accounts: AccountRecord[] = [
     authProvider: "password",
     twoFactorEnabled: false,
   },
+  // The several-units case, and the reason he signs in rather than only
+  // appearing in the directory: Marc holds two units in the same building, so
+  // he is the only account that exercises a switcher entry with more than one
+  // unit and a vote that produces more than one ballot.
+  {
+    id: "a-marc",
+    name: "Marc Oliva",
+    email: "marc@agora.test",
+    password: "demo1234",
+    authProvider: "password",
+    twoFactorEnabled: false,
+  },
   // Directory-only accounts: they appear as owners/tenants but never log in.
   { id: "a-elena", name: "Elena Ferrer", email: "elena@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
-  { id: "a-marc", name: "Marc Oliva", email: "marc@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
   { id: "a-pau", name: "Pau Serra", email: "pau@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
   { id: "a-nadia", name: "Nadia Haddad", email: "nadia@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
   { id: "a-irene", name: "Irene Colom", email: "irene@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
@@ -180,7 +196,11 @@ export const units: UnitRecord[] = [
   { id: "u-2", organizationId: BUILDING_1, unitNumber: "1B", ownerAccountId: "a-marc", tenantAccountId: null, status: "active", weight: 8 },
   { id: "u-3", organizationId: BUILDING_1, unitNumber: "2A", ownerAccountId: "a-marta", tenantAccountId: null, status: "active", weight: 12 },
   { id: "u-4", organizationId: BUILDING_1, unitNumber: "2B", ownerAccountId: "a-pau", tenantAccountId: "a-nadia", status: "active", weight: 12 },
-  { id: "u-5", organizationId: BUILDING_1, unitNumber: "3A", ownerAccountId: "a-irene", tenantAccountId: null, status: "active", weight: 14 },
+  // Marc is the several-units-in-one-building case: he owns 1B and rents 3A,
+  // both in Building 1. On an owner vote he holds one ballot, on a tenant vote
+  // two — 3A as its tenant, 1B as the owner of a unit with no tenant in it.
+  // Without him nothing in the demo exercises a person with more than one unit.
+  { id: "u-5", organizationId: BUILDING_1, unitNumber: "3A", ownerAccountId: "a-irene", tenantAccountId: "a-marc", status: "active", weight: 14 },
   { id: "u-6", organizationId: BUILDING_1, unitNumber: "3B", ownerAccountId: "a-alex", tenantAccountId: null, status: "active", weight: 14 },
   { id: "u-7", organizationId: BUILDING_1, unitNumber: "4A", ownerAccountId: "a-joan", tenantAccountId: "a-tomas", status: "active", weight: 16 },
   { id: "u-8", organizationId: BUILDING_1, unitNumber: "4B", ownerAccountId: null, tenantAccountId: null, status: "inactive", weight: 16 },

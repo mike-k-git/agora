@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 
 import { selectClassName } from "@/components/ui/form-field";
 import { useAuth } from "@/context/auth-context";
+import { buildingLabel, compareBuildings } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -18,14 +19,14 @@ import { cn } from "@/lib/utils";
  */
 export function BuildingSelect({ className, ...props }: ComponentProps<"select">) {
   const { scope } = useAuth();
-  const listed = [...scope].sort((a, b) => a.orgName.localeCompare(b.orgName));
+  const listed = [...scope].sort(compareBuildings);
 
   return (
     <select className={cn(selectClassName, className)} {...props}>
       <option value="">{t.organization.choose}</option>
       {listed.map((membership) => (
         <option key={membership.orgId} value={membership.orgId}>
-          {membership.orgName}
+          {buildingLabel(membership)}
         </option>
       ))}
     </select>

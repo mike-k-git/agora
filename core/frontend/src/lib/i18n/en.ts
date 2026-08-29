@@ -59,7 +59,14 @@ export const en = {
     roleAdmin: "Administrator",
     roleOwner: "Owner · {unit}",
     roleTenant: "Tenant · {unit}",
+    // Appended to the line above when the account holds more than one unit in
+    // the same building. The switcher line has to stay one line wide, so the
+    // rest are counted rather than listed.
+    roleMoreUnits: " +{count}",
     roleNoUnit: "No unit assigned",
+    // A building whose name was never recorded. Rare, but the column allows it
+    // and a blank line in the switcher reads as a rendering fault.
+    unnamedBuilding: "Unnamed building",
     adminSuffix: " · admin",
     allBuildings: "All buildings",
     allBuildingsCount: "{count} buildings",
@@ -155,6 +162,7 @@ export const en = {
     demoRoleAdmin: "Administrator · owner of 2A",
     demoRoleOwner: "Owner of 3B",
     demoRoleTenant: "Tenant in 1A",
+    demoRoleMultiUnit: "Owner of 1B, tenant in 3A",
   },
 
   dashboard: {
@@ -192,6 +200,10 @@ export const en = {
     closed: "Closed",
     youVoted: "You voted {choice}",
     notVoted: "You have not voted",
+    // Several units in one building means several ballots, so the card counts
+    // them instead of naming a single choice that would not be the whole truth.
+    youVotedUnits: "You voted with {voted} of {total} units",
+    notVotedUnits: "None of your {count} units has voted",
     notEligible: "Your unit is not eligible for this vote",
     typeTenant: "Tenant vote",
     typeOwner: "Owner vote",
@@ -220,6 +232,12 @@ export const en = {
       attachment: "Attachment",
       cancelled: "This motion was cancelled",
       votingPanel: "Cast your vote",
+      votingPanelUnits: "Cast your votes",
+      // Each unit votes on its own, so the buttons are grouped per unit and the
+      // group has to say which one it belongs to.
+      ballotForUnit: "Unit {unit}",
+      ballotsHint:
+        "You hold {count} units in this building. Each one has its own ballot and they can differ.",
       voteYes: "Yes",
       voteNo: "No",
       voteAbstain: "Abstain",

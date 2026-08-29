@@ -1,8 +1,11 @@
 import "server-only";
 
-import type { AuthIdentity, Panel } from "@/lib/api/types";
+import type { AuthIdentity, OrgMembership, Panel } from "@/lib/api/types";
+import { canUsePanel } from "@/lib/api/types";
+import type { CoreOrganizationAccess } from "@/lib/auth/core-client";
 import { coreLogin, coreMe, coreRegister } from "@/lib/auth/core-client";
-import type { UpstreamCredential } from "@/lib/auth/session";
+import { selectScope } from "@/lib/auth/identity";
+import { getUpstreamCredential, type UpstreamCredential } from "@/lib/auth/session";
 import {
   ApiError,
   authenticate,
@@ -94,22 +97,68 @@ const mockAuthProvider: AuthProvider = {
 };
 
 /**
+ * Maps one building's access, as Core states it, into the app's own shape.
+ *
+ * The names differ on purpose. Core says `organizations` and `organizationId`;
+ * this app has said `memberships` and `orgId` since before the endpoint
+ * existed, and `src/lib/api/types.ts` is a hand-written model rather than a
+ * mirror of the wire. Translating in one function keeps a rename out of a
+ * change that is already about behaviour.
+ *
+ * Nothing is dropped, reordered or deduplicated. Every unit arrives because
+ * every unit is a separate tenure with its own ballot, and the ordering is
+ * already deterministic upstream — sorting again here would only introduce a
+ * second opinion about it.
+ */
+function toMembership(organization: CoreOrganizationAccess): OrgMembership {
+  return {
+    orgId: organization.organizationId,
+    orgName: organization.organizationName,
+    orgAddress: organization.organizationAddress,
+    isAdmin: organization.isAdmin,
+    units: organization.memberships.map((membership) => ({
+      membershipId: membership.membershipId,
+      unitId: membership.unitId,
+      unit: membership.unit,
+      unitRole: membership.unitRole,
+    })),
+  };
+}
+
+/**
+ * Reads the caller's access again, from Core, with the session's own
+ * credential.
+ *
+ * Both switches go through here rather than reusing what the cookie already
+ * holds. Rights are granted per building and can be withdrawn between two
+ * clicks; a switch that trusted the previous cookie would let a demoted
+ * administrator keep the admin panel for as long as they avoided signing out.
+ * The cost is one round trip on a control used a few times a day.
+ */
+async function readAccess(): Promise<OrgMembership[]> {
+  const credential = await getUpstreamCredential();
+  if (!credential) {
+    throw new ApiError(401, "Your session has expired. Sign in again.");
+  }
+
+  const user = await coreMe(credential.accessToken);
+  return user.organizations.map(toMembership);
+}
+
+/**
  * Backed by the Core backend, and by nothing else.
  *
- * The identity is exactly what Core will vouch for. Today that is an id and an
- * email — `GET /auth/me` returns no name and no memberships — so every account
- * that signs in here arrives belonging to no building, and `src/proxy.ts` sends
- * it to `routes.welcome`.
+ * The identity is exactly what Core will vouch for: `GET /auth/me` answers with
+ * the account and every building it may act in, so a session assembled here
+ * reaches the app the same way a demo one does. An account that belongs to
+ * nothing still arrives with no memberships — that is not a failure but a new
+ * account, and `src/proxy.ts` sends it to `routes.welcome`.
  *
- * That is the honest state of the product, not a defect to work around. An
- * earlier version filled the gap from the demo store, matched by email; since
- * `POST /auth/register` on Core is public and unverified, registering a seeded
- * demo address was enough to be handed that account's administrator rights.
- * Guessing an email is not authorisation, so the mechanism is gone. Memberships
- * now come from Core or they do not come at all.
- *
- * `docs/BACKEND-CONTRACT.md` §1.1 is what makes this provider return a session
- * that can reach the app.
+ * An earlier version filled the gap from the demo store, matched by email;
+ * since `POST /auth/register` on Core is public and unverified, registering a
+ * seeded demo address was enough to be handed that account's administrator
+ * rights. Guessing an email is not authorisation, so the mechanism is gone.
+ * Memberships come from Core or they do not come at all.
  */
 const coreAuthProvider: AuthProvider = {
   async login(email, password) {
@@ -125,16 +174,18 @@ const coreAuthProvider: AuthProvider = {
       refreshExpiresAt: Date.parse(credential.refreshExpiresAt),
     };
 
-    // `panel` has to be one of two values even when neither applies yet.
-    // "resident" is the harmless default: it grants nothing on its own, since
-    // every capability is resolved against a membership and there are none.
+    const memberships = user.organizations.map(toMembership);
+
+    // `selectScope` decides the panel and the building, and it is the same
+    // function the demo store calls. With nothing to scope to it answers
+    // "resident" and null, which grants nothing — every capability is resolved
+    // against a membership, and there are none.
     const identity: AuthIdentity = {
       userId: user.id,
-      name: null,
+      name: user.name,
       email: user.email,
-      panel: "resident",
-      activeOrgId: null,
-      memberships: [],
+      memberships,
+      ...selectScope(memberships),
     };
 
     return { identity, upstream };
@@ -148,27 +199,54 @@ const coreAuthProvider: AuthProvider = {
     await coreRegister(email, password);
   },
 
-  // Both switches re-resolve against memberships, which only Core can supply.
-  // Until it does, there is nothing to switch between and saying so plainly
-  // beats re-issuing a cookie that changes nothing.
-  async setActiveOrganization() {
-    throw new ApiError(
-      501,
-      withDeveloperHint(
-        "Switching buildings is not available yet.",
-        "GET /auth/me returns no memberships — see docs/BACKEND-CONTRACT.md §1.1",
-      ),
-    );
+  async setActiveOrganization(identity, orgId) {
+    const memberships = await readAccess();
+
+    if (memberships.length === 0) {
+      throw new ApiError(403, "This account does not belong to any building yet.");
+    }
+
+    // `selectScope` treats the building as a preference and falls back to the
+    // first one in the panel when it cannot be honoured. Here it is not a
+    // preference: the switcher is a client control, and answering a request for
+    // one building with the contents of another would be worse than refusing.
+    // Comparing against what it returned is how that fallback is detected —
+    // including the case of a building the account belongs to but which means
+    // nothing in the panel it is standing in.
+    const scope = selectScope(memberships, {
+      panel: identity.panel,
+      activeOrgId: orgId,
+    });
+    if (scope.activeOrgId !== orgId) {
+      throw new ApiError(403, "That building is not available in this panel.");
+    }
+
+    return { ...identity, memberships, ...scope };
   },
 
-  async setPanel() {
-    throw new ApiError(
-      501,
-      withDeveloperHint(
-        "Switching panels is not available yet.",
-        "GET /auth/me returns no memberships — see docs/BACKEND-CONTRACT.md §1.1",
-      ),
-    );
+  async setPanel(identity, panel) {
+    const memberships = await readAccess();
+
+    if (!canUsePanel(memberships, panel)) {
+      throw new ApiError(
+        403,
+        panel === "admin"
+          ? "You do not administer any building."
+          : "You are not assigned to a unit in any building.",
+      );
+    }
+
+    // The current building is carried across when it exists on both sides —
+    // switching hats in the same building is the common case, and losing your
+    // place while doing it is jarring. `selectScope` drops it when it does not.
+    return {
+      ...identity,
+      memberships,
+      ...selectScope(memberships, {
+        panel,
+        activeOrgId: identity.activeOrgId ?? undefined,
+      }),
+    };
   },
 };
 

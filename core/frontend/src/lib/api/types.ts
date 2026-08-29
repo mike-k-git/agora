@@ -6,7 +6,12 @@
 /* Identity                                                            */
 /* ------------------------------------------------------------------ */
 
-export type UnitRole = "OWNER" | "TENANT" | null;
+/**
+ * How someone holds a unit. Not nullable: a tenure without a role is not a
+ * tenure, and "belongs to this building without holding a unit" is expressed by
+ * an empty `OrgMembership.units` instead.
+ */
+export type UnitRole = "OWNER" | "TENANT";
 
 /**
  * Which set of responsibilities the viewer is currently acting under.
@@ -42,18 +47,45 @@ export const ALL_BUILDINGS = "ALL";
 export type OrgRef = { id: string; name: string };
 
 /**
+ * One unit the account holds, in one building.
+ *
+ * `unitId` is nullable while `unitRole` is not, because the backend allows that
+ * combination: a membership row can name a role and no unit. Such a tenure puts
+ * its holder in the resident panel — they are a resident of the building — but
+ * gives them nothing to sign a ballot with. Every site that needs a ballot
+ * branches on it rather than skipping it silently.
+ */
+export type UnitMembership = {
+  membershipId: string;
+  unitId: string | null;
+  /** Unit identifier shown in the UI, e.g. "3B". Null when the unit has none. */
+  unit: string | null;
+  unitRole: UnitRole;
+};
+
+/**
  * One building the account belongs to. Role and administrator rights are held
  * per building — being an administrator of one says nothing about another.
+ *
+ * `units` is a list because one person can hold several units in the same
+ * building: owning 1A and renting 5B is an ordinary arrangement, and the two
+ * tenures carry different rights. Collapsing them into a single "primary" unit
+ * loses one of the two, which is a data loss the backend was reworked to
+ * prevent. Nothing on this side may reintroduce it.
+ *
+ * It may also be empty. An administrator who lives elsewhere belongs to the
+ * building without holding anything in it.
+ *
+ * `orgName` and `orgAddress` are nullable because the columns are. No API write
+ * path produces null today, but a name is what the switcher sorts by, and a
+ * building that cannot be sorted must still be listed.
  */
 export type OrgMembership = {
   orgId: string;
-  orgName: string;
-  orgAddress: string;
+  orgName: string | null;
+  orgAddress: string | null;
   isAdmin: boolean;
-  unitRole: UnitRole;
-  /** Unit identifier shown in the UI, e.g. "3B". Null if no unit assigned. */
-  unit: string | null;
-  unitId: string | null;
+  units: UnitMembership[];
 };
 
 /**
@@ -117,7 +149,7 @@ export function panelMemberships(
   panel: Panel,
 ): OrgMembership[] {
   return memberships.filter((m) =>
-    panel === "admin" ? m.isAdmin : m.unitRole !== null,
+    panel === "admin" ? m.isAdmin : m.units.length > 0,
   );
 }
 
@@ -184,18 +216,36 @@ export function isAuthIdentity(payload: unknown): payload is AuthIdentity {
   );
 }
 
+/**
+ * These two validate the session cookie on every read, so they are written to
+ * be **exactly as permissive as the shape above** and no more. A check that is
+ * stricter than what the backend can legally send — a name that must be a
+ * string, a unit id that must be present — signs people out with a `401` and no
+ * explanation, which is indistinguishable from a broken login.
+ */
 function isOrgMembership(value: unknown): value is OrgMembership {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as OrgMembership;
 
   return (
     typeof candidate.orgId === "string" &&
-    typeof candidate.orgName === "string" &&
-    typeof candidate.orgAddress === "string" &&
+    (candidate.orgName === null || typeof candidate.orgName === "string") &&
+    (candidate.orgAddress === null || typeof candidate.orgAddress === "string") &&
     typeof candidate.isAdmin === "boolean" &&
-    (candidate.unitRole === "OWNER" ||
-      candidate.unitRole === "TENANT" ||
-      candidate.unitRole === null)
+    Array.isArray(candidate.units) &&
+    candidate.units.every(isUnitMembership)
+  );
+}
+
+function isUnitMembership(value: unknown): value is UnitMembership {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as UnitMembership;
+
+  return (
+    typeof candidate.membershipId === "string" &&
+    (candidate.unitId === null || typeof candidate.unitId === "string") &&
+    (candidate.unit === null || typeof candidate.unit === "string") &&
+    (candidate.unitRole === "OWNER" || candidate.unitRole === "TENANT")
   );
 }
 
@@ -240,10 +290,32 @@ export type MotionSummary = {
   quorumThreshold: number;
   opensAt: string;
   closesAt: string;
-  /** Whether the viewer's unit is on the roster for this motion. */
+  /** Whether any unit of the viewer's is on the roster for this motion. */
   isEligible: boolean;
-  /** The viewer's own current choice, null if not voted. */
-  myVote: VoteChoice | null;
+  /**
+   * One entry per unit the viewer may vote with here, in the order the units
+   * are held. Empty when none of theirs is on the roster.
+   */
+  myBallots: UnitBallot[];
+};
+
+/**
+ * One ballot in one motion, belonging to one unit.
+ *
+ * The vote is the unit's, not the person's: `docs/BACKEND-CONTRACT.md` §2.2
+ * settles it as one ballot per unit, and weight is a property of the unit. So
+ * somebody holding two flats in a building casts two ballots and may cast them
+ * differently — which is not an edge case but the reason a co-owner buys a
+ * second flat's vote along with the flat.
+ *
+ * `choice` is null until that unit has voted. A unit with no ballot cast is not
+ * an abstention: abstaining is a recorded choice that counts towards quorum.
+ */
+export type UnitBallot = {
+  unitId: string;
+  /** Unit number as shown, e.g. "3B". */
+  unit: string;
+  choice: VoteChoice | null;
 };
 
 /**
