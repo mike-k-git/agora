@@ -377,25 +377,67 @@ async def seal(
     if motion.motion_status not in (MotionStatus.open, MotionStatus.sealing):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
 
-    motion.motion_status = MotionStatus.sealing
+    roster_commitment = await session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion.id)
+    )
 
-    # get_live_ballots runs after the lock is released. It is safe because
-    # the real boundary is the status transition, not the read. Any cast that
-    # acquires the lock afterwards re-reads `sealing` and is refused.
-    await session.commit()
+    try:
+        roster_anchor = await chain.read_roster_anchor(contract, motion_id)
+    except chain.ChainUnavailableError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail="chain_unavailable"
+        ) from exc
 
-    live_ballots = await get_live_ballots(motion.id, session)
+    # on-chain check with 409 first, motion is not opened
+    # db check with 500 second, data is tampered
+    # db check with 500 third, local and on-chain anchors disagree
+    if roster_anchor == bytes(32):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="no_roster_commitment")
 
-    leaves = [leaf_of(ballot) for ballot in live_ballots]
-    root = merkle_root(leaves)
-    yes, no = tally(live_ballots)
+    if roster_commitment is None:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="no_roster_row"
+        )
+
+    if bytes.fromhex(roster_commitment.merkle_root) != roster_anchor:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="stored_anchor_disagrees",
+        )
+
     roster_entries = (
         await session.scalars(
             select(RosterEntry).where(RosterEntry.motion_id == motion.id)
         )
     ).all()
 
-    collapsed_units = {entry.unit_id: entry.weight for entry in roster_entries}
+    try:
+        collapsed_units = collapse((e.unit_id, e.weight) for e in roster_entries)
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="roster_weights_disagree"
+        ) from exc
+
+    roster_leaves = [
+        roster_leaf(motion.id, unit_id, weight)
+        for unit_id, weight in collapsed_units.items()
+    ]
+    if not verify_root(roster_leaves, roster_anchor.hex()):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="roster_diverged_from_anchor",
+        )
+
+    motion.motion_status = MotionStatus.sealing
+
+    # get_live_ballots runs after the lock is released. It is safe because
+    # the real boundary is the status transition, not the read. Any cast that
+    # acquires the lock afterwards re-reads `sealing` and is refused.
+    await session.commit()
+    live_ballots = await get_live_ballots(motion.id, session)
+    leaves = [leaf_of(ballot) for ballot in live_ballots]
+    root = merkle_root(leaves)
+    yes, no = tally(live_ballots)
 
     quorum_met = quorum(
         live_ballots, collapsed_units, motion.quorum_basis, motion.quorum_threshold
@@ -403,10 +445,6 @@ async def seal(
     outcome = decide(yes, no, quorum_met, motion.threshold)
 
     sig = sign(root, settings.anchor_wallet_private_key)
-
-    roster_commitment_id = await session.scalar(
-        select(RosterCommitment.id).where(RosterCommitment.motion_id == motion.id)
-    )
 
     # release the read snapshot before the RPC
     await session.commit()
@@ -428,7 +466,7 @@ async def seal(
             terminal_status=MotionStatus.sealed,
             build_proof=lambda tx: Decision(
                 motion_id=motion_id,
-                roster_commitment_id=roster_commitment_id,
+                roster_commitment_id=roster_commitment.id,
                 outcome=outcome,
                 tally_yes=yes,
                 tally_no=no,
@@ -481,7 +519,11 @@ async def receipt(
             detail="decision does not exist for sealed motion",
         )
 
-    verify_root(leaves, decision.sealed_root)
+    if not verify_root(leaves, decision.sealed_root):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="rebuilt and provided root do not match",
+        )
 
     return Receipt(
         motion_id=motion.id,
@@ -562,15 +604,24 @@ async def published_roster(
         )
     ).all()
 
-    collapsed_units = {entry.unit_id: entry.weight for entry in entries}
+    try:
+        collapsed_units = collapse((e.unit_id, e.weight) for e in entries)
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="roster_weights_disagree"
+        ) from exc
 
-    verify_root(
+    if not verify_root(
         [
             roster_leaf(motion.id, unit_id, weight)
             for unit_id, weight in collapsed_units.items()
         ],
         roster.merkle_root,
-    )
+    ):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="rebuilt and provided root do not match",
+        )
 
     return RosterResponce(
         motion_id=motion.id,

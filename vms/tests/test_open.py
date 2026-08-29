@@ -616,3 +616,56 @@ async def test_concurrent_opens_anchor_once(
     ).all()
 
     assert len(roster_commitments) == 1
+
+
+async def test_published_roster_refuses_disagreeing_weights(
+    client, auth_keys, chain, db_session: AsyncSession, sessionmaker_factory
+):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    edited_user = uuid.uuid4()
+    payload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": "headcount",
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": str(edited_user),
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    open_motion = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == 200
+
+    async with sessionmaker_factory() as editor:
+        await editor.execute(
+            update(RosterEntry)
+            .where(
+                RosterEntry.user_id == edited_user, RosterEntry.motion_id == motion_id
+            )
+            .values(weight=Decimal("2.0000"))
+        )
+        await editor.commit()
+
+    published_roster = await client.get(
+        f"/motions/{motion_id}/roster", headers=bearer(service_token())
+    )
+    assert published_roster.status_code == 500
+    assert published_roster.json()["detail"] == "roster_weights_disagree"

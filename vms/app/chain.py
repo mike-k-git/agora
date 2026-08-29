@@ -26,6 +26,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+import aiohttp
 from eth_typing import ChecksumAddress
 from web3 import Account, AsyncWeb3
 from web3.contract import AsyncContract
@@ -46,6 +47,9 @@ class AnchorRevertedError(RuntimeError): ...
 
 
 class InsufficientFundsError(RuntimeError): ...
+
+
+class ChainUnavailableError(RuntimeError): ...
 
 
 def _redact_rpc_endpoint(uri: str) -> str:
@@ -145,3 +149,12 @@ def connect(
     abi = json.loads(abi_path.read_text())["abi"]
     contract = w3.eth.contract(address=contract_address, abi=abi)
     return w3, contract
+
+
+async def read_roster_anchor(contract: AsyncContract, motion_id: uuid.UUID) -> bytes:
+    try:
+        return await contract.functions.commitments(
+            to_subject_id(motion_id), Kind.ROSTER_ROOT
+        ).call()
+    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        raise ChainUnavailableError("roster anchor unreadable") from exc
