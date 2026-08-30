@@ -61,6 +61,7 @@ const membershipSchema = z
     unitId: z.string().uuid().nullable(),
     unitNumber: z.string().max(255).nullable(),
     userEmail: z.string().email().nullable(),
+    userId: z.string().uuid().nullable(),
     type: membershipTypeSchema,
     validFrom: z.string().datetime().nullable(),
     validTo: z.string().datetime().nullable(),
@@ -91,6 +92,7 @@ function serializeMembership(membership: MembershipRecord) {
     validFrom: membership.validFrom?.toISOString() ?? null,
     validTo: membership.validTo?.toISOString() ?? null,
     createdAt: membership.createdAt?.toISOString() ?? null,
+    userId: membership.userId,
   };
 }
 
