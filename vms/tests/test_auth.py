@@ -1,13 +1,15 @@
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 
 from app.auth import verify_token
 from app.config import USER_TOKEN_MAX_LIFETIME
 from tests.auth_helpers import (
+    DEFAULT_EXP_DELTA,
     SERVICE_PRIVATE_KEY,
     USER_PRIVATE_KEY,
     mint,
@@ -93,7 +95,7 @@ def test_user_token_without_iat_is_rejected():
     pub_key = public_key(USER_PRIVATE_KEY)
 
     with pytest.raises(jwt.MissingRequiredClaimError):
-        verify_token(
+        _ = verify_token(
             token,
             pub_key,
             audience=audience,
@@ -122,7 +124,7 @@ def test_user_token_with_expired_max_lifetime_is_rejected():
     pub_key = public_key(USER_PRIVATE_KEY)
 
     with pytest.raises(jwt.InvalidTokenError, match="exp - iat exceeds"):
-        verify_token(
+        _ = verify_token(
             token,
             pub_key,
             audience=audience,
@@ -224,7 +226,14 @@ def test_valid_service_token_is_accepted():
     ],
 )
 def test_valid_token_is_rejected_under_improper_policy(
-    mint_aud, mint_typ, mint_key, aud, typ, iss, sub, pub_key
+    mint_aud: str,
+    mint_typ: str,
+    mint_key: str,
+    aud: str,
+    typ: str,
+    iss: str,
+    sub: str,
+    pub_key: EllipticCurvePublicKey,
 ):
     token = mint(
         mint_key,
@@ -235,7 +244,7 @@ def test_valid_token_is_rejected_under_improper_policy(
     )
 
     with pytest.raises(jwt.InvalidTokenError):
-        verify_token(token, pub_key, audience=aud, issuer=iss, typ=typ)
+        _ = verify_token(token, pub_key, audience=aud, issuer=iss, typ=typ)
 
 
 def _mint_alg_none(
@@ -244,7 +253,7 @@ def _mint_alg_none(
     aud: str,
     typ: str,
     sub: uuid.UUID | str,
-    exp_delta=timedelta(minutes=5),
+    exp_delta: timedelta = DEFAULT_EXP_DELTA,
 ) -> str:
     return jwt.encode(
         {
@@ -273,12 +282,16 @@ def _mint_wrong_typ():
 
 
 def _tamper_signature(token: str):
-    token = token[: len(token)] + "b" if token[-1] == "a" else token[: len(token)] + "a"
-    return token
+    parts = token.split(".")
+    if len(parts) != 3:
+        raise ValueError("Inappropriate token value")
+    replacer = "b" if parts[2][0] == "a" else "a"
+    parts[2] = replacer + parts[2][1:]
+    return ".".join(parts)
 
 
 def _mint_missing(missing: str):
-    payload: dict[str, Any] = {}
+    payload: dict[str, datetime | str] = {}
     if missing != "exp":
         payload["exp"] = datetime.now(tz=UTC) + timedelta(minutes=5)
     if missing != "iss":
@@ -358,9 +371,11 @@ def _mint_missing(missing: str):
         "wrong-typ-header",
     ],
 )
-def test_malformed_token_forgery(make_token, expected):
+def test_malformed_token_forgery(
+    make_token: Callable[[], str], expected: type[jwt.InvalidTokenError]
+):
     with pytest.raises(expected):
-        verify_token(
+        _ = verify_token(
             make_token(),
             public_key(USER_PRIVATE_KEY),
             audience="cast-withdraw",

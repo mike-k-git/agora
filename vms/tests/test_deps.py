@@ -25,7 +25,7 @@ async def test_user_token_rejected_at_service_returns_401():
     )
     creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=user_token)
     with pytest.raises(HTTPException) as e:
-        await current_service(cast(Request, req), creds)
+        _ = await current_service(cast(Request, cast(object, req)), creds)
     assert e.value.status_code == 401
 
     headers = e.value.headers

@@ -3,9 +3,14 @@ import json
 import sys
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from eth_account import Account
 from eth_account.messages import encode_defunct
+from eth_typing import ChecksumAddress
+
+if TYPE_CHECKING:
+    from tests.payloads import ReceiptResponseBody
 
 # Anvil's #0 address
 ANCHOR_WALLET_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
@@ -34,13 +39,13 @@ def fold_path(
     return leaf
 
 
-def commitment(receipt) -> bytes:
+def commitment(receipt: ReceiptResponseBody) -> bytes:
     u = receipt["unit_id"].encode()
     msg = b"".join([u, bytes.fromhex(receipt["salt"])])
     return sha256(msg).digest()
 
 
-def rebuild_leaf(receipt) -> bytes:
+def rebuild_leaf(receipt: ReceiptResponseBody) -> bytes:
     return sha256(
         b"\x00"
         + receipt["motion_id"].encode()
@@ -52,9 +57,10 @@ def rebuild_leaf(receipt) -> bytes:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("receipt", type=Path)
+    _ = parser.add_argument("receipt", type=Path)
     args = parser.parse_args()
-    receipt = json.loads(Path(args.receipt).read_text())
+    receipt_path = cast(Path, args.receipt)
+    receipt = cast("ReceiptResponseBody", json.loads(receipt_path.read_text()))
     leaf = rebuild_leaf(receipt)
     built = fold_path(
         leaf,
@@ -64,14 +70,17 @@ def main():
     ).hex()
 
     if built == receipt["signed_root"]["root"]:
-        print(f"PASS -- {args.receipt}")
+        print(f"PASS -- {receipt_path}")
     else:
         print(f"-- FAIL --\ngot: {built}\nwant: {receipt['signed_root']['root']}")
         sys.exit(1)
 
-    recovered_signer = Account.recover_message(
-        encode_defunct(bytes.fromhex(receipt["signed_root"]["root"])),
-        signature=receipt["signed_root"]["signature"],
+    recovered_signer = cast(
+        ChecksumAddress,
+        Account.recover_message(
+            encode_defunct(bytes.fromhex(receipt["signed_root"]["root"])),
+            signature=receipt["signed_root"]["signature"],
+        ),
     )
     if recovered_signer == ANCHOR_WALLET_ADDRESS:
         print("PASS -- signature is verified")

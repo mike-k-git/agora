@@ -1,4 +1,4 @@
 {
   "exclude": ["**/node_modules", "**/__pycache__", "**/.*", "alembic"],
-  "typeCheckingMode": "standard"
+  "typeCheckingMode": "recommended"
 }

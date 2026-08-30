@@ -1,7 +1,5 @@
-import json
 import uuid
 from decimal import Decimal
-from pathlib import Path
 
 from app.merkle import (
     ballot_leaf,
@@ -12,28 +10,23 @@ from app.merkle import (
     roster_leaf,
 )
 from app.models import Choice
+from tests.vectors import VECTORS
 
 
 def test_commitment_known_value():
-    row = json.loads((Path(__file__).parent / "vectors/leaf_vectors.json").read_text())[
-        "commitment"
-    ][0]
+    row = VECTORS["commitment"][0]
     got = commitment(uuid.UUID(row["unit_id"]), bytes.fromhex(row["salt_hex"]))
     assert got.hex() == row["expected_hex"]
 
 
 def test_node_known_value():
-    row = json.loads((Path(__file__).parent / "vectors/leaf_vectors.json").read_text())[
-        "node"
-    ][0]
+    row = VECTORS["node"][0]
     got = node(bytes.fromhex(row["left_hex"]), bytes.fromhex(row["right_hex"]))
     assert got.hex() == row["expected_hex"]
 
 
 def test_ballot_leaf():
-    rows = json.loads(
-        (Path(__file__).parent / "vectors/leaf_vectors.json").read_text()
-    )["ballot_leaf"]
+    rows = VECTORS["ballot_leaf"]
 
     yes = rows[0]
 
@@ -65,9 +58,7 @@ def test_ballot_leaf():
 
 
 def test_roster_leaf():
-    rows = json.loads(
-        (Path(__file__).parent / "vectors/leaf_vectors.json").read_text()
-    )["roster_leaf"]
+    rows = VECTORS["roster_leaf"]
 
     first = rows[0]
 
@@ -98,13 +89,11 @@ def test_roster_leaf():
 
 
 def test_merkle_root():
-    rows = json.loads(
-        (Path(__file__).parent / "vectors/leaf_vectors.json").read_text()
-    )["merkle_root"]
+    rows = VECTORS["merkle_root"]
 
     empty_root = rows[0]
 
-    got = merkle_root(empty_root["leaves"])
+    got = merkle_root([bytes.fromhex(leaf) for leaf in empty_root["leaves"]])
     assert got.hex() == empty_root["expected_hex"]
 
     one_leaf = rows[1]
@@ -129,9 +118,7 @@ def test_merkle_root():
 
 
 def test_merkle_inclusion():
-    rows = json.loads(
-        (Path(__file__).parent / "vectors/leaf_vectors.json").read_text()
-    )["verify_inclusion"]
+    rows = VECTORS["verify_inclusion"]
 
     sorted_leaves = [bytes.fromhex(leaf) for leaf in rows[0]["sorted_leaves"]]
     index = rows[0]["leaf_index"]

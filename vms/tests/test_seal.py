@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import NoReturn, cast
 
 import httpx
 import pytest
@@ -14,10 +14,14 @@ from eth_utils.address import to_checksum_address
 from fastapi import status
 from httpx import AsyncClient
 from sqlalchemy import delete, insert, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from web3 import AsyncHTTPProvider, AsyncWeb3
+from web3.contract import AsyncContract
 from web3.exceptions import BadFunctionCallOutput
+from web3.types import TxReceipt
 
 from app import chain as real_chain
+from app.deps import get_contract
 from app.main import app
 from app.merkle import merkle_root
 from app.models import (
@@ -32,7 +36,17 @@ from app.models import (
 from app.queries import get_live_ballots, lock_motion
 from app.schemas import CastChoice
 from tests.auth_helpers import bearer, service_token, user_token
+from tests.conftest import MakeMotion, commit_stub
 from tests.merkle_helpers import fold_path, rebuild_leaf, rebuild_roster_leaf
+from tests.payloads import (
+    DEFAULT_QUORUM_THRESHOLD,
+    DEFAULT_THRESHOLD,
+    MotionPayload,
+    ReceiptResponseBody,
+    RosterEntryPayload,
+    RosterResponseBody,
+    TallyResponseBody,
+)
 
 _MISSING = [t for t in ("bash", "jq", "xxd", "sha256sum") if shutil.which(t) is None]
 
@@ -50,7 +64,10 @@ SILENT_USER = uuid.UUID("5642877f-1a37-4a2c-a9ba-5c3c6502eefa")
 
 
 @pytest.mark.skipif(bool(_MISSING), reason=f"verifier.sh needs: {', '.join(_MISSING)}")
-async def test_receipt_verifier_with_shell_oracle(client, chain, db_session, auth_keys):
+async def test_receipt_verifier_with_shell_oracle(
+    client: AsyncClient, chain: AsyncWeb3[AsyncHTTPProvider]
+):
+    _ = chain
     motion_id = uuid.uuid4()
 
     payload = {
@@ -142,7 +159,7 @@ async def test_receipt_verifier_with_shell_oracle(client, chain, db_session, aut
     assert out == b"receipt is verified\n"
     assert proc.returncode == 0, err.decode()
 
-    receipt_data = receipt.json()
+    receipt_data = cast(ReceiptResponseBody, receipt.json())
     receipt_data["choice"] = "yes"
 
     proc = await asyncio.create_subprocess_exec(
@@ -159,12 +176,13 @@ async def test_receipt_verifier_with_shell_oracle(client, chain, db_session, aut
     assert proc.returncode == 1, err.decode()
 
 
-async def test_full_flow(client, chain, db_session, auth_keys):
+@pytest.mark.usefixtures("chain")
+async def test_full_flow(client: AsyncClient, db_session: AsyncSession):
     motion_id = uuid.uuid4()
 
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.7",
         "threshold": "0.5",
         "roster": [
@@ -253,7 +271,7 @@ async def test_full_flow(client, chain, db_session, auth_keys):
 
     assert published_roster.status_code == 200
 
-    published_roster_data = published_roster.json()
+    published_roster_data = cast(RosterResponseBody, published_roster.json())
 
     published_units = [
         e["unit_id"]
@@ -268,7 +286,7 @@ async def test_full_flow(client, chain, db_session, auth_keys):
 
     assert tally.status_code == 200
 
-    tally_data = tally.json()
+    tally_data = cast(TallyResponseBody, tally.json())
 
     assert tally_data.keys() == {
         "motion_id",
@@ -295,7 +313,7 @@ async def test_full_flow(client, chain, db_session, auth_keys):
 
     assert receipt.status_code == 200
 
-    receipt_data = receipt.json()
+    receipt_data = cast(ReceiptResponseBody, receipt.json())
 
     leaf = rebuild_leaf(receipt_data)
     built = fold_path(
@@ -308,14 +326,17 @@ async def test_full_flow(client, chain, db_session, auth_keys):
     assert built == receipt_data["signed_root"]["root"]
 
 
+@pytest.mark.usefixtures("chain")
 async def test_interleave_seal(
-    make_motion, sessionmaker_factory, client, chain, db_session, auth_keys
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    client: AsyncClient,
+    db_session: AsyncSession,
 ):
     motion_id = uuid.uuid4()
 
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.7",
         "threshold": "0.5",
         "roster": [
@@ -428,13 +449,14 @@ async def test_interleave_seal(
         assert len(await get_live_ballots(motion_id, db_session)) == 2
 
 
-async def test_seal_twice(client, auth_keys, chain):
+@pytest.mark.usefixtures("chain")
+async def test_seal_twice(client: AsyncClient, contract: AsyncContract):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
@@ -467,11 +489,7 @@ async def test_seal_twice(client, auth_keys, chain):
     )
     assert r3.status_code == 200
 
-    logs = await app.state.contract.events.Committed().get_logs(
-        from_block=0,
-        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
-    )
-
+    logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert r2.json() == r3.json()
     assert len(logs) == 2
     assert sorted([logs[0]["args"]["kind"], logs[1]["args"]["kind"]]) == [
@@ -480,15 +498,16 @@ async def test_seal_twice(client, auth_keys, chain):
     ]
 
 
+@pytest.mark.usefixtures("chain")
 async def test_crash_between_sealing_and_anchor(
-    client, auth_keys, chain, db_session: AsyncSession
+    client: AsyncClient, db_session: AsyncSession, contract: AsyncContract
 ):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
@@ -511,7 +530,7 @@ async def test_crash_between_sealing_and_anchor(
 
     assert r.status_code == 200
 
-    await db_session.execute(
+    _ = await db_session.execute(
         update(Motion)
         .where(Motion.id == motion_id)
         .values(motion_status=MotionStatus.sealing)
@@ -523,11 +542,7 @@ async def test_crash_between_sealing_and_anchor(
     )
     assert r2.status_code == 200
 
-    logs = await app.state.contract.events.Committed().get_logs(
-        from_block=0,
-        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
-    )
-
+    logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert len(logs) == 2
     assert sorted([logs[0]["args"]["kind"], logs[1]["args"]["kind"]]) == [
         real_chain.Kind.ROSTER_ROOT,
@@ -544,21 +559,35 @@ async def test_crash_between_sealing_and_anchor(
     assert r2.json()["tx_hash"] == r3.json()["anchored_tx"]
 
 
+@pytest.mark.usefixtures("chain")
 async def test_anchor_succeeds_but_receipt_is_lost(
-    client, chain, monkeypatch, auth_keys
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, contract: AsyncContract
 ):
-    real_commit = real_chain.commit
+    real_commit: real_chain.Commit = real_chain.commit
 
-    async def anchor_then_die(*args, **kwargs):
-        await real_commit(*args, **kwargs)
+    @commit_stub
+    async def anchor_then_die(
+        w3: AsyncWeb3[AsyncHTTPProvider],
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: real_chain.Kind,
+        root: bytes,
+        key: str,
+        chain_id: int,
+        *,
+        nonce_lock: asyncio.Lock,
+    ):
+        _ = await real_commit(
+            w3, contract, motion_id, kind, root, key, chain_id, nonce_lock=nonce_lock
+        )
         raise RuntimeError("receipt lost")
 
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
@@ -588,11 +617,7 @@ async def test_anchor_succeeds_but_receipt_is_lost(
     )
     assert r2.status_code == 200
 
-    logs = await app.state.contract.events.Committed().get_logs(
-        from_block=0,
-        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
-    )
-
+    logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert len(logs) == 2
     assert sorted([logs[0]["args"]["kind"], logs[1]["args"]["kind"]]) == [
         real_chain.Kind.ROSTER_ROOT,
@@ -605,20 +630,27 @@ async def test_anchor_succeeds_but_receipt_is_lost(
     assert r2.json()["tx_hash"] == sealed_log["transactionHash"].hex()
 
 
+@pytest.mark.usefixtures("chain")
 async def test_broadcast_fails_then_retry_succeeds(
-    client, auth_keys, chain, monkeypatch, db_session
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    db_session: AsyncSession,
+    contract: AsyncContract,
 ):
-    real_commit = real_chain.commit
+    real_commit: real_chain.Commit = real_chain.commit
 
-    async def die_before_broadcast(*args, **kwargs):
+    @commit_stub
+    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
+        _ = args
+        _ = kwargs
         raise RuntimeError("broadcast fails")
 
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
@@ -650,13 +682,10 @@ async def test_broadcast_fails_then_retry_succeeds(
     assert r2.json()["detail"] == "anchoring did not complete, motion is in 'sealing'"
 
     motion = await db_session.get(Motion, motion_id, populate_existing=True)
+    assert motion is not None
     assert motion.motion_status == MotionStatus.sealing
 
-    logs = await app.state.contract.events.Committed().get_logs(
-        from_block=0,
-        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
-    )
-
+    logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert len(logs) == 1
     assert logs[0]["args"]["kind"] == real_chain.Kind.ROSTER_ROOT
 
@@ -667,11 +696,7 @@ async def test_broadcast_fails_then_retry_succeeds(
     )
     assert r3.status_code == 200
 
-    logs = await app.state.contract.events.Committed().get_logs(
-        from_block=0,
-        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
-    )
-
+    logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert len(logs) == 2
     assert sorted([logs[0]["args"]["kind"], logs[1]["args"]["kind"]]) == [
         real_chain.Kind.ROSTER_ROOT,
@@ -684,14 +709,27 @@ async def test_broadcast_fails_then_retry_succeeds(
     assert r3.json()["tx_hash"] == sealed_log["transactionHash"].hex()
 
 
+@pytest.mark.usefixtures("chain")
 async def test_proof_row_conflict(
-    client, auth_keys, chain, monkeypatch, db_session: AsyncSession
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    db_session: AsyncSession,
+    contract: AsyncContract,
 ):
-    real_commit = real_chain.commit
+    real_commit: real_chain.Commit = real_chain.commit
 
+    @commit_stub
     async def anchor_then_lose_the_race(
-        w3, contract, motion_id, kind, root, key, chain_id, nonce_lock
-    ):
+        w3: AsyncWeb3[AsyncHTTPProvider],
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: real_chain.Kind,
+        root: bytes,
+        key: str,
+        chain_id: int,
+        *,
+        nonce_lock: asyncio.Lock,
+    ) -> TxReceipt:
         receipt = await real_commit(
             w3, contract, motion_id, kind, root, key, chain_id, nonce_lock=nonce_lock
         )
@@ -712,7 +750,7 @@ async def test_proof_row_conflict(
                 signature="",
             )
         )
-        await db_session.execute(
+        _ = await db_session.execute(
             update(Motion)
             .where(Motion.id == motion_id)
             .values(motion_status=MotionStatus.sealed)
@@ -723,9 +761,9 @@ async def test_proof_row_conflict(
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
@@ -755,11 +793,7 @@ async def test_proof_row_conflict(
     )
     assert r2.status_code == 200
 
-    logs = await app.state.contract.events.Committed().get_logs(
-        from_block=0,
-        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
-    )
-
+    logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert len(logs) == 2
     assert sorted([logs[0]["args"]["kind"], logs[1]["args"]["kind"]]) == [
         real_chain.Kind.ROSTER_ROOT,
@@ -782,15 +816,16 @@ async def test_proof_row_conflict(
     assert decisions[0].tally_yes == Decimal("12")
 
 
+@pytest.mark.usefixtures("chain")
 async def test_concurrent_seals_anchor_once(
-    client, auth_keys, chain, db_session: AsyncSession
+    client: AsyncClient, db_session: AsyncSession, contract: AsyncContract
 ):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
@@ -820,11 +855,7 @@ async def test_concurrent_seals_anchor_once(
     assert r2.status_code == r3.status_code == 200
     assert r2.json() == r3.json()
 
-    logs = await app.state.contract.events.Committed().get_logs(
-        from_block=0,
-        argument_filters={"subjectId": real_chain.to_subject_id(motion_id)},
-    )
-
+    logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     sealed_logs = [
         log for log in logs if log["args"]["kind"] == real_chain.Kind.SEALED_ROOT
     ]
@@ -854,13 +885,13 @@ async def _open(
     client: AsyncClient,
     motion_id: uuid.UUID,
     quorum_basis: QuorumBasis = QuorumBasis.headcount,
-    quorum_threshold: Decimal = Decimal("0.5000"),
-    threshold: Decimal = Decimal("0.5000"),
-    roster: list[dict[str, Any]],
+    quorum_threshold: Decimal = DEFAULT_QUORUM_THRESHOLD,
+    threshold: Decimal = DEFAULT_THRESHOLD,
+    roster: list[RosterEntryPayload],
 ) -> httpx.Response:
-    payload = {
+    payload: MotionPayload = {
         "id": str(motion_id),
-        "quorum_basis": str(quorum_basis),
+        "quorum_basis": quorum_basis,
         "quorum_threshold": str(quorum_threshold),
         "threshold": str(threshold),
         "roster": roster,
@@ -872,12 +903,15 @@ async def _open(
     )
 
 
+@pytest.mark.usefixtures("chain")
 async def test_seal_refuses_a_roster_edited_after_open(
-    client, chain, sessionmaker_factory, auth_keys
+    client: AsyncClient,
+    contract: AsyncContract,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
     motion = uuid.uuid4()
 
-    roster = [
+    roster: list[RosterEntryPayload] = [
         {
             "user_id": str(COOWNER_A),
             "unit_id": str(SHARED_UNIT),
@@ -924,7 +958,7 @@ async def test_seal_refuses_a_roster_edited_after_open(
     assert cast_user_d_vote.status_code == status.HTTP_201_CREATED
 
     async with sessionmaker_factory() as editor:
-        await editor.execute(
+        _ = await editor.execute(
             update(RosterEntry)
             .where(
                 RosterEntry.motion_id == motion, RosterEntry.unit_id == SINGLE_UNIT_C
@@ -945,21 +979,18 @@ async def test_seal_refuses_a_roster_edited_after_open(
         d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
         assert d is None
 
-        logs = await app.state.contract.events.Committed().get_logs(
-            from_block=0,
-            argument_filters={"subjectId": real_chain.to_subject_id(motion)},
-        )
-
+        logs = await real_chain.committed_logs(contract, motion, from_block=0)
         assert len(logs) == 1
         assert logs[0]["args"]["kind"] == real_chain.Kind.ROSTER_ROOT
 
 
+@pytest.mark.usefixtures("chain")
 async def test_seal_refuses_disagreeing_co_owner_weights(
-    client, chain, sessionmaker_factory, auth_keys
+    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
 ):
     motion = uuid.uuid4()
 
-    roster = [
+    roster: list[RosterEntryPayload] = [
         {
             "user_id": str(COOWNER_A),
             "unit_id": str(SHARED_UNIT),
@@ -1006,7 +1037,7 @@ async def test_seal_refuses_disagreeing_co_owner_weights(
     assert cast_user_d_vote.status_code == status.HTTP_201_CREATED
 
     async with sessionmaker_factory() as editor:
-        await editor.execute(
+        _ = await editor.execute(
             update(RosterEntry)
             .where(RosterEntry.motion_id == motion, RosterEntry.user_id == COOWNER_B)
             .values(weight=Decimal("2.000"))
@@ -1026,12 +1057,13 @@ async def test_seal_refuses_disagreeing_co_owner_weights(
         assert d is None
 
 
+@pytest.mark.usefixtures("chain")
 async def test_seal_unchanged_for_a_roster_matching_its_anchor(
-    client, chain, sessionmaker_factory, auth_keys
+    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
 ):
     motion = uuid.uuid4()
 
-    roster = [
+    roster: list[RosterEntryPayload] = [
         {
             "user_id": str(COOWNER_A),
             "unit_id": str(SHARED_UNIT),
@@ -1110,8 +1142,12 @@ async def test_seal_unchanged_for_a_roster_matching_its_anchor(
         assert d.tally_yes == Decimal("3.5000")
 
 
+@pytest.mark.usefixtures("chain")
 async def test_seal_refuses_a_motion_with_no_commitment(
-    client, chain, sessionmaker_factory, auth_keys, make_motion
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    make_motion: MakeMotion,
+    contract: AsyncContract,
 ):
     motion = await make_motion()
 
@@ -1127,22 +1163,20 @@ async def test_seal_refuses_a_motion_with_no_commitment(
         )
         assert d is None
 
-    logs = await app.state.contract.events.Committed().get_logs(
-        from_block=0,
-        argument_filters={
-            "subjectId": real_chain.to_subject_id(motion.id),
-            "kind": real_chain.Kind.SEALED_ROOT,
-        },
+    logs = await real_chain.committed_logs(
+        contract, motion.id, kind=real_chain.Kind.SEALED_ROOT, from_block=0
     )
     assert len(logs) == 0
 
 
+@pytest.mark.usefixtures("chain")
 async def test_seal_refuses_disagreeing_stored_anchor(
-    client, chain, sessionmaker_factory, auth_keys
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
     motion = uuid.uuid4()
 
-    roster = [
+    roster: list[RosterEntryPayload] = [
         {
             "user_id": str(COOWNER_A),
             "unit_id": str(SHARED_UNIT),
@@ -1174,7 +1208,7 @@ async def test_seal_refuses_disagreeing_stored_anchor(
     assert open_motion.status_code == status.HTTP_200_OK
 
     async with sessionmaker_factory() as editor:
-        await editor.execute(
+        _ = await editor.execute(
             update(RosterCommitment)
             .where(RosterCommitment.motion_id == motion)
             .values(merkle_root=secrets.token_hex(32))
@@ -1194,12 +1228,13 @@ async def test_seal_refuses_disagreeing_stored_anchor(
         assert d is None
 
 
+@pytest.mark.usefixtures("chain")
 async def test_seal_refuses_tampered_roster(
-    client, chain, sessionmaker_factory, auth_keys
+    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
 ):
     motion = uuid.uuid4()
 
-    roster = [
+    roster: list[RosterEntryPayload] = [
         {
             "user_id": str(COOWNER_A),
             "unit_id": str(SHARED_UNIT),
@@ -1241,7 +1276,7 @@ async def test_seal_refuses_tampered_roster(
             e["unit_id"],
             "2.0000" if e["unit_id"] == str(SINGLE_UNIT_C) else e["weight"],
         )
-        for e in entries.json()["entries"]
+        for e in cast(RosterResponseBody, entries.json())["entries"]
     ]
 
     async with sessionmaker_factory() as checker:
@@ -1252,14 +1287,14 @@ async def test_seal_refuses_tampered_roster(
         assert merkle_root(leaves) != bytes.fromhex(commitment.merkle_root)
 
     async with sessionmaker_factory() as editor:
-        await editor.execute(
+        _ = await editor.execute(
             update(RosterEntry)
             .where(
                 RosterEntry.motion_id == motion, RosterEntry.unit_id == SINGLE_UNIT_C
             )
             .values(weight=Decimal("2.0000"))
         )
-        await editor.execute(
+        _ = await editor.execute(
             update(RosterCommitment)
             .where(RosterCommitment.motion_id == motion)
             .values(merkle_root=merkle_root(leaves).hex())
@@ -1279,12 +1314,13 @@ async def test_seal_refuses_tampered_roster(
         assert d is None
 
 
+@pytest.mark.usefixtures("chain")
 async def test_seal_refuses_missing_commitment_row(
-    client, chain, sessionmaker_factory, auth_keys
+    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
 ):
     motion = uuid.uuid4()
 
-    roster = [
+    roster: list[RosterEntryPayload] = [
         {
             "user_id": str(COOWNER_A),
             "unit_id": str(SHARED_UNIT),
@@ -1316,7 +1352,7 @@ async def test_seal_refuses_missing_commitment_row(
     assert open_motion.status_code == status.HTTP_200_OK
 
     async with sessionmaker_factory() as editor:
-        await editor.execute(
+        _ = await editor.execute(
             delete(RosterCommitment).where(RosterCommitment.motion_id == motion)
         )
         await editor.commit()
@@ -1334,13 +1370,16 @@ async def test_seal_refuses_missing_commitment_row(
         assert d is None
 
 
+@pytest.mark.usefixtures("chain")
 async def test_seal_refuses_missing_anchor_on_chain(
-    client, chain, sessionmaker_factory, auth_keys, make_motion
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    make_motion: MakeMotion,
 ):
     motion = await make_motion()
 
     async with sessionmaker_factory() as editor:
-        await editor.execute(
+        _ = await editor.execute(
             insert(RosterCommitment).values(
                 id=uuid.uuid4(),
                 motion_id=motion.id,
@@ -1368,12 +1407,15 @@ async def test_seal_refuses_missing_anchor_on_chain(
         assert d is None
 
 
+@pytest.mark.usefixtures("chain")
 async def test_seal_refuses_unreachable_node(
-    client, chain, sessionmaker_factory, auth_keys, monkeypatch
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ):
     motion = uuid.uuid4()
 
-    roster = [
+    roster: list[RosterEntryPayload] = [
         {
             "user_id": str(COOWNER_A),
             "unit_id": str(SHARED_UNIT),
@@ -1404,7 +1446,9 @@ async def test_seal_refuses_unreachable_node(
     open_motion = await _open(client=client, motion_id=motion, roster=roster)
     assert open_motion.status_code == status.HTTP_200_OK
 
-    async def unavailable_chain(*args, **kwargs):
+    async def unavailable_chain(*args: object, **kwargs: object) -> NoReturn:
+        _ = args
+        _ = kwargs
         raise real_chain.ChainUnavailableError("roster anchor unreadable")
 
     monkeypatch.setattr(real_chain, "read_roster_anchor", unavailable_chain)
@@ -1423,11 +1467,15 @@ async def test_seal_refuses_unreachable_node(
 
 
 async def test_seal_refuses_provider_error(
-    client, chain, sessionmaker_factory, auth_keys, monkeypatch
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    contract: AsyncContract,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ):
     motion = uuid.uuid4()
 
-    roster = [
+    roster: list[RosterEntryPayload] = [
         {
             "user_id": str(COOWNER_A),
             "unit_id": str(SHARED_UNIT),
@@ -1458,17 +1506,19 @@ async def test_seal_refuses_provider_error(
     open_motion = await _open(client=client, motion_id=motion, roster=roster)
     assert open_motion.status_code == status.HTTP_200_OK
 
-    no_code_address = app.state.w3.eth.contract(
+    no_code_address = chain.eth.contract(
         address=to_checksum_address("0x70997970C51812dc3A010C7d01b50e0d17dc79C8"),
-        abi=app.state.contract.abi,
+        abi=contract.abi,
     )
-    monkeypatch.setattr(app.state, "contract", no_code_address)
+    monkeypatch.setitem(app.dependency_overrides, get_contract, lambda: no_code_address)
 
     with pytest.raises(
         BadFunctionCallOutput,
         match="is contract deployed",
     ):
-        await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+        _ = await client.post(
+            f"/motions/{motion}/seal", headers=bearer(service_token())
+        )
 
     async with sessionmaker_factory() as checker:
         m = await checker.scalar(select(Motion).where(Motion.id == motion))

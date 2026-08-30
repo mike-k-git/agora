@@ -52,7 +52,7 @@ def merkle_root(leaves: list[bytes]) -> bytes:
     level = sorted(leaves)
 
     while len(level) > 1:
-        next_level = []
+        next_level: list[bytes] = []
         for i in range(0, len(level), 2):
             if i + 1 < len(level):
                 next_level.append(node(level[i], level[i + 1]))
@@ -71,13 +71,13 @@ def node(left: bytes, right: bytes) -> bytes:
 def inclusion_path(leaves: list[bytes], leaf_index: int) -> list[bytes]:
     level = leaves
     index = leaf_index
-    path = []
+    path: list[bytes] = []
     while len(level) > 1:
         sibling = index ^ 1
         if sibling < len(level):
             path.append(level[sibling])
 
-        next_level = []
+        next_level: list[bytes] = []
         for i in range(0, len(level), 2):
             if i + 1 < len(level):
                 next_level.append(node(level[i], level[i + 1]))

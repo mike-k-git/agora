@@ -1,12 +1,12 @@
 import logging
 import uuid
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.deps import ErasureCallerDep, SessionDep
+from app.deps import SessionDep, current_erasure_caller
 from app.models import ErasedSubject, RosterEntry
 from app.queries import translate_lock_timeout
 from app.schemas import AccountErased, LowercaseUUID
@@ -47,18 +47,21 @@ async def _already_recorded(
 
 
 async def _clear_roster_identity(subject_id: uuid.UUID, session: AsyncSession) -> None:
-    await session.execute(
+    _ = await session.execute(
         update(RosterEntry)
         .where(RosterEntry.user_id == subject_id)
         .values(user_id=None)
     )
 
 
-@router.put("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.put(
+    "/{event_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(current_erasure_caller)],
+)
 async def record_erasure(
     event_id: LowercaseUUID,
     body: AccountErased,
-    caller: ErasureCallerDep,
     session: SessionDep,
 ):
     if await _already_recorded(event_id, body, session):

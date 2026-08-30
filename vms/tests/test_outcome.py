@@ -22,7 +22,7 @@ def test_tally_empty_live():
 
 def test_tally_withdrawn_guard():
     with pytest.raises(ValueError):
-        tally([BallotEvent(choice=Choice.withdrawn, weight=D("1.0"))])
+        _ = tally([BallotEvent(choice=Choice.withdrawn, weight=D("1.0"))])
 
 
 def test_tally_decimal_exact():
@@ -168,7 +168,13 @@ def test_tally_decimal_exact():
         "zero_eligible",
     ],
 )
-def test_quorum(live, eligible, basis, threshold, expected):
+def test_quorum(
+    live: list[BallotEvent],
+    eligible: dict[uuid.UUID, D],
+    basis: QuorumBasis,
+    threshold: D,
+    expected: bool,
+):
     assert quorum(live, eligible, basis, threshold) == expected
 
 
@@ -195,5 +201,5 @@ def test_quorum(live, eligible, basis, threshold, expected):
         "precision_below",
     ],
 )
-def test_decide(yes, no, quorum_met, threshold, expected):
+def test_decide(yes: D, no: D, quorum_met: bool, threshold: D, expected: Outcome):
     assert decide(yes, no, quorum_met, threshold) == expected

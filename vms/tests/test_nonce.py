@@ -1,29 +1,48 @@
 import asyncio
 import uuid
+from collections.abc import Awaitable, Callable
 from copy import deepcopy
 
+import pytest
+from eth_typing import Address, BlockIdentifier, ChecksumAddress
+from httpx import AsyncClient
+from web3 import AsyncHTTPProvider, AsyncWeb3
+from web3.types import ENS, Nonce
+
+from app.models import QuorumBasis
 from tests.auth_helpers import bearer, service_token
+from tests.payloads import MotionPayload
+
+CountNonce = Callable[
+    [Address | ChecksumAddress | ENS, BlockIdentifier | None], Awaitable[Nonce]
+]
 
 
 async def test_concurrent_anchors_do_not_share_a_nonce(
-    chain, monkeypatch, client, auth_keys
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    client: AsyncClient,
 ):
-    real_count = chain.eth.get_transaction_count
+    real_count: CountNonce = chain.eth.get_transaction_count
 
-    async def slow_count(*args, **kwargs):
-        nonce = await real_count(*args, **kwargs)
+    async def slow_count(
+        account: Address | ChecksumAddress | ENS,
+        block_identifier: BlockIdentifier | None = None,
+    ):
+        nonce = await real_count(account, block_identifier)
         await asyncio.sleep(0.2)
         return nonce
 
-    monkeypatch.setattr(chain.eth, "get_transaction_count", slow_count)
+    stub: CountNonce = slow_count
+    monkeypatch.setattr(chain.eth, "get_transaction_count", stub)
 
     motion_id = uuid.uuid4()
     motion_id2 = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload = {
+    payload: MotionPayload = {
         "id": f"{motion_id!s}",
-        "quorum_basis": "headcount",
+        "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [

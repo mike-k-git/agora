@@ -24,13 +24,17 @@ import enum
 import json
 import uuid
 from pathlib import Path
+from typing import Protocol, cast
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
-from eth_typing import ChecksumAddress
+from eth_account.datastructures import SignedTransaction
+from eth_account.signers.local import LocalAccount
+from eth_typing import ABI, URI, BlockIdentifier, ChecksumAddress
 from web3 import Account, AsyncWeb3
 from web3.contract import AsyncContract
-from web3.types import TxReceipt
+from web3.providers import AsyncHTTPProvider
+from web3.types import EventData, TxReceipt
 
 from app.config import RECEIPT_TIMEOUT_SECONDS
 
@@ -52,7 +56,35 @@ class InsufficientFundsError(RuntimeError): ...
 class ChainUnavailableError(RuntimeError): ...
 
 
-def _redact_rpc_endpoint(uri: str) -> str:
+def writer_address(private_key: str) -> ChecksumAddress:
+    return cast(LocalAccount, Account.from_key(private_key)).address
+
+
+def to_subject_id(motion_id: uuid.UUID) -> bytes:
+    return motion_id.bytes.ljust(32, b"\x00")
+
+
+async def committed_logs(
+    contract: AsyncContract,
+    motion_id: uuid.UUID,
+    *,
+    kind: Kind | None = None,
+    from_block: BlockIdentifier = 0,
+) -> list[EventData]:
+    argument_filters: dict[str, Kind | bytes] = {"subjectId": to_subject_id(motion_id)}
+    if kind is not None:
+        argument_filters["kind"] = kind
+    return cast(
+        list[EventData],
+        await contract.events.Committed().get_logs(
+            from_block=from_block, argument_filters=argument_filters
+        ),
+    )
+
+
+def _redact_rpc_endpoint(uri: URI | None) -> str:
+    if uri is None:
+        return "an unconfigured endpoint"
     parts = urlsplit(uri)
     hostname = parts.hostname or ""
     if ":" in hostname:
@@ -63,7 +95,7 @@ def _redact_rpc_endpoint(uri: str) -> str:
 
 
 async def verify(
-    w3: AsyncWeb3,
+    w3: AsyncWeb3[AsyncHTTPProvider],
     contract: AsyncContract,
     expected_chain_id: int,
     expected_writer: ChecksumAddress,
@@ -81,19 +113,31 @@ async def verify(
         raise ChainVerificationError(
             f"no contract at {contract.address} on chain {expected_chain_id}"
         )
-    writer = await contract.functions.writer().call()
+    writer = cast(ChecksumAddress, await contract.functions.writer().call())
     if writer != expected_writer:
         raise ChainVerificationError(
             f"contract authorizes {writer}, this service signs as {expected_writer}"
         )
 
 
-def to_subject_id(motion_id: uuid.UUID) -> bytes:
-    return motion_id.bytes.ljust(32, b"\x00")
+class Commit(Protocol):
+    async def __call__(
+        self,
+        w3: AsyncWeb3[AsyncHTTPProvider],
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: Kind,
+        root: bytes,
+        private_key: str,
+        chain_id: int,
+        /,
+        *,
+        nonce_lock: asyncio.Lock,
+    ) -> TxReceipt: ...
 
 
 async def commit(
-    w3: AsyncWeb3,
+    w3: AsyncWeb3[AsyncHTTPProvider],
     contract: AsyncContract,
     motion_id: uuid.UUID,
     kind: Kind,
@@ -103,7 +147,7 @@ async def commit(
     *,
     nonce_lock: asyncio.Lock,
 ) -> TxReceipt:
-    account = Account.from_key(private_key)
+    writer = writer_address(private_key)
     subject_id = to_subject_id(motion_id)
     try:
         async with nonce_lock:
@@ -111,14 +155,12 @@ async def commit(
                 subject_id, kind, root
             ).build_transaction(
                 {
-                    "from": account.address,
-                    "nonce": await w3.eth.get_transaction_count(
-                        account.address, "pending"
-                    ),
+                    "from": writer,
+                    "nonce": await w3.eth.get_transaction_count(writer, "pending"),
                     "chainId": chain_id,
                 }
             )
-            signed = Account.sign_transaction(tx, private_key)
+            signed = cast(SignedTransaction, Account.sign_transaction(tx, private_key))
             tx_hash = await w3.eth.send_raw_transaction(signed.raw_transaction)
     except Exception as exc:
         if "insufficient funds" in str(exc).lower():
@@ -133,28 +175,37 @@ async def commit(
         raise AnchorRevertedError(
             f"anchor tx reverted: {receipt['transactionHash'].hex()}"
         )
-    on_chain_commitment = await contract.functions.commitments(subject_id, kind).call()
+    on_chain_commitment = cast(
+        bytes, await contract.functions.commitments(subject_id, kind).call()
+    )
     if on_chain_commitment != root:
         raise RuntimeError(
             f"could not verify anchoring, root: {root.hex()}, "
-            f"on-chain: {on_chain_commitment.hex()}"
+            + f"on-chain: {on_chain_commitment.hex()}"
         )
     return receipt
 
 
 def connect(
     rpc_url: str, contract_address: ChecksumAddress, abi_path: Path
-) -> tuple[AsyncWeb3, AsyncContract]:
+) -> tuple[AsyncWeb3[AsyncHTTPProvider], AsyncContract]:
     w3 = AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(rpc_url))
-    abi = json.loads(abi_path.read_text())["abi"]
+    abi = cast(ABI, json.loads(abi_path.read_text())["abi"])
     contract = w3.eth.contract(address=contract_address, abi=abi)
     return w3, contract
 
 
 async def read_roster_anchor(contract: AsyncContract, motion_id: uuid.UUID) -> bytes:
     try:
-        return await contract.functions.commitments(
-            to_subject_id(motion_id), Kind.ROSTER_ROOT
-        ).call()
+        return cast(
+            bytes,
+            await contract.functions.commitments(
+                to_subject_id(motion_id), Kind.ROSTER_ROOT
+            ).call(),
+        )
     except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
         raise ChainUnavailableError("roster anchor unreadable") from exc
+
+
+# fails if Commit and commit drift apart; the stubs in tests/ replace one with the other
+_: Commit = commit

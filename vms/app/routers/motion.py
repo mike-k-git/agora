@@ -2,8 +2,9 @@ import logging
 import secrets
 import uuid
 from datetime import UTC, datetime
+from typing import cast
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -13,12 +14,12 @@ from app.config import JWT_LEEWAY, settings
 from app.deps import (
     CHALLENGE_INVALID_TOKEN,
     ContractDep,
-    CurrentServiceDep,
     CurrentUserDep,
     MotionDep,
     NonceLockDep,
     SessionDep,
     W3Dep,
+    current_service,
 )
 from app.lifecycle import anchor_and_record
 from app.merkle import (
@@ -54,9 +55,9 @@ from app.schemas import (
     MotionState,
     Receipt,
     RosterEntryRead,
-    RosterResponce,
+    RosterResponse,
     SignedRoot,
-    TallyResponce,
+    TallyResponse,
     TxHash,
 )
 from app.signing import sign
@@ -67,13 +68,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/motions", tags=["motions"])
 
 
-@router.post("/open", response_model=TxHash)
+@router.post("/open", response_model=TxHash, dependencies=[Depends(current_service)])
 async def open_motion(
     body: MotionOpen,
     session: SessionDep,
     w3: W3Dep,
     contract: ContractDep,
-    service: CurrentServiceDep,
     nonce_lock: NonceLockDep,
 ):
     if not body.roster:
@@ -88,7 +88,7 @@ async def open_motion(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail="weight mismatch"
         ) from exc
 
-    await session.execute(
+    _ = await session.execute(
         pg_insert(Motion)
         .values(
             id=body.id,
@@ -252,7 +252,7 @@ async def cast_ballot(
 ) -> BallotReceipt:
 
     entry = await get_voter_entry(
-        motion_id=motion.id, user_id=current_user.user_id, session=session
+        motion_id=motion_id, user_id=current_user.user_id, session=session
     )
 
     motion = await lock_motion(motion_id=motion.id, session=session)
@@ -307,7 +307,7 @@ async def withdraw(
     motion: MotionDep,
 ):
     entry = await get_voter_entry(
-        motion_id=motion.id, user_id=current_user.user_id, session=session
+        motion_id=motion_id, user_id=current_user.user_id, session=session
     )
 
     motion = await lock_motion(motion_id=motion.id, session=session)
@@ -350,21 +350,22 @@ async def withdraw(
 # Voting closes once a motion is sealed; an admin triggers sealing manually.
 
 
-@router.post("/{motion_id}/seal", response_model=TxHash)
+@router.post(
+    "/{motion_id}/seal", response_model=TxHash, dependencies=[Depends(current_service)]
+)
 async def seal(
     motion_id: uuid.UUID,
     session: SessionDep,
     w3: W3Dep,
     contract: ContractDep,
     motion: MotionDep,
-    service: CurrentServiceDep,
     nonce_lock: NonceLockDep,
 ):
-    motion = await lock_motion(motion_id=motion.id, session=session)
+    motion = await lock_motion(motion_id=motion_id, session=session)
 
     if motion.motion_status == MotionStatus.sealed:
         decision = await session.scalar(
-            select(Decision).where(Decision.motion_id == motion_id)
+            select(Decision).where(Decision.motion_id == motion.id)
         )
         if decision is None:
             raise HTTPException(
@@ -485,18 +486,17 @@ async def seal(
 # Per-voter receipt: contains choice, weight, salt, and the path to the root.
 
 
-@router.get("/{motion_id}/receipt/{unit_id}")
+@router.get("/{motion_id}/receipt/{unit_id}", dependencies=[Depends(current_service)])
 async def receipt(
     motion_id: uuid.UUID,
     unit_id: uuid.UUID,
     session: SessionDep,
     motion: MotionDep,
-    service: CurrentServiceDep,
 ):
     if motion.motion_status != MotionStatus.sealed:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not sealed")
 
-    live_ballots = await get_live_ballots(motion.id, session)
+    live_ballots = await get_live_ballots(motion_id, session)
 
     b = next((x for x in live_ballots if x.unit_id == unit_id), None)
     if b is None:
@@ -541,18 +541,17 @@ async def receipt(
 # The motion's outcome is publicly available.
 
 
-@router.get("/{motion_id}/tally")
+@router.get("/{motion_id}/tally", dependencies=[Depends(current_service)])
 async def published_tally(
     motion_id: uuid.UUID,
     session: SessionDep,
     motion: MotionDep,
-    service: CurrentServiceDep,
 ):
     if motion.motion_status != MotionStatus.sealed:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not sealed")
 
     decision = await session.scalar(
-        select(Decision).where(Decision.motion_id == motion.id)
+        select(Decision).where(Decision.motion_id == motion_id)
     )
 
     if not decision:
@@ -561,7 +560,7 @@ async def published_tally(
             detail="decision does not exist for sealed motion",
         )
 
-    return TallyResponce(
+    return TallyResponse(
         motion_id=motion.id,
         outcome=decision.outcome,
         tally_yes=decision.tally_yes,
@@ -573,12 +572,11 @@ async def published_tally(
     )
 
 
-@router.get("/{motion_id}/roster")
+@router.get("/{motion_id}/roster", dependencies=[Depends(current_service)])
 async def published_roster(
     motion_id: uuid.UUID,
     session: SessionDep,
     motion: MotionDep,
-    service: CurrentServiceDep,
 ):
     if motion.motion_status not in (
         MotionStatus.open,
@@ -588,7 +586,7 @@ async def published_roster(
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion was not opened")
 
     roster = await session.scalar(
-        select(RosterCommitment).where(RosterCommitment.motion_id == motion.id)
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
     )
 
     if not roster:
@@ -623,7 +621,7 @@ async def published_roster(
             detail="rebuilt and provided root do not match",
         )
 
-    return RosterResponce(
+    return RosterResponse(
         motion_id=motion.id,
         frozen_at=roster.frozen_at,
         entries=[
@@ -633,11 +631,12 @@ async def published_roster(
     )
 
 
-@router.get("/{motion_id}", response_model=MotionState)
+@router.get(
+    "/{motion_id}", response_model=MotionState, dependencies=[Depends(current_service)]
+)
 async def motion_state(
     motion_id: uuid.UUID,
     motion: MotionDep,
-    service: CurrentServiceDep,
     session: SessionDep,
     contract: ContractDep,
 ):
@@ -660,9 +659,12 @@ async def motion_state(
             else chain.Kind.SEALED_ROOT
         )
         try:
-            root = await contract.functions.commitments(
-                chain.to_subject_id(motion_id), kind
-            ).call()
+            root = cast(
+                bytes,
+                await contract.functions.commitments(
+                    chain.to_subject_id(motion_id), kind
+                ).call(),
+            )
         except Exception:
             logger.warning("chain read failed for motion %s", motion_id, exc_info=True)
         else:
