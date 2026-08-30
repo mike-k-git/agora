@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     service_token: TokenPolicy = Field(default=...)
     erasure_token: TokenPolicy = Field(default=...)
 
+    openapi_enabled: bool = Field(default=False)
+
     @field_validator("anchor_contract_address")
     @classmethod
     def _checksum_address(cls, address: str) -> ChecksumAddress:
