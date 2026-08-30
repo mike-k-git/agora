@@ -63,11 +63,11 @@ import { MIN_QUERY_LENGTH } from "@/lib/search";
 /* ------------------------------------------------------------------ */
 
 export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
     this.name = "ApiError";
   }
 }
@@ -2065,9 +2065,15 @@ export function estateSummary(scoped: ScopedViewer): EstateSummary[] {
       ),
     );
 
+    // Read from `db` and not from the session's copy of the building: this is a
+    // live reading, and it is where the name is edited. Trusting the session
+    // would show an administrator their old name back the moment they changed
+    // it — the same rule the Core path follows.
+    const record = db.organizations.find((o) => o.id === org.orgId);
+
     return [{
-      org: { id: org.orgId, name: org.orgName ?? "" },
-      address: org.orgAddress,
+      org: { id: org.orgId, name: record?.name ?? org.orgName ?? "" },
+      address: record ? record.address : org.orgAddress,
       units: units.length,
       occupiedUnits: held.length,
       vacantUnits: units.length - held.length,

@@ -12,8 +12,10 @@
     "lint": "eslint",
     "mock": "USE_MOCK_DATA=true next dev",
     "typecheck": "tsc --noEmit",
-    "check": "npm run lint && npm run typecheck",
-    "clean": "rm -rf .next tsconfig.tsbuildinfo"
+    "check": "npm run lint && npm run typecheck && npm test",
+    "clean": "rm -rf .next tsconfig.tsbuildinfo",
+    "test": "node --conditions=react-server --import ./tests/support/alias.mjs --test --experimental-test-coverage --test-coverage-include='src/lib/**' --test-coverage-lines=80 --test-coverage-branches=80 --test-coverage-functions=80 'tests/unit/*.test.ts' 'tests/store/*.test.ts'",
+    "test:live": "node --conditions=react-server --import ./tests/support/alias.mjs --test 'tests/live/*.test.ts'"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
