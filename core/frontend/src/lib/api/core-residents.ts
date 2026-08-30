@@ -5,7 +5,9 @@ import { z } from "zod";
 import { compareRecordNumber } from "@/lib/api/ordering";
 import type {
   CreatedInvite,
+  EstateSummary,
   OrgMembership,
+  ResidentAdded,
   ResidentRole,
   UnitDetail,
   UnitInvite,
@@ -15,7 +17,7 @@ import type {
 import { proxyJson } from "@/lib/api/upstream";
 import { can, denialMessage, roleOf } from "@/lib/auth/permissions";
 import type { ScopedViewer } from "@/lib/auth/viewer";
-import { t } from "@/lib/i18n";
+import { fill, t } from "@/lib/i18n";
 import { ApiError } from "@/lib/mock/store";
 
 /**
@@ -62,6 +64,10 @@ const membershipSchema = z
     id: z.string(),
     unitId: z.string().nullable(),
     userEmail: z.string().nullable(),
+    // Optional rather than required: a Core that has not yet been updated to
+    // serve it must keep working, and the one path that needs it falls back to
+    // an invitation when it is absent.
+    userId: z.string().nullish(),
     type: z.enum(["OWNER", "TENANT"]).nullable(),
     validFrom: z.string().nullable(),
     validTo: z.string().nullable(),
@@ -316,6 +322,56 @@ export async function createOrgUnit(
 }
 
 /**
+ * What each administered building looks like, counted.
+ *
+ * Three reads per building, and they are the same three the directory already
+ * makes — this is that data summed rather than listed, which is why it lives
+ * here beside them rather than in a module of its own.
+ *
+ * Occupancy is counted on memberships in force, not on rows: a unit whose only
+ * tenure ended last week is vacant, and counting it as occupied would hide
+ * exactly the unit an administrator opened the page to find. Residents are
+ * counted by person, so somebody holding three units is one resident.
+ */
+export async function fetchEstateSummary(
+  memberships: OrgMembership[],
+  auth: { accessToken?: string },
+): Promise<EstateSummary[]> {
+  return Promise.all(
+    memberships.map(async (membership) => {
+      const [detail, rows, invites] = await Promise.all([
+        fetchOrganization(membership.orgId, auth),
+        fetchMemberships(membership.orgId, auth),
+        fetchInvites(membership.orgId, auth),
+      ]);
+
+      const now = Date.now();
+      const active = rows.filter((row) => inForce(row, now));
+      const occupied = new Set(active.map((row) => row.unitId).filter(Boolean));
+
+      // Identify a person by their account where Core serves it and by their
+      // address otherwise, so the same human is not counted twice for holding
+      // two units.
+      const who = (row: (typeof active)[number]) => row.userId ?? row.userEmail;
+      const peopleOf = (type: "OWNER" | "TENANT") =>
+        new Set(active.filter((row) => row.type === type).map(who).filter(Boolean)).size;
+
+      return {
+        org: orgRefOf(membership, detail),
+        address: membership.orgAddress ?? detail.address,
+        units: detail.units.length,
+        occupiedUnits: occupied.size,
+        vacantUnits: Math.max(0, detail.units.length - occupied.size),
+        residents: new Set(active.map(who).filter(Boolean)).size,
+        owners: peopleOf("OWNER"),
+        tenants: peopleOf("TENANT"),
+        pendingInvites: invites.filter((invite) => invite.status === "PENDING").length,
+      };
+    }),
+  );
+}
+
+/**
  * Finds which of the viewer's buildings a unit is in.
  *
  * The browser sends a unit id and may not name a building
@@ -397,42 +453,149 @@ export async function fetchUnitDetail(
 }
 
 /**
- * Invites somebody to a unit.
+ * Adds somebody to a unit, by whichever of the two routes Core allows.
  *
- * This is what "assign a resident" actually is against Core, and the difference
- * is not cosmetic. `POST /organizations/{id}/memberships` — the endpoint that
- * would place a person directly — takes a **`userId`**, and nothing in the API
- * turns an email into one: there is no lookup endpoint, and the membership list
- * serializes `userEmail` without the id. An administrator knows the person by
- * their address, so the invitation is the only path that exists.
+ * `POST /organizations/{id}/memberships` places a person directly, and takes a
+ * **`userId`**. There is still no endpoint that turns an arbitrary email into
+ * one — no user lookup exists — but the building's own membership list now
+ * serves `userId` beside `userEmail`, so anybody who has *ever* held a unit
+ * here can be identified from it and seated at once.
  *
- * It is also the more honest one. Somebody joining a building accepts; they are
- * not placed in it by another person's click.
+ * For an address the building has never seen there is nothing to look up, and
+ * an invitation is both the only path and the honest one: a stranger joining a
+ * building accepts rather than being placed by another person's click.
  *
- * The claim token comes back once and is never retrievable again, so the caller
- * has to put it in front of the administrator immediately.
+ * Ended tenures count. Somebody who moved out is still a known account, so
+ * moving them back in is an assignment and not a fresh invitation — which is
+ * why the search below does not filter on `inForce`.
  */
-export async function createUnitInvite(
+export async function addUnitResident(
   memberships: OrgMembership[],
   unitId: string,
   input: { email: string; role: ResidentRole },
   auth: { accessToken?: string },
-): Promise<CreatedInvite> {
-  const { membership } = await findUnitBuilding(memberships, unitId, auth);
-  const path = `${orgPathOf(membership.orgId)}/invites`;
+): Promise<ResidentAdded> {
+  const { membership, detail } = await findUnitBuilding(memberships, unitId, auth);
+  const email = input.email.trim().toLowerCase();
 
+  const known = (await fetchMemberships(membership.orgId, auth)).find(
+    (row) => row.userEmail?.toLowerCase() === email && row.userId,
+  );
+
+  if (!known?.userId) {
+    const invited = await createUnitInvite(membership, detail, unitId, input, auth);
+    return {
+      outcome: "invited",
+      invite: invited.invite,
+      claimToken: invited.claimToken,
+    };
+  }
+
+  const path = `${orgPathOf(membership.orgId)}/memberships`;
   const body = await proxyJson<unknown>(path, {
     ...auth,
     method: "POST",
     body: JSON.stringify({
-      email: input.email,
+      userId: known.userId,
       unitId,
       role: input.role === "owner" ? "OWNER" : "TENANT",
     }),
   });
 
+  return {
+    outcome: "assigned",
+    occupant: toOccupant(parse(membershipSchema, body, `POST ${path}`)),
+  };
+}
+
+/**
+ * Invites somebody the building has never seen.
+ *
+ * Takes the building it has already been found in rather than searching for it
+ * again: the caller has just done that work, and repeating it would double the
+ * upstream reads on the slower of the two paths.
+ *
+ * The claim token comes back once and is never retrievable again, so the caller
+ * has to put it in front of the administrator immediately.
+ */
+async function createUnitInvite(
+  membership: OrgMembership,
+  detail: OrganizationDetail,
+  unitId: string,
+  input: { email: string; role: ResidentRole },
+  auth: { accessToken?: string },
+): Promise<CreatedInvite> {
+  const path = `${orgPathOf(membership.orgId)}/invites`;
+
+  let body: unknown;
+  try {
+    body = await proxyJson<unknown>(path, {
+      ...auth,
+      method: "POST",
+      body: JSON.stringify({
+        email: input.email,
+        unitId,
+        role: input.role === "owner" ? "OWNER" : "TENANT",
+      }),
+    });
+  } catch (error) {
+    throw await explainInviteConflict(error, membership.orgId, detail, input.email, auth);
+  }
+
   const created = parse(createdInviteSchema, body, `POST ${path}`);
   return { invite: toUnitInvite(created), claimToken: created.claimToken };
+}
+
+/**
+ * Names the invitation that blocked this one.
+ *
+ * An address may hold at most one pending invite per building — upstream that
+ * is `invites_organization_id_email_pending_key` — so inviting somebody to a
+ * second unit while their first invitation is still outstanding is refused.
+ * Core answers `409` naming neither unit, which on the detail screen reads as
+ * the unit in front of the administrator being at fault when the conflict is
+ * usually on another one entirely.
+ *
+ * The blocking invitation is in the building's own invite list, and it is only
+ * looked up once the refusal has happened, so the ordinary path stays one
+ * request. Saying which unit it is turns a dead end into a choice: withdraw it
+ * there, or wait for it to be accepted.
+ *
+ * Anything else — and any failure to look the conflict up — is returned
+ * unchanged. A guess dressed as an explanation would be worse than the original.
+ */
+async function explainInviteConflict(
+  error: unknown,
+  orgId: string,
+  detail: OrganizationDetail,
+  email: string,
+  auth: { accessToken?: string },
+): Promise<unknown> {
+  if (!(error instanceof ApiError) || error.status !== 409) return error;
+
+  let blocking;
+  try {
+    const invites = await fetchInvites(orgId, auth);
+    blocking = invites.find(
+      (invite) =>
+        invite.status === "PENDING" &&
+        invite.email.toLowerCase() === email.toLowerCase(),
+    );
+  } catch {
+    return error;
+  }
+
+  if (!blocking) return error;
+
+  const unit = detail.units.find((candidate) => candidate.id === blocking.unitId);
+
+  return new ApiError(
+    409,
+    fill(t.residents.invitePendingElsewhere, {
+      email,
+      unit: unit?.number ?? unit?.name ?? t.common.notAvailable,
+    }),
+  );
 }
 
 /**

@@ -117,6 +117,16 @@ export type AuthIdentity = {
    */
   activeOrgId: string | null;
   /**
+   * Which unit of the active building the session stands in, or null when
+   * there is no single one to stand in — the aggregate scope, a building
+   * administered but not lived in, an account with nothing yet.
+   *
+   * Held units are per building, so this is only meaningful together with
+   * `activeOrgId`, and `selectScope` keeps the two consistent: changing the
+   * building re-picks the unit rather than carrying a stale one across.
+   */
+  activeUnitId: string | null;
+  /**
    * Every building this account belongs to.
    *
    * **May be empty**, and that is a real state rather than an error: a new
@@ -189,6 +199,7 @@ export function isAuthIdentity(payload: unknown): payload is AuthIdentity {
     (candidate.name !== null && typeof candidate.name !== "string") ||
     typeof candidate.email !== "string" ||
     (candidate.activeOrgId !== null && typeof candidate.activeOrgId !== "string") ||
+    (candidate.activeUnitId !== null && typeof candidate.activeUnitId !== "string") ||
     (candidate.panel !== "resident" && candidate.panel !== "admin") ||
     !Array.isArray(candidate.memberships) ||
     !candidate.memberships.every(isOrgMembership)
@@ -200,7 +211,7 @@ export function isAuthIdentity(payload: unknown): payload is AuthIdentity {
   // scope. It must not also claim a building — that combination is a forged or
   // stale cookie, not a person waiting to be added to one.
   if (candidate.memberships.length === 0) {
-    return candidate.activeOrgId === null;
+    return candidate.activeOrgId === null && candidate.activeUnitId === null;
   }
 
   // With memberships, the panel has to be one the account can actually act in,
@@ -546,6 +557,24 @@ export type CreatedInvite = {
 };
 
 /**
+ * What adding a resident actually did.
+ *
+ * One administrative action, two outcomes, because the building either already
+ * knows the person or does not. Somebody who has ever held a unit here can be
+ * placed in another one at once — their account is already identified, so there
+ * is nothing to accept. A stranger cannot be placed by anybody's click and is
+ * invited instead, which is also the only thing Core can do for an address it
+ * has never seen.
+ *
+ * The administrator does not choose between the two. They name a person and a
+ * seat; which path that takes is a fact about the building, not a decision, and
+ * the screen reports what happened rather than asking first.
+ */
+export type ResidentAdded =
+  | { outcome: "assigned"; occupant: UnitOccupant }
+  | { outcome: "invited"; invite: UnitInvite; claimToken: string };
+
+/**
  * Somebody who holds this unit right now.
  *
  * A list rather than two named seats, because the backend does not enforce the
@@ -646,6 +675,43 @@ export type AdminDashboard = {
 
 export type DashboardSummary = ResidentDashboard | AdminDashboard;
 
+/**
+ * One building's administrative state, counted rather than governed.
+ *
+ * The dashboard above is governance-shaped and Core serves none of it. This is
+ * the part that can be assembled from what Core *does* serve — the building,
+ * its memberships and its invitations — so it is a separate read with a
+ * separate lifetime: it answers while the rest of the page is still waiting on
+ * endpoints nobody has written.
+ *
+ * Every number here is a count of something an administrator can act on.
+ * `vacantUnits` is the one they open the page for; `pendingInvites` is the
+ * queue of people who were asked and have not accepted.
+ */
+export type EstateSummary = {
+  org: OrgRef;
+  address: string | null;
+  units: number;
+  occupiedUnits: number;
+  vacantUnits: number;
+  /** Distinct people holding a unit in force right now. */
+  residents: number;
+  /**
+   * Distinct people holding at least one tenure of each kind.
+   *
+   * Counted by person and not by tenure, because "how many owners are there"
+   * is a question about people: somebody who owns three units is one owner.
+   *
+   * The two overlap, so they do not sum to `residents` — owning 1A and renting
+   * 2B makes one resident who is counted in both. Rare in a real building and
+   * routine enough to be wrong about, which is why the screen labels them
+   * rather than adding them up.
+   */
+  owners: number;
+  tenants: number;
+  pendingInvites: number;
+};
+
 /* ------------------------------------------------------------------ */
 /* Search                                                              */
 /* ------------------------------------------------------------------ */
@@ -693,11 +759,31 @@ export type ChatAnswer = {
 /* Settings                                                            */
 /* ------------------------------------------------------------------ */
 
+/**
+ * The account as its own settings page sees it.
+ *
+ * Against Core this is assembled from the session rather than fetched: there is
+ * no `/settings` endpoint and there does not need to be, because `GET /auth/me`
+ * already answered every question on the page at sign-in — who the account is,
+ * and what it may do where.
+ *
+ * `canEditProfile` is the honest part. Core serves no way to change a name,
+ * an email or a password, so the form is not rendered against it; the demo
+ * store does, and says so. A disabled field with no explanation reads as a
+ * bug, and a working one that silently discards the change is worse.
+ *
+ * `authProvider` and `twoFactorEnabled` are nullable for the same reason:
+ * `oauth_provider` and `totp_secret` are columns nothing serves, so against
+ * Core the page says "not reported" instead of asserting "password" and "off".
+ */
 export type AccountSettings = {
-  name: string;
+  name: string | null;
   email: string;
-  authProvider: "password" | "oauth";
-  twoFactorEnabled: boolean;
+  authProvider: "password" | "oauth" | null;
+  twoFactorEnabled: boolean | null;
+  canEditProfile: boolean;
+  /** Every building, with the units held and whether it is administered. */
+  access: OrgMembership[];
 };
 
 export type UpdateProfileInput = {

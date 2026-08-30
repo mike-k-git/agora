@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, Check, ChevronsUpDown, LayoutGrid, ShieldCheck } from "lucide-react";
+import { Building2, Check, ChevronsUpDown, DoorOpen, LayoutGrid, ShieldCheck } from "lucide-react";
 
 import { useScopeSwitch } from "@/components/sidebar/scope-switch";
 import {
@@ -13,8 +13,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/context/auth-context";
-import { setActiveOrganization } from "@/lib/auth/actions";
-import { ALL_BUILDINGS, type OrgMembership } from "@/lib/api/types";
+import { setActiveOrganization, setActiveUnit } from "@/lib/auth/actions";
+import { ALL_BUILDINGS, type OrgMembership, type UnitMembership } from "@/lib/api/types";
 import { buildingLabel, compareBuildings, tenureLabel } from "@/lib/format";
 import { fill, t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -50,6 +50,117 @@ function ActiveBuilding({
   );
 }
 
+/** How one unit reads in a list: `1A — owner`. */
+function unitLine(held: UnitMembership): string {
+  return fill(t.organization.unitLine, {
+    unit: held.unit ?? t.common.notAvailable,
+    role:
+      held.unitRole === "OWNER"
+        ? t.residents.owner.toLowerCase()
+        : t.residents.tenant.toLowerCase(),
+  });
+}
+
+/**
+ * Which unit of the active building the session stands in, and a way to change
+ * it.
+ *
+ * Separate from the building control above because they answer different
+ * questions, and because they are not available together: the aggregate scope
+ * has no single unit, and a building somebody administers without living in has
+ * none either. One unit still renders — knowing where you stand is worth a line
+ * even when there is nothing to switch to — but without a menu, because a menu
+ * with one item is a control that does nothing.
+ */
+function UnitSwitcher() {
+  const { session, org } = useAuth();
+  const { pending, error, run } = useScopeSwitch();
+
+  const units = org?.units ?? [];
+  if (units.length === 0) return null;
+
+  const active = units.find((held) => held.unitId === session.activeUnitId) ?? units[0];
+
+  const surface = cn(
+    "w-full rounded-lg border border-sidebar-border bg-card px-2.5 py-2 text-left",
+    pending && "opacity-60",
+  );
+
+  const line = (
+    <span className="flex min-w-0 items-center gap-2">
+      <DoorOpen className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-xs leading-tight text-muted-foreground">
+          {t.organization.unitLabel}
+        </span>
+        <span className="block truncate text-sm leading-tight font-medium">
+          {unitLine(active)}
+        </span>
+      </span>
+    </span>
+  );
+
+  if (units.length === 1) {
+    return (
+      <div className={surface} aria-label={t.organization.unitLabel}>
+        {line}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          disabled={pending}
+          aria-label={t.organization.switchUnit}
+          className={cn(
+            surface,
+            "flex items-center gap-2 transition-colors hover:border-primary/40",
+            "focus-visible:ring-3 focus-visible:ring-sidebar-ring/50 focus-visible:outline-none",
+          )}
+        >
+          {line}
+          <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        </DropdownMenuTrigger>
+
+        <DropdownMenuContent align="start" className="w-60">
+          {/* The label is a group part in Base UI and throws outside one. */}
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>{t.organization.yourUnits}</DropdownMenuLabel>
+            {units.map((held) => (
+              <DropdownMenuItem
+                key={held.membershipId}
+                // A tenure with no unit id cannot be stood in — there is
+                // nothing for a per-unit screen to ask about.
+                disabled={!held.unitId}
+                onClick={() => {
+                  if (held.unitId && held.unitId !== active.unitId) {
+                    run(() => setActiveUnit(held.unitId as string));
+                  }
+                }}
+                className="items-center gap-2 py-1.5"
+              >
+                <Check
+                  aria-hidden
+                  className={cn("shrink-0", held.unitId !== active.unitId && "invisible")}
+                />
+                <span className="min-w-0 flex-1 truncate text-sm">{unitLine(held)}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      {error ? (
+        <p role="alert" className="px-1 text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * Chooses what the app is scoped to: one building, or all of them at once.
  *
@@ -79,8 +190,11 @@ export function OrganizationSwitcher() {
 
   if (!canSwitch) {
     return (
-      <div className={surface} aria-label={t.organization.label}>
-        <ActiveBuilding membership={active} count={scope.length} />
+      <div className="flex flex-col gap-1.5">
+        <div className={surface} aria-label={t.organization.label}>
+          <ActiveBuilding membership={active} count={scope.length} />
+        </div>
+        <UnitSwitcher />
       </div>
     );
   }
@@ -168,6 +282,8 @@ export function OrganizationSwitcher() {
           {error}
         </p>
       ) : null}
+
+      <UnitSwitcher />
     </div>
   );
 }

@@ -17,6 +17,7 @@ import {
   claimInvite,
   switchOrganization,
   switchPanel,
+  switchUnit,
 } from "@/lib/mock/store";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { withDeveloperHint } from "@/lib/api/upstream";
@@ -75,6 +76,13 @@ export type AuthProvider = {
    * rights rather than carrying the previous session's over.
    */
   setPanel(identity: AuthIdentity, panel: Panel): Promise<AuthIdentity>;
+
+  /**
+   * Re-resolves the identity against a different unit of the building it is
+   * already in. Must reject a unit the account does not hold there — same
+   * reason as the two above.
+   */
+  setActiveUnit(identity: AuthIdentity, unitId: string): Promise<AuthIdentity>;
 };
 
 /**
@@ -112,6 +120,10 @@ const mockAuthProvider: AuthProvider = {
 
   async setPanel(identity, panel) {
     return switchPanel(identity, panel);
+  },
+
+  async setActiveUnit(identity, unitId) {
+    return switchUnit(identity, unitId);
   },
 };
 
@@ -235,6 +247,7 @@ const coreAuthProvider: AuthProvider = {
       ...selectScope(memberships, {
         panel: identity.panel,
         activeOrgId: identity.activeOrgId ?? undefined,
+        activeUnitId: identity.activeUnitId,
       }),
     };
   },
@@ -285,8 +298,27 @@ const coreAuthProvider: AuthProvider = {
       ...selectScope(memberships, {
         panel,
         activeOrgId: identity.activeOrgId ?? undefined,
+        activeUnitId: identity.activeUnitId,
       }),
     };
+  },
+
+  async setActiveUnit(identity, unitId) {
+    const memberships = await readAccess();
+
+    // Same rule as the building: a preference upstream, a demand here. The
+    // switcher named a unit, and quietly standing in a different one would be
+    // worse than refusing — this is the scope every per-unit screen reads.
+    const scope = selectScope(memberships, {
+      panel: identity.panel,
+      activeOrgId: identity.activeOrgId ?? undefined,
+      activeUnitId: unitId,
+    });
+    if (scope.activeUnitId !== unitId) {
+      throw new ApiError(403, "That unit is not one you hold here.");
+    }
+
+    return { ...identity, memberships, ...scope };
   },
 };
 

@@ -12,8 +12,10 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
+import { buildingLabel } from "@/lib/format";
 import { updateProfileSchema, type UpdateProfileValues } from "@/lib/schemas/settings";
-import { t } from "@/lib/i18n";
+import { fill, t } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 
 function BackendPendingNote() {
   return (
@@ -56,7 +58,7 @@ export default function SettingsPage() {
 
       {isPending ? <LoadingState className="mt-6" rows={3} /> : null}
       {isError ? (
-        <ErrorState className="mt-6" message={error.message} onRetry={() => refetch()} />
+        <ErrorState className="mt-6" error={error} onRetry={() => refetch()} />
       ) : null}
 
       {data ? (
@@ -72,11 +74,24 @@ export default function SettingsPage() {
               padding="lg"
               className="flex flex-col gap-4"
             >
-              <FormInput
-                label={t.settings.displayName}
-                error={errors.name?.message}
-                {...register("name")}
-              />
+              {/* Read-only where the source of truth has no write path. A
+                  field that accepts typing and discards it is worse than one
+                  that says why it cannot. */}
+              {data.canEditProfile ? (
+                <FormInput
+                  label={t.settings.displayName}
+                  error={errors.name?.message}
+                  {...register("name")}
+                />
+              ) : (
+                <FormInput
+                  label={t.settings.displayName}
+                  value={data.name ?? t.common.notAvailable}
+                  readOnly
+                  disabled
+                  description={t.settings.profileReadOnly}
+                />
+              )}
 
               <FormInput
                 label={t.settings.email}
@@ -92,7 +107,9 @@ export default function SettingsPage() {
                 <FormError>{updateProfile.error.message}</FormError>
               ) : null}
 
-              <div className="flex items-center gap-3">
+              <div
+                className={cn("flex items-center gap-3", !data.canEditProfile && "hidden")}
+              >
                 <Button type="submit" disabled={!isDirty} loading={updateProfile.isPending}>
                   {updateProfile.isPending ? t.common.saving : t.common.save}
                 </Button>
@@ -105,6 +122,54 @@ export default function SettingsPage() {
             </Card>
           </Section>
 
+          {/* The question the page is really asked in a multi-building app:
+              not "who am I" but "what am I allowed to do, and where". Every
+              fact here came from `GET /auth/me` and is already in the session,
+              which is why it renders whether or not anything else loads. */}
+          <Section title={t.settings.accessTitle}>
+            <Card padding="lg" className="flex flex-col gap-4">
+              {data.access.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t.settings.accessEmpty}</p>
+              ) : (
+                data.access.map((membership) => (
+                  <div key={membership.orgId} className="flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium">
+                        {buildingLabel(membership)}
+                      </span>
+                      {membership.isAdmin ? (
+                        <Badge variant="secondary">
+                          <ShieldCheck className="size-3" aria-hidden />
+                          {t.settings.accessAdmin}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    {membership.orgAddress ? (
+                      <span className="text-xs text-muted-foreground">
+                        {membership.orgAddress}
+                      </span>
+                    ) : null}
+                    <span className="text-xs text-muted-foreground">
+                      {membership.units.length === 0
+                        ? t.settings.accessNoUnit
+                        : membership.units
+                            .map((held) =>
+                              fill(t.organization.unitLine, {
+                                unit: held.unit ?? t.common.notAvailable,
+                                role:
+                                  held.unitRole === "OWNER"
+                                    ? t.residents.owner.toLowerCase()
+                                    : t.residents.tenant.toLowerCase(),
+                              }),
+                            )
+                            .join(" · ")}
+                    </span>
+                  </div>
+                ))
+              )}
+            </Card>
+          </Section>
+
           <Section title={t.settings.security}>
             <Card padding="lg" className="flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -112,9 +177,11 @@ export default function SettingsPage() {
                   <ShieldCheck className="size-4 text-muted-foreground" aria-hidden />
                   <span className="text-sm font-medium">{t.settings.twoFactor}</span>
                   <Badge variant={data.twoFactorEnabled ? "secondary" : "outline"}>
-                    {data.twoFactorEnabled
-                      ? t.settings.twoFactorOn
-                      : t.settings.twoFactorOff}
+                    {data.twoFactorEnabled === null
+                      ? t.settings.notReported
+                      : data.twoFactorEnabled
+                        ? t.settings.twoFactorOn
+                        : t.settings.twoFactorOff}
                   </Badge>
                 </div>
                 <Button variant="outline" size="sm" disabled>

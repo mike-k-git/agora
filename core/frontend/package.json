@@ -10,6 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "mock": "USE_MOCK_DATA=true next dev",
     "typecheck": "tsc --noEmit",
     "check": "npm run lint && npm run typecheck",
     "clean": "rm -rf .next tsconfig.tsbuildinfo"

@@ -130,7 +130,7 @@ export default function ResidentsPage() {
       <div className="mt-6">
         {isPending ? <LoadingState rows={5} /> : null}
         {isError ? (
-          <ErrorState message={error.message} onRetry={() => refetch()} />
+          <ErrorState error={error} onRetry={() => refetch()} />
         ) : null}
         {data?.length === 0 ? <EmptyState title={t.residents.empty} /> : null}
 

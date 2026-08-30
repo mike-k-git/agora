@@ -41,13 +41,19 @@ import {
  * `src/proxy.ts` routes it to the welcome page. The demo store treats the same
  * input as a broken fixture and throws — that judgement belongs to the caller,
  * which is why it is not made here.
+ *
+ * `activeUnitId` follows the building the same way the building follows the
+ * panel: a preferred unit is kept only while it is one of the units held in the
+ * resulting building, and otherwise falls back to the first of them. It is null
+ * whenever there is no single unit to stand in — the aggregate scope, a
+ * building administered but not lived in, an account with nothing yet.
  */
 export function selectScope(
   memberships: OrgMembership[],
-  preferred: { panel?: Panel; activeOrgId?: string } = {},
-): { panel: Panel; activeOrgId: string | null } {
+  preferred: { panel?: Panel; activeOrgId?: string; activeUnitId?: string | null } = {},
+): { panel: Panel; activeOrgId: string | null; activeUnitId: string | null } {
   if (memberships.length === 0) {
-    return { panel: "resident", activeOrgId: null };
+    return { panel: "resident", activeOrgId: null, activeUnitId: null };
   }
 
   const panel: Panel =
@@ -67,7 +73,7 @@ export function selectScope(
   // naming a building its own panel cannot see, and `activeMembership` throws
   // on that rather than rendering the wrong building's data.
   if (scope.length === 0) {
-    return { panel, activeOrgId: null };
+    return { panel, activeOrgId: null, activeUnitId: null };
   }
 
   const activeOrgId =
@@ -76,5 +82,28 @@ export function selectScope(
       ? (preferred.activeOrgId as string)
       : scope[0].orgId;
 
-  return { panel, activeOrgId };
+  return { panel, activeOrgId, activeUnitId: selectUnit(scope, activeOrgId, preferred) };
+}
+
+/**
+ * Which of the active building's units the session stands in.
+ *
+ * Only one building at a time has units worth naming, so the aggregate scope
+ * has no active unit rather than an arbitrary one. Held units are the
+ * building's, in the backend's order, and the first is the default for the same
+ * reason the switcher names it first: it is stable, and it is not a claim that
+ * one tenure outranks another.
+ */
+function selectUnit(
+  scope: OrgMembership[],
+  activeOrgId: string,
+  preferred: { activeUnitId?: string | null },
+): string | null {
+  const building = scope.find((m) => m.orgId === activeOrgId);
+  const units = building?.units ?? [];
+  if (units.length === 0) return null;
+
+  return units.some((held) => held.unitId === preferred.activeUnitId)
+    ? (preferred.activeUnitId as string)
+    : (units[0].unitId ?? null);
 }

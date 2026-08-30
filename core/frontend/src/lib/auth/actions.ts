@@ -169,6 +169,28 @@ export async function setActiveOrganization(orgId: string): Promise<ActionResult
 }
 
 /**
+ * Moves the session to another unit of the building it is already in.
+ *
+ * A unit, like a building and a panel, is scope rather than navigation: it
+ * decides what every per-unit screen answers about, so it lives in the session
+ * instead of in the URL. Rejecting a unit the account does not hold is the
+ * provider's job — this control is a client control.
+ */
+export async function setActiveUnit(unitId: string): Promise<ActionResult> {
+  const session = await getSession();
+  if (!session) return { ok: false, message: "Your session has expired." };
+
+  try {
+    const next = await authProvider.setActiveUnit(session, unitId);
+    await issueSession(next, await getUpstreamCredential());
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+/**
  * Moves the session to the other panel by re-issuing the cookie.
  *
  * The panel sits in the session for the same reason the active building does:

@@ -1,11 +1,12 @@
 import type {
+  EstateSummary,
   AccountSettings,
   AppNotification,
   AuthIdentity,
   ChatAnswer,
   ClauseDetail,
   ClauseSummary,
-  CreatedInvite,
+  ResidentAdded,
   CreateMotionInput,
   CreateProposalInput,
   CreateUnitInput,
@@ -105,6 +106,7 @@ function post<T>(path: string, body: unknown): Promise<T> {
 export const queryKeys = {
   session: ["session"] as const,
   dashboard: ["dashboard"] as const,
+  estate: ["estate"] as const,
   motions: (scope: "active" | "past") => ["motions", scope] as const,
   motion: (motionId: string) => ["motions", "detail", motionId] as const,
   bylaws: (includeRepealed: boolean) => ["bylaws", { includeRepealed }] as const,
@@ -127,6 +129,7 @@ export const api = {
   getSession: () => request<AuthIdentity>("/api/session"),
 
   getDashboard: () => request<DashboardSummary>("/api/dashboard"),
+  getEstate: () => request<EstateSummary[]>("/api/estate"),
 
   getMotions: (scope: "active" | "past") =>
     request<MotionSummary[]>(`/api/motions?scope=${scope}`),
@@ -160,8 +163,8 @@ export const api = {
   createUnit: (input: CreateUnitInput) =>
     post<UnitSummary>("/api/residents", input),
   getUnit: (unitId: string) => request<UnitDetail>(`/api/residents/${unitId}`),
-  inviteResident: (unitId: string, role: ResidentRole, email: string) =>
-    post<CreatedInvite>(`/api/residents/${unitId}/invites`, { email, role }),
+  addResident: (unitId: string, role: ResidentRole, email: string) =>
+    post<ResidentAdded>(`/api/residents/${unitId}`, { email, role }),
   revokeInvite: (unitId: string, inviteId: string) =>
     request<UnitDetail>(`/api/residents/${unitId}/invites/${inviteId}`, {
       method: "DELETE",

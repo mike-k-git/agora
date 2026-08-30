@@ -18,7 +18,7 @@ import {
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import type {
-  CreatedInvite,
+  ResidentAdded,
   ResidentRole,
   UnitDetail,
   UnitOccupant,
@@ -102,7 +102,7 @@ export function ResidentSeat({
   const queryClient = useQueryClient();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [removing, setRemoving] = useState<UnitOccupant | null>(null);
-  const [created, setCreated] = useState<CreatedInvite | null>(null);
+  const [added, setAdded] = useState<ResidentAdded | null>(null);
 
   const copy = COPY[role];
   const occupants = unit.occupants.filter((occupant) => occupant.role === role);
@@ -127,13 +127,15 @@ export function ResidentSeat({
     queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
   }
 
-  const invite = useMutation({
+  const add = useMutation({
     mutationFn: (values: InviteResidentValues) =>
-      api.inviteResident(unit.id, role, values.email),
+      api.addResident(unit.id, role, values.email),
     onSuccess: (result) => {
-      // The dialog stays open and changes what it shows: the token is returned
-      // once, so closing on success would throw away the only copy of it.
-      setCreated(result);
+      // The dialog stays open and changes what it shows. An invitation's token
+      // is returned once, so closing on success would throw away the only copy
+      // of it; an assignment has nothing to hand over but still has to say that
+      // it seated somebody rather than sending them a link.
+      setAdded(result);
       reset();
       onChanged();
     },
@@ -158,8 +160,8 @@ export function ResidentSeat({
 
   function closeInvite() {
     setInviteOpen(false);
-    setCreated(null);
-    invite.reset();
+    setAdded(null);
+    add.reset();
   }
 
   return (
@@ -231,22 +233,39 @@ export function ResidentSeat({
         onOpenChange={(next) => (next ? setInviteOpen(true) : closeInvite())}
       >
         <DialogContent>
-          {created ? (
+          {added?.outcome === "assigned" ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>{t.residents.assignedTitle}</DialogTitle>
+                <DialogDescription>
+                  {fill(t.residents.assignedWho, {
+                    email: added.occupant.email ?? t.common.notAvailable,
+                    role: copy.label.toLowerCase(),
+                    unit: unit.unitNumber,
+                  })}
+                </DialogDescription>
+              </DialogHeader>
+
+              <DialogFooter>
+                <Button onClick={closeInvite}>{t.residents.inviteDone}</Button>
+              </DialogFooter>
+            </>
+          ) : added?.outcome === "invited" ? (
             <>
               <DialogHeader>
                 <DialogTitle>{t.residents.inviteCreatedTitle}</DialogTitle>
                 <DialogDescription>
                   {fill(t.residents.inviteCreatedFor, {
-                    email: created.invite.email,
+                    email: added.invite.email,
                     role: copy.label.toLowerCase(),
                   })}{" "}
                   {fill(t.residents.inviteExpires, {
-                    date: formatDate(created.invite.expiresAt),
+                    date: formatDate(added.invite.expiresAt),
                   })}
                 </DialogDescription>
               </DialogHeader>
 
-              <ClaimLink token={created.claimToken} />
+              <ClaimLink token={added.claimToken} />
 
               <p className="text-xs text-destructive text-pretty">
                 {t.residents.inviteLinkWarning}
@@ -266,7 +285,7 @@ export function ResidentSeat({
               <form
                 id={`invite-${role}`}
                 noValidate
-                onSubmit={handleSubmit((values) => invite.mutate(values))}
+                onSubmit={handleSubmit((values) => add.mutate(values))}
                 className="flex flex-col gap-1.5"
               >
                 <FormInput
@@ -276,7 +295,7 @@ export function ResidentSeat({
                   error={errors.email?.message}
                   {...register("email")}
                 />
-                {invite.isError ? <FormError>{invite.error.message}</FormError> : null}
+                {add.isError ? <FormError>{add.error.message}</FormError> : null}
               </form>
 
               <DialogFooter>
@@ -286,9 +305,9 @@ export function ResidentSeat({
                 <Button
                   type="submit"
                   form={`invite-${role}`}
-                  loading={invite.isPending}
+                  loading={add.isPending}
                 >
-                  {invite.isPending ? t.common.saving : t.residents.inviteConfirm}
+                  {add.isPending ? t.common.saving : t.residents.inviteConfirm}
                 </Button>
               </DialogFooter>
             </>
