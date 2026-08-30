@@ -7,11 +7,13 @@ from cryptography.hazmat.primitives.asymmetric.ec import (
     EllipticCurvePublicKey,
 )
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, status
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from app.chain import connect, verify, writer_address
 from app.config import settings
-from app.deps import AppState, set_app_state
+from app.deps import AppState, SessionDep, set_app_state
 from app.routers import erasure, motion
 
 
@@ -91,5 +93,11 @@ app.include_router(erasure.router)
 
 
 @app.get("/health")
-async def health() -> dict[str, str]:
+async def health(session: SessionDep) -> dict[str, str]:
+    try:
+        _ = await session.execute(text("SELECT 1"))
+    except (DBAPIError, OSError) as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail="vms-db unreachable"
+        ) from exc
     return {"status": "ok"}
