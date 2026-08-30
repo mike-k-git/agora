@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -17,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
+import { refreshAccess } from "@/lib/auth/actions";
 import type { EstateSummary } from "@/lib/api/types";
 import { updateBuildingSchema, type UpdateBuildingValues } from "@/lib/schemas/resident";
 import { t } from "@/lib/i18n";
@@ -34,7 +36,10 @@ import { t } from "@/lib/i18n";
  */
 export function EditBuildingDialog({ building }: { building: EstateSummary }) {
   const queryClient = useQueryClient();
+  const router = useRouter();
   const [open, setOpen] = useState(false);
+  /** Saved upstream, but the session could not be re-read to show it. */
+  const [stale, setStale] = useState<string | null>(null);
 
   const {
     register,
@@ -57,11 +62,28 @@ export function EditBuildingDialog({ building }: { building: EstateSummary }) {
         name: values.name,
         address: values.address?.trim() ? values.address : null,
       }),
-    onSuccess: () => {
+    onSuccess: async () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.estate });
-      // The name is in the session too — the switcher and every building label
-      // read it from there, so that has to be re-read as well.
-      queryClient.invalidateQueries({ queryKey: queryKeys.session });
+
+      // The switcher, the page headings and every building label read the name
+      // from the session, which is a cookie written at sign-in — not from a
+      // query. So a new one has to be issued, and the server tree re-rendered
+      // with it, or the rename is visible on this card and nowhere else.
+      //
+      // Called directly rather than left to `SessionRefresh`: this is a change
+      // we just made, not one to be discovered on the next visit.
+      const refreshed = await refreshAccess();
+      router.refresh();
+
+      // The building was renamed either way — the write already happened. What
+      // failed is re-reading the session, which is what carries the name to the
+      // rest of the app, so the dialog stays open and says so instead of
+      // closing on a screen that still shows the old one.
+      if (!refreshed.ok) {
+        setStale(refreshed.message ?? null);
+        return;
+      }
+
       setOpen(false);
     },
   });
@@ -80,6 +102,7 @@ export function EditBuildingDialog({ building }: { building: EstateSummary }) {
           if (!next) {
             reset();
             save.reset();
+            setStale(null);
           }
         }}
       >
@@ -107,6 +130,11 @@ export function EditBuildingDialog({ building }: { building: EstateSummary }) {
               {...register("address")}
             />
             {save.isError ? <FormError>{save.error.message}</FormError> : null}
+            {stale ? (
+              <FormError>
+                {t.dashboard.estateSavedNotShown} {stale}
+              </FormError>
+            ) : null}
           </form>
 
           <DialogFooter>

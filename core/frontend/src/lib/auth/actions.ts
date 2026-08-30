@@ -186,22 +186,42 @@ export async function setActiveOrganization(orgId: string): Promise<ActionResult
  * component cannot, which is why this is called from the client rather than
  * from the layout.
  *
- * Reports whether anything changed so the caller can re-render only when there
- * is something new. Silent about failure on purpose: this runs on its own,
- * without anybody asking, and a session that could not be refreshed is still
- * the session they had a moment ago.
+ * Reports whether anything changed, so a caller can re-render only when there
+ * is something new — and *why* it failed, so a caller that was asked for this
+ * can say so.
+ *
+ * Both matter, and they are not the same caller. Run on its own — when the app
+ * opens, when the tab is returned to — a failure is not worth interrupting
+ * anybody over: the session they had a moment ago is the session they still
+ * have. Run because somebody just renamed a building, silence is the bug: the
+ * change was made upstream and the screen would go on showing the old name with
+ * nothing to explain it.
+ *
+ * The usual reason is a refresh family that can no longer be spent — expired,
+ * or revoked after a replay — which means the session cannot act at all and the
+ * only cure is signing in again. That is worth being told once, by the screen
+ * that noticed.
  */
-export async function refreshAccess(): Promise<{ ok: boolean; changed: boolean }> {
+export async function refreshAccess(): Promise<{
+  ok: boolean;
+  changed: boolean;
+  message?: string;
+}> {
   const session = await getSession();
-  if (!session) return { ok: false, changed: false };
+  if (!session) return { ok: false, changed: false, message: "Your session has expired." };
 
   try {
     const next = await authProvider.refreshAccess(session);
     const changed = accessFingerprint(next) !== accessFingerprint(session);
     if (changed) await issueSession(next, await getUpstreamCredential());
     return { ok: true, changed };
-  } catch {
-    return { ok: false, changed: false };
+  } catch (error) {
+    return {
+      ok: false,
+      changed: false,
+      message:
+        error instanceof ApiError ? error.message : "Could not re-read your access.",
+    };
   }
 }
 

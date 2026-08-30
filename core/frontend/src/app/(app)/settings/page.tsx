@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -12,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
+import { refreshAccess } from "@/lib/auth/actions";
 import { buildingLabel } from "@/lib/format";
 import { updateProfileSchema, type UpdateProfileValues } from "@/lib/schemas/settings";
 import { fill, t } from "@/lib/i18n";
@@ -28,6 +30,7 @@ function BackendPendingNote() {
 
 export default function SettingsPage() {
   const queryClient = useQueryClient();
+  const router = useRouter();
 
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.settings,
@@ -46,9 +49,14 @@ export default function SettingsPage() {
 
   const updateProfile = useMutation({
     mutationFn: (values: UpdateProfileValues) => api.updateProfile(values.name),
-    onSuccess: (updated) => {
+    onSuccess: async (updated) => {
       queryClient.setQueryData(queryKeys.settings, updated);
-      queryClient.invalidateQueries({ queryKey: queryKeys.session });
+
+      // The header greets the viewer by the name in the session, which is a
+      // cookie and not a query — invalidating a key would reach nothing. A new
+      // one has to be issued and the server tree re-rendered with it.
+      await refreshAccess();
+      router.refresh();
     },
   });
 

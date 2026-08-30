@@ -193,6 +193,8 @@ export const en = {
     estateTenants: "Tenants",
     estatePeopleNote:
       "Counted by person, not by unit. Somebody who owns one unit and rents another is counted in both.",
+    estateSavedNotShown:
+      "Saved, but the rest of the app still shows the old name until you sign in again.",
     estateEdit: "Edit",
     estateEditTitle: "Building details",
     estateEditDescription: "The name and address everyone in this building sees.",

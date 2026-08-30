@@ -104,7 +104,6 @@ function post<T>(path: string, body: unknown): Promise<T> {
 /* ------------------------------------------------------------------ */
 
 export const queryKeys = {
-  session: ["session"] as const,
   dashboard: ["dashboard"] as const,
   estate: ["estate"] as const,
   motions: (scope: "active" | "past") => ["motions", scope] as const,
