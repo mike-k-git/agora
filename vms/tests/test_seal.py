@@ -1374,6 +1374,63 @@ async def test_seal_refuses_missing_commitment_row(
 
 
 @pytest.mark.usefixtures("chain")
+async def test_seal_refuses_motion_mid_open_broadcast(
+    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
+):
+    motion = uuid.uuid4()
+
+    roster: list[RosterEntryPayload] = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            delete(RosterCommitment).where(RosterCommitment.motion_id == motion)
+        )
+        _ = await editor.execute(
+            update(Motion)
+            .where(Motion.id == motion)
+            .values(motion_status=MotionStatus.anchoring)
+        )
+        _ = await editor.commit()
+
+    seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    assert seal.status_code == status.HTTP_409_CONFLICT
+    assert seal.json()["detail"] == "motion is not open"
+
+    async with sessionmaker_factory() as checker:
+        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
+        assert d is None
+
+
+@pytest.mark.usefixtures("chain")
 async def test_seal_refuses_missing_anchor_on_chain(
     client: AsyncClient,
     sessionmaker_factory: async_sessionmaker[AsyncSession],

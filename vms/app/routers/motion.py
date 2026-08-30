@@ -373,6 +373,13 @@ async def seal(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="chain_unavailable"
         ) from exc
 
+    if motion.motion_status not in (
+        MotionStatus.sealed,
+        MotionStatus.open,
+        MotionStatus.sealing,
+    ):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
+
     roster_commitment_id, collapsed_units = await verify_seal(
         motion_id, roster_anchor, session
     )
