@@ -61,8 +61,11 @@ Legend: ✅ working · 🟡 working, upstream incomplete · ❌ upstream absent
 | `getUnits` | `/api/residents` | `GET /organizations/{id}` + `/memberships` | 🟡 no weight, no name, no status |
 | `createUnit` | `POST /api/residents` | `POST /organizations/{id}/units` | ✅ |
 | `getUnit` | `/api/residents/{unitId}` | `GET /organizations/{id}` + `/memberships` + `/invites` | ✅ assembled; `GET /units/{id}` does not exist |
-| `inviteResident` | `/api/residents/{unitId}/invites` | `POST /organizations/{id}/invites` | ✅ the only assignment path — see below |
+| `addResident` | `POST /api/residents/{unitId}` | `POST /organizations/{id}/memberships` **or** `/invites` | ✅ seats a known account, invites an unknown one — see below |
 | `revokeInvite` | `…/invites/{id}` | `DELETE /invites/{id}` | ✅ |
+| `updateBuilding` | `PATCH /api/estate` | `PATCH /organizations/{id}` | ✅ renames it, and `address: null` clears |
+| `getEstate` | `/api/estate` | `GET /organizations/{id}` + `/memberships` + `/invites` | ✅ the counts an administrator opens the dashboard for |
+| `refreshAccess` (action) | — | `GET /auth/me` | ✅ re-read when the app opens and when the tab is returned to |
 | `endMembership` | `…/memberships/{id}` | `PATCH /memberships/{id}` with `validTo` | ✅ the tenure ends, the row stays |
 | `getSession` | `/api/session` | — | ✅ local, reads the cookie |
 | everything governance-shaped | `/api/motions`, `/bylaws`, `/proposals`, `/notifications`, `/search`, `/settings`, `/chat`, `/dashboard` | — | ❌ no upstream at all |
@@ -70,13 +73,21 @@ Legend: ✅ working · 🟡 working, upstream incomplete · ❌ upstream absent
 `vote` sends `{choice, unitId}`: one ballot per unit, per §2.2 of the contract.
 Holding two units in a building means casting two.
 
-### Why assignment is an invitation
+### Adding a resident takes whichever of two routes works
 
-`POST /organizations/{id}/memberships` needs a **`userId`**, and the frontend
-can never obtain one: no endpoint accepts an email and returns a user, and the
-membership list serializes `userEmail` without the id. An administrator knows
-the person by their address, so the invitation is the only path — and the
-honest one, since somebody joining a building accepts rather than being placed.
+One administrative action, two outcomes, decided by a fact about the building
+rather than by the administrator.
+
+`POST /organizations/{id}/memberships` places a person directly and takes a
+**`userId`**. Core now serves that id on `GET /organizations/{id}/memberships`
+beside `userEmail`, so anybody who has **ever** held a unit in the building can
+be identified from its own membership list and seated at once — moving somebody
+who left back in is an assignment, not a fresh invitation.
+
+For an address the building has never seen there is still nothing to look up:
+no endpoint turns an arbitrary email into a user. That case is invited, which is
+also the honest one — a stranger joining a building accepts rather than being
+placed in it.
 
 Two things the backend should know:
 
@@ -91,10 +102,14 @@ Two things the backend should know:
 
 ## 3. Where this leaves the product
 
-Identity is done. A real login resolves a name, a panel, a building and every
-unit held in it; switching re-reads rights from Core; and an administrator can
-run a building end to end — create a unit, invite someone, withdraw the
-invitation, end a tenure — while the invited person accepts from `/welcome`.
+Identity is done. A real login resolves a name, a panel, a building, every unit
+held in it and which of them the session stands in; switching re-reads rights
+from Core, and so does opening the app or returning to the tab, so a right
+granted while somebody is signed in reaches them without signing out.
+
+An administrator can run a building end to end — create a unit, add somebody to
+it, withdraw an invitation, end a tenure, rename the building — and see it
+counted: units, occupancy, residents, owners, tenants, invitations waiting.
 
 What is missing is governance, not identity. Motions, proposals, bylaws and
 notifications have no endpoints, so **that half of the product exists only in
@@ -111,14 +126,16 @@ the demo store**. `USE_MOCK_DATA=true` is how you see it.
 | 1 | **Check the invited address on claim.** The link is a bearer credential today | small, and it is a real hole |
 | 2 | Decide where **voting weight** lives. Nothing holds it, and the screen prints "—" | needs a product decision |
 | 3 | Select `first_name`/`last_name` in the membership serializer | trivial |
+| 3a | Map the unique-index violation on a duplicate unit number to `409`. It leaks as `500` today (`P2002`), while the route's own schema declares `409` | trivial |
 | 4 | Report **superuser status** on `/auth/me` — §5's dashboard is blocked on it | small |
 | 5 | Deliver invite tokens | medium, needs mail |
 | 6 | `GET /units/{unitId}` — the read is missing while PATCH and DELETE exist | small |
 | 7 | Confirm whether `unitId: null` is reachable on a membership; if not, narrow to a uuid | trivial |
 | 8 | Motions — the centre of the product, entirely unbuilt | large |
 
-Done: `GET /auth/me` returns the caller's access (PR #95), and the shape is
-nested for the reason in `BACKEND-CONTRACT.md` §1.1.
+Done: `GET /auth/me` returns the caller's access (PR #95), nested for the reason
+in `BACKEND-CONTRACT.md` §1.1; and the membership serializer now carries
+`userId`, which is what made direct assignment reachable at all.
 
 ### Frontend
 
@@ -126,10 +143,13 @@ nested for the reason in `BACKEND-CONTRACT.md` §1.1.
 |---|---|---|
 | 1 | Superuser review dashboard and the request form (§5) | medium, blocked on Core reporting superuser status |
 | 2 | Rate-limit the login Server Action | small, see `FRONTEND-REVIEW.md` §1.5 |
-| 3 | Tests for `permissions.ts` and `types.ts` | small, needs a runner agreed |
+| 3 | Wire account erasure — `POST /auth/account-erasure` exists and the button is still disabled | small |
+| 4 | Tests for the components and the route handlers, which need a React and a Next runtime | medium |
 
 Done: the refresh cycle, upstream logout, the removal of `AGORA_AUTH_BRIDGE`,
-the session identity, unit creation, invitations, ending a tenure, and claiming.
+the session identity and its active unit, unit creation, adding a resident by
+either route, ending a tenure, claiming, renaming a building, the building
+summary, and two rounds of tests over `src/lib` at 80% or better.
 
 ### Both
 

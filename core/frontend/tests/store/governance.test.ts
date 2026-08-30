@@ -94,9 +94,9 @@ describe("motions", () => {
     const unvoted = open.myBallots.find((b) => b.choice === null);
     assert.ok(unvoted?.unitId);
 
-    const after = castVote(scope(resident), open.id, "yes", unvoted.unitId);
+    const after = castVote(scope(resident), open.id, "YES", unvoted.unitId);
     const ballot = after.myBallots.find((b) => b.unitId === unvoted.unitId);
-    assert.equal(ballot?.choice, "yes");
+    assert.equal(ballot?.choice, "YES");
   });
 
   test("a unit the voter does not hold is refused", () => {
@@ -104,7 +104,7 @@ describe("motions", () => {
     if (!open) return;
 
     assert.throws(
-      () => castVote(scope(resident), open.id, "yes", "u-not-held"),
+      () => castVote(scope(resident), open.id, "YES", "u-not-held"),
       (error: unknown) => error instanceof ApiError,
     );
   });
@@ -115,7 +115,7 @@ describe("motions", () => {
     if (!open) return;
 
     assert.throws(
-      () => castVote(scope(admin), open.id, "yes", "u-1"),
+      () => castVote(scope(admin), open.id, "YES", "u-1"),
       (error: unknown) => error instanceof ApiError && error.status === 403,
     );
   });
@@ -137,7 +137,7 @@ describe("motions", () => {
         orgId: admin.activeOrgId as string,
         title: "Test motion",
         description: "Raised by the test suite.",
-        motionType: "simple",
+        motionType: "OWNER_VOTING",
         quorumThreshold: 50,
         opensAt,
         closesAt,
@@ -153,7 +153,7 @@ describe("motions", () => {
         orgId: admin.activeOrgId as string,
         title: "Published by the test suite",
         description: "Raised and published at once.",
-        motionType: "simple",
+        motionType: "OWNER_VOTING",
         quorumThreshold: 50,
         opensAt,
         closesAt,
@@ -184,7 +184,7 @@ describe("motions", () => {
             orgId: resident.activeOrgId as string,
             title: "Nope",
             description: "x",
-            motionType: "simple",
+            motionType: "OWNER_VOTING",
             quorumThreshold: 50,
             opensAt: new Date().toISOString(),
             closesAt: new Date(Date.now() + 86_400_000).toISOString(),

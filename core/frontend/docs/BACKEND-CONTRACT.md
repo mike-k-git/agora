@@ -212,7 +212,7 @@ from the session.
 | `GET /organizations/{id}/invites` | the pending invitations shown on a unit | administrator only |
 | `DELETE /invites/{id}` | withdrawing one | administrator only |
 | `PATCH /memberships/{id}` | ending a tenure by setting `validTo` | administrator only |
-| `POST /organizations/{id}/memberships` | **nothing** — it needs a `userId` no client can obtain | see below |
+| `POST /organizations/{id}/memberships` | seating somebody the building already knows, by the `userId` its membership list now serves | see below |
 
 The join lives in `src/lib/api/core-residents.ts`: units from the organization
 detail, occupants from the membership list, matched on `unitId` and filtered to
@@ -247,14 +247,22 @@ and they are separate decisions:
    the admin log, since changing a weight changes the outcome of every future
    vote.
 
-#### Why assignment is an invitation
+#### Adding a resident takes whichever of two routes works
 
-`POST /organizations/{id}/memberships` takes `{userId, unitId, role}`, and the
-frontend can never produce a `userId`: no endpoint accepts an email and returns
-a user, and the membership list serializes `userEmail` without the id. An
-administrator knows the person by their address, so the invitation is the only
-path that exists — and the honest one, since somebody joining a building
-accepts rather than being placed in it.
+`POST /organizations/{id}/memberships` takes `{userId, unitId, role}`. That id
+used to be unobtainable — the record carried it and the serializer dropped it,
+which made this an endpoint no client could call. It is served now, so the
+building's own membership list identifies anybody who has ever held a unit
+there, and seating them is a single write with nothing to send.
+
+Ended tenures still count: somebody who moved out is a known account, so moving
+them back in is an assignment.
+
+What remains unobtainable is a user the building has never seen — no endpoint
+turns an arbitrary email into one, and adding a lookup would mean deciding what
+an administrator may learn about an address they typed. Until that question is
+answered, a stranger is invited, which is also the honest path: they accept
+rather than being placed.
 
 Two consequences to close:
 
