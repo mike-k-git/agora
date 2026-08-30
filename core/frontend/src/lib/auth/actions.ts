@@ -1,6 +1,6 @@
 "use server";
 
-import type { Panel } from "@/lib/api/types";
+import type { AuthIdentity, Panel } from "@/lib/api/types";
 import { ApiError } from "@/lib/mock/store";
 import { coreLogout } from "@/lib/auth/core-client";
 import { authProvider } from "@/lib/auth/provider";
@@ -176,6 +176,62 @@ export async function setActiveOrganization(orgId: string): Promise<ActionResult
  * instead of in the URL. Rejecting a unit the account does not hold is the
  * provider's job — this control is a client control.
  */
+/**
+ * Re-reads what the account may do, and re-issues the cookie with it.
+ *
+ * The session is a snapshot taken at sign-in. Somebody added to a unit while
+ * signed in saw nothing until they signed out and back in, and reloading did
+ * not help because the page is rendered from the cookie — so the fix has to
+ * write a new one, which only an action or a route handler may do. A server
+ * component cannot, which is why this is called from the client rather than
+ * from the layout.
+ *
+ * Reports whether anything changed so the caller can re-render only when there
+ * is something new. Silent about failure on purpose: this runs on its own,
+ * without anybody asking, and a session that could not be refreshed is still
+ * the session they had a moment ago.
+ */
+export async function refreshAccess(): Promise<{ ok: boolean; changed: boolean }> {
+  const session = await getSession();
+  if (!session) return { ok: false, changed: false };
+
+  try {
+    const next = await authProvider.refreshAccess(session);
+    const changed = accessFingerprint(next) !== accessFingerprint(session);
+    if (changed) await issueSession(next, await getUpstreamCredential());
+    return { ok: true, changed };
+  } catch {
+    return { ok: false, changed: false };
+  }
+}
+
+/**
+ * Everything about a session that a screen would render differently.
+ *
+ * Built field by field rather than by stringifying the identity, because that
+ * compares key order too: two objects carrying identical access would differ
+ * whenever one was rebuilt with its keys in another sequence, and every
+ * refresh would then re-issue the cookie and re-render the app for nothing.
+ *
+ * Ordered, because the backend's order is what the switcher renders — a
+ * building moving up the list is a visible change even when nothing was gained
+ * or lost.
+ */
+function accessFingerprint(identity: AuthIdentity): string {
+  return JSON.stringify([
+    identity.panel,
+    identity.activeOrgId,
+    identity.activeUnitId,
+    identity.memberships.map((membership) => [
+      membership.orgId,
+      membership.orgName,
+      membership.orgAddress,
+      membership.isAdmin,
+      membership.units.map((unit) => [unit.membershipId, unit.unitId, unit.unit, unit.unitRole]),
+    ]),
+  ]);
+}
+
 export async function setActiveUnit(unitId: string): Promise<ActionResult> {
   const session = await getSession();
   if (!session) return { ok: false, message: "Your session has expired." };

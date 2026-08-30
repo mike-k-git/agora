@@ -15,6 +15,7 @@ import {
   ApiError,
   authenticate,
   claimInvite,
+  refreshAccess,
   switchOrganization,
   switchPanel,
   switchUnit,
@@ -83,6 +84,22 @@ export type AuthProvider = {
    * reason as the two above.
    */
   setActiveUnit(identity: AuthIdentity, unitId: string): Promise<AuthIdentity>;
+
+  /**
+   * Re-resolves the identity against nothing in particular — same panel, same
+   * building, same unit, freshly read.
+   *
+   * The session is a snapshot taken at sign-in, and the world moves: an
+   * administrator adds somebody to a unit, or withdraws a right, while that
+   * person is signed in. Reloading the page does not help, because the page is
+   * rendered from the cookie. This is what makes it help.
+   *
+   * Keeps the current scope where it still exists and falls back where it does
+   * not — `selectScope` already does exactly that, and a right withdrawn
+   * mid-session must move the viewer rather than leave them somewhere they can
+   * no longer be.
+   */
+  refreshAccess(identity: AuthIdentity): Promise<AuthIdentity>;
 };
 
 /**
@@ -124,6 +141,10 @@ const mockAuthProvider: AuthProvider = {
 
   async setActiveUnit(identity, unitId) {
     return switchUnit(identity, unitId);
+  },
+
+  async refreshAccess(identity) {
+    return refreshAccess(identity);
   },
 };
 
@@ -297,6 +318,20 @@ const coreAuthProvider: AuthProvider = {
       memberships,
       ...selectScope(memberships, {
         panel,
+        activeOrgId: identity.activeOrgId ?? undefined,
+        activeUnitId: identity.activeUnitId,
+      }),
+    };
+  },
+
+  async refreshAccess(identity) {
+    const memberships = await readAccess();
+
+    return {
+      ...identity,
+      memberships,
+      ...selectScope(memberships, {
+        panel: identity.panel,
         activeOrgId: identity.activeOrgId ?? undefined,
         activeUnitId: identity.activeUnitId,
       }),

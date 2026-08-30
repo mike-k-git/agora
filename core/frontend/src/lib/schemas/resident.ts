@@ -38,3 +38,27 @@ export const createUnitSchema = z.object({
 });
 
 export type CreateUnitValues = z.infer<typeof createUnitSchema>;
+
+/**
+ * Renaming a building, or correcting where it is.
+ *
+ * Both fields are optional and at least one is required, mirroring Core's
+ * `updateOrganizationBodySchema`: a `PATCH` that changes nothing is a mistake
+ * worth catching here rather than a round trip that answers 400.
+ *
+ * An address may be cleared and a name may not. Core's column is nullable for
+ * both, but a building with no name is one the switcher cannot sort or label,
+ * and nothing in the app can produce that state today.
+ */
+export const updateBuildingSchema = z
+  .object({
+    orgId: z.uuid(),
+    name: z.string().trim().min(1).max(255).optional(),
+    address: z.string().trim().max(255).nullable().optional(),
+  })
+  .refine((values) => values.name !== undefined || values.address !== undefined, {
+    message: "Change a name or an address.",
+    path: ["name"],
+  });
+
+export type UpdateBuildingValues = z.infer<typeof updateBuildingSchema>;

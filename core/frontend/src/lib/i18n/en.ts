@@ -193,6 +193,12 @@ export const en = {
     estateTenants: "Tenants",
     estatePeopleNote:
       "Counted by person, not by unit. Somebody who owns one unit and rents another is counted in both.",
+    estateEdit: "Edit",
+    estateEditTitle: "Building details",
+    estateEditDescription: "The name and address everyone in this building sees.",
+    estateName: "Name",
+    estateAddress: "Address",
+    estateAddressHint: "Leave empty to remove it.",
     estateInvites: "{count} invitation(s) waiting to be accepted.",
     activeMotions: "Motions you can vote on",
     activeMotionsEmpty: "No motions are open for your unit right now.",

@@ -322,6 +322,38 @@ export async function createOrgUnit(
 }
 
 /**
+ * Renames a building, or corrects where it is.
+ *
+ * The only write this app makes against the organization itself. Core's body is
+ * `{name?, address?}` and rejects an empty one, so the caller's schema requires
+ * at least one — and `address: null` is passed through rather than dropped,
+ * because clearing a wrong address is a real edit and omitting the key would
+ * silently keep it.
+ *
+ * Answers the summary rather than the organization, so the screen that made the
+ * change re-reads in one round trip instead of two.
+ */
+export async function updateOrganization(
+  membership: OrgMembership,
+  input: { name?: string; address?: string | null },
+  auth: { accessToken?: string },
+): Promise<EstateSummary> {
+  const path = orgPathOf(membership.orgId);
+
+  await proxyJson<unknown>(path, {
+    ...auth,
+    method: "PATCH",
+    body: JSON.stringify({
+      ...(input.name === undefined ? {} : { name: input.name }),
+      ...(input.address === undefined ? {} : { address: input.address }),
+    }),
+  });
+
+  const [summary] = await fetchEstateSummary([membership], auth);
+  return summary;
+}
+
+/**
  * What each administered building looks like, counted.
  *
  * Three reads per building, and they are the same three the directory already
@@ -357,8 +389,16 @@ export async function fetchEstateSummary(
         new Set(active.filter((row) => row.type === type).map(who).filter(Boolean)).size;
 
       return {
-        org: orgRefOf(membership, detail),
-        address: membership.orgAddress ?? detail.address,
+        // Core's answer wins over the session's copy, which is the opposite of
+        // the directory's rule and right here: this card is a live reading of
+        // the building, and it is where the name is edited. Preferring the
+        // cookie would show an administrator their old name back the moment
+        // they changed it.
+        org: { id: membership.orgId, name: detail.name ?? membership.orgName ?? "" },
+        // No fallback: a null address is a building that has none, not one
+        // whose address is unknown, so falling back to the session's copy would
+        // put a cleared address straight back on the screen.
+        address: detail.address,
         units: detail.units.length,
         occupiedUnits: occupied.size,
         vacantUnits: Math.max(0, detail.units.length - occupied.size),

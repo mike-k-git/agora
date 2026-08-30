@@ -130,6 +130,12 @@ export const api = {
 
   getDashboard: () => request<DashboardSummary>("/api/dashboard"),
   getEstate: () => request<EstateSummary[]>("/api/estate"),
+  updateBuilding: (input: { orgId: string; name?: string; address?: string | null }) =>
+    request<EstateSummary>("/api/estate", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
 
   getMotions: (scope: "active" | "past") =>
     request<MotionSummary[]>(`/api/motions?scope=${scope}`),

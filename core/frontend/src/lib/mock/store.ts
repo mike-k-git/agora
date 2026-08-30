@@ -332,6 +332,23 @@ export function switchPanel(identity: AuthIdentity, panel: Panel): AuthIdentity 
  * `selectScope`'s fallback: naming a unit somebody does not hold has to be a
  * refusal, not a silent landing somewhere else.
  */
+/**
+ * Re-reads the identity from the store, keeping the current scope.
+ *
+ * The store's mutations change `db` in place, so this is a genuine re-read: an
+ * account added to a unit a moment ago comes back holding it.
+ */
+export function refreshAccess(identity: AuthIdentity): AuthIdentity {
+  const account = db.accounts.find((a) => a.id === identity.userId);
+  if (!account) throw new ApiError(404, "Account not found.");
+
+  return buildIdentity(account, {
+    panel: identity.panel,
+    activeOrgId: identity.activeOrgId ?? undefined,
+    activeUnitId: identity.activeUnitId,
+  });
+}
+
 export function switchUnit(identity: AuthIdentity, unitId: string): AuthIdentity {
   const account = db.accounts.find((a) => a.id === identity.userId);
   if (!account) throw new ApiError(404, "Account not found.");
@@ -2007,6 +2024,31 @@ export function claimInvite(identity: AuthIdentity, token: string): AuthIdentity
  * "occupied" is "either seat filled" and a resident is a distinct account id.
  * The two implementations agree on the numbers, not on how they reach them.
  */
+/**
+ * Renames a building, or corrects where it is.
+ *
+ * Mirrors the Core path down to what it refuses: the viewer has to administer
+ * this particular building, and `address: null` clears while an omitted key
+ * leaves the value alone.
+ */
+export function updateBuilding(
+  scoped: ScopedViewer,
+  orgId: string,
+  changes: { name?: string; address?: string | null },
+): EstateSummary {
+  const viewer = viewerIn(scoped, orgId, "Building not found.");
+  requireCan(viewer, "building:edit");
+
+  const org = db.organizations.find((o) => o.id === orgId);
+  if (!org) throw new ApiError(404, "Building not found.");
+
+  if (changes.name !== undefined) org.name = changes.name;
+  if (changes.address !== undefined) org.address = changes.address;
+
+  const [summary] = estateSummary({ ...scoped, memberships: [membershipOf(scoped, orgId)] });
+  return summary;
+}
+
 export function estateSummary(scoped: ScopedViewer): EstateSummary[] {
   return acrossScope(scoped, (viewer) => {
     requireCan(viewer, "resident:view");

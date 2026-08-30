@@ -35,8 +35,9 @@ export type Capability =
   | "resident:view"
   | "resident:assign"
   | "resident:remove"
-  /* Administrative overview of a building */
-  | "admin:overview";
+  /* Administrative overview of a building, and its own details */
+  | "admin:overview"
+  | "building:edit";
 
 const RESIDENT: readonly Capability[] = [
   "motion:view",
@@ -61,6 +62,7 @@ const ADMIN: readonly Capability[] = [
   "resident:assign",
   "resident:remove",
   "admin:overview",
+  "building:edit",
 ];
 
 /**
@@ -126,6 +128,7 @@ const DENIED: Record<Capability, string> = {
   "resident:assign": "Only an administrator can assign a resident to a unit.",
   "resident:remove": "Only an administrator can remove a resident from a unit.",
   "admin:overview": "Administrator access required.",
+  "building:edit": "Only an administrator of this building can change its details.",
 };
 
 export function denialMessage(capability: Capability): string {

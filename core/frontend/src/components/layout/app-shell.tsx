@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 
 import { AppHeader } from "@/components/layout/app-header";
+import { SessionRefresh } from "@/components/layout/session-refresh";
 import { Sidebar } from "@/components/sidebar/sidebar";
 import { Button } from "@/components/ui/button";
 import { t } from "@/lib/i18n";
@@ -18,6 +19,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     // and the sidebar nav own their own scrolling. Without the fixed height the
     // sidebar grows to the page height and scrolls away with the content.
     <div className="flex h-dvh overflow-hidden">
+      <SessionRefresh />
+
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:text-primary-foreground"
