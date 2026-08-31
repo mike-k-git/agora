@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import cast
 
 import pytest
+from fastapi import status
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,34 +37,34 @@ async def test_lifecycle(client: AsyncClient, db_session: AsyncSession):
     motion_id = uuid.uuid4()
 
     payload: MotionPayload = {
-        "id": f"{motion_id!s}",
+        "id": f"{motion_id}",
         "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.45",
         "threshold": "0.5",
         "roster": [
             {
-                "user_id": f"{coowner_a!s}",
-                "unit_id": f"{shared_unit!s}",
+                "user_id": f"{coowner_a}",
+                "unit_id": f"{shared_unit}",
                 "weight": "2.5",
             },
             {
-                "user_id": f"{coowner_b!s}",
-                "unit_id": f"{shared_unit!s}",
+                "user_id": f"{coowner_b}",
+                "unit_id": f"{shared_unit}",
                 "weight": "2.5",
             },
             {
-                "user_id": f"{user_c!s}",
-                "unit_id": f"{single_unit_c!s}",
+                "user_id": f"{user_c}",
+                "unit_id": f"{single_unit_c}",
                 "weight": "1.0",
             },
             {
-                "user_id": f"{user_d!s}",
-                "unit_id": f"{single_unit_d!s}",
+                "user_id": f"{user_d}",
+                "unit_id": f"{single_unit_d}",
                 "weight": "1.0",
             },
             {
-                "user_id": f"{silent_user!s}",
-                "unit_id": f"{silent_unit!s}",
+                "user_id": f"{silent_user}",
+                "unit_id": f"{silent_unit}",
                 "weight": "1.0",
             },
         ],
@@ -73,62 +74,62 @@ async def test_lifecycle(client: AsyncClient, db_session: AsyncSession):
         "/motions/open", json=payload, headers=bearer(service_token())
     )
 
-    assert open_motion.status_code == 200
+    assert open_motion.status_code == status.HTTP_200_OK
 
     casts_coowner_a = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "no"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "no", "unit_id": str(shared_unit)},
         headers=bearer(user_token(coowner_a)),
     )
-    assert casts_coowner_a.status_code == 201
+    assert casts_coowner_a.status_code == status.HTTP_201_CREATED
 
     casts_user_c = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "yes"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes", "unit_id": str(single_unit_c)},
         headers=bearer(user_token(user_c)),
     )
-    assert casts_user_c.status_code == 201
+    assert casts_user_c.status_code == status.HTTP_201_CREATED
 
     casts_user_d = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "no"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "no", "unit_id": str(single_unit_d)},
         headers=bearer(user_token(user_d)),
     )
-    assert casts_user_d.status_code == 201
+    assert casts_user_d.status_code == status.HTTP_201_CREATED
 
     casts_coowner_b = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "yes"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes", "unit_id": str(shared_unit)},
         headers=bearer(user_token(coowner_b)),
     )
-    assert casts_coowner_b.status_code == 201
+    assert casts_coowner_b.status_code == status.HTTP_201_CREATED
 
     withdraw_user_d = await client.delete(
-        f"/motions/{motion_id!s}/ballots",
+        f"/motions/{motion_id}/ballots/{single_unit_d}",
         headers=bearer(user_token(user_d)),
     )
 
-    assert withdraw_user_d.status_code == 204
+    assert withdraw_user_d.status_code == status.HTTP_204_NO_CONTENT
 
     withdraw_coowner_b = await client.delete(
-        f"/motions/{motion_id!s}/ballots",
+        f"/motions/{motion_id}/ballots/{shared_unit}",
         headers=bearer(user_token(coowner_b)),
     )
 
-    assert withdraw_coowner_b.status_code == 204
+    assert withdraw_coowner_b.status_code == status.HTTP_204_NO_CONTENT
 
     recasts_coowner_a = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "yes"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes", "unit_id": str(shared_unit)},
         headers=bearer(user_token(coowner_a)),
     )
-    assert recasts_coowner_a.status_code == 201
+    assert recasts_coowner_a.status_code == status.HTTP_201_CREATED
 
     seal = await client.post(
-        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
     )
 
-    assert seal.status_code == 200, seal.text
+    assert seal.status_code == status.HTTP_200_OK, seal.text
 
     decision = await db_session.scalar(
         select(Decision).where(Decision.motion_id == motion_id)
@@ -142,16 +143,16 @@ async def test_lifecycle(client: AsyncClient, db_session: AsyncSession):
     assert decision.outcome == Outcome.passed
 
     unit_d_receipt = await client.get(
-        f"/motions/{motion_id!s}/receipt/{single_unit_d!s}",
+        f"/motions/{motion_id}/receipt/{single_unit_d}",
         headers=bearer(service_token()),
     )
-    assert unit_d_receipt.status_code == 404
+    assert unit_d_receipt.status_code == status.HTTP_404_NOT_FOUND
 
     published_roster = await client.get(
-        f"/motions/{motion_id!s}/roster", headers=bearer(service_token())
+        f"/motions/{motion_id}/roster", headers=bearer(service_token())
     )
 
-    assert published_roster.status_code == 200
+    assert published_roster.status_code == status.HTTP_200_OK
 
     published_roster_data = cast(RosterResponseBody, published_roster.json())
 
@@ -163,10 +164,10 @@ async def test_lifecycle(client: AsyncClient, db_session: AsyncSession):
     assert len(published_units) == 1
 
     tally = await client.get(
-        f"/motions/{motion_id!s}/tally", headers=bearer(service_token())
+        f"/motions/{motion_id}/tally", headers=bearer(service_token())
     )
 
-    assert tally.status_code == 200
+    assert tally.status_code == status.HTTP_200_OK
 
     tally_data = cast(TallyResponseBody, tally.json())
 
@@ -182,18 +183,18 @@ async def test_lifecycle(client: AsyncClient, db_session: AsyncSession):
     }
 
     no_receipt = await client.get(
-        f"/motions/{motion_id!s}/receipt/{silent_unit!s}",
+        f"/motions/{motion_id}/receipt/{silent_unit}",
         headers=bearer(service_token()),
     )
 
-    assert no_receipt.status_code == 404
+    assert no_receipt.status_code == status.HTTP_404_NOT_FOUND
 
     receipt = await client.get(
-        f"/motions/{motion_id!s}/receipt/{shared_unit!s}",
+        f"/motions/{motion_id}/receipt/{shared_unit}",
         headers=bearer(service_token()),
     )
 
-    assert receipt.status_code == 200
+    assert receipt.status_code == status.HTTP_200_OK
 
     receipt_data = cast(ReceiptResponseBody, receipt.json())
 

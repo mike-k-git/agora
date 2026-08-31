@@ -74,7 +74,7 @@ async def test_receipt_verifier_with_shell_oracle(
     motion_id = uuid.uuid4()
 
     payload = {
-        "id": f"{motion_id!s}",
+        "id": f"{motion_id}",
         "quorum_basis": "headcount",
         "quorum_threshold": "0.7",
         "threshold": "0.5",
@@ -109,46 +109,46 @@ async def test_receipt_verifier_with_shell_oracle(
     open_motion = await client.post(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
-    assert open_motion.status_code == 200
+    assert open_motion.status_code == status.HTTP_200_OK
 
     casts_coowner_a = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "yes"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes", "unit_id": str(SHARED_UNIT)},
         headers=bearer(user_token(COOWNER_A)),
     )
-    assert casts_coowner_a.status_code == 201
+    assert casts_coowner_a.status_code == status.HTTP_201_CREATED
 
     casts_user_c = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "yes"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes", "unit_id": str(SINGLE_UNIT_C)},
         headers=bearer(user_token(USER_C)),
     )
-    assert casts_user_c.status_code == 201
+    assert casts_user_c.status_code == status.HTTP_201_CREATED
 
     casts_user_d = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "no"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "no", "unit_id": str(SINGLE_UNIT_D)},
         headers=bearer(user_token(USER_D)),
     )
-    assert casts_user_d.status_code == 201
+    assert casts_user_d.status_code == status.HTTP_201_CREATED
 
     casts_coowner_b = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "yes"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes", "unit_id": str(SHARED_UNIT)},
         headers=bearer(user_token(COOWNER_B)),
     )
-    assert casts_coowner_b.status_code == 200
+    assert casts_coowner_b.status_code == status.HTTP_200_OK
 
     seal = await client.post(
-        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
     )
-    assert seal.status_code == 200, seal.text
+    assert seal.status_code == status.HTTP_200_OK, seal.text
 
     receipt = await client.get(
-        f"/motions/{motion_id!s}/receipt/{SINGLE_UNIT_D}",
+        f"/motions/{motion_id}/receipt/{SINGLE_UNIT_D}",
         headers=bearer(service_token()),
     )
-    assert receipt.status_code == 200
+    assert receipt.status_code == status.HTTP_200_OK
 
     proc = await asyncio.create_subprocess_exec(
         "bash",
@@ -184,7 +184,7 @@ async def test_full_flow(client: AsyncClient, db_session: AsyncSession):
     motion_id = uuid.uuid4()
 
     payload: MotionPayload = {
-        "id": f"{motion_id!s}",
+        "id": f"{motion_id}",
         "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.7",
         "threshold": "0.5",
@@ -221,41 +221,41 @@ async def test_full_flow(client: AsyncClient, db_session: AsyncSession):
         "/motions/open", json=payload, headers=bearer(service_token())
     )
 
-    assert open_motion.status_code == 200
+    assert open_motion.status_code == status.HTTP_200_OK
 
     casts_coowner_a = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "yes"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes", "unit_id": str(SHARED_UNIT)},
         headers=bearer(user_token(COOWNER_A)),
     )
-    assert casts_coowner_a.status_code == 201
+    assert casts_coowner_a.status_code == status.HTTP_201_CREATED
 
     casts_user_c = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "yes"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes", "unit_id": str(SINGLE_UNIT_C)},
         headers=bearer(user_token(USER_C)),
     )
-    assert casts_user_c.status_code == 201
+    assert casts_user_c.status_code == status.HTTP_201_CREATED
 
     casts_user_d = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "no"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "no", "unit_id": str(SINGLE_UNIT_D)},
         headers=bearer(user_token(USER_D)),
     )
-    assert casts_user_d.status_code == 201
+    assert casts_user_d.status_code == status.HTTP_201_CREATED
 
     casts_coowner_b = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "yes"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes", "unit_id": str(SHARED_UNIT)},
         headers=bearer(user_token(COOWNER_B)),
     )
-    assert casts_coowner_b.status_code == 200
+    assert casts_coowner_b.status_code == status.HTTP_200_OK
 
     seal = await client.post(
-        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
     )
 
-    assert seal.status_code == 200, seal.text
+    assert seal.status_code == status.HTTP_200_OK, seal.text
 
     decision = await db_session.scalar(
         select(Decision).where(Decision.motion_id == motion_id)
@@ -269,10 +269,10 @@ async def test_full_flow(client: AsyncClient, db_session: AsyncSession):
     assert decision.outcome == Outcome.passed
 
     published_roster = await client.get(
-        f"/motions/{motion_id!s}/roster", headers=bearer(service_token())
+        f"/motions/{motion_id}/roster", headers=bearer(service_token())
     )
 
-    assert published_roster.status_code == 200
+    assert published_roster.status_code == status.HTTP_200_OK
 
     published_roster_data = cast(RosterResponseBody, published_roster.json())
 
@@ -284,10 +284,10 @@ async def test_full_flow(client: AsyncClient, db_session: AsyncSession):
     assert len(published_units) == 1
 
     tally = await client.get(
-        f"/motions/{motion_id!s}/tally", headers=bearer(service_token())
+        f"/motions/{motion_id}/tally", headers=bearer(service_token())
     )
 
-    assert tally.status_code == 200
+    assert tally.status_code == status.HTTP_200_OK
 
     tally_data = cast(TallyResponseBody, tally.json())
 
@@ -303,18 +303,18 @@ async def test_full_flow(client: AsyncClient, db_session: AsyncSession):
     }
 
     no_receipt = await client.get(
-        f"/motions/{motion_id!s}/receipt/{SILENT_UNIT}",
+        f"/motions/{motion_id}/receipt/{SILENT_UNIT}",
         headers=bearer(service_token()),
     )
 
-    assert no_receipt.status_code == 404
+    assert no_receipt.status_code == status.HTTP_404_NOT_FOUND
 
     receipt = await client.get(
-        f"/motions/{motion_id!s}/receipt/{SINGLE_UNIT_D}",
+        f"/motions/{motion_id}/receipt/{SINGLE_UNIT_D}",
         headers=bearer(service_token()),
     )
 
-    assert receipt.status_code == 200
+    assert receipt.status_code == status.HTTP_200_OK
 
     receipt_data = cast(ReceiptResponseBody, receipt.json())
 
@@ -338,7 +338,7 @@ async def test_interleave_seal(
     motion_id = uuid.uuid4()
 
     payload: MotionPayload = {
-        "id": f"{motion_id!s}",
+        "id": f"{motion_id}",
         "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.7",
         "threshold": "0.5",
@@ -375,21 +375,21 @@ async def test_interleave_seal(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
 
-    assert open_motion.status_code == 200
+    assert open_motion.status_code == status.HTTP_200_OK
 
     casts_coowner_a = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "yes"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes", "unit_id": str(SHARED_UNIT)},
         headers=bearer(user_token(COOWNER_A)),
     )
-    assert casts_coowner_a.status_code == 201
+    assert casts_coowner_a.status_code == status.HTTP_201_CREATED
 
     casts_user_c = await client.post(
-        f"/motions/{motion_id!s}/ballots",
-        json={"choice": "yes"},
+        f"/motions/{motion_id}/ballots",
+        json={"choice": "yes", "unit_id": str(SINGLE_UNIT_C)},
         headers=bearer(user_token(USER_C)),
     )
-    assert casts_user_c.status_code == 201
+    assert casts_user_c.status_code == status.HTTP_201_CREATED
 
     async with sessionmaker_factory() as s1:
         motion_s1 = await lock_motion(motion_id=motion_id, session=s1)
@@ -397,21 +397,21 @@ async def test_interleave_seal(
 
         task = asyncio.create_task(
             client.post(
-                f"/motions/{motion_s1.id!s}/ballots",
-                json={"choice": "yes"},
+                f"/motions/{motion_s1.id}/ballots",
+                json={"choice": "yes", "unit_id": str(SINGLE_UNIT_D)},
                 headers=bearer(user_token(USER_D)),
             )
         )
 
         task_2 = asyncio.create_task(
             client.delete(
-                f"/motions/{motion_s1.id!s}/ballots",
+                f"/motions/{motion_s1.id}/ballots/{SINGLE_UNIT_C}",
                 headers=bearer(user_token(USER_C)),
             )
         )
 
         # tasks wait here on the motion row's FOR UPDATE, held by s1. each first
-        # takes FOR SHARE on its own roster row in get_voter_entry, which conflicts
+        # takes FOR SHARE on its own roster row in get_voter_entries, which conflicts
         # with nothing here, and holds it for the whole wait. this only proves there
         # is blocking. the 409 response below proves the ballot/withdraw was
         # rejected, not just delayed.
@@ -423,30 +423,30 @@ async def test_interleave_seal(
         await s1.commit()
 
         resp = await task
-        assert resp.status_code == 409
+        assert resp.status_code == status.HTTP_409_CONFLICT
 
         resp_2 = await task_2
-        assert resp_2.status_code == 409
+        assert resp_2.status_code == status.HTTP_409_CONFLICT
 
         seal = await client.post(
-            f"/motions/{motion_s1.id!s}/seal", headers=bearer(service_token())
+            f"/motions/{motion_s1.id}/seal", headers=bearer(service_token())
         )
 
-        assert seal.status_code == 200
+        assert seal.status_code == status.HTTP_200_OK
 
         no_receipt = await client.get(
-            f"/motions/{motion_s1.id!s}/receipt/{SINGLE_UNIT_D}",
+            f"/motions/{motion_s1.id}/receipt/{SINGLE_UNIT_D}",
             headers=bearer(service_token()),
         )
 
-        assert no_receipt.status_code == 404
+        assert no_receipt.status_code == status.HTTP_404_NOT_FOUND
 
         receipt = await client.get(
-            f"/motions/{motion_s1.id!s}/receipt/{SINGLE_UNIT_C}",
+            f"/motions/{motion_s1.id}/receipt/{SINGLE_UNIT_C}",
             headers=bearer(service_token()),
         )
 
-        assert receipt.status_code == 200
+        assert receipt.status_code == status.HTTP_200_OK
         assert receipt.json()["choice"] == "yes"
 
         assert len(await get_live_ballots(motion_id, db_session)) == 2
@@ -458,19 +458,19 @@ async def test_seal_twice(client: AsyncClient, contract: AsyncContract):
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
     payload: MotionPayload = {
-        "id": f"{motion_id!s}",
+        "id": f"{motion_id}",
         "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id!s}",
+                "user_id": f"{uuid.uuid4()}",
+                "unit_id": f"{unit_id}",
                 "weight": "2.5",
             },
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id2!s}",
+                "user_id": f"{uuid.uuid4()}",
+                "unit_id": f"{unit_id2}",
                 "weight": "1.0000",
             },
         ],
@@ -480,17 +480,17 @@ async def test_seal_twice(client: AsyncClient, contract: AsyncContract):
         "/motions/open", json=payload, headers=bearer(service_token())
     )
 
-    assert r.status_code == 200
+    assert r.status_code == status.HTTP_200_OK
 
     r2 = await client.post(
-        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
     )
-    assert r2.status_code == 200
+    assert r2.status_code == status.HTTP_200_OK
 
     r3 = await client.post(
-        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
     )
-    assert r3.status_code == 200
+    assert r3.status_code == status.HTTP_200_OK
 
     logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert r2.json() == r3.json()
@@ -509,19 +509,19 @@ async def test_crash_between_sealing_and_anchor(
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
     payload: MotionPayload = {
-        "id": f"{motion_id!s}",
+        "id": f"{motion_id}",
         "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id!s}",
+                "user_id": f"{uuid.uuid4()}",
+                "unit_id": f"{unit_id}",
                 "weight": "2.5",
             },
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id2!s}",
+                "user_id": f"{uuid.uuid4()}",
+                "unit_id": f"{unit_id2}",
                 "weight": "1.0000",
             },
         ],
@@ -531,7 +531,7 @@ async def test_crash_between_sealing_and_anchor(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
 
-    assert r.status_code == 200
+    assert r.status_code == status.HTTP_200_OK
 
     _ = await db_session.execute(
         update(Motion)
@@ -541,9 +541,9 @@ async def test_crash_between_sealing_and_anchor(
     await db_session.commit()
 
     r2 = await client.post(
-        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
     )
-    assert r2.status_code == 200
+    assert r2.status_code == status.HTTP_200_OK
 
     logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert len(logs) == 2
@@ -553,10 +553,10 @@ async def test_crash_between_sealing_and_anchor(
     ]
 
     r3 = await client.get(
-        f"/motions/{motion_id!s}/tally", headers=bearer(service_token())
+        f"/motions/{motion_id}/tally", headers=bearer(service_token())
     )
 
-    assert r3.status_code == 200
+    assert r3.status_code == status.HTTP_200_OK
     assert r3.json()["motion_id"] == str(motion_id)
     assert r3.json()["outcome"] == Outcome.no_quorum
     assert r2.json()["tx_hash"] == r3.json()["anchored_tx"]
@@ -589,19 +589,19 @@ async def test_anchor_succeeds_but_receipt_is_lost(
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
     payload: MotionPayload = {
-        "id": f"{motion_id!s}",
+        "id": f"{motion_id}",
         "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id!s}",
+                "user_id": f"{uuid.uuid4()}",
+                "unit_id": f"{unit_id}",
                 "weight": "2.5",
             },
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id2!s}",
+                "user_id": f"{uuid.uuid4()}",
+                "unit_id": f"{unit_id2}",
                 "weight": "1.0000",
             },
         ],
@@ -611,14 +611,14 @@ async def test_anchor_succeeds_but_receipt_is_lost(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
 
-    assert r.status_code == 200
+    assert r.status_code == status.HTTP_200_OK
 
     monkeypatch.setattr(real_chain, "commit", anchor_then_die)
 
     r2 = await client.post(
-        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
     )
-    assert r2.status_code == 200
+    assert r2.status_code == status.HTTP_200_OK
 
     logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert len(logs) == 2
@@ -652,19 +652,19 @@ async def test_broadcast_fails_then_retry_succeeds(
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
     payload: MotionPayload = {
-        "id": f"{motion_id!s}",
+        "id": f"{motion_id}",
         "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id!s}",
+                "user_id": f"{uuid.uuid4()}",
+                "unit_id": f"{unit_id}",
                 "weight": "2.5",
             },
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id2!s}",
+                "user_id": f"{uuid.uuid4()}",
+                "unit_id": f"{unit_id2}",
                 "weight": "1.0000",
             },
         ],
@@ -674,14 +674,14 @@ async def test_broadcast_fails_then_retry_succeeds(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
 
-    assert r.status_code == 200
+    assert r.status_code == status.HTTP_200_OK
 
     monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
 
     r2 = await client.post(
-        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
     )
-    assert r2.status_code == 503
+    assert r2.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert r2.json()["detail"] == "anchoring did not complete, motion is in 'sealing'"
 
     motion = await db_session.get(Motion, motion_id, populate_existing=True)
@@ -695,9 +695,9 @@ async def test_broadcast_fails_then_retry_succeeds(
     monkeypatch.setattr(real_chain, "commit", real_commit)
 
     r3 = await client.post(
-        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
     )
-    assert r3.status_code == 200
+    assert r3.status_code == status.HTTP_200_OK
 
     logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert len(logs) == 2
@@ -765,19 +765,19 @@ async def test_proof_row_conflict(
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
     payload: MotionPayload = {
-        "id": f"{motion_id!s}",
+        "id": f"{motion_id}",
         "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id!s}",
+                "user_id": f"{uuid.uuid4()}",
+                "unit_id": f"{unit_id}",
                 "weight": "2.5",
             },
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id2!s}",
+                "user_id": f"{uuid.uuid4()}",
+                "unit_id": f"{unit_id2}",
                 "weight": "1.0000",
             },
         ],
@@ -787,14 +787,14 @@ async def test_proof_row_conflict(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
 
-    assert r.status_code == 200
+    assert r.status_code == status.HTTP_200_OK
 
     monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
 
     r2 = await client.post(
-        f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
     )
-    assert r2.status_code == 200
+    assert r2.status_code == status.HTTP_200_OK
 
     logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert len(logs) == 2
@@ -827,19 +827,19 @@ async def test_concurrent_seals_anchor_once(
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
     payload: MotionPayload = {
-        "id": f"{motion_id!s}",
+        "id": f"{motion_id}",
         "quorum_basis": QuorumBasis.headcount,
         "quorum_threshold": "0.5",
         "threshold": "0.5",
         "roster": [
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id!s}",
+                "user_id": f"{uuid.uuid4()}",
+                "unit_id": f"{unit_id}",
                 "weight": "2.5",
             },
             {
-                "user_id": f"{uuid.uuid4()!s}",
-                "unit_id": f"{unit_id2!s}",
+                "user_id": f"{uuid.uuid4()}",
+                "unit_id": f"{unit_id2}",
                 "weight": "1.0000",
             },
         ],
@@ -848,14 +848,14 @@ async def test_concurrent_seals_anchor_once(
     r1 = await client.post(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
-    assert r1.status_code == 200
+    assert r1.status_code == status.HTTP_200_OK
 
     r2, r3 = await asyncio.gather(
-        client.post(f"/motions/{motion_id!s}/seal", headers=bearer(service_token())),
-        client.post(f"/motions/{motion_id!s}/seal", headers=bearer(service_token())),
+        client.post(f"/motions/{motion_id}/seal", headers=bearer(service_token())),
+        client.post(f"/motions/{motion_id}/seal", headers=bearer(service_token())),
     )
 
-    assert r2.status_code == r3.status_code == 200
+    assert r2.status_code == r3.status_code == status.HTTP_200_OK
     assert r2.json() == r3.json()
 
     logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
@@ -874,11 +874,16 @@ async def test_concurrent_seals_anchor_once(
 
 
 async def _cast(
-    *, client: AsyncClient, motion_id: uuid.UUID, user_id: uuid.UUID, choice: CastChoice
+    *,
+    client: AsyncClient,
+    motion_id: uuid.UUID,
+    user_id: uuid.UUID,
+    choice: CastChoice,
+    unit_id: uuid.UUID,
 ) -> httpx.Response:
     return await client.post(
         f"/motions/{motion_id}/ballots",
-        json={"choice": str(choice)},
+        json={"choice": str(choice), "unit_id": str(unit_id)},
         headers=bearer(user_token(user_id)),
     )
 
@@ -946,17 +951,29 @@ async def test_seal_refuses_a_roster_edited_after_open(
     assert open_motion.status_code == status.HTTP_200_OK
 
     cast_coowner_a_vote = await _cast(
-        client=client, motion_id=motion, user_id=COOWNER_A, choice=CastChoice.yes
+        client=client,
+        motion_id=motion,
+        user_id=COOWNER_A,
+        choice=CastChoice.yes,
+        unit_id=SHARED_UNIT,
     )
     assert cast_coowner_a_vote.status_code == status.HTTP_201_CREATED
 
     cast_user_c_vote = await _cast(
-        client=client, motion_id=motion, user_id=USER_C, choice=CastChoice.yes
+        client=client,
+        motion_id=motion,
+        user_id=USER_C,
+        choice=CastChoice.yes,
+        unit_id=SINGLE_UNIT_C,
     )
     assert cast_user_c_vote.status_code == status.HTTP_201_CREATED
 
     cast_user_d_vote = await _cast(
-        client=client, motion_id=motion, user_id=USER_D, choice=CastChoice.no
+        client=client,
+        motion_id=motion,
+        user_id=USER_D,
+        choice=CastChoice.no,
+        unit_id=SINGLE_UNIT_D,
     )
     assert cast_user_d_vote.status_code == status.HTTP_201_CREATED
 
@@ -1025,17 +1042,29 @@ async def test_seal_refuses_disagreeing_co_owner_weights(
     assert open_motion.status_code == status.HTTP_200_OK
 
     cast_coowner_a_vote = await _cast(
-        client=client, motion_id=motion, user_id=COOWNER_A, choice=CastChoice.yes
+        client=client,
+        motion_id=motion,
+        user_id=COOWNER_A,
+        choice=CastChoice.yes,
+        unit_id=SHARED_UNIT,
     )
     assert cast_coowner_a_vote.status_code == status.HTTP_201_CREATED
 
     cast_user_c_vote = await _cast(
-        client=client, motion_id=motion, user_id=USER_C, choice=CastChoice.yes
+        client=client,
+        motion_id=motion,
+        user_id=USER_C,
+        choice=CastChoice.yes,
+        unit_id=SINGLE_UNIT_C,
     )
     assert cast_user_c_vote.status_code == status.HTTP_201_CREATED
 
     cast_user_d_vote = await _cast(
-        client=client, motion_id=motion, user_id=USER_D, choice=CastChoice.no
+        client=client,
+        motion_id=motion,
+        user_id=USER_D,
+        choice=CastChoice.no,
+        unit_id=SINGLE_UNIT_D,
     )
     assert cast_user_d_vote.status_code == status.HTTP_201_CREATED
 
@@ -1098,17 +1127,29 @@ async def test_seal_unchanged_for_a_roster_matching_its_anchor(
     assert open_motion.status_code == status.HTTP_200_OK
 
     cast_coowner_a_vote = await _cast(
-        client=client, motion_id=motion, user_id=COOWNER_A, choice=CastChoice.yes
+        client=client,
+        motion_id=motion,
+        user_id=COOWNER_A,
+        choice=CastChoice.yes,
+        unit_id=SHARED_UNIT,
     )
     assert cast_coowner_a_vote.status_code == status.HTTP_201_CREATED
 
     cast_user_c_vote = await _cast(
-        client=client, motion_id=motion, user_id=USER_C, choice=CastChoice.yes
+        client=client,
+        motion_id=motion,
+        user_id=USER_C,
+        choice=CastChoice.yes,
+        unit_id=SINGLE_UNIT_C,
     )
     assert cast_user_c_vote.status_code == status.HTTP_201_CREATED
 
     cast_user_d_vote = await _cast(
-        client=client, motion_id=motion, user_id=USER_D, choice=CastChoice.no
+        client=client,
+        motion_id=motion,
+        user_id=USER_D,
+        choice=CastChoice.no,
+        unit_id=SINGLE_UNIT_D,
     )
     assert cast_user_d_vote.status_code == status.HTTP_201_CREATED
 

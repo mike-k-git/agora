@@ -47,26 +47,28 @@ async def latest_ballot(
     )
 
 
-async def get_voter_entry(
+async def get_voter_entries(
     motion_id: uuid.UUID, user_id: uuid.UUID, session: AsyncSession
-) -> RosterEntry:
+) -> dict[uuid.UUID, RosterEntry]:
     with translate_lock_timeout():
-        entry = await session.scalar(
-            select(RosterEntry)
-            .where(
-                RosterEntry.motion_id == motion_id,
-                RosterEntry.user_id == user_id,
-                ~select(ErasedSubject.subject_id)
-                .where(ErasedSubject.subject_id == user_id)
-                .exists(),
+        entries_result = (
+            await session.scalars(
+                select(RosterEntry)
+                .where(
+                    RosterEntry.motion_id == motion_id,
+                    RosterEntry.user_id == user_id,
+                    ~select(ErasedSubject.subject_id)
+                    .where(ErasedSubject.subject_id == user_id)
+                    .exists(),
+                )
+                .with_for_update(read=True)
             )
-            .with_for_update(read=True)
-        )
+        ).all()
 
-    if entry is None:
+    if not entries_result:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="voter is not authorized")
 
-    return entry
+    return {e.unit_id: e for e in entries_result}
 
 
 async def get_live_ballots(

@@ -44,7 +44,7 @@ from app.models import (
 from app.outcome import collapse, decide, quorum, tally
 from app.queries import (
     get_live_ballots,
-    get_voter_entry,
+    get_voter_entries,
     latest_ballot,
     leaf_of,
     lock_motion,
@@ -190,7 +190,8 @@ async def open_motion(
     except IntegrityError as exc:
         await session.rollback()
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, detail="duplicate user in roster"
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="duplicate user-unit in roster",
         ) from exc
 
     roster_entries = (
@@ -253,9 +254,16 @@ async def cast_ballot(
     motion: MotionDep,
 ) -> BallotReceipt:
 
-    entry = await get_voter_entry(
+    entries = await get_voter_entries(
         motion_id=motion_id, user_id=current_user.user_id, session=session
     )
+
+    entry = entries.get(body.unit_id)
+
+    if entry is None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="voter is not authorized for this unit"
+        )
 
     motion = await lock_motion(motion_id=motion.id, session=session)
 
@@ -300,16 +308,24 @@ async def cast_ballot(
 # It no longer counts toward quorum or the tally.
 
 
-@router.delete("/{motion_id}/ballots", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{motion_id}/ballots/{unit_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def withdraw(
     motion_id: uuid.UUID,
+    unit_id: uuid.UUID,
     session: SessionDep,
     current_user: CurrentUserDep,
     motion: MotionDep,
 ):
-    entry = await get_voter_entry(
+    entries = await get_voter_entries(
         motion_id=motion_id, user_id=current_user.user_id, session=session
     )
+
+    entry = entries.get(unit_id)
+
+    if entry is None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="voter is not authorized for this unit"
+        )
 
     motion = await lock_motion(motion_id=motion.id, session=session)
 

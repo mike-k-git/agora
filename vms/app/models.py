@@ -63,7 +63,7 @@ class Motion(Base):
 class RosterEntry(Base):
     __tablename__: str = "roster_entry"
     __table_args__: tuple[SchemaItem, ...] = (
-        UniqueConstraint("motion_id", "user_id", name="uc_roster_user_idempotency"),
+        UniqueConstraint("motion_id", "user_id", "unit_id", name="uc_roster_user_unit"),
         Index("ix_roster_entry_user_id", "user_id"),
     )
 
