@@ -50,7 +50,6 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("motion_id", sa.Uuid(), nullable=False),
         sa.Column("unit_id", sa.Uuid(), nullable=False),
-        sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column(
             "choice", sa.Enum("yes", "no", "withdrawn", name="choice"), nullable=False
         ),

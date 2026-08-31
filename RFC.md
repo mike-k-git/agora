@@ -405,7 +405,7 @@ I4 freezes a motion's eligible units and weights, not the Core-user identity
 copied into VMS for authorization. Already-committed VMS roster roots remain
 unchanged when that identity link is cleared because roster leaves contain only
 motion ID, unit ID, and weight. Likewise, ballot leaves, proofs, receipts,
-tallies, and decisions contain no Core-user identity; issue #35 removes the
+tallies, and decisions contain no Core-user identity; issue #35 removed the
 unused `ballot_event.user_id` column without changing those artifacts.
 
 A future Core roster-snapshot transaction must hold shared lifecycle locks for
@@ -472,7 +472,7 @@ VMS processes the command idempotently in one transaction. It records a
 durable erased-subject tombstone, clears every matching
 `roster_entry.user_id`, and retains each row's motion ID, unit ID, and weight.
 The prerequisite VMS migration makes that identity column nullable, adds a
-subject lookup index, and drops `ballot_event.user_id` under issue #35. Exact
+subject lookup index, and drops `ballot_event.user_id` (issue #35). Exact
 event replay returns `204`; conflicts return the machine-readable `409` reasons
 defined above. The tombstone also normalizes later or retried motion-open
 commands so an older roster command cannot reintroduce the erased subject. An

@@ -93,7 +93,6 @@ class BallotEvent(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     motion_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("motion.id"))
     unit_id: Mapped[uuid.UUID] = mapped_column()
-    user_id: Mapped[uuid.UUID] = mapped_column()
     choice: Mapped[Choice] = mapped_column(SAEnum(Choice, name="choice"))
     weight: Mapped[Decimal] = mapped_column(Numeric(10, 4))
     salt: Mapped[str] = mapped_column(String(255))
