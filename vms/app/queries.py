@@ -1,13 +1,23 @@
 import uuid
 from contextlib import contextmanager
+from decimal import Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.merkle import ballot_leaf, commitment
-from app.models import BallotEvent, Choice, ErasedSubject, Motion, RosterEntry
+from app.merkle import ballot_leaf, commitment, roster_leaf
+from app.models import (
+    BallotEvent,
+    Choice,
+    ErasedSubject,
+    Motion,
+    RosterCommitment,
+    RosterEntry,
+)
+from app.outcome import collapse
+from app.verify import verify_root
 
 LATEST_FIRST = (BallotEvent.seq.desc(),)
 
@@ -89,3 +99,54 @@ async def lock_motion(motion_id: uuid.UUID, session: AsyncSession) -> Motion:
     if motion is None:
         raise RuntimeError("MotionDep resolved this row in the same transaction")
     return motion
+
+
+async def verify_seal(
+    motion_id: uuid.UUID,
+    roster_anchor: bytes,
+    session: AsyncSession,
+) -> tuple[uuid.UUID, dict[uuid.UUID, Decimal]]:
+    roster_commitment = await session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+
+    # on-chain check with 409 first, motion is not opened
+    # db check with 500 second, data is tampered
+    # db check with 500 third, local and on-chain anchors disagree
+    if roster_anchor == bytes(32):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="no_roster_commitment")
+
+    if roster_commitment is None:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="no_roster_row"
+        )
+
+    if bytes.fromhex(roster_commitment.merkle_root) != roster_anchor:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="stored_anchor_disagrees",
+        )
+
+    roster_entries = (
+        await session.scalars(
+            select(RosterEntry).where(RosterEntry.motion_id == motion_id)
+        )
+    ).all()
+
+    try:
+        collapsed_units = collapse((e.unit_id, e.weight) for e in roster_entries)
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="roster_weights_disagree"
+        ) from exc
+
+    roster_leaves = [
+        roster_leaf(motion_id, unit_id, weight)
+        for unit_id, weight in collapsed_units.items()
+    ]
+    if not verify_root(roster_leaves, roster_anchor.hex()):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="roster_diverged_from_anchor",
+        )
+    return roster_commitment.id, collapsed_units

@@ -1,7 +1,9 @@
 import asyncio
+import contextlib
 import json
 import secrets
 import shutil
+import time
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -21,6 +23,7 @@ from web3.exceptions import BadFunctionCallOutput
 from web3.types import TxReceipt
 
 from app import chain as real_chain
+from app.config import ANCHOR_READ_TIMEOUT_SECONDS
 from app.deps import get_contract
 from app.main import app
 from app.merkle import merkle_root
@@ -1371,6 +1374,63 @@ async def test_seal_refuses_missing_commitment_row(
 
 
 @pytest.mark.usefixtures("chain")
+async def test_seal_refuses_motion_mid_open_broadcast(
+    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
+):
+    motion = uuid.uuid4()
+
+    roster: list[RosterEntryPayload] = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            delete(RosterCommitment).where(RosterCommitment.motion_id == motion)
+        )
+        _ = await editor.execute(
+            update(Motion)
+            .where(Motion.id == motion)
+            .values(motion_status=MotionStatus.anchoring)
+        )
+        _ = await editor.commit()
+
+    seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    assert seal.status_code == status.HTTP_409_CONFLICT
+    assert seal.json()["detail"] == "motion is not open"
+
+    async with sessionmaker_factory() as checker:
+        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
+        assert d is None
+
+
+@pytest.mark.usefixtures("chain")
 async def test_seal_refuses_missing_anchor_on_chain(
     client: AsyncClient,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
@@ -1527,3 +1587,191 @@ async def test_seal_refuses_provider_error(
 
         d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
         assert d is None
+
+
+async def test_seal_anchor_read_does_not_hold_motion_lock(
+    client: AsyncClient,
+    contract: AsyncContract,
+    monkeypatch: pytest.MonkeyPatch,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    motion = uuid.uuid4()
+
+    roster: list[RosterEntryPayload] = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    on_chain_roster_anchor = await real_chain.read_roster_anchor(contract, motion)
+
+    async def slow_read_roster_anchor(*args: object, **kwargs: object):
+        _ = args
+        _ = kwargs
+        started.set()
+        _ = await release.wait()
+        return on_chain_roster_anchor
+
+    monkeypatch.setattr(real_chain, "read_roster_anchor", slow_read_roster_anchor)
+
+    seal_task = asyncio.create_task(
+        client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    )
+    _ = await asyncio.wait_for(started.wait(), 0.2)
+
+    try:
+        async with sessionmaker_factory() as checker:
+            m = await asyncio.wait_for(
+                lock_motion(motion_id=motion, session=checker), 0.2
+            )
+            assert m.motion_status == MotionStatus.open
+            await checker.commit()
+
+        release.set()
+        r = await seal_task
+        assert r.status_code == 200
+    finally:
+        release.set()
+        with contextlib.suppress(Exception):
+            await seal_task
+
+
+@pytest.mark.usefixtures("chain")
+async def test_seal_returns_503_when_anchor_read_exceeds_timeout(
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    motion = uuid.uuid4()
+
+    roster: list[RosterEntryPayload] = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    async def hanging_read_roster_anchor(*args: object, **kwargs: object):
+        _ = args
+        _ = kwargs
+        _ = await asyncio.sleep(ANCHOR_READ_TIMEOUT_SECONDS + 2)
+
+    monkeypatch.setattr(real_chain, "read_roster_anchor", hanging_read_roster_anchor)
+
+    start = time.monotonic()
+    r = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    elapsed = time.monotonic() - start
+
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert elapsed < ANCHOR_READ_TIMEOUT_SECONDS + 1
+
+    async with sessionmaker_factory() as checker:
+        m = await checker.scalar(select(Motion).where(Motion.id == motion))
+        assert m is not None and m.motion_status == MotionStatus.open
+        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
+        assert d is None
+
+
+@pytest.mark.usefixtures("chain")
+async def test_seal_replay_answers_503_when_chain_unreachable(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    motion = uuid.uuid4()
+
+    roster: list[RosterEntryPayload] = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(COOWNER_B),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        },
+        {
+            "user_id": str(USER_C),
+            "unit_id": str(SINGLE_UNIT_C),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(USER_D),
+            "unit_id": str(SINGLE_UNIT_D),
+            "weight": "1.0",
+        },
+        {
+            "user_id": str(SILENT_USER),
+            "unit_id": str(SILENT_UNIT),
+            "weight": "1.0",
+        },
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    assert seal.status_code == status.HTTP_200_OK
+
+    async def unavailable_chain(*args: object, **kwargs: object) -> NoReturn:
+        _ = args
+        _ = kwargs
+        raise real_chain.ChainUnavailableError("roster anchor unreadable")
+
+    monkeypatch.setattr(real_chain, "read_roster_anchor", unavailable_chain)
+
+    r = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "chain_unavailable"
