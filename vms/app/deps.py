@@ -20,6 +20,24 @@ from app.config import USER_TOKEN_MAX_LIFETIME, TokenPolicy, settings
 from app.db import AsyncSessionLocal
 from app.models import Motion
 
+USER_BEARER = HTTPBearer(
+    auto_error=False,
+    scheme_name="UserToken",
+    bearerFormat="JWT",
+    description=f"iss: '{settings.issuer}', "
+    + f"aud: '{settings.user_token.audience_key}', "
+    + f"typ: '{settings.user_token.typ}', exp: int (required), sub: uuid (required)",
+)
+SERVICE_BEARER = HTTPBearer(
+    auto_error=False,
+    scheme_name="ServiceToken",
+    bearerFormat="JWT",
+    description=f"iss: '{settings.issuer}', "
+    + f"aud: '{settings.service_token.audience_key}'/"
+    + f"'{settings.erasure_token.audience_key}', "
+    + f"typ: '{settings.service_token.typ}', exp: int (required)",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class AppState:
@@ -91,24 +109,30 @@ CHALLENGE_INVALID_TOKEN = (
 )
 
 
-def require_bearer(
-    creds: Annotated[
-        HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
-    ],
-) -> HTTPAuthorizationCredentials:
-    if creds is None:
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            headers={"WWW-Authenticate": CHALLENGE_NO_CREDENTIAL},
-        )
-    return creds
+def require_bearer(bearer: HTTPBearer):
+    def _require_bearer(
+        creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    ):
+        if creds is None:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                headers={"WWW-Authenticate": CHALLENGE_NO_CREDENTIAL},
+            )
+        return creds
+
+    return _require_bearer
 
 
-type Creds = Annotated[HTTPAuthorizationCredentials, Depends(require_bearer)]
+type UserCreds = Annotated[
+    HTTPAuthorizationCredentials, Depends(require_bearer(USER_BEARER))
+]
+type ServiceCreds = Annotated[
+    HTTPAuthorizationCredentials, Depends(require_bearer(SERVICE_BEARER))
+]
 
 
 def _verify_token(
-    creds: Creds,
+    creds: HTTPAuthorizationCredentials,
     policy: TokenPolicy,
     key: EllipticCurvePublicKey,
     max_lifetime: timedelta | None = None,
@@ -137,7 +161,7 @@ class Caller:
     exp: datetime
 
 
-async def current_caller(request: Request, creds: Creds) -> Caller:
+async def current_caller(request: Request, creds: UserCreds) -> Caller:
     claims = _verify_token(
         creds,
         settings.user_token,
@@ -157,14 +181,14 @@ async def current_caller(request: Request, creds: Creds) -> Caller:
         ) from exc
 
 
-async def current_service(request: Request, creds: Creds) -> str:
+async def current_service(request: Request, creds: ServiceCreds) -> str:
     claims = _verify_token(
         creds, settings.service_token, app_state(request).service_key
     )
     return claims["sub"]
 
 
-async def current_erasure_caller(request: Request, creds: Creds) -> str:
+async def current_erasure_caller(request: Request, creds: ServiceCreds) -> str:
     claims = _verify_token(
         creds, settings.erasure_token, app_state(request).erasure_key
     )

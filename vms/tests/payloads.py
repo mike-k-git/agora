@@ -69,6 +69,29 @@ class BallotReceiptResponseBody(TypedDict):
     leaf_hash: str
 
 
+class SecurityScheme(TypedDict):
+    type: str
+    scheme: str
+    bearerFormat: str
+    description: str
+
+
+SecurityRequirement = dict[str, list[str]]
+
+
+class Operation(TypedDict):
+    security: list[SecurityRequirement]
+
+
+class Components(TypedDict):
+    securitySchemes: dict[str, SecurityScheme]
+
+
+class OpenAPISchema(TypedDict):
+    components: Components
+    paths: dict[str, dict[str, Operation]]
+
+
 def open_motion_payload(
     motion_id: uuid.UUID,
     *,
