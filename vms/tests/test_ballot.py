@@ -231,7 +231,7 @@ async def test_concurring_cast_is_noop(
     r_b = await client.post(
         f"/motions/{motion.id}/ballots",
         json={"choice": "yes", "unit_id": str(shared_unit)},
-        headers=bearer(user_token(user_a)),
+        headers=bearer(user_token(user_b)),
     )
 
     assert r_b.status_code == status.HTTP_200_OK

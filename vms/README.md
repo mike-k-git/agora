@@ -51,7 +51,7 @@ the values above instead.
 
 - POST /open
 - POST /{id}/ballots
-- DELETE /{id}/ballots
+- DELETE /{id}/ballots/{unit_id}
 - POST /{id}/seal
 - GET /{id}/{receipt,tally,roster}
 - GET /health
@@ -62,4 +62,3 @@ Full list is available at `/docs`.
 
 Run stack → root README (`make dev`)
 Host test suite → SETUP.md.
-

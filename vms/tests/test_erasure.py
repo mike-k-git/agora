@@ -18,7 +18,7 @@ from app.merkle import WEIGHT_QUANT
 from app.models import BallotEvent, Choice, Decision, ErasedSubject, Motion, RosterEntry
 from tests.auth_helpers import bearer, erasure_token, service_token, user_token
 from tests.conftest import MakeTombstone
-from tests.payloads import open_motion_payload
+from tests.payloads import RosterEntryPayload, open_motion_payload
 
 
 class PutErasure(Protocol):
@@ -1201,3 +1201,36 @@ async def test_event_id_conflict_leaves_a_raced_roster_row(
         ).all()
         assert len(raced_row) == 1
         assert raced_row[0].user_id == erased
+
+
+@pytest.mark.usefixtures("chain")
+async def test_open_422s_on_duplicate_pair_for_erased_subject(
+    client: AsyncClient,
+    put_erasure: PutErasure,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    motion_id, user, unit = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    erase = await put_erasure(subject_id=user, event_id=uuid.uuid4())
+    assert erase.status_code == status.HTTP_204_NO_CONTENT
+
+    payload = open_motion_payload(
+        motion_id, users=(user, uuid.uuid4()), units=(unit, uuid.uuid4())
+    )
+    payload["roster"].append(
+        RosterEntryPayload(user_id=str(user), unit_id=str(unit), weight="2.5")
+    )
+
+    open_motion = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+    assert open_motion.json()["detail"] == "duplicate user-unit in roster"
+
+    async with sessionmaker_factory() as checker:
+        rows = (
+            await checker.scalars(
+                select(RosterEntry).where(RosterEntry.motion_id == motion_id)
+            )
+        ).all()
+        assert rows == []

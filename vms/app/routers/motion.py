@@ -170,6 +170,13 @@ async def open_motion(
         return {"tx_hash": roster_commitment.anchored_tx}
 
     if is_new:
+        pairs = [(e.user_id, e.unit_id) for e in body.roster]
+        if len(set(pairs)) != len(pairs):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="duplicate user-unit in roster",
+            )
+
         if tombstoned:
             logger.warning(
                 "open command for motion %s named %d tombstoned subjects",
