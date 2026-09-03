@@ -84,7 +84,7 @@ app = FastAPI(
     title="VMS",
     summary="The voting engine microservice",
     description=DESCRIPTION,
-    version="0.2.0",
+    version="0.3.0",
     lifespan=lifespan,
 )
 
