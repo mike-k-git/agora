@@ -1,6 +1,7 @@
 import asyncio
 import uuid
 from collections.abc import Awaitable, Coroutine
+from copy import deepcopy
 from decimal import Decimal
 from typing import Callable, Protocol
 
@@ -15,7 +16,15 @@ from web3.providers import AsyncHTTPProvider
 
 from app.deps import CHALLENGE_INVALID_TOKEN
 from app.merkle import WEIGHT_QUANT
-from app.models import BallotEvent, Choice, Decision, ErasedSubject, Motion, RosterEntry
+from app.models import (
+    BallotEvent,
+    Choice,
+    Decision,
+    ErasedSubject,
+    Motion,
+    RosterCommitment,
+    RosterEntry,
+)
 from tests.auth_helpers import bearer, erasure_token, service_token, user_token
 from tests.conftest import MakeTombstone
 from tests.payloads import RosterEntryPayload, open_motion_payload
@@ -1234,3 +1243,63 @@ async def test_open_422s_on_duplicate_pair_for_erased_subject(
             )
         ).all()
         assert rows == []
+
+
+@pytest.mark.usefixtures("chain")
+async def test_reopen_422s_on_duplicate_pair_for_erased_subject(
+    client: AsyncClient,
+    put_erasure: PutErasure,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    motion_id, user, unit = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    payload = open_motion_payload(
+        motion_id, users=(user, uuid.uuid4()), units=(unit, uuid.uuid4())
+    )
+    open_motion = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == status.HTTP_200_OK
+    async with sessionmaker_factory() as s:
+        rows = (
+            await s.scalars(
+                select(RosterEntry).where(RosterEntry.motion_id == motion_id)
+            )
+        ).all()
+        before_rows = len(rows)
+        before_commit = await s.scalar(
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+        )
+        assert before_commit is not None
+        before_commit_root, before_commit_tx = (
+            before_commit.merkle_root,
+            before_commit.anchored_tx,
+        )
+
+    erase = await put_erasure(subject_id=user, event_id=uuid.uuid4())
+    assert erase.status_code == status.HTTP_204_NO_CONTENT
+
+    replay = deepcopy(payload)
+    replay["roster"].append(
+        RosterEntryPayload(user_id=str(user), unit_id=str(unit), weight="2.5")
+    )
+    replay_motion = await client.post(
+        "/motions/open", json=replay, headers=bearer(service_token())
+    )
+    assert replay_motion.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+    assert replay_motion.json()["detail"] == "duplicate user-unit in roster"
+
+    async with sessionmaker_factory() as s:
+        rows = (
+            await s.scalars(
+                select(RosterEntry).where(RosterEntry.motion_id == motion_id)
+            )
+        ).all()
+        after_rows = len(rows)
+        after_commit = await s.scalar(
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+        )
+        assert before_rows == after_rows
+        assert after_commit is not None
+        assert before_commit_root == after_commit.merkle_root
+        assert before_commit_tx == after_commit.anchored_tx

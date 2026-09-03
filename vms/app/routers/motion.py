@@ -8,7 +8,6 @@ from typing import cast
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError
 
 from app import chain
 from app.config import ANCHOR_READ_TIMEOUT_SECONDS, JWT_LEEWAY, settings
@@ -81,6 +80,13 @@ async def open_motion(
     if not body.roster:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail="empty roster"
+        )
+
+    pairs = [(e.user_id, e.unit_id) for e in body.roster]
+    if len(set(pairs)) != len(pairs):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="duplicate user-unit in roster",
         )
 
     try:
@@ -170,13 +176,6 @@ async def open_motion(
         return {"tx_hash": roster_commitment.anchored_tx}
 
     if is_new:
-        pairs = [(e.user_id, e.unit_id) for e in body.roster]
-        if len(set(pairs)) != len(pairs):
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="duplicate user-unit in roster",
-            )
-
         if tombstoned:
             logger.warning(
                 "open command for motion %s named %d tombstoned subjects",
@@ -192,14 +191,8 @@ async def open_motion(
                 weight=entry.weight,
             )
             session.add(roster_entry)
-    try:
-        await session.commit()
-    except IntegrityError as exc:
-        await session.rollback()
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="duplicate user-unit in roster",
-        ) from exc
+
+    await session.commit()
 
     roster_entries = (
         await session.scalars(
