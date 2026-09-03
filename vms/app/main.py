@@ -88,6 +88,20 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+def create_app(*, openapi_enabled: bool) -> FastAPI:
+    app = FastAPI(
+        title="VMS",
+        summary="The voting engine microservice",
+        description=DESCRIPTION,
+        version="0.2.0",
+        lifespan=lifespan,
+        openapi_url="/openapi.json" if openapi_enabled else None,
+    )
+    return app
+
+
+app = create_app(openapi_enabled=settings.openapi_enabled)
+
 app.include_router(motion.router)
 app.include_router(erasure.router)
 
