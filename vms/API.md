@@ -50,8 +50,12 @@ Failures:
 ## Error body
 
 FastAPI's default: `{"detail": "<string>"}` for every raised `HTTPException` below. Request
-validation – bad UUID, decimal out of bounds, unknown enum, missing field, forbidden extra field
-– is FastAPI's own 422 with `{"detail": [{"loc": …, "msg": …, "type": …}, …]}`.
+validation – bad UUID, decimal out of bounds, unknown enum, missing field – is FastAPI's own 422
+with `{"detail": [{"loc": …, "msg": …, "type": …}, …]}`.
+
+Only the erasure body rejects unknown fields. `AccountErased` sets `extra="forbid"`, so an
+unexpected key there is a 422. `MotionOpen`, `RosterRow` and `BallotCreate` ignore unknown keys,
+so an open or a cast carrying one succeeds and the key is dropped.
 
 `404 {"detail": "unknown motion"}` is raised by the shared motion lookup before any handler body
 runs, on every `/motions/{motion_id}/…` route.
@@ -65,6 +69,25 @@ Weights and tallies are `numeric(10,4)`; thresholds are `numeric(5,4)`. Requests
 number or a string. Responses serialize every decimal as a **string at scale 4** (`"2.5000"`),
 canonicalized through `canonical_weight` for the fields that pass through it (`Receipt.weight`,
 `RosterEntryRead.weight`).
+
+## Anchoring errors
+
+`open` and `seal` both write a root to the chain through the same routine, so both can return
+any of the following in addition to the errors listed under their own headings. The status
+depends on whether a retry can succeed: 503 says retry, 409 and 500 say a human must look.
+
+| Status | `detail` | Trigger |
+| --- | --- | --- |
+| 409 | `local root does not match on-chain root` | the chain already holds a different root for this motion and kind |
+| 409 | `motion already has a proof row with a different root` | the anchor landed, but a stored proof row disagrees with the root just computed |
+| 500 | `local root matches on-chain root but no Committed log found` | the roots agree but no `Committed` event exists to source a transaction hash |
+| 500 | `anchor transaction reverted` | the contract rejected the write |
+| 500 | `proof row conflict but no row found` | the proof insert conflicted and the conflicting row then could not be read back |
+| 503 | `anchor wallet has insufficient funds, motion is in '<status>'` | the anchor wallet cannot pay for the write; the motion is left in the named status |
+| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed for any other reason and no anchor was found on a re-read |
+
+The two 503 details interpolate the motion's status at the point of failure – `anchoring` for an
+open, `sealing` for a seal – so the caller can see what state the motion was left in.
 
 ---
 
@@ -102,11 +125,19 @@ repeated `(user_id, unit_id)` pair is rejected on every call, including an idemp
 | 422 | `duplicate user-unit in roster` | a `(user_id, unit_id)` pair appears twice |
 | 422 | `weight mismatch` | two roster rows name one `unit_id` with different weights |
 | 409 | `motion exists with different parameters` | `id` already open with a different `threshold`, `quorum_basis` or `quorum_threshold` |
-| 409 | `motion exists with different roster` | `id` already open with a different roster set |
+| 409 | `motion exists with different roster` | `id` already open with a roster that differs as a multiset of `(user_id, unit_id, weight)` |
 | 503 | `lock is not available` | row lock timeout |
+
+This route also returns the [anchoring errors](#anchoring-errors).
 
 The three body guards run in the order listed, before any database read, so a roster that is
 both duplicated and weight-mismatched reports `duplicate user-unit in roster`.
+
+The roster comparison counts rows rather than deduplicating them, so dropping or adding one of
+two erased co-owners of a unit is a 409. It compares identities after erasure has replaced them
+with `NULL`, so substituting one erased co-owner for another on the same unit at the same weight
+is accepted – once `user_id` is `NULL` the engine cannot tell those rows apart, and the roster
+commitment covers unit and weight, not identity.
 
 A `user_id` that has already been erased is accepted and its roster identity is stored as `NULL`;
 the open is logged, not refused.
@@ -193,6 +224,9 @@ Freeze voting, compute the outcome, anchor the sealed root. Service token. Idemp
 | 500 | `no_roster_row` | the chain has an anchor but the database has no `RosterCommitment` |
 | 500 | `stored_anchor_disagrees` | the stored `merkle_root` does not equal the on-chain anchor |
 | 500 | `decision does not exist for sealed motion` | status is `sealed` with no `Decision` row |
+| 503 | `lock is not available` | row lock timeout |
+
+This route also returns the [anchoring errors](#anchoring-errors).
 
 ---
 
@@ -399,7 +433,9 @@ No auth.
 - **To confirm with Core when a ballot client is built:** the cast and withdraw request and path
   shapes above, and whether `/tally` needs the decision signature (#34) before Core reads it. A
   reply on #34 or a new issue decides the second.
-- **Provider coverage:** `vms/tests/test_api_declaration.py` pins the claims in this file that
-  the runtime could contradict. The behaviour behind them is covered by `test_open.py`,
-  `test_ballot.py`, `test_seal.py`, `test_erasure.py`, `test_lifecycle.py`, `test_state.py`,
-  `test_auth.py`, `test_openapi_gate.py` and `test_health.py`.
+- **Provider coverage:** `vms/tests/test_api_declaration.py` pins the served version and the 405
+  on the retired withdrawal path. The rest of this file is pinned by the tests for the behaviour
+  it describes – `test_open.py`, `test_ballot.py`, `test_seal.py`, `test_erasure.py`,
+  `test_lifecycle.py`, `test_state.py`, `test_auth.py`, `test_openapi_gate.py` and
+  `test_health.py` – except the anchoring `detail` strings, which are asserted only where a test
+  already exercises that failure.

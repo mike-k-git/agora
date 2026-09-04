@@ -1,4 +1,4 @@
-# vms — voting engine
+# vms – voting engine
 
 The stateless-of-domain voting microservice. It receives a motion +
 roster from Core, anchors the roster on-chain, accepts ballots, seals, computes
@@ -41,22 +41,36 @@ the values above instead.
 
 ## Key design
 
-- **Two-token ES256 auth** — service token opens/seals/{reads}, user token casts/withdraws; verify-only.
-- **Merkle anchoring** — roster committed at open, ballots at seal; leaves are pseudonymous
+- **Two-token ES256 auth** – service token opens/seals/{reads}, user token casts/withdraws; verify-only.
+- **Merkle anchoring** – roster committed at open, ballots at seal; leaves are pseudonymous
   (`commitment = hash(unit_id, salt)`); independently checkable via `verifier.sh`.
-- **Co-ownership** — voting is per *unit*; multiple users → one unit → one collapsed weight.
-- **Determinism** — total order `(cast_at, seq)` yields a reproducible winner on ties.
+- **Co-ownership** – voting is per *unit*; multiple users → one unit → one collapsed weight.
+- **Determinism** – the live ballot for a unit is its highest `seq`, so a `cast_at` tie still
+  resolves to one reproducible winner.
 
 ## API
 
-- POST /open
-- POST /{id}/ballots
-- DELETE /{id}/ballots/{unit_id}
-- POST /{id}/seal
-- GET /{id}/{receipt,tally,roster}
-- GET /health
+| method | path |
+| --- | --- |
+| POST | /motions/open |
+| POST | /motions/{motion_id}/ballots |
+| DELETE | /motions/{motion_id}/ballots/{unit_id} |
+| POST | /motions/{motion_id}/seal |
+| GET | /motions/{motion_id}/receipt/{unit_id} |
+| GET | /motions/{motion_id}/tally |
+| GET | /motions/{motion_id}/roster |
+| GET | /motions/{motion_id} |
+| PUT | /internal/v1/account-erasures/{event_id} |
+| GET | /health |
 
-Full list is available at `/docs`.
+Full request and response contract, with every status code: [API.md](API.md).
+
+The service also publishes generated OpenAPI at `/openapi.json`, with Swagger UI at `/docs`,
+but only where `OPENAPI_ENABLED` is set. It is off by default and unset in production.
+
+Two version numbers, deliberately independent. `pyproject.toml` carries the vms package
+version. The `version` FastAPI reports in `/openapi.json` is the API contract's, and it moves
+when a request or response shape changes.
 
 ## Running & tests
 
