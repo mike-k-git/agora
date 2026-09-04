@@ -1314,8 +1314,9 @@ class ErasedCoowners(NamedTuple):
 
 @pytest_asyncio.fixture
 async def erased_coowners(
-    client: AsyncClient, put_erasure: PutErasure
+    chain: AsyncWeb3[AsyncHTTPProvider], client: AsyncClient, put_erasure: PutErasure
 ) -> ErasedCoowners:
+    _ = chain
     motion_id = uuid.uuid4()
     unit_shared, unit_other = uuid.uuid4(), uuid.uuid4()
     a, b, c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -1344,7 +1345,6 @@ async def erased_coowners(
     )
 
 
-@pytest.mark.usefixtures("chain")
 async def test_reopen_dropping_an_erased_coowner_is_409(
     erased_coowners: ErasedCoowners, client: AsyncClient
 ):
@@ -1353,12 +1353,11 @@ async def test_reopen_dropping_an_erased_coowner_is_409(
     replay["roster"] = [r for r in replay["roster"] if r["user_id"] != str(coowner_b)]
 
     r = await client.post("/motions/open", json=replay, headers=bearer(service_token()))
-    assert r.status_code == 409
+    assert r.status_code == status.HTTP_409_CONFLICT
     assert r.json()["detail"] == "motion exists with different roster"
 
 
-@pytest.mark.usefixtures("chain")
-async def test_reopen_adding_an_erased_coowner_is409(
+async def test_reopen_adding_an_erased_coowner_is_409(
     erased_coowners: ErasedCoowners, client: AsyncClient, put_erasure: PutErasure
 ):
     d = uuid.uuid4()
@@ -1377,7 +1376,6 @@ async def test_reopen_adding_an_erased_coowner_is409(
     assert r.json()["detail"] == "motion exists with different roster"
 
 
-@pytest.mark.usefixtures("chain")
 async def test_faithful_reopen_with_erased_coowners_is_idempotent(
     erased_coowners: ErasedCoowners, client: AsyncClient
 ):
@@ -1386,5 +1384,5 @@ async def test_faithful_reopen_with_erased_coowners_is_idempotent(
     r = await client.post(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
-    assert r.status_code == 200
+    assert r.status_code == status.HTTP_200_OK
     assert r.json()["tx_hash"] == tx_hash
