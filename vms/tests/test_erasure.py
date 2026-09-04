@@ -3,7 +3,7 @@ import uuid
 from collections.abc import Awaitable, Coroutine
 from copy import deepcopy
 from decimal import Decimal
-from typing import Callable, Protocol
+from typing import Callable, NamedTuple, Protocol
 
 import pytest
 import pytest_asyncio
@@ -27,7 +27,7 @@ from app.models import (
 )
 from tests.auth_helpers import bearer, erasure_token, service_token, user_token
 from tests.conftest import MakeTombstone
-from tests.payloads import RosterEntryPayload, open_motion_payload
+from tests.payloads import MotionPayload, RosterEntryPayload, open_motion_payload
 
 
 class PutErasure(Protocol):
@@ -1303,3 +1303,88 @@ async def test_reopen_422s_on_duplicate_pair_for_erased_subject(
         assert after_commit is not None
         assert before_commit_root == after_commit.merkle_root
         assert before_commit_tx == after_commit.anchored_tx
+
+
+class ErasedCoowners(NamedTuple):
+    payload: MotionPayload
+    tx_hash: str
+    coowner_b: uuid.UUID
+    unit_shared: uuid.UUID
+
+
+@pytest_asyncio.fixture
+async def erased_coowners(
+    client: AsyncClient, put_erasure: PutErasure
+) -> ErasedCoowners:
+    motion_id = uuid.uuid4()
+    unit_shared, unit_other = uuid.uuid4(), uuid.uuid4()
+    a, b, c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    payload = open_motion_payload(
+        motion_id, users=(a, c), units=(unit_shared, unit_other)
+    )
+    payload["roster"].append(
+        RosterEntryPayload(user_id=str(b), unit_id=str(unit_shared), weight="2.5")
+    )
+
+    first = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert first.status_code == status.HTTP_200_OK
+
+    for subject in (a, b):
+        erase = await put_erasure(subject_id=subject, event_id=uuid.uuid4())
+        assert erase.status_code == status.HTTP_204_NO_CONTENT
+
+    return ErasedCoowners(
+        payload=payload,
+        tx_hash=first.json()["tx_hash"],
+        coowner_b=b,
+        unit_shared=unit_shared,
+    )
+
+
+@pytest.mark.usefixtures("chain")
+async def test_reopen_dropping_an_erased_coowner_is_409(
+    erased_coowners: ErasedCoowners, client: AsyncClient
+):
+    payload, _tx_hash, coowner_b, _unit_shared = erased_coowners
+    replay = deepcopy(payload)
+    replay["roster"] = [r for r in replay["roster"] if r["user_id"] != str(coowner_b)]
+
+    r = await client.post("/motions/open", json=replay, headers=bearer(service_token()))
+    assert r.status_code == 409
+    assert r.json()["detail"] == "motion exists with different roster"
+
+
+@pytest.mark.usefixtures("chain")
+async def test_reopen_adding_an_erased_coowner_is409(
+    erased_coowners: ErasedCoowners, client: AsyncClient, put_erasure: PutErasure
+):
+    d = uuid.uuid4()
+    erase = await put_erasure(subject_id=d, event_id=uuid.uuid4())
+    assert erase.status_code == status.HTTP_204_NO_CONTENT
+
+    payload, _tx_hash, _coowner_b, unit_shared = erased_coowners
+
+    replay = deepcopy(payload)
+    replay["roster"].append(
+        RosterEntryPayload(user_id=str(d), unit_id=str(unit_shared), weight="2.5")
+    )
+
+    r = await client.post("/motions/open", json=replay, headers=bearer(service_token()))
+    assert r.status_code == status.HTTP_409_CONFLICT
+    assert r.json()["detail"] == "motion exists with different roster"
+
+
+@pytest.mark.usefixtures("chain")
+async def test_faithful_reopen_with_erased_coowners_is_idempotent(
+    erased_coowners: ErasedCoowners, client: AsyncClient
+):
+    payload, tx_hash, _coowner_b, _unit_shared = erased_coowners
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == 200
+    assert r.json()["tx_hash"] == tx_hash

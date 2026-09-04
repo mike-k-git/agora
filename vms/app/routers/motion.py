@@ -2,6 +2,7 @@ import asyncio
 import logging
 import secrets
 import uuid
+from collections import Counter
 from datetime import UTC, datetime
 from typing import cast
 
@@ -146,22 +147,22 @@ async def open_motion(
                 len(raced),
             )
 
-        old_roster = {
+        old_roster = Counter(
             (
                 None if e.user_id in tombstoned else e.user_id,
                 e.unit_id,
                 canonical_weight(e.weight),
             )
             for e in roster_entries
-        }
-        new_roster = {
+        )
+        new_roster = Counter(
             (
                 None if e.user_id in tombstoned else e.user_id,
                 e.unit_id,
                 canonical_weight(e.weight),
             )
             for e in body.roster
-        }
+        )
 
         if old_roster != new_roster:
             raise HTTPException(
