@@ -84,6 +84,7 @@ async def test_cast_ballot_user_not_on_roster(
     )
 
     assert r.status_code == status.HTTP_403_FORBIDDEN
+    assert r.json()["detail"] == "voter is not authorized"
 
 
 async def test_cast_ballot_auth_checked_first(client: AsyncClient):

@@ -2,8 +2,9 @@
 
 The complete external surface of the voting engine: every request shape, response shape and
 status code a caller builds against. It is written from the routers and `app/schemas.py` and is
-kept in step with them by hand; the running service also publishes a generated OpenAPI document
-at `/docs`.
+kept in step with them by hand. The running service also publishes a generated OpenAPI document
+at `/openapi.json`, with Swagger UI at `/docs`, but only where `OPENAPI_ENABLED` is true – the
+setting defaults to false, so this file is the surface a caller can always read.
 
 Adoption status is in the last section.
 
@@ -26,7 +27,7 @@ as the `alg:none` defence.
 | Token | Sent by | Guards |
 | --- | --- | --- |
 | user | a resident voting | `POST`/`DELETE` on `…/ballots…` |
-| service | Core | `open`, `seal`, and every `GET` read |
+| service | Core | `open`, `seal`, and every `GET` under `/motions` |
 | erasure | Core's erasure job | `PUT …/account-erasures/{event_id}` |
 
 Header: `Authorization: Bearer <jwt>`.
@@ -56,7 +57,7 @@ validation – bad UUID, decimal out of bounds, unknown enum, missing field, for
 runs, on every `/motions/{motion_id}/…` route.
 
 `503 {"detail": "lock is not available"}` is raised wherever a row lock times out (Postgres
-`55P03`) – on `open`, `cast`, `withdraw` and the erasure route.
+`55P03`) – on `open`, `cast`, `withdraw`, `seal` and the erasure route.
 
 ## Decimal encoding
 
@@ -95,7 +96,8 @@ repeated `(user_id, unit_id)` pair is rejected on every call, including an idemp
 
 | Status | `detail` | Trigger |
 | --- | --- | --- |
-| 401 | — | service token missing or invalid |
+| 401 | `Unauthorized` | no `Authorization` header |
+| 401 | `invalid_token` | the service token fails verification |
 | 422 | `empty roster` | `roster` is `[]` |
 | 422 | `duplicate user-unit in roster` | a `(user_id, unit_id)` pair appears twice |
 | 422 | `weight mismatch` | two roster rows name one `unit_id` with different weights |
@@ -140,9 +142,11 @@ written and the existing receipt is returned. This is the co-owner no-op.
 
 | Status | `detail` | Trigger |
 | --- | --- | --- |
-| 401 | — | user token missing or invalid |
+| 401 | `Unauthorized` | no `Authorization` header |
+| 401 | `invalid_token` | the user token fails verification |
 | 401 | `invalid_token` | token `exp + 30 s` is in the past, re-checked under the lock |
-| 403 | `voter is not authorized for this unit` | caller holds no roster row for `unit_id`, or caller is erased |
+| 403 | `voter is not authorized` | caller holds no roster row on this motion at all, an erased caller included |
+| 403 | `voter is not authorized for this unit` | caller holds roster rows on this motion, but none for `unit_id` |
 | 404 | `unknown motion` | no such `motion_id` |
 | 409 | `motion is not open` | motion status is not `open` |
 | 422 | list | `choice` invalid, `unit_id` missing or malformed |
@@ -160,8 +164,8 @@ toward quorum and tally, and the unit may cast again while the motion is open.
 **204**: withdrawal recorded, or nothing to do – the unit has no live ballot, or its latest
 ballot is already `withdrawn`. Both return 204.
 
-**Errors:** the same set as cast – 401 (both forms), 403 `voter is not authorized for this
-unit`, 404 `unknown motion`, 409 `motion is not open`, 503 `lock is not available`.
+**Errors:** the same set as cast – 401 (both forms), 403 in both details, 404 `unknown motion`,
+409 `motion is not open`, 503 `lock is not available`.
 
 ---
 
@@ -178,11 +182,12 @@ Freeze voting, compute the outcome, anchor the sealed root. Service token. Idemp
 
 | Status | `detail` | Trigger |
 | --- | --- | --- |
-| 401 | — | service token missing or invalid |
+| 401 | `Unauthorized` | no `Authorization` header |
+| 401 | `invalid_token` | the service token fails verification |
 | 404 | `unknown motion` | no such `motion_id` |
 | 503 | `chain_unavailable` | the on-chain roster-anchor read times out (3 s) or the chain is unreachable |
 | 409 | `motion is not open` | status is not one of `sealed`, `open`, `sealing` |
-| 409 | `no_roster_commitment` | the on-chain roster anchor is zero — the motion was never opened on chain |
+| 409 | `no_roster_commitment` | the on-chain roster anchor is zero – the motion was never opened on chain |
 | 409 | `roster_weights_disagree` | stored roster rows for one unit carry different weights |
 | 409 | `roster_diverged_from_anchor` | the roster rebuilt from the database does not hash to the on-chain anchor |
 | 500 | `no_roster_row` | the chain has an anchor but the database has no `RosterCommitment` |
@@ -221,7 +226,8 @@ anchor wallet's ES256 signature over the 32-byte sealed root.
 
 | Status | `detail` | Trigger |
 | --- | --- | --- |
-| 401 | — | service token missing or invalid |
+| 401 | `Unauthorized` | no `Authorization` header |
+| 401 | `invalid_token` | the service token fails verification |
 | 404 | `unknown motion` | no such `motion_id` |
 | 404 | `unit never voted or withdrew` | the unit has no live ballot in the sealed set |
 | 409 | `motion is not sealed` | status is not `sealed` |
@@ -282,7 +288,8 @@ returned. Service token.
 
 | Status | `detail` | Trigger |
 | --- | --- | --- |
-| 401 | — | service token missing or invalid |
+| 401 | `Unauthorized` | no `Authorization` header |
+| 401 | `invalid_token` | the service token fails verification |
 | 404 | `unknown motion` | no such `motion_id` |
 | 409 | `motion was not opened` | status is not one of `open`, `sealing`, `sealed` |
 | 500 | `no commitment for a motion` | no `RosterCommitment` row |
@@ -333,14 +340,15 @@ Idempotent on `event_id`.
 | `subjectId` | UUID | lowercase and hyphenated |
 | `erasedAt` | string | `YYYY-MM-DDTHH:MM:SS.sssZ`, a real datetime |
 
-**204**: recorded, or a replay of the same `event_id` with identical fields — the replay re-runs
+**204**: recorded, or a replay of the same `event_id` with identical fields – the replay re-runs
 the roster nulling and returns 204.
 
 **Errors:**
 
 | Status | `detail` | Trigger |
 | --- | --- | --- |
-| 401 | — | erasure token missing or invalid |
+| 401 | `Unauthorized` | no `Authorization` header |
+| 401 | `invalid_token` | the erasure token fails verification |
 | 409 | `subject_already_erased` | the subject is already erased under a different `event_id` |
 | 409 | `event_id_conflict` | this `event_id` exists with different field values |
 | 422 | `uuid must be lowercase and hyphenated` | `event_id` or `subjectId` not canonical |
@@ -359,7 +367,7 @@ weight and every ballot leaf are untouched.
 No auth.
 
 **200**: `{"status": "ok"}`.
-**503**: `{"detail": "vms-db unreachable"}` — the `SELECT 1` probe failed.
+**503**: `{"detail": "vms-db unreachable"}` – the `SELECT 1` probe failed.
 
 ---
 
@@ -377,12 +385,21 @@ No auth.
 
 ## Adoption status
 
-- **No consumer exists.** No Core or frontend code calls any route above. These shapes are the
-  engine's declaration, not a negotiated agreement, and no separate vms↔Core contract document
-  or ADR exists for them – this file is that record.
+- **One consumer, on one route.** Core calls the erasure sink from
+  `core/backend/src/modules/auth/vms-erasure-client.ts`, which `PUT`s to
+  `/internal/v1/account-erasures/{event_id}`. Nothing calls the motion routes – no Core or
+  frontend code casts, withdraws, opens, seals or reads a tally. Those shapes are the engine's
+  declaration, not a negotiated agreement, and no separate vms↔Core contract document or ADR
+  exists for them – this file is that record.
 - **Breaking changes in #119** (issue #36), against the previous engine surface: withdrawal moved
   from `DELETE /motions/{motion_id}/ballots` to `DELETE /motions/{motion_id}/ballots/{unit_id}`,
-  and `BallotCreate` gained a required `unit_id`. No compatibility route is kept — the old cast
-  shape is 422 and the old withdrawal path is 404.
-- **Provider coverage:** `vms/tests/test_open.py`, `test_ballot.py`, `test_seal.py`,
-  `test_erasure.py`, `test_lifecycle.py`, `test_state.py`, `test_auth.py`.
+  and `BallotCreate` gained a required `unit_id`. No compatibility route is kept. The old cast
+  shape is 422. The old withdrawal path answers **405**, not 404, because the cast route still
+  owns `/motions/{motion_id}/ballots` and only the method fails to match.
+- **To confirm with Core when a ballot client is built:** the cast and withdraw request and path
+  shapes above, and whether `/tally` needs the decision signature (#34) before Core reads it. A
+  reply on #34 or a new issue decides the second.
+- **Provider coverage:** `vms/tests/test_api_declaration.py` pins the claims in this file that
+  the runtime could contradict. The behaviour behind them is covered by `test_open.py`,
+  `test_ballot.py`, `test_seal.py`, `test_erasure.py`, `test_lifecycle.py`, `test_state.py`,
+  `test_auth.py`, `test_openapi_gate.py` and `test_health.py`.
