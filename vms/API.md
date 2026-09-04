@@ -1,10 +1,12 @@
 # vms HTTP API
 
+API version **0.3.0**, as reported by `/openapi.json`.
+
 The complete external surface of the voting engine: every request shape, response shape and
 status code a caller builds against. It is written from the routers and `app/schemas.py` and is
 kept in step with them by hand. The running service also publishes a generated OpenAPI document
-at `/openapi.json`, with Swagger UI at `/docs`, but only where `OPENAPI_ENABLED` is true – the
-setting defaults to false, so this file is the surface a caller can always read.
+at `/openapi.json`, with Swagger UI at `/docs` and ReDoc at `/redoc`, but only where `OPENAPI_ENABLED`
+is true – the setting defaults to false, so this file is the surface a caller can always read.
 
 Adoption status is in the last section.
 
@@ -301,8 +303,9 @@ for sealed motion`.
 
 ## GET /motions/{motion_id}/roster
 
-The frozen roster, collapsed to one row per unit, verified against its anchor before it is
-returned. Service token.
+The frozen roster, collapsed to one row per unit, rebuilt and checked against the stored
+roster root before it is returned. Service token. This route does not read the chain; the
+on-chain comparison happens at `seal`.
 
 **Path:** `motion_id` (UUID).
 
@@ -385,10 +388,10 @@ the roster nulling and returns 204.
 | 401 | `invalid_token` | the erasure token fails verification |
 | 409 | `subject_already_erased` | the subject is already erased under a different `event_id` |
 | 409 | `event_id_conflict` | this `event_id` exists with different field values |
-| 422 | `uuid must be lowercase and hyphenated` | `event_id` or `subjectId` not canonical |
-| 422 | `timestamp must be formatted as 2026-08-11T10:00:00.000Z` | `erasedAt` shape wrong |
-| 422 | `timestamp must be valid date time` | `erasedAt` shape right, value impossible |
-| 422 | list | `type` or `schemaVersion` wrong, or an extra field |
+| 422 | `list` | `event_id` or `subjectId` not canonical – `msg` is `Value error, uuid must be lowercase and hyphenated` |
+| 422 | `list` | `erasedAt` shape wrong – `msg` is `Value error, timestamp must be formatted as 2026-08-11T10:00:00.000Z` |
+| 422 | `list` | `erasedAt` shape right, value impossible – `msg` is `Value error, timestamp must be valid date time` |
+| 422 | `list` | `type` or `schemaVersion` wrong, or an extra field |
 | 503 | `lock is not available` | row lock timeout during the roster nulling |
 
 The hash-anchored vote survives an erasure. Only `roster_entry.user_id` is nulled; the unit, its
@@ -433,9 +436,10 @@ No auth.
 - **To confirm with Core when a ballot client is built:** the cast and withdraw request and path
   shapes above, and whether `/tally` needs the decision signature (#34) before Core reads it. A
   reply on #34 or a new issue decides the second.
-- **Provider coverage:** `vms/tests/test_api_declaration.py` pins the served version and the 405
-  on the retired withdrawal path. The rest of this file is pinned by the tests for the behaviour
-  it describes – `test_open.py`, `test_ballot.py`, `test_seal.py`, `test_erasure.py`,
-  `test_lifecycle.py`, `test_state.py`, `test_auth.py`, `test_openapi_gate.py` and
-  `test_health.py` – except the anchoring `detail` strings, which are asserted only where a test
-  already exercises that failure.
+- **Provider coverage:** `vms/tests/test_api_declaration.py` pins that the served version
+  equals the **0.3.0** declared above and the 405 on the retired withdrawal path.
+  `test_open.py`, `test_ballot.py`, `test_seal.py`, `test_erasure.py`, `test_lifecycle.py`,
+  `test_state.py`, `test_openapi_gate.py` and `test_health.py` pin the status
+  codes on the paths they exercise. Not every `detail` string above is asserted: the anchoring
+  details, the 401 bodies, `unknown motion`, and the roster and receipt 500s are documented from
+  the code, not from a test.
