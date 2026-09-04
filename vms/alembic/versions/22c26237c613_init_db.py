@@ -96,7 +96,9 @@ def upgrade() -> None:
             ["motion.id"],
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("motion_id", "user_id", name="uc_roster_user_idempotency"),
+        sa.UniqueConstraint(
+            "motion_id", "user_id", "unit_id", name="uc_roster_user_unit"
+        ),
     )
     op.create_index(
         op.f("ix_roster_entry_user_id"), "roster_entry", ["user_id"], unique=False

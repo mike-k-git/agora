@@ -96,11 +96,10 @@ def open_motion_payload(
     motion_id: uuid.UUID,
     *,
     users: tuple[uuid.UUID, uuid.UUID],
+    units: tuple[uuid.UUID, uuid.UUID],
     quorum_threshold: Decimal = DEFAULT_QUORUM_THRESHOLD,
     threshold: Decimal = DEFAULT_THRESHOLD,
 ) -> MotionPayload:
-    unit_id = uuid.uuid4()
-    unit_id2 = uuid.uuid4()
     return {
         "id": str(motion_id),
         "quorum_basis": QuorumBasis.headcount,
@@ -109,12 +108,12 @@ def open_motion_payload(
         "roster": [
             {
                 "user_id": str(users[0]),
-                "unit_id": str(unit_id),
+                "unit_id": str(units[0]),
                 "weight": "2.5",
             },
             {
                 "user_id": str(users[1]),
-                "unit_id": str(unit_id2),
+                "unit_id": str(units[1]),
                 "weight": "1.0000",
             },
         ],

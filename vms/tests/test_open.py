@@ -1,9 +1,11 @@
 import asyncio
 import uuid
+from copy import deepcopy
 from decimal import Decimal
 from typing import NoReturn, cast
 
 import pytest
+from fastapi import status
 from httpx import AsyncClient
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -20,7 +22,12 @@ from tests.merkle_helpers import (
     node,
     rebuild_roster_leaf,
 )
-from tests.payloads import MotionPayload, RosterResponseBody
+from tests.payloads import (
+    MotionPayload,
+    RosterEntryPayload,
+    RosterResponseBody,
+    open_motion_payload,
+)
 
 
 @pytest.mark.parametrize(
@@ -727,3 +734,60 @@ async def test_published_roster_refuses_disagreeing_weights(
     )
     assert published_roster.status_code == 500
     assert published_roster.json()["detail"] == "roster_weights_disagree"
+
+
+@pytest.mark.usefixtures("chain")
+async def test_reopen_422s_on_duplicate_user_unit_pair(
+    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
+):
+    motion_id, user, unit = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    payload = open_motion_payload(
+        motion_id, users=(user, uuid.uuid4()), units=(unit, uuid.uuid4())
+    )
+
+    first = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert first.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as s:
+        rows = (
+            await s.scalars(
+                select(RosterEntry).where(RosterEntry.motion_id == motion_id)
+            )
+        ).all()
+        before_rows = len(rows)
+        before_commit = await s.scalar(
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+        )
+        assert before_commit is not None
+        before_commit_root, before_commit_tx = (
+            before_commit.merkle_root,
+            before_commit.anchored_tx,
+        )
+
+    replay = deepcopy(payload)
+    replay["roster"].append(
+        RosterEntryPayload(user_id=str(user), unit_id=str(unit), weight="2.5")
+    )
+
+    second = await client.post(
+        "/motions/open", json=replay, headers=bearer(service_token())
+    )
+    assert second.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+    assert second.json()["detail"] == "duplicate user-unit in roster"
+
+    async with sessionmaker_factory() as s:
+        rows = (
+            await s.scalars(
+                select(RosterEntry).where(RosterEntry.motion_id == motion_id)
+            )
+        ).all()
+        after_rows = len(rows)
+        after_commit = await s.scalar(
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+        )
+        assert before_rows == after_rows
+        assert after_commit is not None
+        assert before_commit_root == after_commit.merkle_root
+        assert before_commit_tx == after_commit.anchored_tx

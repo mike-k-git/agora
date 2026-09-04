@@ -33,6 +33,7 @@ class CastChoice(enum.StrEnum):
 
 class BallotCreate(BaseModel):
     choice: CastChoice
+    unit_id: uuid.UUID
 
 
 class BallotReceipt(BaseModel):

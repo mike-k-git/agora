@@ -1,4 +1,4 @@
-# vms — voting engine
+# vms – voting engine
 
 The stateless-of-domain voting microservice. It receives a motion +
 roster from Core, anchors the roster on-chain, accepts ballots, seals, computes
@@ -12,9 +12,9 @@ the outcome per unit, and publishes independently verifiable receipts.
 
 ## How it fits the stack
 
-Sits behind Nginx at `/api/vms`. Core drives VMS using two authentication tokens:
-a **service token** for `open`, `seal`, and reads, and a **user token** for `cast`
-and `withdraw`.
+Sits behind Nginx at `/api/vms`. Core drives VMS with three ES256 tokens:
+a **service token** for `open`, `seal`, and the `GET`s, a **user token**
+for `cast` and `withdraw`, and an **erasure token** for the GDPR sink.
 
 VMS maintains its own PostgreSQL instance (`vms-db`) and anchors to an EVM chain
 using **Anvil** in development and **Avalanche Fuji** in production.
@@ -41,25 +41,42 @@ the values above instead.
 
 ## Key design
 
-- **Two-token ES256 auth** — service token opens/seals/{reads}, user token casts/withdraws; verify-only.
-- **Merkle anchoring** — roster committed at open, ballots at seal; leaves are pseudonymous
-  (`commitment = hash(unit_id, salt)`); independently checkable via `verifier.sh`.
-- **Co-ownership** — voting is per *unit*; multiple users → one unit → one collapsed weight.
-- **Determinism** — total order `(cast_at, seq)` yields a reproducible winner on ties.
+- **Three-token ES256 auth** – service token opens/seals/reads, user token casts/withdraws,
+  erasure token drives the GDPR sink; verify-only.
+- **Merkle anchoring** – roster committed at open (`leaf = hash(motion_id, unit_id, weight)`),
+  ballots at seal (`leaf = hash(motion_id, commitment, choice, weight)` with `commitment =
+  hash(unit_id, salt)`, so a ballot leaf names no unit); a ballot receipt is independently
+  checkable with `verifier.sh`.
+- **Co-ownership** – voting is per *unit*; multiple users → one unit → one collapsed weight.
+- **Determinism** – the live ballot for a unit is its highest `seq`, so a `cast_at` tie still
+  resolves to one reproducible winner.
 
 ## API
 
-- POST /open
-- POST /{id}/ballots
-- DELETE /{id}/ballots
-- POST /{id}/seal
-- GET /{id}/{receipt,tally,roster}
-- GET /health
+| method | path |
+| --- | --- |
+| POST | /motions/open |
+| POST | /motions/{motion_id}/ballots |
+| DELETE | /motions/{motion_id}/ballots/{unit_id} |
+| POST | /motions/{motion_id}/seal |
+| GET | /motions/{motion_id}/receipt/{unit_id} |
+| GET | /motions/{motion_id}/tally |
+| GET | /motions/{motion_id}/roster |
+| GET | /motions/{motion_id} |
+| PUT | /internal/v1/account-erasures/{event_id} |
+| GET | /health |
 
-Full list is available at `/docs`.
+Full request and response contract, with every status code: [API.md](API.md).
+
+The service also publishes generated OpenAPI at `/openapi.json`, with Swagger UI at `/docs`
+and ReDoc at `/redoc`, but only where `OPENAPI_ENABLED` is set. It is off by default and
+unset in production.
+
+Two version numbers, deliberately independent. `pyproject.toml` carries the vms package
+version. The `version` FastAPI reports in `/openapi.json` is the API contract's, and it moves
+when a request or response shape changes.
 
 ## Running & tests
 
 Run stack → root README (`make dev`)
 Host test suite → SETUP.md.
-

@@ -2,13 +2,13 @@ import asyncio
 import logging
 import secrets
 import uuid
+from collections import Counter
 from datetime import UTC, datetime
 from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError
 
 from app import chain
 from app.config import ANCHOR_READ_TIMEOUT_SECONDS, JWT_LEEWAY, settings
@@ -44,7 +44,7 @@ from app.models import (
 from app.outcome import collapse, decide, quorum, tally
 from app.queries import (
     get_live_ballots,
-    get_voter_entry,
+    get_voter_entries,
     latest_ballot,
     leaf_of,
     lock_motion,
@@ -81,6 +81,13 @@ async def open_motion(
     if not body.roster:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail="empty roster"
+        )
+
+    pairs = [(e.user_id, e.unit_id) for e in body.roster]
+    if len(set(pairs)) != len(pairs):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="duplicate user-unit in roster",
         )
 
     try:
@@ -140,22 +147,22 @@ async def open_motion(
                 len(raced),
             )
 
-        old_roster = {
+        old_roster = Counter(
             (
                 None if e.user_id in tombstoned else e.user_id,
                 e.unit_id,
                 canonical_weight(e.weight),
             )
             for e in roster_entries
-        }
-        new_roster = {
+        )
+        new_roster = Counter(
             (
                 None if e.user_id in tombstoned else e.user_id,
                 e.unit_id,
                 canonical_weight(e.weight),
             )
             for e in body.roster
-        }
+        )
 
         if old_roster != new_roster:
             raise HTTPException(
@@ -185,13 +192,8 @@ async def open_motion(
                 weight=entry.weight,
             )
             session.add(roster_entry)
-    try:
-        await session.commit()
-    except IntegrityError as exc:
-        await session.rollback()
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, detail="duplicate user in roster"
-        ) from exc
+
+    await session.commit()
 
     roster_entries = (
         await session.scalars(
@@ -253,9 +255,16 @@ async def cast_ballot(
     motion: MotionDep,
 ) -> BallotReceipt:
 
-    entry = await get_voter_entry(
+    entries = await get_voter_entries(
         motion_id=motion_id, user_id=current_user.user_id, session=session
     )
+
+    entry = entries.get(body.unit_id)
+
+    if entry is None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="voter is not authorized for this unit"
+        )
 
     motion = await lock_motion(motion_id=motion.id, session=session)
 
@@ -300,16 +309,24 @@ async def cast_ballot(
 # It no longer counts toward quorum or the tally.
 
 
-@router.delete("/{motion_id}/ballots", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{motion_id}/ballots/{unit_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def withdraw(
     motion_id: uuid.UUID,
+    unit_id: uuid.UUID,
     session: SessionDep,
     current_user: CurrentUserDep,
     motion: MotionDep,
 ):
-    entry = await get_voter_entry(
+    entries = await get_voter_entries(
         motion_id=motion_id, user_id=current_user.user_id, session=session
     )
+
+    entry = entries.get(unit_id)
+
+    if entry is None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="voter is not authorized for this unit"
+        )
 
     motion = await lock_motion(motion_id=motion.id, session=session)
 
