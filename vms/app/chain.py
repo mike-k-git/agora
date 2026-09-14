@@ -1,22 +1,22 @@
 """Connects to the chain, verifies the deployment at startup, and anchors.
 
-The wallet nonce is a shared local resource, so an in-memory lock serializes
-access to it. The lock covers the nonce read through broadcast. The
-receipt wait runs outside it.
+The wallet nonce is a shared local resource. An in-memory lock therefore
+serializes access to it. The lock covers the nonce read through the broadcast.
+The receipt wait runs outside the lock.
 
-This service assumes one instance per wallet. It does not coordinate
-instances: each must use its own wallet, and separate wallets have
+This service assumes one instance for each wallet. It does not coordinate
+instances. Each instance must use its own wallet. Separate wallets have
 independent nonce sequences.
 
-`verify` runs at startup and checks chain id, then deployed code, then
-`writer()`. A wrong chain explains an empty address, and calling `writer()`
-against an address with no code raises a web3 error naming two possible
-causes at once.
+`verify` runs at startup. It checks the chain id first, the deployed code
+second, and `writer()` third. A wrong chain explains an empty address. A
+call to `writer()` against an address with no code raises a web3 error, and
+that error names two possible causes at once.
 
-This module classifies failures and never retries them. `commit` raises
-`InsufficientFundsError` when the node reports insufficient funds, and
-`AnchorRevertedError` on a status-0 receipt; the caller picks the status
-code. No attempt count, backoff or nonce is stored anywhere.
+This module classifies a failure and never retries it. `commit` raises
+`InsufficientFundsError` when the node reports insufficient funds. `commit`
+raises `AnchorRevertedError` on a status-0 receipt. The caller picks the status
+code. This module stores no attempt count, no backoff and no nonce.
 """
 
 import asyncio
@@ -127,7 +127,7 @@ class Commit(Protocol):
         contract: AsyncContract,
         motion_id: uuid.UUID,
         kind: Kind,
-        root: bytes,
+        value: bytes,
         private_key: str,
         chain_id: int,
         /,
@@ -141,7 +141,7 @@ async def commit(
     contract: AsyncContract,
     motion_id: uuid.UUID,
     kind: Kind,
-    root: bytes,
+    commitment: bytes,
     private_key: str,
     chain_id: int,
     *,
@@ -152,7 +152,7 @@ async def commit(
     try:
         async with nonce_lock:
             tx = await contract.functions.commit(
-                subject_id, kind, root
+                subject_id, kind, commitment
             ).build_transaction(
                 {
                     "from": writer,
@@ -178,9 +178,9 @@ async def commit(
     on_chain_commitment = cast(
         bytes, await contract.functions.commitments(subject_id, kind).call()
     )
-    if on_chain_commitment != root:
+    if on_chain_commitment != commitment:
         raise RuntimeError(
-            f"could not verify anchoring, root: {root.hex()}, "
+            f"could not verify anchoring, commitment: {commitment.hex()}, "
             + f"on-chain: {on_chain_commitment.hex()}"
         )
     return receipt
@@ -207,5 +207,6 @@ async def read_roster_anchor(contract: AsyncContract, motion_id: uuid.UUID) -> b
         raise ChainUnavailableError("roster anchor unreadable") from exc
 
 
-# fails if Commit and commit drift apart; the stubs in tests/ replace one with the other
+# Fails when Commit and commit drift apart.
+# A stub in tests/ replaces one with the other.
 _: Commit = commit
