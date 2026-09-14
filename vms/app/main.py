@@ -68,16 +68,17 @@ async def lifespan(app: FastAPI):
 DESCRIPTION = """
 Cryptographically verifiable voting for condominium and HOA governance.
 
-Core hands this service a motion and a frozen roster. The service commits the
-roster to a Merkle root and anchors it on-chain, accepts ballots, seals them
-into a second anchored root, and computes the outcome per unit. Receipts and
-the published roster can be checked against the anchored roots without trusting
-this service's own answers.
+Core gives this service a motion and a frozen roster. The service commits
+the roster to a Merkle root and anchors that root on chain. It then accepts
+ballots, seals them into a decision digest, and computes the outcome for each
+unit. A caller can check a receipt and the published roster against the
+anchored commitments. Such a check needs no trust in the answers of this
+service.
 
-**Trust boundary.** Authentication is ES256 verify-only. This service holds
-Core's public keys and cannot mint tokens. It owns no identity and no
-eligibility rules: it trusts the roster it is given, and it counts votes per
-*unit*, not per person.
+**Trust boundary.** The authentication is ES256 and verify-only. This
+service holds the public keys of Core, and it cannot mint a token. It owns
+no identity and no eligibility rule. It trusts the roster that it is given.
+It counts a vote for each *unit*, and not for each person.
 """
 
 
@@ -86,7 +87,7 @@ def create_app(*, openapi_enabled: bool) -> FastAPI:
         title="VMS",
         summary="The voting engine microservice",
         description=DESCRIPTION,
-        version="0.3.0",
+        version="0.4.0",
         lifespan=lifespan,
         openapi_url="/openapi.json" if openapi_enabled else None,
     )
