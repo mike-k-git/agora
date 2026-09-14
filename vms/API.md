@@ -1,101 +1,113 @@
 # vms HTTP API
 
-API version **0.3.0**, as reported by `/openapi.json`.
+API version **0.4.0**, as reported by `/openapi.json`.
 
-The complete external surface of the voting engine: every request shape, response shape and
-status code a caller builds against. It is written from the routers and `app/schemas.py` and is
-kept in step with them by hand. The running service also publishes a generated OpenAPI document
-at `/openapi.json`, with Swagger UI at `/docs` and ReDoc at `/redoc`, but only where `OPENAPI_ENABLED`
-is true – the setting defaults to false, so this file is the surface a caller can always read.
+This file records the complete external surface of the voting engine. It gives every request shape,
+every response shape and every status code that a caller uses. It is written from the routers and
+from `app/schemas.py`. A maintainer keeps it in step with them by hand.
 
-Adoption status is in the last section.
+The running service also publishes a generated OpenAPI document at `/openapi.json`. Swagger UI is
+at `/docs` and ReDoc is at `/redoc`. The service publishes these three only when `OPENAPI_ENABLED`
+is true. The setting defaults to false. Therefore this file is the surface that a caller can
+always read.
+
+The last section gives the adoption status.
 
 ## Routing
 
 The edge serves vms under `/api/vms/`. `infra/nginx/nginx.conf` maps `location /api/vms/` to
-`proxy_pass http://vms/`, which strips the prefix, so the service sees the paths below with no
-`/api/vms` on the front. A browser calls `/api/vms/motions/<id>/tally`; the engine handles
+`proxy_pass http://vms/`. The map removes the prefix. The service therefore receives the paths
+below without `/api/vms`. A browser calls `/api/vms/motions/<id>/tally`. The engine handles
 `/motions/<id>/tally`.
 
-Two routers: `/motions/*` for the voting lifecycle and `/internal/v1/account-erasures/*` for the
-GDPR erasure sink. `/health` sits outside both.
+The engine has two routers: `/motions/*` serves the voting lifecycle. `/internal/v1/account-erasures/*`
+serves the GDPR erasure sink. `/health` belongs to neither router.
 
 ## Authentication
 
-Three bearer tokens, one per caller class. All are **ES256, verify-only** – the engine holds
-only the public keys and cannot mint a token. `JWT_ALGORITHMS` is pinned to `["ES256"]` in code
-as the `alg:none` defence.
+The engine accepts three bearer tokens, one for each caller class. All three are **ES256** and
+**verify-only**. The engine holds only the public keys. The engine cannot mint a token. The code
+pins `JWT_ALGORITHMS` to `["ES256"]` as the defence against `alg:none`.
 
 | Token | Sent by | Guards |
 | --- | --- | --- |
-| user | a resident voting | `POST`/`DELETE` on `…/ballots…` |
+| user | a resident who votes | `POST`/`DELETE` on `…/ballots…` |
 | service | Core | `open`, `seal`, and every `GET` under `/motions` |
 | erasure | Core's erasure job | `PUT …/account-erasures/{event_id}` |
 
-Header: `Authorization: Bearer <jwt>`.
+Send the token in the header: `Authorization: Bearer <jwt>`.
 
-Every token must carry `exp`, `iss`, `aud`, `sub`. The `typ` header must equal the policy's
-`typ`. `iss` must equal the configured issuer; `aud` must equal the policy's audience. Leeway on
-time checks is 30 s.
+Every token must carry `exp`, `iss`, `aud` and `sub`. The `typ` header must equal the `typ` of the
+policy. `iss` must equal the configured issuer. `aud` must equal the audience of the policy.
+The leeway on each time check is 30 s.
 
-The user token carries `iat` as well and its lifetime is bounded: `exp - iat` above 300 s is
-rejected. `cast` and `withdraw` re-check `exp + 30 s` against the wall clock after taking the row
-lock, so a token that expires mid-request fails there too.
+The user token carries `iat` as well. Its lifetime is limited. The engine rejects a user token
+whose `exp - iat` is more than 300 s. `cast` and `withdraw` take the row lock first. They then
+compare `exp + 30 s` against the wall clock again. A token that expires during the request therefore
+fails at that second check.
 
-Failures:
+The engine reports two authentication failures:
 
 | Condition | Status | `WWW-Authenticate` |
 | --- | --- | --- |
 | no `Authorization` header | 401 | `Bearer realm="voting-engine"` |
-| signature, claim, `typ`, lifetime or `sub` invalid | 401 | `Bearer realm="voting-engine", error="invalid_token", error_description="The access token is invalid"` |
+| invalid signature, claim, `typ`, lifetime or `sub` | 401 | `Bearer realm="voting-engine", error="invalid_token", error_description="The access token is invalid"` |
 
 ## Error body
 
-FastAPI's default: `{"detail": "<string>"}` for every raised `HTTPException` below. Request
-validation – bad UUID, decimal out of bounds, unknown enum, missing field – is FastAPI's own 422
-with `{"detail": [{"loc": …, "msg": …, "type": …}, …]}`.
+Every `HTTPException` below returns the FastAPI default body, `{"detail": "<string>"}`. FastAPI
+itself rejects an invalid request with 422 and the body `{"detail": [{"loc": …, "msg": …,
+"type": …}, …]}`. A bad UUID, a decimal out of bounds, an unknown enum value and a missing
+field are invalid requests.
 
-Only the erasure body rejects unknown fields. `AccountErased` sets `extra="forbid"`, so an
-unexpected key there is a 422. `MotionOpen`, `RosterRow` and `BallotCreate` ignore unknown keys,
-so an open or a cast carrying one succeeds and the key is dropped.
+Only the erasure body rejects an unknown field. `AccountErased` sets `extra="forbid"`. An unexpected
+key there is therefore a 422. `MotionOpen`, `RosterRow` and `BallotCreate` ignore an unknown key. An
+open or a cast that carries one succeeds, and the engine drops the key.
 
-`404 {"detail": "unknown motion"}` is raised by the shared motion lookup before any handler body
-runs, on every `/motions/{motion_id}/…` route.
+The shared motion lookup raises `404 {"detail": "unknown motion"}`. The lookup runs before the body
+of any handler, on every `/motions/{motion_id}/…` route.
 
-`503 {"detail": "lock is not available"}` is raised wherever a row lock times out (Postgres
-`55P03`) – on `open`, `cast`, `withdraw`, `seal` and the erasure route.
+A row lock timeout raises `503 {"detail": "lock is not available"}`. Postgres reports the timeout as
+`55P03`. The timeout can occur on `open`, `cast`, `withdraw`, `seal` and the erasure route.
 
 ## Decimal encoding
 
-Weights and tallies are `numeric(10,4)`; thresholds are `numeric(5,4)`. Requests may send a JSON
-number or a string. Responses serialize every decimal as a **string at scale 4** (`"2.5000"`),
-canonicalized through `canonical_weight` for the fields that pass through it (`Receipt.weight`,
-`RosterEntryRead.weight`).
+A weight is `numeric(10,4)`. A tally is `numeric(18,4)`. A threshold is `numeric(5,4)`. A tally sums
+weights. A tally therefore needs more width than any one weight.
+
+A requests may send a decimal as a JSON number or as a string. A response serializes **every** decimal
+as a **string at scale 4**, for example `"2.5000"`. The weight fields pass through `canonical_weight`. The
+thresholds and the tallies pass through `canonical_decimal`. The two functions are one function under
+two names, one name for each group of fields.
 
 ## Anchoring errors
 
-`open` and `seal` both write a root to the chain through the same routine, so both can return
-any of the following in addition to the errors listed under their own headings. The status
-depends on whether a retry can succeed: 503 says retry, 409 and 500 say a human must look.
+`open` and `seal` each write 32 bytes to the chain through the same routine. Each route can
+therefore return any error in the table below, in addition to the errors under its own heading.
+`open` writes the roster Merkle root. `seal` writes the decision digest.
+
+The status says whether a retry can succeed. 503 says that the caller can retry. 409 and 500 say
+that an operator must examine the motion.
 
 | Status | `detail` | Trigger |
 | --- | --- | --- |
-| 409 | `local root does not match on-chain root` | the chain already holds a different root for this motion and kind |
-| 409 | `motion already has a proof row with a different root` | the anchor landed, but a stored proof row disagrees with the root just computed |
-| 500 | `local root matches on-chain root but no Committed log found` | the roots agree but no `Committed` event exists to source a transaction hash |
+| 409 | `local commitment does not match on-chain commitment` | the chain already holds a different commitment for this motion and kind |
+| 409 | `motion already has a proof row with a different commitment` | the anchor landed, but a stored proof row disagrees with the commitment just computed |
+| 500 | `local commitment matches on-chain commitment but no Committed log found` | the commitments agree but no `Committed` event exists to source a transaction hash |
 | 500 | `anchor transaction reverted` | the contract rejected the write |
-| 500 | `proof row conflict but no row found` | the proof insert conflicted and the conflicting row then could not be read back |
-| 503 | `anchor wallet has insufficient funds, motion is in '<status>'` | the anchor wallet cannot pay for the write; the motion is left in the named status |
-| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed for any other reason and no anchor was found on a re-read |
+| 500 | `proof row conflict but no row found` | the proof insert conflicted and the engine could not read the conflicting row back |
+| 503 | `anchor wallet has insufficient funds, motion is in '<status>'` | the anchor wallet cannot pay for the write; the motion stays in the named status |
+| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed another reason and a re-read found no anchor |
 
-The two 503 details interpolate the motion's status at the point of failure – `anchoring` for an
-open, `sealing` for a seal – so the caller can see what state the motion was left in.
+The two 503 details include the status of the motion at the point of failure. An open reports
+`anchoring`. A seal reports `sealing`. The caller therefore learns the state in which the engine
+left the motion.
 
 ---
 
 ## POST /motions/open
 
-Open a motion and anchor its roster. Service token. Idempotent on `id`.
+Open a motion and anchor its roster. Send a service token. The route is idempotent on `id`.
 
 **Body** (`MotionOpen`):
 
@@ -110,11 +122,12 @@ Open a motion and anchor its roster. Service token. Idempotent on `id`.
 | `roster[].unit_id` | UUID | the unit that holds the vote |
 | `roster[].weight` | decimal | `> 0`, 4 dp |
 
-One account may hold several units – several rows with the same `user_id`, different `unit_id`.
-Several accounts may co-own one unit – several rows with the same `unit_id`, equal `weight`. A
-repeated `(user_id, unit_id)` pair is rejected on every call, including an idempotent re-open.
+One account may hold several units. Send one row for each unit, with the same `user_id` and a
+different `unit_id`. Several accounts may co-own one unit. Send one row for each account, with the
+same `unit_id` and an equal `weight`. The engine rejects a repeated`(user_id, unit_id)` pair on every
+call, including an idempotent re-open.
 
-**200** (`TxHash`): `{"tx_hash": "<hex>"}`. A repeat call with the same body returns the same
+**200** (`TxHash`): `{"tx_hash": "<hex>"}`. A repeated call with the same body returns the same
 `tx_hash`.
 
 **Errors:**
@@ -126,29 +139,35 @@ repeated `(user_id, unit_id)` pair is rejected on every call, including an idemp
 | 422 | `empty roster` | `roster` is `[]` |
 | 422 | `duplicate user-unit in roster` | a `(user_id, unit_id)` pair appears twice |
 | 422 | `weight mismatch` | two roster rows name one `unit_id` with different weights |
-| 409 | `motion exists with different parameters` | `id` already open with a different `threshold`, `quorum_basis` or `quorum_threshold` |
-| 409 | `motion exists with different roster` | `id` already open with a roster that differs as a multiset of `(user_id, unit_id, weight)` |
+| 409 | `motion exists with different parameters` | `id` is already open with a different `threshold`, `quorum_basis` or `quorum_threshold` |
+| 409 | `motion exists with different roster` | `id` is  already open with a roster that differs as a multiset of `(user_id, unit_id, weight)` |
+| 500 | `roster_weights_disagree` | the stored roster rows for one unit carry different weights |
+| 500 * | `could not verify roster digest signature` | the engine signed the roster digest and could not recover its own writer address from the signature |
 | 503 | `lock is not available` | row lock timeout |
+
+\* This error occurs before the anchor. The engine therefore leaves the motion unanchored, not
+half-committed.
 
 This route also returns the [anchoring errors](#anchoring-errors).
 
-The three body guards run in the order listed, before any database read, so a roster that is
-both duplicated and weight-mismatched reports `duplicate user-unit in roster`.
+The engine runs the three body guards in the order of the table, before any database read. A roster
+that has both a duplicate and a weight-mismatch therefore reports `duplicate user-unit in roster`.
 
-The roster comparison counts rows rather than deduplicating them, so dropping or adding one of
-two erased co-owners of a unit is a 409. It compares identities after erasure has replaced them
-with `NULL`, so substituting one erased co-owner for another on the same unit at the same weight
-is accepted – once `user_id` is `NULL` the engine cannot tell those rows apart, and the roster
-commitment covers unit and weight, not identity.
+The roster comparison counts the rows. It does not deduplicate them. The removal of one of two
+erased co-owners of a unit is therefore a 409, and the addition of one is a 409. The comparison
+reads the identities after an erasure has replaced them with `NULL`. The engine therefore accepts
+the substitution of one erased co-owner for another on the same unit at the same weight. Once
+`user_id` is `NULL`, the engine cannot distinguish those rows. The roster commitment covers the unit
+and the weight. It does not cover the identity.
 
-A `user_id` that has already been erased is accepted and its roster identity is stored as `NULL`;
-the open is logged, not refused.
+The engine accepts a `user_id` that it has already erased. It stores the roster identity of that row
+as `NULL`. It logs the open. It does not reject the open.
 
 ---
 
 ## POST /motions/{motion_id}/ballots
 
-Cast or change the ballot for one unit. User token.
+Cast or change the ballot for one unit. Send a user token.
 
 **Path:** `motion_id` (UUID).
 
@@ -156,20 +175,20 @@ Cast or change the ballot for one unit. User token.
 
 | Field | Type | Rule |
 | --- | --- | --- |
-| `choice` | enum | `yes` or `no` – no `abstain`, no `withdrawn` |
-| `unit_id` | UUID | required; the unit the caller is casting for |
+| `choice` | enum | `yes` or `no`. There is no `abstain` and no `withdrawn`. |
+| `unit_id` | UUID | required; the unit that the caller casts for |
 
-The caller must hold a roster row for `(motion_id, unit_id)`. Any co-owner casts the unit's
-single ballot. Unknown fields in the body are ignored.
+The caller must hold a roster row for `(motion_id, unit_id)`. Any co-owner casts the single ballot of
+the unit. The engine ignores an unknown field in the body.
 
-**201** (`BallotReceipt`): a new or changed ballot.
+**201** (`BallotReceipt`): the engine recorded a new ballot or a changed ballot.
 
 ```
 { "motion_id": UUID, "unit_id": UUID, "choice": "yes"|"no", "salt": "<hex>", "leaf_hash": "<hex>" }
 ```
 
-**200**, same body: the unit's latest live ballot already carries this `choice`. No new event is
-written and the existing receipt is returned. This is the co-owner no-op.
+**200**, with same body: the latest live ballot of the unit already carries this `choice`. The engine
+writes no new event and returns the existing receipt. This is the co-owner no-op.
 
 **Errors:**
 
@@ -177,38 +196,39 @@ written and the existing receipt is returned. This is the co-owner no-op.
 | --- | --- | --- |
 | 401 | `Unauthorized` | no `Authorization` header |
 | 401 | `invalid_token` | the user token fails verification |
-| 401 | `invalid_token` | token `exp + 30 s` is in the past, re-checked under the lock |
-| 403 | `voter is not authorized` | caller holds no roster row on this motion at all, an erased caller included |
-| 403 | `voter is not authorized for this unit` | caller holds roster rows on this motion, but none for `unit_id` |
+| 401 | `invalid_token` | `exp + 30 s` is in the past at the re-check under the lock |
+| 403 | `voter is not authorized` | the caller holds no roster row on this motion, and this includes an erased caller |
+| 403 | `voter is not authorized for this unit` | the caller holds roster rows on this motion, but none for `unit_id` |
 | 404 | `unknown motion` | no such `motion_id` |
-| 409 | `motion is not open` | motion status is not `open` |
-| 422 | list | `choice` invalid, `unit_id` missing or malformed |
+| 409 | `motion is not open` | the motion status is not `open` |
+| 422 | list | `choice` is invalid, or `unit_id` is missing or malformed |
 | 503 | `lock is not available` | row lock timeout |
 
 ---
 
 ## DELETE /motions/{motion_id}/ballots/{unit_id}
 
-Withdraw the unit's ballot from the live set. User token. A withdrawn ballot stops counting
-toward quorum and tally, and the unit may cast again while the motion is open.
+Withdraw the ballot of the unit from the live set. Send a user token. A withdrawn ballot does not
+count toward the quorum or the tally. The unit may cast again while the motion is open.
 
-**Path:** `motion_id` (UUID), `unit_id` (UUID). No body.
+**Path:** `motion_id` (UUID), `unit_id` (UUID). Send no body.
 
-**204**: withdrawal recorded, or nothing to do – the unit has no live ballot, or its latest
-ballot is already `withdrawn`. Both return 204.
+**204**: the engine recorded the withdrawal, or the engine had nothing to do. The unit has no live
+ballot, or the latest ballot of the unit is already `withdrawn`. Both cases return 204.
 
-**Errors:** the same set as cast – 401 (both forms), 403 in both details, 404 `unknown motion`,
-409 `motion is not open`, 503 `lock is not available`.
+**Errors:** the same set as cast. These are 401 in both forms, 403 in both details, 404 `unknown motion`,
+409 `motion is not open` and 503 `lock is not available`.
 
 ---
 
 ## POST /motions/{motion_id}/seal
 
-Freeze voting, compute the outcome, anchor the sealed root. Service token. Idempotent.
+Stop the voting, compute the outcome, and anchor the decision digest. Send a service token. The
+route is idempotent.
 
-**Path:** `motion_id` (UUID). No body.
+**Path:** `motion_id` (UUID). Send no body.
 
-**200** (`TxHash`): `{"tx_hash": "<hex>"}`. Re-sealing a `sealed` motion returns the stored
+**200** (`TxHash`): `{"tx_hash": "<hex>"}`. A second seal of a `sealed` motion returns the stored
 `decision.anchored_tx`.
 
 **Errors:**
@@ -218,15 +238,19 @@ Freeze voting, compute the outcome, anchor the sealed root. Service token. Idemp
 | 401 | `Unauthorized` | no `Authorization` header |
 | 401 | `invalid_token` | the service token fails verification |
 | 404 | `unknown motion` | no such `motion_id` |
-| 503 | `chain_unavailable` | the on-chain roster-anchor read times out (3 s) or the chain is unreachable |
-| 409 | `motion is not open` | status is not one of `sealed`, `open`, `sealing` |
-| 409 | `no_roster_commitment` | the on-chain roster anchor is zero – the motion was never opened on chain |
-| 409 | `roster_weights_disagree` | stored roster rows for one unit carry different weights |
-| 409 | `roster_diverged_from_anchor` | the roster rebuilt from the database does not hash to the on-chain anchor |
-| 500 | `no_roster_row` | the chain has an anchor but the database has no `RosterCommitment` |
+| 503 | `chain_unavailable` | the on-chain roster-anchor read times out at 3 s, or the chain is unreachable |
+| 409 | `motion is not open` | the status is not one of `sealed`, `open`, `sealing` |
+| 409 | `no_roster_commitment` | the on-chain roster anchor is zero, so nobody opened the motion on chain |
+| 409 | `roster_diverged_from_anchor` | the roster rebuilt from the database does not hash to the on-chain anchor. This includes a change to `threshold`, `quorum_basis` or `quorum_threshold` after `open`, because the anchored tree commits to them. |
+| 500 | `roster_weights_disagree` | the stored roster rows for one unit carry different weights |
+| 500 | `no_roster_row` | the chain holds an anchor but the database holds no `RosterCommitment` |
 | 500 | `stored_anchor_disagrees` | the stored `merkle_root` does not equal the on-chain anchor |
-| 500 | `decision does not exist for sealed motion` | status is `sealed` with no `Decision` row |
+| 500 | `decision does not exist for sealed motion` | the status is `sealed` and no `Decision` row exists |
+| 500 * | `could not verify decision digest signature` | the engine signed the decision digest and could not recover its own writer address from the signature |
 | 503 | `lock is not available` | row lock timeout |
+
+\* This error occurs before the anchor. The engine therefore leaves the motion unanchored, not
+half-committed.
 
 This route also returns the [anchoring errors](#anchoring-errors).
 
@@ -234,8 +258,8 @@ This route also returns the [anchoring errors](#anchoring-errors).
 
 ## GET /motions/{motion_id}/receipt/{unit_id}
 
-One unit's ballot plus its Merkle inclusion path into the sealed root. Service token. Sealed
-motions only.
+Get the ballot of one unit and its Merkle inclusion path into the sealed root. Send a service
+token. The route serves sealed motions only.
 
 **Path:** `motion_id` (UUID), `unit_id` (UUID).
 
@@ -245,18 +269,45 @@ motions only.
 {
   "motion_id": UUID,
   "unit_id": UUID,
-  "choice": "yes"|"no"|"withdrawn",
+  "choice": "yes"|"no",
   "weight": "<decimal string, 4 dp>",
   "salt": "<hex>",
   "leaf_index": int,
   "leaf_count": int,
   "merkle_path": ["<hex>", …],
-  "signed_root": { "root": "<hex>", "signature": "<hex>" }
+  "signed_decision": {
+    "primitive": "<hex>",
+    "signature": "<hex>",
+    "preimage_version": int
+  },
+  "sealed_root": "<hex>",
+  "roster_root": "<hex>",
+  "threshold": "<decimal string, 4 dp>",
+  "quorum_basis": "weight"|"headcount",
+  "quorum_threshold": "<decimal string, 4 dp>",
+  "tally_yes": "<decimal string, 4 dp>",
+  "tally_no": "<decimal string, 4 dp>",
+  "quorum_met": bool,
+  "outcome": "passed"|"failed"|"no_quorum"
 }
 ```
 
-`leaf_index` and `leaf_count` describe the ballot leaf set only. `signed_root.signature` is the
-anchor wallet's ES256 signature over the 32-byte sealed root.
+`leaf_index` and `leaf_count` describe the ballot leaf set only. The policy leaf of the roster tree
+is not in this tree.
+
+The nine fields from `sealed_root` to the end are the values that the decision digest covers.
+A caller can therefore rebuild `signed_decision.primitive` from the receipt alone, and can then
+compare it against the signature.
+
+`signed_decision.signature` is the **secp256k1** signature of the anchor wallet over that digest,
+under an EIP-191 envelope. It is not ES256. ES256 is the algorithm of the three bearer tokens
+above, and those tokens have no relation to the anchor wallet.
+
+Verification against the chain needs the contract address. The receipt does not carry that address,
+by design. See **What you need first** below.
+
+A unit whose last event was a withdrawal has no live ballot. `/receipt` therefore answers `404 unit
+never voted or withdrew`.
 
 **Errors:**
 
@@ -266,15 +317,17 @@ anchor wallet's ES256 signature over the 32-byte sealed root.
 | 401 | `invalid_token` | the service token fails verification |
 | 404 | `unknown motion` | no such `motion_id` |
 | 404 | `unit never voted or withdrew` | the unit has no live ballot in the sealed set |
-| 409 | `motion is not sealed` | status is not `sealed` |
-| 500 | `decision does not exist for sealed motion` | sealed with no `Decision` |
+| 409 | `motion is not sealed` | the status is not `sealed` |
+| 500 | `decision does not exist for sealed motion` | the motion is sealed and no `Decision` exists |
+| 500 | `roster root does not exist for sealed motion` | the motion is sealed and no `RosterCommitment` exists for the decision |
+| 500 | `could not verify decision digest signature` | the digest rebuilt from the stored row does not verify against the stored signature |
 | 500 | `rebuilt and provided root do not match` | the leaves rebuilt from the database do not hash to the stored sealed root |
 
 ---
 
 ## GET /motions/{motion_id}/tally
 
-The outcome. Service token. Sealed motions only.
+Get the outcome. Send a service token. The route serves sealed motions only.
 
 **Path:** `motion_id` (UUID).
 
@@ -289,23 +342,47 @@ The outcome. Service token. Sealed motions only.
   "quorum_met": bool,
   "sealed_root": "<hex>",
   "anchored_tx": "<hex>",
-  "sealed_at": "<ISO 8601 with offset>"
+  "sealed_at": "<ISO 8601 with offset>",
+  "signed_decision": {
+    "primitive": "<hex>",
+    "signature": "<hex>",
+    "preimage_version": int
+  },
+  "roster_root": "<hex>",
+  "threshold": "<decimal string, 4 dp>",
+  "quorum_basis": "weight"|"headcount",
+  "quorum_threshold": "<decimal string, 4 dp>"
+
 }
 ```
 
-This response carries no signature. `outcome`, the tallies and `quorum_met` are attested by
-nothing a caller can check without trusting the engine; issue #34 closes that.
+`signed_decision` covers every field above except `anchored_tx` and `sealed_at`. A caller rebuilds
+the digest from ten of those fields, from `signed_decision.preimage_version`, and from the constant
+`kind`. Recipe 1 lists those twelve members. The caller then recovers the signer from
+`signed_decision.signature`. A signature therefore attests `outcome`, the two tallies and `quorum_met`,
+and a caller can check that signature. The same digest is the value anchored under `SEALED_ROOT`, so
+the chain holds it as well.
+
+This route does not prove that the tallies match the ballots. Such a proof needs the ballot set,
+and no public route publishes the ballot set. A caller learns that the engine committed to this
+outcome before the anchor. A caller does not learn that the engine counted correctly. `/receipt`
+gives the proof for one ballot.
+
+The engine verifies the stored signature on every read of this route. It answers 500 rather than
+serve a decision that it cannot verify. It never signs at read time. The signature that it serves
+is the signature that it wrote at seal.
 
 **Errors:** 401; 404 `unknown motion`; 409 `motion is not sealed`; 500 `decision does not exist
-for sealed motion`.
+for sealed motion`; 500 `roster root does not exist for sealed motion`; 500 `could not verify
+decision digest signature`.
 
 ---
 
 ## GET /motions/{motion_id}/roster
 
-The frozen roster, collapsed to one row per unit, rebuilt and checked against the stored
-roster root before it is returned. Service token. This route does not read the chain; the
-on-chain comparison happens at `seal`.
+Get the frozen roster, collapsed to one row for each unit. The engine rebuilds the roster and
+compares it against the stored roster root before it returns the response. Send a service token.
+This route does not read the chain. The on-chain comparison happens at the `seal`.
 
 **Path:** `motion_id` (UUID).
 
@@ -315,11 +392,23 @@ on-chain comparison happens at `seal`.
 {
   "motion_id": UUID,
   "frozen_at": "<ISO 8601 with offset>",
-  "entries": [ { "unit_id": UUID, "weight": "<decimal string, 4 dp>" }, … ]
+  "entries": [ { "unit_id": UUID, "weight": "<decimal string, 4 dp>" }, … ],
+  "roster_root": "<hex>",
+  "signature": "<hex>",
+  "preimage_version": int,
+  "threshold": "<decimal string, 4 dp>",
+  "quorum_basis": "weight"|"headcount",
+  "quorum_threshold": "<decimal string, 4 dp>"
 }
 ```
 
-`entries` never carries `user_id` – the engine's roster reads are pseudonymous by unit.
+`/roster` carries `signature` over `roster_digest`, and carries `preimage_version`. Both are flat fields.
+This route has no nested `signed_decision`.
+
+The three policy scalars are inputs to the policy leaf. Publication of the three scalars is
+therefore what lets a caller rebuild the roster root without help.
+
+`entries` never carries `user_id`. The roster roster reads of the engine are pseudonymous, by unit.
 
 **Errors:**
 
@@ -328,17 +417,18 @@ on-chain comparison happens at `seal`.
 | 401 | `Unauthorized` | no `Authorization` header |
 | 401 | `invalid_token` | the service token fails verification |
 | 404 | `unknown motion` | no such `motion_id` |
-| 409 | `motion was not opened` | status is not one of `open`, `sealing`, `sealed` |
-| 500 | `no commitment for a motion` | no `RosterCommitment` row |
-| 500 | `roster_weights_disagree` | stored roster rows for one unit carry different weights |
+| 409 | `motion was not opened` | the status is not one of `open`, `sealing`, `sealed` |
+| 500 | `no commitment for a motion` | no `RosterCommitment` row exists |
+| 500 | `roster_weights_disagree` | the stored roster rows for one unit carry different weights |
 | 500 | `rebuilt and provided root do not match` | the roster rebuilt from the database does not hash to the stored root |
+| 500 | `could not verify roster digest signature` | the digest rebuilt from the stored row does not verify against the stored signature |
 
 ---
 
 ## GET /motions/{motion_id}
 
-Lifecycle status, plus a best-effort on-chain check while a transition is in flight. Service
-token.
+Get the lifecycle status. The response also carries a best-effort on-chain check while a transition
+is incomplete. Send a service token.
 
 **Path:** `motion_id` (UUID).
 
@@ -353,9 +443,11 @@ token.
 }
 ```
 
-`anchored_tx` reads from `Decision` for `sealing` and `sealed`, from `RosterCommitment`
-otherwise, and is `null` until the anchor lands. `on_chain` is populated only for `anchoring` and
-`sealing`, and stays `null` if the chain read fails.
+`anchored_tx` reads from `Decision` for the statuses `sealing` and `sealed`. It reads from `RosterCommitment`
+for the other statuses. It is `null` until the anchor lands.
+
+The engine populates `on_chain` for the statuses `anchoring` and `sealing` only. `on-chain` stays `null`
+when the chain read fails.
 
 **Errors:** 401; 404 `unknown motion`.
 
@@ -363,10 +455,10 @@ otherwise, and is `null` until the anchor lands. `on_chain` is populated only fo
 
 ## PUT /internal/v1/account-erasures/{event_id}
 
-Record a GDPR erasure and null the subject's `user_id` on every roster row. Erasure token.
-Idempotent on `event_id`.
+Record a GDPR erasure and null the `user_id` of the subject on every roster row. Send an erasure
+token. The route is idempotent on `event_id`.
 
-**Path:** `event_id` – a lowercase, hyphenated UUID. Uppercase is 422.
+**Path:** `event_id`, a lowercase and hyphenated UUID. An uppercase UUID is a 422.
 
 **Body** (`AccountErased`, camelCase field names, extra fields forbidden):
 
@@ -375,10 +467,10 @@ Idempotent on `event_id`.
 | `type` | string | exactly `core.account-erased.v1` |
 | `schemaVersion` | int | exactly `1` |
 | `subjectId` | UUID | lowercase and hyphenated |
-| `erasedAt` | string | `YYYY-MM-DDTHH:MM:SS.sssZ`, a real datetime |
+| `erasedAt` | string | `YYYY-MM-DDTHH:MM:SS.sssZ`, and a real datetime |
 
-**204**: recorded, or a replay of the same `event_id` with identical fields – the replay re-runs
-the roster nulling and returns 204.
+**204**: the engine recorded the erasure, or the request is a replay of the same `event_id` with
+identical fields. On a replay the engine runs the roster nulling again and returns 204.
 
 **Errors:**
 
@@ -386,25 +478,24 @@ the roster nulling and returns 204.
 | --- | --- | --- |
 | 401 | `Unauthorized` | no `Authorization` header |
 | 401 | `invalid_token` | the erasure token fails verification |
-| 409 | `subject_already_erased` | the subject is already erased under a different `event_id` |
+| 409 | `subject_already_erased` | the engine already erased the subject under a different `event_id` |
 | 409 | `event_id_conflict` | this `event_id` exists with different field values |
-| 422 | `list` | `event_id` or `subjectId` not canonical – `msg` is `Value error, uuid must be lowercase and hyphenated` |
-| 422 | `list` | `erasedAt` shape wrong – `msg` is `Value error, timestamp must be formatted as 2026-08-11T10:00:00.000Z` |
-| 422 | `list` | `erasedAt` shape right, value impossible – `msg` is `Value error, timestamp must be valid date time` |
-| 422 | `list` | `type` or `schemaVersion` wrong, or an extra field |
+| 422 | `list` | `event_id` or `subjectId` is not canonical. `msg` is `Value error, uuid must be lowercase and hyphenated` |
+| 422 | `list` | the shape of `erasedAt` is wrong. `msg` is `Value error, timestamp must be formatted as 2026-08-11T10:00:00.000Z` |
+| 422 | `list` | the shape of `erasedAt` is right and the value is impossible. `msg` is `Value error, timestamp must be valid date time` |
+| 422 | `list` | `type` or `schemaVersion` is wrong, or the body carries an extra field |
 | 503 | `lock is not available` | row lock timeout during the roster nulling |
 
-The hash-anchored vote survives an erasure. Only `roster_entry.user_id` is nulled; the unit, its
-weight and every ballot leaf are untouched.
+The hash-anchored vote survives an erasure. The engine nulls `roster_entry.user_id` only. It does not
+change the unit, the weight of the unit, or any ballot leaf.
 
 ---
 
 ## GET /health
 
-No auth.
+The route needs no token.
 
-**200**: `{"status": "ok"}`.
-**503**: `{"detail": "vms-db unreachable"}` – the `SELECT 1` probe failed.
+**200**: `{"status": "ok"}`. **503**: `{"detail": "vms-db unreachable"}`. The `SELECT 1` probe failed.
 
 ---
 
@@ -420,26 +511,313 @@ No auth.
 
 ---
 
+## Verifying a decision
+
+This section gives three recipes. Recipe 1 and recipe 2 check a receipt from `/receipt`. Recipe 3
+checks the roster from `/roster`. Recipe 2 is the only recipe that reads the chain.
+
+Recipe 1 needs keccak and secp256k1 for the signature. Recipe 2 and recipe 3 need `sha256` only.
+
+### What you need first
+
+Get three values before you start. The service gives none of them. The three values are the
+**chain id**, the **anchor contract address**, and the address that `writer()` returns from that contract.
+Ask the operator of the deployment for all three.
+
+| Deployment | Chain id | Contract |
+| --- | --- | --- |
+| local (`make dev`) | 31337 | `0x5FbDB2315678afecb367f032d93F642f64180aa3` |
+| Avalanche Fuji | 43113 | `0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` |
+
+The receipt does not carry the address, by design. A receipt that named the contract would let the
+service name a contract that the service controls. The service could then write any digest into
+that contract and satisfy its own check. Such a chain read proves nothing.
+
+The chain id is necessary for the same reason. Anvil gives the same deterministic address on
+every local chain. An address alone therefore does not identify a deployment.
+
+`writer()` has the selector `0x453a2abc`. It returns the one address from which the contract accepts
+a write. Recover a signature to this address. Never recover a signature to an address that arrived
+in a response.
+
+### 1 – Rebuild the decision digest
+
+`signed_decision.primitive` is the `sha256` of twelve ABI-encoded values, in this order.
+
+| # | Value | ABI type |
+| --- | --- | --- |
+| 1 | `motion_id` | `bytes32` |
+| 2 | kind – `1` for the seal slot | `uint8` |
+| 3 | `signed_decision.preimage_version` | `uint16` |
+| 4 | `roster_root` | `bytes32` |
+| 5 | `sealed_root` | `bytes32` |
+| 6 | `threshold` | `uint64` |
+| 7 | `quorum_basis` | `bytes32` |
+| 8 | `quorum_threshold` | `uint64` |
+| 9 | `tally_yes` | `uint64` |
+| 10 | `tally_no` | `uint64` |
+| 11 | `quorum_met` | `bool` |
+| 12 | `outcome` | `bytes32` |
+
+All twelve types have a fixed width. The encoding is therefore simple. It is twelve 32-byte words
+in sequence, 384 bytes in total. It has no offset and no length prefix.
+
+Four conversions cover the whole table.
+
+- A **uuid** is its 16 raw bytes, with NUL padding on the right to 32 bytes.
+- An **enum value** is its UTF-8 bytes, with NUL padding on the right to 32 bytes. `"headcount"` gives
+  `68656164636f756e74` and then 46 zeros.
+- A **decimal** is a string with exactly four fractional digits. Multiply it by 10^4 and write the
+  result as an integer. `"2.5000"` becomes `25000`.
+- A **bool** is one word that holds `0` or `1`.
+
+Three rules govern that decimal. A verifier that skips one of the three accepts a receipt that this
+engine never produced.
+
+Reject a string that does not match `^[0-9]+\.[0-9]{4}$`. The scale is always four. The engine does
+not produce a value with three fractional digits or with five.
+
+Parse the number. Never delete the separator. Deletion of the `.` from `"250.00"` also gives
+`25000`. A receipt that shows `"250.00"` then verifies against a signature that covers `"2.5000"`.
+The digest cannot distinguish the two values.
+
+Reject a scaled value of 2^64 or more. Rows 6, 8, 9 and 10 are `uint64` words. A larger value has no
+encoding there.
+
+Hash those 384 bytes with `sha256`. The result must equal `signed_decision.primitive`.
+
+Now check the signature. `signed_decision.signature` is 65 bytes of secp256k1 over the EIP-191
+envelope of the digest. That envelope is `keccak("\x19Ethereum Signed Message:\n32" || digest)`.
+Recover the signer and compare it to `writer()`.
+
+Recover against the digest that you rebuilt. Do not recover against the `primitive` that the response
+gave you. A genuine `signed_decision` on a receipt with fabricated tallies recovers to the correct
+signer. Only the rebuild ties that signature to these numbers.
+
+Recipe 2 catches one class of failure that recipe 1 cannot catch. `verifier.sh` makes no signature
+check, because a shell pipeline has no secp256k1. The chain read is the check that a
+dependency-free verifier makes instead.
+
+This recipe needs keccak and secp256k1. Recipe 2 needs neither.
+
+`preimage_version` is row 3 of the table, and not a note beside the table, because it is inside the
+hash. Today one version exists. After a second version exists, rebuild each digest under the
+version that its own receipt carries. The current layout does not reproduce an older digest.
+
+#### Worked example
+
+This example uses a sealed motion with a two-unit roster. One unit holds the weight `2.5000` and
+voted yes. The other unit holds `1.0000` and did not vote. `/tally` returns:
+
+```json
+{
+  "motion_id": "a11ed189-d332-4163-8362-3e76ed33c249",
+  "outcome": "passed",
+  "tally_yes": "2.5000",
+  "tally_no": "0.0000",
+  "quorum_met": true,
+  "sealed_root": "bc4d6d77e8d074e2b520f265add66726c4689ee35f2ef5e2fa00c6989f86e895",
+  "anchored_tx": "8c7ac4644620c8e4e88185a62b35a7642c02b80fa9e57a9fbf285a60e8160ddd",
+  "sealed_at": "2026-09-09T22:52:54.729993Z",
+  "signed_decision": {
+    "primitive": "54ccc83c5f37e8242053a7cb0a1e443a5678638a12526c9d0b33f938dcf5aa55",
+    "signature": "abb672e229b3c56f7e433966539d6e508402b3e2deff9bb30e0101178f03644675fc5d6627b11f4e612c357ca9560ce09d89a6fef44c5b88ed9f2d44bc8e1f661c",
+    "preimage_version": 1
+  },
+  "roster_root": "ff5c7ae7c833085492adaacff92bfa2ab59e3db8363fe3b8a0b7a4c4b51a35f1",
+  "threshold": "0.5000",
+  "quorum_basis": "weight",
+  "quorum_threshold": "0.5000"
+}
+```
+
+Those values encode to twelve words, one word for each row of the table above:
+
+```
+a11ed189d332416383623e76ed33c24900000000000000000000000000000000   motion_id
+0000000000000000000000000000000000000000000000000000000000000001   kind = 1
+0000000000000000000000000000000000000000000000000000000000000001   preimage_version
+ff5c7ae7c833085492adaacff92bfa2ab59e3db8363fe3b8a0b7a4c4b51a35f1   roster_root
+bc4d6d77e8d074e2b520f265add66726c4689ee35f2ef5e2fa00c6989f86e895   sealed_root
+0000000000000000000000000000000000000000000000000000000000001388   threshold        5000
+7765696768740000000000000000000000000000000000000000000000000000   quorum_basis     "weight"
+0000000000000000000000000000000000000000000000000000000000001388   quorum_threshold 5000
+00000000000000000000000000000000000000000000000000000000000061a8   tally_yes        25000
+0000000000000000000000000000000000000000000000000000000000000000   tally_no         0
+0000000000000000000000000000000000000000000000000000000000000001   quorum_met       true
+7061737365640000000000000000000000000000000000000000000000000000   outcome          "passed"
+```
+
+That is 384 bytes. `sha256` over them gives
+`54ccc83c5f37e8242053a7cb0a1e443a5678638a12526c9d0b33f938dcf5aa55`, which is
+`signed_decision.primitive`.
+
+Recovery of `signed_decision.signature` over the EIP-191 envelope of that digest gives
+`0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266`. That address is what `writer()` returns from the local
+contract.
+
+This is the whole rebuild in `bash`. It uses `printf`, `xxd` and `sha256sum` only:
+
+```sh
+M=a11ed189-d332-4163-8362-3e76ed33c249
+RR=ff5c7ae7c833085492adaacff92bfa2ab59e3db8363fe3b8a0b7a4c4b51a35f1
+SR=bc4d6d77e8d074e2b520f265add66726c4689ee35f2ef5e2fa00c6989f86e895
+word() { printf '%-64s' "$(printf '%s' "$1" | xxd -p)" | tr ' ' '0'; }
+{
+  printf '%-64s' "${M//-/}" | tr ' ' '0'
+  printf '%064x' 1
+  printf '%064x' 1
+  printf '%s' "$RR"
+  printf '%s' "$SR"
+  printf '%064x' 5000
+  word weight
+  printf '%064x' 5000
+  printf '%064x' 25000
+  printf '%064x' 0
+  printf '%064x' 1
+  word passed
+} | xxd -r -p | sha256sum | cut -d' ' -f1
+```
+
+### 2 – Read the anchor back
+
+That digest is the value on the chain. One `eth_call` to `commitments(bytes32,uint8)` gets it.
+The selector is `0x4a50fef1`:
+
+```
+data = x4a50fef1
+      || <motion_id: 16 raw bytes, right-padded with NUL to 32>
+      || <kind: 1, as a 32-byte big-endian integer>
+```
+
+The call returns one 32-byte word. Compare it to the digest that you rebuilt. Read a mismatch as
+follows:
+
+- All zeros. The slot is empty, so nobody sealed this motion on this chain.
+- `0x` and nothing more. No contract exists at that address. Check the address before you draw
+  another conclusion.
+- Any other value that is not your digest. The chain and the receipt disagree.
+
+**This is the recipe that needs no library, in any language.** The whole dependency list is `sha256`,
+some hex padding and one JSON-RPC POST. `vms/verifier.sh` does it with `xxd`, `sha256sum`, `jq` and `curl`.
+
+This is also the only recipe that a forged receipt cannot satisfy. The slot accepts one write only,
+and the address that you call did not come from the receipt.
+
+#### Worked example
+
+This example reads the same motion back from the chain that anchored it. It calls anvil of
+`make dev` at `http://localhost:8545`:
+
+```sh
+M=a11ed189-d332-4163-8362-3e76ed33c249
+SUBJ=$(printf '%-64s' "${M//-/}" | tr ' ' '0')
+DATA="0x4a50fef1${SUBJ}$(printf '%064x' 1)"
+
+curl -s -X POST http://localhost:8545 -H 'content-type: application/json' -d "{
+  \"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"eth_call\",
+  \"params\": [{
+    \"to\": \"0x5FbDB2315678afecb367f032d93F642f64180aa3\",
+    \"data\": \"$DATA\"
+  }, \"latest\"]
+}"
+```
+
+```json
+{"jsonrpc":"2.0","id":1,
+ "result":"0x54ccc83c5f37e8242053a7cb0a1e443a5678638a12526c9d0b33f938dcf5aa55"}
+```
+
+The word after `0x` is the digest that recipe 1 rebuilt. The whole toolchain is `curl`, `printf` and
+`tr`. It needs no library, no ABI encoder and no key material.
+
+The same call shape works on Fuji, against `0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` with chain
+id 43113. This file quotes no value for Fuji. The one sealed slot on Fuji holds a Merkle root that
+\#78 anchored, before the digest existed, and no seal happens there now
+
+### 3 – Rebuild the roster root
+
+`/roster` publishes everything that a caller needs to rebuild the root that the engine anchored at
+the open. The roster slot holds that root **raw**, with no digest around it. In this it differs from
+the seal slot.
+
+Build one leaf for each entry, with the prefix `0x02`:
+
+```
+leaf = sha256(0x02 || motion_id || unit_id || weight)
+```
+
+The encoding here differs from recipe 1. Each uuid goes in as its 36-character text form. `weight`
+goes in as the 4-decimal string that the response returned. Everything is UTF-8 text. Nothing here
+is raw bytes.
+
+Then build **one** policy leaf, with the prefix `0x03`:
+
+```
+leaf = sha256(0x03 || motion_id || threshold || quorum_basis || quorum_threshold)
+```
+
+This leaf is text as well. Both decimals carry 4 decimal places. `quorum_basis` goes in exactly as
+published.
+
+This leaf is not one of the `entries` of the response. The tree therefore holds one leaf more than
+the roster holds units. That extra leaf freezes the decision rule together with the roster. If a
+policy of a motion changes after the open, the tree no longer hashes to the anchored root. `seal`
+then answers `409 roster_diverged_from_anchor`.
+
+Sort all the leaves as byte strings. Then fold them in pairs:
+
+```
+node = sha256(0x01 || left || right)
+```
+
+When a level holds an odd number of nodes, the last node moves to the next level unchanged. The
+single node at the top is the root. It must equal `roster_root` in the response, and it must equal
+the value in the roster slot, which is `kind 0`.
+
+`signature` covers `roster_digest`. `roster_digest` uses the same construction as recipe 1, over
+`motion_id`, kind `0`, `preimage_version`, and `roster_root`, and under the same EIP-191 envelope. It is a
+flat field, and not a nested `signed_decision`, because no tally exists to commit to yet
+
+---
+
 ## Adoption status
 
 - **One consumer, on one route.** Core calls the erasure sink from
-  `core/backend/src/modules/auth/vms-erasure-client.ts`, which `PUT`s to
-  `/internal/v1/account-erasures/{event_id}`. Nothing calls the motion routes – no Core or
-  frontend code casts, withdraws, opens, seals or reads a tally. Those shapes are the engine's
-  declaration, not a negotiated agreement, and no separate vms↔Core contract document or ADR
-  exists for them – this file is that record.
+  `core/backend/src/modules/auth/vms-erasure-client.ts`. That client `PUT`s to
+  `/internal/v1/account-erasures/{event_id}`. Nothing calls the motion routes. No Core code and no
+  frontend code casts, withdraws, opens, seals or reads a tally. The shapes above are the
+  declaration of the engine, and not a negotiated agreement. No separate vms-to-Core contract
+  document exists for them, and no ADR exists for them. This file is that record.
 - **Breaking changes in #119** (issue #36), against the previous engine surface: withdrawal moved
   from `DELETE /motions/{motion_id}/ballots` to `DELETE /motions/{motion_id}/ballots/{unit_id}`,
-  and `BallotCreate` gained a required `unit_id`. No compatibility route is kept. The old cast
-  shape is 422. The old withdrawal path answers **405**, not 404, because the cast route still
-  owns `/motions/{motion_id}/ballots` and only the method fails to match.
-- **To confirm with Core when a ballot client is built:** the cast and withdraw request and path
-  shapes above, and whether `/tally` needs the decision signature (#34) before Core reads it. A
-  reply on #34 or a new issue decides the second.
-- **Provider coverage:** `vms/tests/test_api_declaration.py` pins that the served version
-  equals the **0.3.0** declared above and the 405 on the retired withdrawal path.
+  and `BallotCreate` gained a required `unit_id`. The engine keeps no compatibility route. The old
+  cast shape is 422. The old withdrawal path answers **405**, not 404, because the cast route still
+  owns `/motions/{motion_id}/ballots` and only the method does not match.
+- **To confirm with Core when a ballot client is built:** the request shapes and the path shapes of
+  cast and withdraw above.
+- **Provider coverage:** `vms/tests/test_api_declaration.py` pins two things. It pins that the served
+  version equals the **0.4.0** declared above. It pins the 405 on the retired withdrawal path.
   `test_open.py`, `test_ballot.py`, `test_seal.py`, `test_erasure.py`, `test_lifecycle.py`,
-  `test_state.py`, `test_openapi_gate.py` and `test_health.py` pin the status
-  codes on the paths they exercise. Not every `detail` string above is asserted: the anchoring
-  details, the 401 bodies, `unknown motion`, and the roster and receipt 500s are documented from
-  the code, not from a test.
+  `test_state.py`, `test_openapi_gate.py` and `test_health.py` pin the status codes on the paths
+  that they exercise. Not every `detail` string above has a test. The anchoring details, the 401
+  bodies, `unknown motion`, and the roster and receipt 500s are documented from the code, and not
+  from a test.
+
+---
+
+## Version history
+
+- **0.4.0** (#34) – `Receipt.signed_root` becomes `signed_decision`, with holds `primitive`, `signature` and
+  `preimage_version`. The receipt carries nine more fields, one for each value that the decision
+  digest covers. `/tally` gains `signed_decision`, `roster_root` and the three policy scalars.
+  `/roster` gains the policy, the roster root and its signature. The value anchored under `SEALED_ROOT`
+  becomes the decision digest, and no longer the sealed Merkle root. The tallies widen to
+  `numeric(18,4)`. Three error `detail` strings rename `root` to `commitment`.
+- **0.3.0** – (#119) - withdrawal moves to `DELETE /motions/{motion_id}/ballots/{unit_id}`, and
+  `BallotCreate` gains a required `unit_id`. This is a breaking change. See **Adoption status** for the
+  405.
+- **0.2.0** – records that the contract had moved since 0.1.0, and nothing more precise. The motion
+  status enum was reworked and `GET /motions/{motion_id}` landed. Both happened while 0.1.0 stayed
+  in place.
+- **0.1.0** – the first declared surface.

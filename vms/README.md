@@ -1,55 +1,69 @@
 # vms – voting engine
 
-The stateless-of-domain voting microservice. It receives a motion +
-roster from Core, anchors the roster on-chain, accepts ballots, seals, computes
-the outcome per unit, and publishes independently verifiable receipts.
+This is the voting microservice. It is stateless of the domain. It receives a motion and a roster
+from Core. It anchors the roster on chain. It accepts ballots, seals them, and computes the outcome
+for each unit. It then publishes receipts that a caller can verify without help.
 
 ## What it is and deliberately isn't
 
-- Core hands it a motion + roster; it does the crypto/tally, not the policy.
-- Auth is ES256 verify-only: it holds Core's *public* keys and cannot mint tokens.
-- It owns no identity and no eligibility; it trusts the roster it's given.
+- Core gives the service a motion and a roster. The service does the cryptography and the tally.
+  The service does not do the policy.
+- The authentication is ES256 and verify-only. The service holds the *public* keys of Core. The
+  service cannot mint a token.
+- The service owns no identity and no eligibility rule. It trusts the roster that Core gives it.
 
 ## How it fits the stack
 
-Sits behind Nginx at `/api/vms`. Core drives VMS with three ES256 tokens:
-a **service token** for `open`, `seal`, and the `GET`s, a **user token**
-for `cast` and `withdraw`, and an **erasure token** for the GDPR sink.
+The service runs behind Nginx at `/api/vms`. Core drives vms with three ES256 tokens. The **service
+token** guards `open`, `seal`, and the `GET` routes. The **user token** guards `cast` and `withdraw`.
+The **erasure token** guards the GDPR sink.
 
-VMS maintains its own PostgreSQL instance (`vms-db`) and anchors to an EVM chain
-using **Anvil** in development and **Avalanche Fuji** in production.
+vms keeps its own PostgreSQL instance, `vms-db`. It anchors to an EVM chain. It uses **Anvil** in
+development and **Avalanche Fuji** in production.
 
-- **Running the full stack**: See root 'README.md' or run `make dev`.
+- **To run the full stack**: read the root 'README.md', or run `make dev`.
 
 ## Anchoring contract on Fuji
 
-Deployed once out of band by the anchoring wallet. `Anchors.writer` is immutable and
-set to `msg.sender` at construction, so **only the deploying key can ever execute**
-`commit`.
+The anchoring wallet deployed this contract once, out of band. `Anchors.writer` is immutable. The
+constructor sets it to `msg.sender`. **Only the deploying key can ever execute** `commit`.
 
 - **Address**: `0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` (Chain 43113)
 - **Deploy Tx**: `0x20baa23a55969ae4bbb3b04a56bdf1488b9d0a7006d5493108d0260b2827cfae`
-(Verified on Snowtrace, `evmVersion: cancun`)
-- **Deploy block**: `57930142`, pin as `ANCHOR_DEPLOY_BLOCK` to set the floor for
-anchor log scan.
-- **RPC Endpoint**: Must use [https://api.avax-test.network/ext/bc/C/rpc](https://api.avax-test.network/ext/bc/C/rpc).
-Third-party endpoints enforce strict block range limits on `eth_getLogs` that
-reject full log scans.
-- **Do Not Redeploy**: 'CREATE' addresses depend on the deployer's nonce, and
-Fuji state is persistent. Redeploying generates a new contract address; pin
-the values above instead.
+  (Verified on Snowtrace, `evmVersion: cancun`)
+- **Deploy block**: `57930142`. Pin this value as `ANCHOR_DEPLOY_BLOCK`. It sets the floor for
+  the anchor log scan.
+- **RPC Endpoint**: Use [https://api.avax-test.network/ext/bc/C/rpc](https://api.avax-test.network/ext/bc/C/rpc).
+  A third-party endpoint applies a strict block range limit to `eth_getLogs`. Such a limit rejects
+  a full log scan.
+- **Do Not Redeploy**: A `CREATE` address depends on the nonce of the deployer, and Fuji state is
+  persistent. A redeployment therefore gives a new contract address. Pin the values above instead.
 
 ## Key design
 
-- **Three-token ES256 auth** – service token opens/seals/reads, user token casts/withdraws,
-  erasure token drives the GDPR sink; verify-only.
-- **Merkle anchoring** – roster committed at open (`leaf = hash(motion_id, unit_id, weight)`),
-  ballots at seal (`leaf = hash(motion_id, commitment, choice, weight)` with `commitment =
-  hash(unit_id, salt)`, so a ballot leaf names no unit); a ballot receipt is independently
-  checkable with `verifier.sh`.
-- **Co-ownership** – voting is per *unit*; multiple users → one unit → one collapsed weight.
-- **Determinism** – the live ballot for a unit is its highest `seq`, so a `cast_at` tie still
-  resolves to one reproducible winner.
+- **Three-token ES256 auth**. The service token opens, seals and reads. The user token casts and
+  withdraws. The erasure token drives the GDPR sink. All three are verify-only.
+- **Merkle anchoring, then a decision digest**. The engine commits the roster at open. It builds
+  one leaf for each unit, as `leaf = hash(motion_id, unit_id, weight)`. It adds one policy leaf over
+  the threshold and the quorum rule of the motion. The policy leaf freezes the decision rule
+  together with the roster. The engine commits the ballots at the seal, as
+  `leaf = hash(motion_id, commitment, choice, weight)`, where `commitment = hash(unit_id, salt)`.
+  A ballot leaf therefore names no unit. The engine anchors the decision digest at the seal, over
+  both roots, the policy, the tally and the outcome. The Merkle root proves which ballots the
+  engine counted. It does not prove what the engine counted them as.
+- **Independently checkable**. Both tools take one receipt and rebuild the decision digest
+  from it offline. `verifier.py` also recovers the signature and compares it to the address that
+  `--signer` names. The tool names no address of its own, so the caller obtains one from the
+  operator. Given `--rpc`, `--contract` and `--chain-id` together, `verifier.py` reads the anchored digest
+  back from the chain. Give `--signer` or the three chain flags, never both.
+  `verifier.sh` takes the receipt in `$1`, and takes an optional rpc url, contract address and
+  chain id in `$2`, `$3` and `$4`. `verifier.sh` needs no library in any language. It pays for that
+  with the signature check. A receipt whose scalars and digest were both rewritten passes
+  `verifier.sh` offline. Only the chain read rejects such a receipt.
+- **Co-ownership**. A vote belongs to a *unit*. Several users hold one unit, and that unit holds
+  one collapsed weight.
+- **Determinism**. The live ballot of a unit is the ballot with the highest `seq`. A tie in `cast_at`
+  therefore still resolves to one reproducible winner.
 
 ## API
 
@@ -66,17 +80,22 @@ the values above instead.
 | PUT | /internal/v1/account-erasures/{event_id} |
 | GET | /health |
 
-Full request and response contract, with every status code: [API.md](API.md).
+[API.md](API.md) gives the full request contract and response contract, with every status code.
 
-The service also publishes generated OpenAPI at `/openapi.json`, with Swagger UI at `/docs`
-and ReDoc at `/redoc`, but only where `OPENAPI_ENABLED` is set. It is off by default and
-unset in production.
+The service also publishes a generated OpenAPI document at `/openapi.json`, with Swagger UI at `/docs`
+and ReDoc at `/redoc`. It publishes these three only where `OPENAPI_ENABLED` is set. The setting
+is off by default, and production does not set it.
 
-Two version numbers, deliberately independent. `pyproject.toml` carries the vms package
-version. The `version` FastAPI reports in `/openapi.json` is the API contract's, and it moves
-when a request or response shape changes.
+The project keeps three version numbers, and keeps them independent by design.
+
+- `pyproject.toml` carries the version of the vms package.
+- The `version` that FastAPI reports in `/openapi.json` is the version of the API contract. It moves
+  when a request shape or a response shape changes.
+- `preimage_version` sits on each proof row. The engine hashes it into the digest that the signature
+  of that row covers. It names the layout under which the engine built the digest. It moves only
+  when the hashing changes, which is far less often than either of the others.
 
 ## Running & tests
 
-Run stack → root README (`make dev`)
-Host test suite → SETUP.md.
+To run the stack, read the root README and run `make dev`.
+To run the test suite, read [SETUP.md](SETUP.md).
