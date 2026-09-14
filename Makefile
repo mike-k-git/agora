@@ -302,6 +302,7 @@ test-vms:
 lint-vms:
 	@echo "\033[33m\n-- LINTING VMS --\033[0m"
 	@$(DC_DEV) exec $(EXEC_FLAGS) vms ruff check .
+	@$(DC_DEV) exec $(EXEC_FLAGS) vms ruff format --check
 
 typecheck-vms:
 	@echo "\033[33m\n-- TYPE-CHECKING VMS --\033[0m"
