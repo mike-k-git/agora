@@ -2,22 +2,42 @@ import uuid
 from decimal import Decimal
 from hashlib import sha256
 
-from app.models import Choice
+from app.models import Choice, QuorumBasis
 
 BALLOT_PREFIX = 0x00
 INTERNAL_NODE_PREFIX = 0x01
 ROSTER_LEAF_PREFIX = 0x02
+POLICY_LEAF_PREFIX = 0x03
 
-WEIGHT_QUANT = Decimal("0.0001")
+DECIMAL_QUANT = Decimal("0.0001")
+
+
+def canonical_decimal(value: Decimal) -> str:
+    return str(value.quantize(DECIMAL_QUANT))
 
 
 def canonical_weight(weight: Decimal) -> str:
-    return str(weight.quantize(WEIGHT_QUANT))
+    return canonical_decimal(weight)
 
 
 def commitment(unit_id: uuid.UUID, salt: bytes) -> bytes:
     u = str(unit_id).encode()
     msg = b"".join([u, salt])
+    return sha256(msg).digest()
+
+
+def policy_leaf(
+    motion_id: uuid.UUID,
+    threshold: Decimal,
+    quorum_basis: QuorumBasis,
+    quorum_threshold: Decimal,
+) -> bytes:
+    prefix = bytes([POLICY_LEAF_PREFIX])
+    m = str(motion_id).encode()
+    t = canonical_decimal(threshold).encode()
+    qb = quorum_basis.encode()
+    qt = canonical_decimal(quorum_threshold).encode()
+    msg = b"".join([prefix, m, t, qb, qt])
     return sha256(msg).digest()
 
 
