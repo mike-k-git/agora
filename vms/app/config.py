@@ -17,11 +17,13 @@ from web3 import Web3
 JWT_ALGORITHMS = ["ES256"]
 JWT_LEEWAY = timedelta(seconds=30)
 USER_TOKEN_MAX_LIFETIME = timedelta(seconds=300)
-# Bounded below Nginx's 60s default upstream read timeout, so a slow anchor answers
-# this service's JSON 503 rather than a proxy 504. 30s is 15-20 Fuji blocks against a
-# measured 3.8s round trip (24-08-2026)
+# This value stays below the 60s default upstream read timeout of Nginx. A slow
+# anchor therefore answers with the JSON 503 of this service, and not with a
+# proxy 504. 30s is 15 to 20 Fuji blocks, against a measured round trip of 3.8s
+# (24-08-2026).
 RECEIPT_TIMEOUT_SECONDS = 30
-# In addition to RECEIPT_TIMEOUT_SECONDS under Nginx's 60s total read timeout
+# This value is additional to RECEIPT_TIMEOUT_SECONDS, under the 60s total read
+# timeout of Nginx.
 ANCHOR_READ_TIMEOUT_SECONDS = 3
 
 

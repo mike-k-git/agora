@@ -1,16 +1,16 @@
 # vms setup
 
-Running the voting engine's tests. The full stack (vms, its Postgres, Anvil,
-and the deployed `Anchors` contract) comes up from the monorepo root with
-`make dev` (see the root README). Everything below runs inside the container.
-There is no host Python install.
+This file tells you how to run the tests of the voting engine. The full stack comes up from the
+root of the monorepo with `make dev`. Read the root README for that command. The stack holds vms,
+its Postgres, Anvil and the deployed `Anchors` contract. Every command below runs inside the
+container. There is no Python installation on the host.
 
 ## Prerequisites
 
-- Docker (for the stack via `make dev`)
-- `infra/keys/user_pub.pem` and `service_pub.pem` present. The app loads
-  Core's public keys at startup and fails fast if they're missing. They're
-  gitignored; generate throwaway ES256 pubkeys locally if you don't have Core's.
+- Docker, for the stack that `make dev` starts.
+- `infra/keys/user_pub.pem` and `infra/keys/service_pub.pem`. The application loads the public keys
+  of Core at startup. It fails immediately when a key is absent. Both files are gitignored.
+  Generate throwaway ES256 public keys locally when you do not hold the keys of Core.
 
 ```bash
 openssl ecparam -name prime256v1 -genkey -noout -out /tmp/u.pem \
@@ -25,33 +25,77 @@ openssl ecparam -name prime256v1 -genkey -noout -out /tmp/s.pem \
 make dev
 ```
 
-This starts **vms-db** (host port 5433), **anvil** (host port 8545), and
-**anvil-deployer**, which deploys **Anchors** to the deterministic
-**ANCHOR_CONTRACT_ADDRESS**. The end-to-end tests drive the real chain, so
-Anvil must be live with the contract deployed.
+This command starts three services. `vms-db` takes the host port 5433. `anvil` takes the host port 8545.
+`anvil-deployer` deploys `Anchors` to the deterministic `ANCHOR_CONTRACT_ADDRESS`. The end-to-end tests
+drive the real chain. Anvil must therefore run, and the contract must be deployed.
 
 ## 2. Run the checks
 
 ```bash
 make test-vms       # pytest
-make lint-vms       # ruff check
+make lint-vms       # ruff check . and ruff format --check
 make typecheck-vms  # basedpyright
 ```
 
-All three exec into the running **vms** container. The dev image installs the
-**[dev]** extras plus the shell tools **verifier.sh** needs (**jq**, **xxd**),
-so nothing is skipped and nothing is installed on the host.
-**TEST_DATABASE_URL** reaches the container from **.env.dev** through the dev
-overlay.
+All three exec into the running `vms` container. The dev image installs the `[dev]` extras. It also
+installs the shell tools that `verifier.sh` needs, which are `bash`, `jq`, `xxd`, `sha256sum`, and `curl`.
+No test is therefore skipped, and nothing is installed on the host. `TEST_DATABASE_URL` reaches
+the container from `.env.dev` through the dev overlay.
 
-The **agora_vms_test** database is created by **db-init/test-db.sql** when the
-stack first comes up. **conftest.py** reads **TEST_DATABASE_URL** directly (not
-through the app's settings) and builds the schema with **create_all**, so no
-**alembic upgrade** is needed for tests; only for running the app.
+`db-init/test-db.sql` creates the `agora_vms_test` database when the stack first comes up. `conftest.py`
+reads `TEST_DATABASE_URL` directly, and not through the settings of the application. It builds the
+schema with `create_all`. The tests therefore need no `alembic upgrade`. Only a run of the application
+needs one.
 
-## 2. Host tooling (optional)
+`make lint-vms` and `make typecheck-vms` also take `EXEC_FLAGS=-T`. The pre-push hook at
+`.githooks/pre-push` calls them that way. Use the same flag when you call them from a script.
 
-**.env.host** exists for host-side tools pointed at the published ports: a DB
-client on 5433, **cast** against 8545. It is not used by the test suite. It's
-gitignored; copy **.env.host.example** and fill it in if you want it. For psql
-specifically, **make psql-vms** is simpler: it runs inside the container.
+### The migration check
+
+```bash
+make migrate-check-vms
+```
+
+This command runs against a second database, and never against the development one. It reads
+`CHECK_DATABASE_URL`, which comes from `VMS_CHECK_DATABASE_URL` in `.env.dev`. It refuses to run when
+that variable is unset. It refuses a database whose name does not end in `_check`. It refuses
+a value equal to `DATABASE_URL`.
+
+The command then creates the database from `db-init/test-db.sql`. It runs `alembic downgrade base`,
+then `alembic upgrade head`, then `alembic check`. It seeds the result from `alembic/check_seed.sql`.
+It downgrades and upgrades once more. A migration that is not reversible therefore fails here, and
+not in production.
+
+### The contract checks
+
+```bash
+make abi-check      # the ABI in vms/app/ matches the compiled contract
+make test-contracts # the Forge tests for Anchors
+```
+
+`make abi-check` builds `anvil-deployer`, inspects `scr/Anchors.sol:Anchors`, and compares the result
+to `vms/app/Anchors.abi.json`. A difference fails the check. Run it after any change to the contract.
+
+`make test-contracts` runs the Forge tests under the `test` profile, in a one-shot container.
+
+## 3. Work inside the stack
+
+These commands help while you develop. They are not checks.
+
+```bash
+make shell-vms      # bash inside the vms container
+make psql-vms       # psql on vms-db, inside the container
+make logs-vms       # follow the vms logs
+make logs-vms-db    # follow the vms-db logs
+make migrate-vms    # alembic upgrade head, against the development database
+```
+
+`make migrate-vms` upgrades the development database. The test suite does not need it, because
+`conftest.py` builds the schema with `create_all`.
+
+## 4. Host tooling (optional)
+
+`.env.host` exists for the host-side tools that point at the published ports. Examples are a
+database client on 5433, and `cast` against 8545. The test suite does not use this file. The file
+is gitignored. Copy `.env.host.example` and fill it in when you want it. For psql, use `make psql-vms`
+instead. That target is simpler, and it runs inside the container.
