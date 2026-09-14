@@ -25,14 +25,14 @@ VALUES (:'motion_sealed', 0.5000, 'headcount', 0.5000, 'sealed'),
        (:'motion_open',   0.6000, 'weight',    0.5000, 'open');
 
 
-INSERT INTO roster_commitment (id, motion_id, merkle_root, signature, anchored_tx)
+INSERT INTO roster_commitment (id, motion_id, merkle_root, signature, preimage_version, anchored_tx)
 VALUES (:'commit_sealed', :'motion_sealed',
         'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1',
-        'e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5',
+        'e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5', 1,
         '0xf6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6'),
        (:'commit_open', :'motion_open',
         'a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2',
-        'e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6',
+        'e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6', 1,
         '0xf7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7');
 
 
@@ -61,13 +61,13 @@ VALUES ('eeeeeeee-0000-0000-0000-000000000001', :'motion_sealed', :'unit_1',
 
 -- Only the sealed motion carries a decision. `decision.motion_id` is UNIQUE.
 INSERT INTO decision (id, motion_id, roster_commitment_id, outcome, tally_yes, tally_no,
-                      quorum_met, sealed_root, anchored_tx, sealed_at, signature)
+                      quorum_met, sealed_root, anchored_tx, sealed_at, signature, preimage_version)
 VALUES ('ffffffff-0000-0000-0000-000000000001', :'motion_sealed', :'commit_sealed',
         'passed', 2.5000, 1.0000, true,
         'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2',
         '0xf8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8',
         '2026-08-11T09:30:00Z',
-        'e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7');
+        'e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7', 1);
 
 
 -- The tombstone that owns the NULL roster row above.

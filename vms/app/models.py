@@ -81,6 +81,7 @@ class RosterCommitment(Base):
     motion_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("motion.id"), unique=True)
     merkle_root: Mapped[str] = mapped_column(String(255))
     signature: Mapped[str] = mapped_column(String(255))
+    preimage_version: Mapped[int] = mapped_column()
     anchored_tx: Mapped[str] = mapped_column(String(255))
     frozen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp()
@@ -112,13 +113,14 @@ class Decision(Base):
         ForeignKey("roster_commitment.id")
     )
     outcome: Mapped[Outcome] = mapped_column(SAEnum(Outcome, name="outcome"))
-    tally_yes: Mapped[Decimal] = mapped_column(Numeric(10, 4))
-    tally_no: Mapped[Decimal] = mapped_column(Numeric(10, 4))
+    tally_yes: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    tally_no: Mapped[Decimal] = mapped_column(Numeric(18, 4))
     quorum_met: Mapped[bool] = mapped_column()
     sealed_root: Mapped[str] = mapped_column(String(255))
     anchored_tx: Mapped[str] = mapped_column(String(255))
     sealed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     signature: Mapped[str] = mapped_column(String(255))
+    preimage_version: Mapped[int] = mapped_column()
 
 
 class ErasedSubject(Base):
