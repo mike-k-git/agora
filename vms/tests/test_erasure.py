@@ -15,7 +15,7 @@ from web3 import AsyncWeb3
 from web3.providers import AsyncHTTPProvider
 
 from app.deps import CHALLENGE_INVALID_TOKEN
-from app.merkle import WEIGHT_QUANT
+from app.merkle import DECIMAL_QUANT
 from app.models import (
     BallotEvent,
     Choice,
@@ -363,7 +363,7 @@ async def test_erasure_touches_only_roster_user_id(
         assert erased_user_motion_1_rows[0].user_id is None
         assert erased_user_motion_1_rows[0].weight == Decimal(
             payload_1["roster"][0]["weight"]
-        ).quantize(WEIGHT_QUANT)
+        ).quantize(DECIMAL_QUANT)
 
         erased_user_motion_2_rows = (
             await s.scalars(
@@ -377,7 +377,7 @@ async def test_erasure_touches_only_roster_user_id(
         assert erased_user_motion_2_rows[0].user_id is None
         assert erased_user_motion_2_rows[0].weight == Decimal(
             payload_2["roster"][0]["weight"]
-        ).quantize(WEIGHT_QUANT)
+        ).quantize(DECIMAL_QUANT)
 
         kept_user_motion_1_rows = (
             await s.scalars(
@@ -392,7 +392,7 @@ async def test_erasure_touches_only_roster_user_id(
         assert kept_user_motion_1_rows[0].user_id == user_2
         assert kept_user_motion_1_rows[0].weight == Decimal(
             payload_1["roster"][1]["weight"]
-        ).quantize(WEIGHT_QUANT)
+        ).quantize(DECIMAL_QUANT)
 
         kept_user_motion_2_rows = (
             await s.scalars(
@@ -407,7 +407,7 @@ async def test_erasure_touches_only_roster_user_id(
         assert kept_user_motion_2_rows[0].user_id == user_2
         assert kept_user_motion_2_rows[0].weight == Decimal(
             payload_2["roster"][1]["weight"]
-        ).quantize(WEIGHT_QUANT)
+        ).quantize(DECIMAL_QUANT)
 
 
 async def test_erased_stores_the_validated_payload(
@@ -716,7 +716,7 @@ async def test_open_stores_null_for_tombstoned_subject(
         assert tombstoned_row[0].user_id is None
         assert tombstoned_row[0].weight == Decimal(
             payload["roster"][0]["weight"]
-        ).quantize(WEIGHT_QUANT)
+        ).quantize(DECIMAL_QUANT)
 
         active_row = (
             await checker.scalars(
@@ -729,7 +729,7 @@ async def test_open_stores_null_for_tombstoned_subject(
         assert len(active_row) == 1
         assert active_row[0].user_id == user_id_2
         assert active_row[0].weight == Decimal(payload["roster"][1]["weight"]).quantize(
-            WEIGHT_QUANT
+            DECIMAL_QUANT
         )
 
     assert (
@@ -1158,7 +1158,7 @@ async def test_erasure_replay_clears_a_raced_roster_row(
         assert repaired_row[0].user_id is None
         assert repaired_row[0].weight == Decimal(
             payload["roster"][0]["weight"]
-        ).quantize(WEIGHT_QUANT)
+        ).quantize(DECIMAL_QUANT)
 
         active_row = (
             await checker.scalars(

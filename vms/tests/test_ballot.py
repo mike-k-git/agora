@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import (
 
 from app.deps import CHALLENGE_INVALID_TOKEN
 from app.fixtures import FIXTURE_ROSTER
-from app.merkle import roster_leaf
+from app.merkle import merkle_root
 from app.models import (
     BallotEvent,
     Choice,
@@ -32,7 +32,7 @@ from app.routers import motion as motion_router
 from app.schemas import RosterRow
 from tests.auth_helpers import bearer, service_token, user_token
 from tests.conftest import MakeMotion
-from tests.merkle_helpers import rebuild_leaf
+from tests.merkle_helpers import rebuild_leaf, rebuild_policy_leaf, rebuild_roster_leaf
 from tests.payloads import (
     BallotReceiptResponseBody,
     MotionPayload,
@@ -1015,7 +1015,7 @@ async def test_two_unit_owner_casts_differently_and_both_leaves_seal(
             data["leaf_count"],
             [bytes.fromhex(p) for p in data["merkle_path"]],
         ).hex()
-        assert built == data["signed_root"]["root"]
+        assert built == data["sealed_root"]
 
 
 @pytest.mark.usefixtures("chain")
@@ -1041,7 +1041,17 @@ async def test_single_unit_roster_root_and_tally_unaffected_by_multi_unit_suppor
     )
     assert r.status_code == status.HTTP_200_OK
 
-    expected_root = roster_leaf(motion_id, unit, weight)
+    expected_root = merkle_root(
+        [
+            rebuild_roster_leaf(str(motion_id), str(unit), str(weight)),
+            rebuild_policy_leaf(
+                str(motion_id),
+                "0.5000",
+                QuorumBasis.headcount,
+                "0.5000",
+            ),
+        ]
+    )
 
     async with sessionmaker_factory() as checker:
         commitment = await checker.scalar(
