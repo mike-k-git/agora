@@ -103,47 +103,66 @@ To run the test suite, read [SETUP.md](SETUP.md).
 ## Minting a token by hand
 
 Every token in the test suite comes from a pytest fixture. `scripts/mint_token.py` is the same
-minting path, runnable against a live `vms` without pytest. It defaults to the checked-in dev
-keys under `infra/keys/`, the same keys `make_dev` already trusts.
+minting path. There are no default dev keys. Generate them under `infra/keys/`.
+Service and erasure use the same key. The commands run from the monorepo root.
 
-```hash
-
+```bash
 DC=(docker compose -f docker-compose.base.yml -f docker-compose.dev.yml \
     --env-file .env.example --env-file .env.dev)
 
-"${DC[@]}" exec vms python scripts/mint_token.py service           # open, seal, tally, receipt
-"${DC[@]}" exec vms python scripts/mint_token.py user <sub-uuid>   # cast, withdraw
-"${DC[@]}" exec vms python scripts/mint_token.py erasure           # PUT /erasure/{event_id}
+"${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+    python scripts/mint_token.py service --private-key-file /keys/service_priv.pem
+
+"${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+    python scripts/mint_token.py erasure --private-key-file /keys/service_priv.pem
+
+"${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+    python scripts/mint_token.py user "<sub-uuid>" --private-key-file /keys/user_priv.pem
 ```
 
 **A full lifecycle by curl**
 
-One motion, one voter, no pytest. Everything through Nginx at `/api/vms`. Uses
-`FIXTURE_ROSTER[0]` (`app/fixtures.py`), the same roster row the test suite defaults to, so
-there's nothing to invent. `/open` is idempotent on a repeat run against the same motion id.
+One motion, one voter, no pytest. Everything is reachable directly on `localhost:8001`,
+published by `docker-compose.dev.yml`. `/open` is idempotent on a repeat run against the
+same motion id. The identifiers are generated on every run, because the erasure step
+strips the roster identity for that subject.
+
+A minted token is valid for four minutes. Paste the block whole, or re-mint if you step
+through it one call at a time. Interactive docs need NGINX, which `make dev` does not
+start; the schema alone is served at `localhost:8001/openapi.json`.
 
 ```bash
-`make migrate-vms` # once
+DC=(docker compose -f docker-compose.base.yml -f docker-compose.dev.yml \
+    --env-file .env.example --env-file .env.dev)
 
-MOTION=11111111-1111-1111-1111-111111111111
-SUB=c384bf75-410c-41cb-bbef-c24a19beea67 # FIXTURE_ROSTER[0].user_id
-UNIT=13c977ac-9f63-4e6c-97fd-3aa676eb18f3 # FIXTURE_ROSTER[0].unit_id
-SERVICE=$("${DC[@]}" exec vms python scripts/mint_token.py service)
-USER=$("${DC[@]}" exec vms python scripts/mint_token.py user "$SUB")
+make migrate-vms
 
-# open
-curl -X POST localhost:81/api/vms/motions/open \
-  -H "Authorization: Bearer $SERVICE" -H "Content-Type: application/json" \
+MOTION=$(uuidgen | tr 'A-Z' 'a-z')
+SUB=$(uuidgen | tr 'A-Z' 'a-z')
+UNIT=$(uuidgen | tr 'A-Z' 'a-z')
+EVENT=$(uuidgen | tr 'A-Z' 'a-z')
+USER_TOKEN=$("${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+  python scripts/mint_token.py user "$SUB" --private-key-file /keys/user_priv.pem)
+SERVICE_TOKEN=$("${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+  python scripts/mint_token.py service --private-key-file /keys/service_priv.pem)
+ERASURE_TOKEN=$("${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+  python scripts/mint_token.py erasure --private-key-file /keys/service_priv.pem)
+
+curl -sS -w '\n%{http_code}\n' -X POST localhost:8001/motions/open \
+  -H "Authorization: Bearer $SERVICE_TOKEN" -H "Content-Type: application/json" \
   -d "{\"id\":\"$MOTION\",\"quorum_basis\":\"headcount\",\"quorum_threshold\":\"0.5\",
       \"threshold\":\"0.5\",\"roster\":[{\"user_id\":\"$SUB\",\"unit_id\":\"$UNIT\",\"weight\":\"1\"}]}"
 
-# cast
-curl -X POST localhost:81/api/vms/motions/$MOTION/ballots \
-  -H "Authorization: Bearer $USER" -H "Content-Type: application/json" \
+curl -sS -w '\n%{http_code}\n' -X POST localhost:8001/motions/$MOTION/ballots \
+  -H "Authorization: Bearer $USER_TOKEN" -H "Content-Type: application/json" \
   -d "{\"choice\":\"yes\",\"unit_id\":\"$UNIT\"}"
 
-# seal, tally, receipt
-curl -X POST "localhost:81/api/vms/motions/$MOTION/seal" -H "Authorization: Bearer $SERVICE"
-curl "localhost:81/api/vms/motions/$MOTION/tally" -H "Authorization: Bearer $SERVICE"
-curl "localhost:81/api/vms/motions/$MOTION/receipt/$UNIT" -H "Authorization: Bearer $SERVICE"
+curl -sS -w '\n%{http_code}\n' -X POST "localhost:8001/motions/$MOTION/seal" -H "Authorization: Bearer $SERVICE_TOKEN"
+curl -sS -w '\n%{http_code}\n' "localhost:8001/motions/$MOTION/tally" -H "Authorization: Bearer $SERVICE_TOKEN"
+curl -sS -w '\n%{http_code}\n' "localhost:8001/motions/$MOTION/receipt/$UNIT" -H "Authorization: Bearer $SERVICE_TOKEN"
+
+curl -sS -w '\n%{http_code}\n' -X PUT "localhost:8001/internal/v1/account-erasures/$EVENT" \
+  -H "Authorization: Bearer $ERASURE_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"type\":\"core.account-erased.v1\",\"schemaVersion\":1,
+      \"subjectId\":\"$SUB\", \"erasedAt\":\"2026-08-11T10:00:00.000Z\"}"
 ```

@@ -11,12 +11,17 @@ container. There is no Python installation on the host.
 - `infra/keys/user_pub.pem` and `infra/keys/service_pub.pem`. The application loads the public keys
   of Core at startup. It fails immediately when a key is absent. Both files are gitignored.
   Generate throwaway ES256 public keys locally when you do not hold the keys of Core.
+- `infra/keys/user_pub.pem` and `infra/keys/service_pub.pem` present. The application leads the
+  public keys of Core at startup. It fails immediately when a key is absent. Both files are
+  gitignored. Generate a throwaway ES256 keypair locally when you do not hold the keys or Core.
+  `scripts/mint_token.py --private-key-file` signs with them. The engine answers 401 to a token
+  signed by any other key.
 
 ```bash
-openssl ecparam -name prime256v1 -genkey -noout -out /tmp/u.pem \
-  && openssl ec -in /tmp/u.pem -pubout -out infra/keys/user_pub.pem
-openssl ecparam -name prime256v1 -genkey -noout -out /tmp/s.pem \
-  && openssl ec -in /tmp/s.pem -pubout -out infra/keys/service_pub.pem
+openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/user_priv.pem \
+  && openssl ec -in infra/keys/user_priv.pem -pubout -out infra/keys/user_pub.pem
+openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem \
+  && openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.pem
 ```
 
 ## 1. Bring up the stack
