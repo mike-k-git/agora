@@ -70,7 +70,7 @@ def user_token(
     private_pem: str | None = None,
 ) -> str:
     return mint(
-        private_pem or USER_PRIVATE_KEY,
+        USER_PRIVATE_KEY if private_pem is None else private_pem,
         iss="core",
         aud="cast-withdraw",
         typ="voting-user+jwt",
@@ -82,7 +82,7 @@ def user_token(
 
 def service_token(private_pem: str | None = None) -> str:
     return mint(
-        private_pem or SERVICE_PRIVATE_KEY,
+        SERVICE_PRIVATE_KEY if private_pem is None else private_pem,
         iss="core",
         aud="open-seal",
         typ="voting-service+jwt",
@@ -92,7 +92,7 @@ def service_token(private_pem: str | None = None) -> str:
 
 def erasure_token(private_pem: str | None = None) -> str:
     return mint(
-        private_pem or SERVICE_PRIVATE_KEY,
+        SERVICE_PRIVATE_KEY if private_pem is None else private_pem,
         iss="core",
         aud="account-erasure",
         typ="voting-service+jwt",

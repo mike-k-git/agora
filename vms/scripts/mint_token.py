@@ -4,9 +4,8 @@
 Reuses tests/auth_helpers.py's claim construction, the same iss/aud/typ the
 running engine verifies (see .env.example).
 
-    docker compose exec vms python scripts/mint_token.py service
-    docker compose exec vms python scripts/mint_token.py erasure
-    docker compose exec vms python scripts/mint_token.py user <sub-uuid>
+The `vms/README.md`'s "Minting a token by hand" section contains the commands to
+generate all three kinds of tokens inside a container.
 """
 
 import argparse
@@ -25,16 +24,26 @@ from tests.auth_helpers import erasure_token, service_token, user_token
 def key_file(value: str) -> Path:
     path = Path(value)
     if not path.is_file():
-        raise argparse.ArgumentTypeError(f"'{value}' is not a readable PEM file")
+        raise argparse.ArgumentTypeError(f"'{value}' is not a file")
+
     try:
-        _ = jwt.encode({}, path.read_text(), algorithm="ES256")
+        pem = path.read_text()
+    except OSError as exc:
+        raise argparse.ArgumentTypeError(f"'{value}' cannot be read: {exc}") from exc
+
+    try:
+        _ = jwt.encode({}, pem, algorithm="ES256")
     except Exception as exc:
         raise argparse.ArgumentTypeError(f"'{value}' cannot sign ES256: {exc}") from exc
+
     return path
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Mint a VMS auth token")
+    parser = argparse.ArgumentParser(
+        description="Mint a VMS auth token",
+        epilog="The token is valid for four minutes.",
+    )
     _ = parser.add_argument("kind", choices=["user", "service", "erasure"])
     _ = parser.add_argument(
         "sub", nargs="?", type=uuid.UUID, help="required for kind=user"
