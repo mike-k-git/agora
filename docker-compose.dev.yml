@@ -46,6 +46,12 @@ services:
     ports:
       - "8001:8000"               # exposed for curl and API clients
 
+  vms-migrate:
+    build:
+      dockerfile: Dockerfile.dev
+    volumes:
+      - ./vms:/app
+
   anvil:
     build:
       context: ./infra/anvil

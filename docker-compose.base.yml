@@ -148,6 +148,8 @@ services:
     depends_on:
       vms-db:
         condition: service_healthy
+      vms-migrate:
+        condition: service_completed_successfully
 
   vms-db:
     image: postgres:18-alpine
@@ -163,6 +165,17 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  vms-migrate:
+    build:
+      context: ./vms
+    environment:
+      - DATABASE_URL=${VMS_DATABASE_URL}
+    depends_on:
+      vms-db:
+        condition: service_healthy
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
 
   elasticsearch:
     image: elasticsearch:8.12.0
