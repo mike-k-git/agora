@@ -11,8 +11,8 @@ from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 
 from app import chain
+from app.base import Base
 from app.config import settings
-from app.db import Base
 from app.models import Motion, MotionStatus
 
 logger = logging.getLogger(__name__)
