@@ -72,6 +72,32 @@
       "oracle": "{ printf '%s' 02 | xxd -r -p; printf '%s' 3a2f71c1-783a-4e93-94a0-138a90c58e1b; printf '%s' a789c09b-bbaa-4f17-a3b2-4eb70747ee5e; printf '%s' 2.5000; } | sha256sum | cut -d' ' -f1"
     }
   ],
+  "policy_leaf": [
+    {
+      "motion_id": "f8f5341b-bfa1-4cab-ba3a-dc0312d9135c",
+      "threshold": "0.5",
+      "quorum_basis": "weight",
+      "quorum_threshold": "0.667",
+      "expected_hex": "432e357d3e52cef75524250cb032581751ad4b154accea7ad9042d6bfe73ad94",
+      "oracle": "{ printf '%s' 03 | xxd -r -p; printf '%s' f8f5341b-bfa1-4cab-ba3a-dc0312d9135c; printf '%s' 0.5000; printf '%s' weight; printf '%s' 0.6670; } | sha256sum | cut -d' ' -f1"
+    },
+    {
+      "motion_id": "f10500db-70d9-42f3-ba1c-c3664ece57b3",
+      "threshold": "0.75",
+      "quorum_basis": "headcount",
+      "quorum_threshold": "0",
+      "expected_hex": "39207c485cdb0d5df895aa4cbba60a14071ef75f811aba66dc2fea346b3c3d63",
+      "oracle": "{ printf '%s' 03 | xxd -r -p; printf '%s' f10500db-70d9-42f3-ba1c-c3664ece57b3; printf '%s' 0.7500; printf '%s' headcount; printf '%s' 0.0000; } | sha256sum | cut -d' ' -f1"
+    },
+    {
+      "motion_id": "d9c02fef-eca1-409b-94f6-3be61e26283d",
+      "threshold": "1",
+      "quorum_basis": "weight",
+      "quorum_threshold": "0.5",
+      "expected_hex": "4c902f72d1c845b6c29f41c82fdefb94816dacfd01ffdc335f42e572e2a41320",
+      "oracle": "{ printf '%s' 03 | xxd -r -p; printf '%s' d9c02fef-eca1-409b-94f6-3be61e26283d; printf '%s' 1.0000; printf '%s' weight; printf '%s' 0.5000; } | sha256sum | cut -d' ' -f1"
+    }
+  ],
   "merkle_root": [
     {
       "leaves": [],

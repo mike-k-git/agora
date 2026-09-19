@@ -75,13 +75,16 @@ from seeing a different version than those who read it later.
 
 ---
 
-**I4 — Roster frozen before voting opens**
+**I4 — Roster and decision rule frozen before voting opens**
 The eligible unit set and unit weights for a motion are computed and committed
 (as a Merkle root anchored on-chain) at the moment the motion transitions to
-`OPEN`, before any ballot is accepted. No eligibility change after that point
-affects the current motion's tally. A Core-user link may authorize someone to
-act for a frozen unit, but it is not part of the roster commitment and may be
-cleared without changing eligibility, weight, or proofs.
+`OPEN`, before any ballot is accepted. The motion's decision rule – threshold,
+quorum basis, quorum threshold – is committed in the same tree. A rule edit
+after `OPEN` is caught at seal: the recomputed roster root stops matching the
+anchor, and the seal fails. No eligibility change after that point affects the
+current motion's tally. A Core-user link may authorize someone to act for
+a frozen unit, but it is not part of the roster commitment and may be cleared
+without changing eligibility, weight, or proofs.
 
 ---
 
@@ -206,7 +209,12 @@ collapsed after verifying that they all carry the same weight. Each leaf is:
 
 ```leaf = hash(prefix + motion_id + unit_id + weight)```
 
-This commitment represents a frozen snapshot of all eligible units.
+The tree carries one further leaf, over the motion's decision rule:
+
+```leaf = hash(prefix + motion_id + threshold + quorum_basis + quorum_threshold)```
+
+This commitment represents a frozen snapshot of all eligible units and the rule
+that will be applied to them.
 
 At seal time, another Merkle tree is built. Each leaf is derived from one
 final ballot event:
@@ -221,11 +229,23 @@ choice space is only three values).
 The tally result (`yes_weight`, `no_weight`, `quorum_met`,
 `final_status`) is aggregate-only.
 
-The Merkle root is signed by the server (ECDSA) and anchored to the
-Avalanche Fuji smart contract. A receipt (leaf preimage + inclusion path
+At seal the server signs and anchors a decision digest, not the sealed root:
 
-- signed root) is stored per ballot event for future voter-side
-verification.
+```digest = sha256(abi_encode(motion_id, kind, preimage_version, roster_root, sealed_root, threshold, quorum_basis, quorum_threshold, tally_yes, tally_no, quorum_met, outcome))```
+
+A root proves which ballots were counted. It does not attest to what they were
+counted as, so under a bare root the published tally and outcome sit outside
+the commitment. The digest closes that: every value the API serves as the
+decision is inside the hash the chain holds.
+
+The signature is secp256k1 over an EIP-191 envelope, and the digest goes into
+the smart contract's sealed slot on Avalanche Fuji. `preimage_version` names
+the layout the digest was built under, so a later layout can be added without
+invalidating what is already anchored.
+
+A receipt is stored per ballot event for voter-side verification. It carries
+the leaf preimage, the inclusion path, every value the digest covers, and the
+signed digest.
 
 **Documented limitation:** the server constructs the tree from data it
 controls. The commitment proves post-seal tamper-evidence, not pre-seal
@@ -806,8 +826,9 @@ weight
 ```
 
 Written at the `OPEN` transition. `roster_commitment` is stored separately and
-carries the Merkle root over `(motion_id, unit_id, weight)` leaves and its
-`anchored_tx`. The roster's units and weights are frozen; `user_id` may be
+carries the Merkle root over `(motion_id, unit_id, weight)` leaves plus one
+policy leaf, together with its `signature`, `preimage_version` and `anchored_tx`.
+The roster's units, weights and decision rule are frozen; `user_id` may be
 cleared by account erasure without recomputing the commitment.
 
 ---
@@ -842,12 +863,17 @@ tally_yes,
 tally_no,
 quorum_met,
 sealed_root,
+signature,
+preimage_version,
 anchored_tx,
 sealed_at
 )
 ```
 
-One row per sealed motion.
+One row per sealed motion. `tally_yes` and `tally_no` are `numeric(18,4)`: a
+tally sums weights, so it needs more width than any one weight carries.
+`signature` covers the decision digest, which is rebuilt from this row rather
+than stored, and `preimage_version` names the layout it was built under.
 
 ---
 
@@ -994,13 +1020,14 @@ explicit admin confirmation.
 | **motion** | A formal proposal put to a vote. Equivalent to "poll" in the codebase. |
 | **unit** | A single property (flat, lot) within an organization. The atomic voting unit. |
 | **roster** | The frozen set of eligible units and their weights for a specific motion. A mutable account link may authorize a person to act for a unit but is not part of the frozen roster. |
-| **roster_commitment** | A Merkle root over motion, unit, and weight roster leaves, anchored on-chain before voting opens. Proves unit eligibility and weight were fixed before any ballot was cast. |
+| **roster_commitment** | A Merkle root over the motion, unit, and weight roster leaves plus one policy leaf, anchored on-chain before voting opens. Proves unit eligibility, weight and the decision rule were fixed before any ballot was cast. |
 | **ballot_event** | An append-only record of a single vote action (cast, change, withdrawal) by a unit on a motion. |
 | **leaf** | A single node at the bottom of the Merkle tree, derived from one ballot_event. |
 | **salt** | 32 random bytes generated server-side at ballot submission. Included in the leaf formula to prevent brute-forcing the vote choice from the public leaf hash. |
-| **receipt** | The data package given to a voter after sealing: their ballot preimage, Merkle inclusion path, and the server's signed root. Allows client-side verification. |
-| **seal** | The process of building the Merkle tree, signing the root, and anchoring it on-chain at poll close. |
-| **signed_root** | The Merkle root plus the server's ECDSA signature over it. |
+| **receipt** | The data package given to a voter after sealing: their ballot preimage, Merkle inclusion path, every value the decision digest covers, and the server's signed digest. Allows client-side verification. |
+| **seal** | The process of building the Merkle tree, computing the decision digest, signing it, and anchoring it on-chain at poll close. |
+| **decision_digest** | A SHA-256 hash over the motion id, both Merkle roots, the decision rule, the tally and the outcome. The value anchored at seal. |
+| **signed_decision** | The decision digest, the server's secp256k1 signature over it, and the `preimage_version` the digest was built under. |
 | **anchored_tx** | The blockchain transaction hash of an on-chain anchor call. |
 | **tally** | The sum of weights per choice (yes, no) computed at seal time from the final ballot events. |
 | **valid_from / valid_to** | Temporal bounds on a relationship row. `valid_to IS NULL` means currently active. |

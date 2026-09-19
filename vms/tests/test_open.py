@@ -16,12 +16,10 @@ from web3.types import TxReceipt
 from app import chain as real_chain
 from app.chain import Commit, committed_logs
 from app.models import Motion, MotionStatus, QuorumBasis, RosterCommitment, RosterEntry
+from app.signing import sign
 from tests.auth_helpers import bearer, service_token
 from tests.conftest import commit_stub
-from tests.merkle_helpers import (
-    node,
-    rebuild_roster_leaf,
-)
+from tests.merkle_helpers import node, rebuild_policy_leaf, rebuild_roster_leaf
 from tests.payloads import (
     MotionPayload,
     RosterEntryPayload,
@@ -130,10 +128,10 @@ async def test_roster_verifies_against_anchored_root(
 
     entries = cast(RosterResponseBody, roster.json())["entries"]
 
-    leaves = sorted(
+    leaves = [
         rebuild_roster_leaf(str(motion_id), str(entry["unit_id"]), entry["weight"])
         for entry in entries
-    )
+    ] + [rebuild_policy_leaf(str(motion_id), "0.5000", QuorumBasis.headcount, "0.5000")]
 
     anchored_root = cast(
         bytes,
@@ -142,8 +140,9 @@ async def test_roster_verifies_against_anchored_root(
         ).call(),
     )
 
-    assert len(leaves) == 2
-    assert node(leaves[0], leaves[1]) == anchored_root
+    assert len(leaves) == 3
+    a, b, c = sorted(leaves)
+    assert node(node(a, b), c) == anchored_root
 
 
 async def test_same_open_twice(client: AsyncClient, contract: AsyncContract):
@@ -349,7 +348,7 @@ async def test_anchor_succeeds_but_receipt_is_lost(
         contract: AsyncContract,
         motion_id: uuid.UUID,
         kind: real_chain.Kind,
-        root: bytes,
+        value: bytes,
         private_key: str,
         chain_id: int,
         *,
@@ -360,7 +359,7 @@ async def test_anchor_succeeds_but_receipt_is_lost(
             contract,
             motion_id,
             kind,
-            root,
+            value,
             private_key,
             chain_id,
             nonce_lock=nonce_lock,
@@ -401,6 +400,55 @@ async def test_anchor_succeeds_but_receipt_is_lost(
     assert len(logs) == 1
 
     assert r.json()["tx_hash"] == logs[0]["transactionHash"].hex()
+
+
+OTHER_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
+
+
+async def test_open_fails_with_wrong_signature(
+    client: AsyncClient, contract: AsyncContract, monkeypatch: pytest.MonkeyPatch
+):
+
+    def sign_with_wrong_key(primitive: bytes, _key: str) -> bytes:
+        return sign(primitive, OTHER_KEY)
+
+    monkeypatch.setattr("app.routers.motion.sign", sign_with_wrong_key)
+
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    payload: MotionPayload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": QuorumBasis.headcount,
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+
+    assert r.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert r.json()["detail"] == "could not verify roster digest signature"
+
+    assert (
+        await contract.functions.commitments(
+            motion_id.bytes.ljust(32, b"\x00"), 0
+        ).call()
+        == b"\x00" * 32
+    )
 
 
 async def test_broadcast_fails_then_retry_succeeds(
@@ -483,7 +531,7 @@ async def test_proof_row_conflict(
         contract: AsyncContract,
         motion_id: uuid.UUID,
         kind: real_chain.Kind,
-        root: bytes,
+        value: bytes,
         private_key: str,
         chain_id: int,
         *,
@@ -494,7 +542,7 @@ async def test_proof_row_conflict(
             contract,
             motion_id,
             kind,
-            root,
+            value,
             private_key,
             chain_id,
             nonce_lock=nonce_lock,
@@ -502,9 +550,10 @@ async def test_proof_row_conflict(
         db_session.add(
             RosterCommitment(
                 motion_id=motion_id,
-                merkle_root=root.hex(),
+                merkle_root=value.hex(),
                 signature="",
                 anchored_tx=receipt["transactionHash"].hex(),
+                preimage_version=1,
             )
         )
         _ = await db_session.execute(
@@ -572,7 +621,7 @@ async def test_proof_row_conflict_different_root(
         contract: AsyncContract,
         motion_id: uuid.UUID,
         kind: real_chain.Kind,
-        root: bytes,
+        value: bytes,
         private_key: str,
         chain_id: int,
         nonce_lock: asyncio.Lock,
@@ -582,7 +631,7 @@ async def test_proof_row_conflict_different_root(
             contract,
             motion_id,
             kind,
-            root,
+            value,
             private_key,
             chain_id,
             nonce_lock=nonce_lock,
@@ -593,6 +642,7 @@ async def test_proof_row_conflict_different_root(
                 merkle_root=(b"\x00" * 32).hex(),
                 signature="",
                 anchored_tx=receipt["transactionHash"].hex(),
+                preimage_version=1,
             )
         )
         _ = await db_session.execute(
@@ -632,7 +682,10 @@ async def test_proof_row_conflict_different_root(
     )
 
     assert r.status_code == 409
-    assert r.json()["detail"] == "motion already has a proof row with a different root"
+    assert (
+        r.json()["detail"]
+        == "motion already has a proof row with a different commitment"
+    )
 
 
 async def test_concurrent_opens_anchor_once(
@@ -734,6 +787,114 @@ async def test_published_roster_refuses_disagreeing_weights(
     )
     assert published_roster.status_code == 500
     assert published_roster.json()["detail"] == "roster_weights_disagree"
+
+
+@pytest.mark.usefixtures("chain")
+async def test_published_roster_refuses_edited_single_unit_weight(
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    edited_user = uuid.uuid4()
+    payload: MotionPayload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": QuorumBasis.headcount,
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": str(edited_user),
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    open_motion = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == 200
+
+    async with sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            update(RosterEntry)
+            .where(RosterEntry.unit_id == unit_id2, RosterEntry.motion_id == motion_id)
+            .values(weight=Decimal("2.0000"))
+        )
+        await editor.commit()
+
+    published_roster = await client.get(
+        f"/motions/{motion_id}/roster", headers=bearer(service_token())
+    )
+    assert published_roster.status_code == 500
+    assert published_roster.json()["detail"] == "rebuilt and provided root do not match"
+
+
+@pytest.mark.usefixtures("chain")
+async def test_published_roster_refuses_disagreeing_signature(
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    motion_id = uuid.uuid4()
+    unit_id = uuid.uuid4()
+    unit_id2 = uuid.uuid4()
+    edited_user = uuid.uuid4()
+    payload: MotionPayload = {
+        "id": f"{motion_id!s}",
+        "quorum_basis": QuorumBasis.headcount,
+        "quorum_threshold": "0.5",
+        "threshold": "0.5",
+        "roster": [
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": str(edited_user),
+                "unit_id": f"{unit_id!s}",
+                "weight": "2.5",
+            },
+            {
+                "user_id": f"{uuid.uuid4()!s}",
+                "unit_id": f"{unit_id2!s}",
+                "weight": "1.0000",
+            },
+        ],
+    }
+
+    open_motion = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert open_motion.status_code == 200
+
+    async with sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            update(RosterCommitment)
+            .where(RosterCommitment.motion_id == motion_id)
+            .values(preimage_version=2)
+        )
+        await editor.commit()
+
+    published_roster = await client.get(
+        f"/motions/{motion_id}/roster", headers=bearer(service_token())
+    )
+    assert published_roster.status_code == 500
+    assert (
+        published_roster.json()["detail"] == "could not verify roster digest signature"
+    )
 
 
 @pytest.mark.usefixtures("chain")

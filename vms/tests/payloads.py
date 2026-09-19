@@ -22,32 +22,52 @@ class MotionPayload(TypedDict):
     roster: list[RosterEntryPayload]
 
 
-class SignedRootResponseBody(TypedDict):
-    root: str
+class SignedDecisionResponseBody(TypedDict):
+    primitive: str
     signature: str
+    preimage_version: int
+
+
+QuorumBasisResponseBody = Literal["weight", "headcount"]
+ChoiceResponseBody = Literal["yes", "no", "withdrawn"]
+OutcomeResponseBody = Literal["passed", "failed", "no_quorum"]
 
 
 class ReceiptResponseBody(TypedDict):
     motion_id: str
     unit_id: str
-    choice: Literal["yes", "no", "withdrawn"]
+    choice: ChoiceResponseBody
     weight: str
     salt: str
     leaf_index: int
     leaf_count: int
     merkle_path: list[str]
-    signed_root: SignedRootResponseBody
+    signed_decision: SignedDecisionResponseBody
+    sealed_root: str
+    roster_root: str
+    threshold: str
+    quorum_basis: QuorumBasisResponseBody
+    quorum_threshold: str
+    tally_yes: str
+    tally_no: str
+    quorum_met: bool
+    outcome: OutcomeResponseBody
 
 
 class TallyResponseBody(TypedDict):
     motion_id: str
-    outcome: Literal["passed", "failed", "no_quorum"]
+    outcome: OutcomeResponseBody
     tally_yes: str
     tally_no: str
     quorum_met: bool
     sealed_root: str
     anchored_tx: str
     sealed_at: str
+    signed_decision: SignedDecisionResponseBody
+    roster_root: str
+    threshold: str
+    quorum_basis: QuorumBasisResponseBody
+    quorum_threshold: str
 
 
 class RosterEntryResponseBody(TypedDict):
@@ -59,12 +79,18 @@ class RosterResponseBody(TypedDict):
     motion_id: str
     frozen_at: str
     entries: list[RosterEntryResponseBody]
+    roster_root: str
+    signature: str
+    preimage_version: int
+    threshold: str
+    quorum_basis: QuorumBasisResponseBody
+    quorum_threshold: str
 
 
 class BallotReceiptResponseBody(TypedDict):
     motion_id: str
     unit_id: str
-    choice: Literal["yes", "no", "withdrawn"]
+    choice: ChoiceResponseBody
     salt: str
     leaf_hash: str
 

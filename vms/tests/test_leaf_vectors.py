@@ -7,9 +7,10 @@ from app.merkle import (
     inclusion_path,
     merkle_root,
     node,
+    policy_leaf,
     roster_leaf,
 )
-from app.models import Choice
+from app.models import Choice, QuorumBasis
 from tests.vectors import VECTORS
 
 
@@ -84,6 +85,40 @@ def test_roster_leaf():
         uuid.UUID(third["motion_id"]),
         uuid.UUID(third["unit_id"]),
         Decimal(third["weight"]),
+    )
+    assert got.hex() == third["expected_hex"]
+
+
+def test_policy_leaf():
+    rows = VECTORS["policy_leaf"]
+
+    first = rows[0]
+
+    got = policy_leaf(
+        uuid.UUID(first["motion_id"]),
+        Decimal(first["threshold"]),
+        QuorumBasis(first["quorum_basis"]),
+        Decimal(first["quorum_threshold"]),
+    )
+    assert got.hex() == first["expected_hex"]
+
+    second = rows[1]
+
+    got = policy_leaf(
+        uuid.UUID(second["motion_id"]),
+        Decimal(second["threshold"]),
+        QuorumBasis(second["quorum_basis"]),
+        Decimal(second["quorum_threshold"]),
+    )
+    assert got.hex() == second["expected_hex"]
+
+    third = rows[2]
+
+    got = policy_leaf(
+        uuid.UUID(third["motion_id"]),
+        Decimal(third["threshold"]),
+        QuorumBasis(third["quorum_basis"]),
+        Decimal(third["quorum_threshold"]),
     )
     assert got.hex() == third["expected_hex"]
 

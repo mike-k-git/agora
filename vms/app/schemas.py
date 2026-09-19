@@ -5,10 +5,16 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, ClassVar, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_serializer
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+)
 from pydantic.alias_generators import to_camel
 
-from app.merkle import canonical_weight
+from app.merkle import canonical_decimal, canonical_weight
 from app.models import Choice, MotionStatus, Outcome, QuorumBasis
 
 
@@ -46,51 +52,81 @@ class BallotReceipt(BaseModel):
     leaf_hash: str
 
 
-class SignedRoot(BaseModel):
-    root: str
+class SignedDecision(BaseModel):
+    """The signature of the anchor wallet over the decision digest.
+
+    primitive is the digest, as hex. It is the sha256 of the
+    twelve-member tuple that decision_digest encodes.
+
+    signature covers encode_defunct(primitive). It does not cover the
+    bare digest.
+
+    preimage_version names the layout of the tuple. The engine hashes
+    it into the tuple itself. Every member of that tuple appears on
+    /tally and on /receipt.
+    """
+
+    primitive: str
     signature: str
+    preimage_version: int
+
+
+CanonicalDecimal = Annotated[Decimal, PlainSerializer(canonical_decimal)]
+CanonicalWeight = Annotated[Decimal, PlainSerializer(canonical_weight)]
 
 
 class Receipt(BaseModel):
     motion_id: uuid.UUID
     unit_id: uuid.UUID
     choice: Choice
-    weight: Decimal
+    weight: CanonicalWeight
     salt: str
     leaf_index: int
     leaf_count: int
     merkle_path: list[str]
-    signed_root: SignedRoot
-
-    @field_serializer("weight")
-    def serialize_weight(self, v: Decimal) -> str:
-        return canonical_weight(v)
+    signed_decision: SignedDecision
+    sealed_root: str
+    roster_root: str
+    threshold: CanonicalDecimal
+    quorum_basis: QuorumBasis
+    quorum_threshold: CanonicalDecimal
+    tally_yes: CanonicalDecimal
+    tally_no: CanonicalDecimal
+    quorum_met: bool
+    outcome: Outcome
 
 
 class TallyResponse(BaseModel):
     motion_id: uuid.UUID
     outcome: Outcome
-    tally_yes: Decimal
-    tally_no: Decimal
+    tally_yes: CanonicalDecimal
+    tally_no: CanonicalDecimal
     quorum_met: bool
     sealed_root: str
     anchored_tx: str
     sealed_at: datetime
+    signed_decision: SignedDecision
+    roster_root: str
+    threshold: CanonicalDecimal
+    quorum_basis: QuorumBasis
+    quorum_threshold: CanonicalDecimal
 
 
 class RosterEntryRead(BaseModel):
     unit_id: uuid.UUID
-    weight: Decimal
-
-    @field_serializer("weight")
-    def serialize_weight(self, v: Decimal) -> str:
-        return canonical_weight(v)
+    weight: CanonicalWeight
 
 
 class RosterResponse(BaseModel):
     motion_id: uuid.UUID
     frozen_at: datetime
     entries: list[RosterEntryRead]
+    roster_root: str
+    signature: str
+    preimage_version: int
+    threshold: CanonicalDecimal
+    quorum_basis: QuorumBasis
+    quorum_threshold: CanonicalDecimal
 
 
 class MotionState(BaseModel):

@@ -13,6 +13,8 @@ dependencies = [
   "alembic>=1.18",
   "httpx>=0.28",
   "web3>=7.16",
+  "eth-abi>=6.0.0",
+  "eth-utils>=6.0.0",
   "pyjwt[crypto]>=2.13",
 ]
 

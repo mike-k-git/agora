@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from app.schemas import RosterRow
 
-# FIXTURE_ROSTER[1] and FIXTURE_ROSTER[2] share the same unit and hove equal weight
+# FIXTURE_ROSTER[1] and FIXTURE_ROSTER[2] share one unit and carry an equal weight
 
 FIXTURE_ROSTER: list[RosterRow] = [
     RosterRow(

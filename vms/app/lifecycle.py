@@ -25,7 +25,7 @@ async def anchor_and_record(
     contract: AsyncContract,
     motion: Motion,
     kind: chain.Kind,
-    root: bytes,
+    commitment: bytes,
     terminal_status: MotionStatus,
     build_proof: Callable[[str], Base],
     load_proof: Callable[[], Awaitable[tuple[str, str] | None]],
@@ -43,12 +43,14 @@ async def anchor_and_record(
         )
         if existing == bytes(32):
             return None
-        if existing != root:
+        if existing != commitment:
             logger.error(
-                "local root does not match on-chain root for motion %s", motion_id
+                "local commitment does not match on-chain commitment for motion %s",
+                motion_id,
             )
             raise HTTPException(
-                status.HTTP_409_CONFLICT, "local root does not match on-chain root"
+                status.HTTP_409_CONFLICT,
+                "local commitment does not match on-chain commitment",
             )
         logs = await chain.committed_logs(
             contract, motion_id, from_block=settings.anchor_deploy_block
@@ -57,13 +59,14 @@ async def anchor_and_record(
         anchored = [log for log in logs if log["args"]["kind"] == kind]
         if not anchored:
             logger.error(
-                "local root matches on-chain root but no Committed "
+                "local commitment matches on-chain commitment but no Committed "
                 + "log found for motion %s",
                 motion_id,
             )
             raise HTTPException(
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
-                "local root matches on-chain root but no Committed log found",
+                "local commitment matches on-chain commitment "
+                + "but no Committed log found",
             )
 
         return anchored[-1]["transactionHash"].hex()
@@ -76,7 +79,7 @@ async def anchor_and_record(
                 contract,
                 motion_id,
                 kind,
-                root,
+                commitment,
                 settings.anchor_wallet_private_key,
                 settings.chain_id,
                 nonce_lock=nonce_lock,
@@ -136,15 +139,15 @@ async def anchor_and_record(
                 "proof row conflict but no row found",
             ) from exc
         r, t = existing
-        if r != root.hex():
+        if r != commitment.hex():
             logger.error(
-                "motion %s already has a proof row with a different root",
+                "motion %s already has a proof row with a different commitment",
                 motion_id,
                 exc_info=True,
             )
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
-                "motion already has a proof row with a different root",
+                "motion already has a proof row with a different commitment",
             ) from exc
         tx = t
 

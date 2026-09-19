@@ -180,6 +180,11 @@ async def test_lifecycle(client: AsyncClient, db_session: AsyncSession):
         "sealed_root",
         "anchored_tx",
         "sealed_at",
+        "signed_decision",
+        "roster_root",
+        "threshold",
+        "quorum_basis",
+        "quorum_threshold",
     }
 
     no_receipt = await client.get(
@@ -209,4 +214,4 @@ async def test_lifecycle(client: AsyncClient, db_session: AsyncSession):
         [bytes.fromhex(p) for p in receipt_data["merkle_path"]],
     ).hex()
 
-    assert built == receipt_data["signed_root"]["root"]
+    assert built == receipt_data["sealed_root"]

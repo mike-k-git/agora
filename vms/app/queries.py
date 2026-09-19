@@ -7,12 +7,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.merkle import ballot_leaf, commitment, roster_leaf
+from app.merkle import ballot_leaf, commitment, policy_leaf, roster_leaf
 from app.models import (
     BallotEvent,
     Choice,
     ErasedSubject,
     Motion,
+    QuorumBasis,
     RosterCommitment,
     RosterEntry,
 )
@@ -105,6 +106,9 @@ async def lock_motion(motion_id: uuid.UUID, session: AsyncSession) -> Motion:
 
 async def verify_seal(
     motion_id: uuid.UUID,
+    threshold: Decimal,
+    quorum_basis: QuorumBasis,
+    quorum_threshold: Decimal,
     roster_anchor: bytes,
     session: AsyncSession,
 ) -> tuple[uuid.UUID, dict[uuid.UUID, Decimal]]:
@@ -112,9 +116,9 @@ async def verify_seal(
         select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
     )
 
-    # on-chain check with 409 first, motion is not opened
-    # db check with 500 second, data is tampered
-    # db check with 500 third, local and on-chain anchors disagree
+    # first, the on-chain check, 409: the motion is not opened
+    # second, a database check, 500: the data is tampered
+    # third, a database check, 500: the local anchor and the on-chain anchor disagree
     if roster_anchor == bytes(32):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="no_roster_commitment")
 
@@ -139,13 +143,14 @@ async def verify_seal(
         collapsed_units = collapse((e.unit_id, e.weight) for e in roster_entries)
     except ValueError as exc:
         raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="roster_weights_disagree"
+            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="roster_weights_disagree"
         ) from exc
 
     roster_leaves = [
         roster_leaf(motion_id, unit_id, weight)
         for unit_id, weight in collapsed_units.items()
-    ]
+    ] + [policy_leaf(motion_id, threshold, quorum_basis, quorum_threshold)]
+
     if not verify_root(roster_leaves, roster_anchor.hex()):
         raise HTTPException(
             status.HTTP_409_CONFLICT,

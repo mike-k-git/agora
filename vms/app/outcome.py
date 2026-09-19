@@ -3,7 +3,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import assert_never
 
-from app.merkle import WEIGHT_QUANT, canonical_weight
+from app.merkle import DECIMAL_QUANT, canonical_weight
 from app.models import BallotEvent, Choice, Outcome, QuorumBasis
 
 
@@ -20,8 +20,8 @@ def tally(live: Sequence[BallotEvent]) -> tuple[Decimal, Decimal]:
     return yes, no
 
 
-# numerator is based on get_live_ballots which DISTINCT ON (unit_id),
-# so it yields at most one ballot per unit
+# the numerator comes from get_live_ballots, which is DISTINCT ON (unit_id).
+# get_live_ballots therefore yields one ballot for each unit, at most.
 
 
 def quorum(
@@ -62,5 +62,5 @@ def collapse(roster: Iterable[tuple[uuid.UUID, Decimal]]) -> dict[uuid.UUID, Dec
             units[unit_id]
         ):
             raise ValueError(f"weight mismatch: {unit_id!r}")
-        units[unit_id] = weight.quantize(WEIGHT_QUANT)
+        units[unit_id] = weight.quantize(DECIMAL_QUANT)
     return units

@@ -29,6 +29,7 @@ from app.merkle import (
     commitment,
     inclusion_path,
     merkle_root,
+    policy_leaf,
     roster_leaf,
 )
 from app.models import (
@@ -58,12 +59,12 @@ from app.schemas import (
     Receipt,
     RosterEntryRead,
     RosterResponse,
-    SignedRoot,
+    SignedDecision,
     TallyResponse,
     TxHash,
 )
-from app.signing import sign
-from app.verify import verify_root
+from app.signing import PREIMAGE_VERSION, decision_digest, roster_digest, sign
+from app.verify import verify_root, verify_signature
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +122,7 @@ async def open_motion(
         )
     roster_entries = (
         await session.scalars(
-            select(RosterEntry).where(RosterEntry.motion_id == body.id)
+            select(RosterEntry).where(RosterEntry.motion_id == motion.id)
         )
     ).all()
 
@@ -170,7 +171,7 @@ async def open_motion(
             )
 
     roster_commitment = await session.scalar(
-        select(RosterCommitment).where(RosterCommitment.motion_id == body.id)
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion.id)
     )
 
     if roster_commitment:
@@ -193,27 +194,56 @@ async def open_motion(
             )
             session.add(roster_entry)
 
+    motion_id, threshold, quorum_basis, quorum_threshold = (
+        motion.id,
+        motion.threshold,
+        motion.quorum_basis,
+        motion.quorum_threshold,
+    )
+
     await session.commit()
 
     roster_entries = (
         await session.scalars(
-            select(RosterEntry).where(RosterEntry.motion_id == body.id)
+            select(RosterEntry).where(RosterEntry.motion_id == motion_id)
         )
     ).all()
-    units = collapse((e.unit_id, e.weight) for e in roster_entries).items()
 
-    leaves = [roster_leaf(body.id, unit_id, weight) for unit_id, weight in units]
+    try:
+        units = collapse((e.unit_id, e.weight) for e in roster_entries).items()
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="roster_weights_disagree"
+        ) from exc
+
+    leaves = [roster_leaf(motion_id, unit_id, weight) for unit_id, weight in units] + [
+        policy_leaf(motion_id, threshold, quorum_basis, quorum_threshold)
+    ]
 
     root = merkle_root(leaves)
 
-    sig = sign(root, settings.anchor_wallet_private_key)
+    roster_digest_primitive = roster_digest(
+        motion_id, chain.Kind.ROSTER_ROOT, PREIMAGE_VERSION, root
+    )
+
+    sig = sign(roster_digest_primitive, settings.anchor_wallet_private_key)
+
+    if not verify_signature(
+        roster_digest_primitive,
+        sig,
+        chain.writer_address(settings.anchor_wallet_private_key),
+    ):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="could not verify roster digest signature",
+        )
 
     # release the read snapshot before the RPC
     await session.commit()
 
     async def load_proof() -> tuple[str, str] | None:
         proof = await session.scalar(
-            select(RosterCommitment).where(RosterCommitment.motion_id == body.id)
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
         )
         return None if proof is None else (proof.merkle_root, proof.anchored_tx)
 
@@ -224,11 +254,12 @@ async def open_motion(
             contract=contract,
             motion=motion,
             kind=chain.Kind.ROSTER_ROOT,
-            root=root,
+            commitment=root,
             terminal_status=MotionStatus.open,
             build_proof=lambda tx: RosterCommitment(
-                motion_id=body.id,
+                motion_id=motion_id,
                 merkle_root=root.hex(),
+                preimage_version=PREIMAGE_VERSION,
                 signature=sig.hex(),
                 anchored_tx=tx,
             ),
@@ -238,7 +269,8 @@ async def open_motion(
     }
 
 
-# Users vote while a motion is open; a vote can be changed any number of times.
+# A user votes while a motion is open.
+# A user may change a vote any number of times.
 
 
 @router.post(
@@ -305,8 +337,8 @@ async def cast_ballot(
     return BallotReceipt.model_validate(ballot_event)
 
 
-# Withdrawing removes the unit from the live ballot set entirely.
-# It no longer counts toward quorum or the tally.
+# A withdrawal removes the unit from the live ballot set.
+# The unit then counts toward neither the quorum nor the tally.
 
 
 @router.delete("/{motion_id}/ballots/{unit_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -364,7 +396,7 @@ async def withdraw(
     return
 
 
-# Voting closes once a motion is sealed; an admin triggers sealing manually.
+# Voting closes when a motion is sealed. An admin starts the seal by hand.
 
 
 @router.post(
@@ -395,8 +427,13 @@ async def seal(
     ):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
 
+    threshold, quorum_basis, quorum_threshold = (
+        motion.threshold,
+        motion.quorum_basis,
+        motion.quorum_threshold,
+    )
     roster_commitment_id, collapsed_units = await verify_seal(
-        motion_id, roster_anchor, session
+        motion_id, threshold, quorum_basis, quorum_threshold, roster_anchor, session
     )
 
     motion = await lock_motion(motion_id=motion_id, session=session)
@@ -418,21 +455,44 @@ async def seal(
 
     motion.motion_status = MotionStatus.sealing
 
-    # get_live_ballots runs after the lock is released. It is safe because
-    # the real boundary is the status transition, not the read. Any cast that
-    # acquires the lock afterwards re-reads `sealing` and is refused.
+    # get_live_ballots runs after the release of the lock. This is safe.
+    # The status transition is the boundary, and the read is not. A later cast
+    # takes the lock, reads `sealing` again, and is refused.
     await session.commit()
-    live_ballots = await get_live_ballots(motion.id, session)
+    live_ballots = await get_live_ballots(motion_id, session)
     leaves = [leaf_of(ballot) for ballot in live_ballots]
     root = merkle_root(leaves)
     yes, no = tally(live_ballots)
 
-    quorum_met = quorum(
-        live_ballots, collapsed_units, motion.quorum_basis, motion.quorum_threshold
-    )
-    outcome = decide(yes, no, quorum_met, motion.threshold)
+    quorum_met = quorum(live_ballots, collapsed_units, quorum_basis, quorum_threshold)
+    outcome = decide(yes, no, quorum_met, threshold)
 
-    sig = sign(root, settings.anchor_wallet_private_key)
+    decision_digest_primitive = decision_digest(
+        motion_id,
+        chain.Kind.SEALED_ROOT,
+        PREIMAGE_VERSION,
+        roster_anchor,
+        root,
+        threshold,
+        quorum_basis,
+        quorum_threshold,
+        yes,
+        no,
+        quorum_met,
+        outcome,
+    )
+
+    sig = sign(decision_digest_primitive, settings.anchor_wallet_private_key)
+
+    if not verify_signature(
+        decision_digest_primitive,
+        sig,
+        chain.writer_address(settings.anchor_wallet_private_key),
+    ):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="could not verify decision digest signature",
+        )
 
     # release the read snapshot before the RPC
     await session.commit()
@@ -441,7 +501,24 @@ async def seal(
         proof = await session.scalar(
             select(Decision).where(Decision.motion_id == motion_id)
         )
-        return None if proof is None else (proof.sealed_root, proof.anchored_tx)
+        if proof is None:
+            return None
+
+        stored_decision_digest = decision_digest(
+            proof.motion_id,
+            chain.Kind.SEALED_ROOT,
+            proof.preimage_version,
+            roster_anchor,
+            bytes.fromhex(proof.sealed_root),
+            threshold,
+            quorum_basis,
+            quorum_threshold,
+            proof.tally_yes,
+            proof.tally_no,
+            proof.quorum_met,
+            proof.outcome,
+        )
+        return (stored_decision_digest.hex(), proof.anchored_tx)
 
     return {
         "tx_hash": await anchor_and_record(
@@ -450,7 +527,7 @@ async def seal(
             contract=contract,
             motion=motion,
             kind=chain.Kind.SEALED_ROOT,
-            root=root,
+            commitment=decision_digest_primitive,
             terminal_status=MotionStatus.sealed,
             build_proof=lambda tx: Decision(
                 motion_id=motion_id,
@@ -463,6 +540,7 @@ async def seal(
                 anchored_tx=tx,
                 sealed_at=datetime.now(UTC),
                 signature=sig.hex(),
+                preimage_version=PREIMAGE_VERSION,
             ),
             load_proof=load_proof,
             nonce_lock=nonce_lock,
@@ -470,10 +548,14 @@ async def seal(
     }
 
 
-# Per-voter receipt: contains choice, weight, salt, and the path to the root.
+# The receipt of one voter. It carries choice, weight, salt and the path to the root.
 
 
-@router.get("/{motion_id}/receipt/{unit_id}", dependencies=[Depends(current_service)])
+@router.get(
+    "/{motion_id}/receipt/{unit_id}",
+    response_model=Receipt,
+    dependencies=[Depends(current_service)],
+)
 async def receipt(
     motion_id: uuid.UUID,
     unit_id: uuid.UUID,
@@ -497,7 +579,7 @@ async def receipt(
 
     path = inclusion_path(leaves, i)
     decision = await session.scalar(
-        select(Decision).where(Decision.motion_id == motion.id)
+        select(Decision).where(Decision.motion_id == motion_id)
     )
 
     if not decision:
@@ -512,8 +594,45 @@ async def receipt(
             detail="rebuilt and provided root do not match",
         )
 
+    roster_root = await session.scalar(
+        select(RosterCommitment.merkle_root).where(
+            RosterCommitment.id == decision.roster_commitment_id
+        )
+    )
+
+    if not roster_root:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="roster root does not exist for sealed motion",
+        )
+
+    decision_digest_primitive = decision_digest(
+        motion_id,
+        chain.Kind.SEALED_ROOT,
+        decision.preimage_version,
+        bytes.fromhex(roster_root),
+        bytes.fromhex(decision.sealed_root),
+        motion.threshold,
+        motion.quorum_basis,
+        motion.quorum_threshold,
+        decision.tally_yes,
+        decision.tally_no,
+        decision.quorum_met,
+        decision.outcome,
+    )
+
+    if not verify_signature(
+        decision_digest_primitive,
+        bytes.fromhex(decision.signature),
+        chain.writer_address(settings.anchor_wallet_private_key),
+    ):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="could not verify decision digest signature",
+        )
+
     return Receipt(
-        motion_id=motion.id,
+        motion_id=motion_id,
         unit_id=unit_id,
         choice=b.choice,
         weight=b.weight,
@@ -521,14 +640,31 @@ async def receipt(
         leaf_index=i,
         leaf_count=L,
         merkle_path=[x.hex() for x in path],
-        signed_root=SignedRoot(root=decision.sealed_root, signature=decision.signature),
+        signed_decision=SignedDecision(
+            primitive=decision_digest_primitive.hex(),
+            signature=decision.signature,
+            preimage_version=decision.preimage_version,
+        ),
+        sealed_root=decision.sealed_root,
+        roster_root=roster_root,
+        threshold=motion.threshold,
+        quorum_basis=motion.quorum_basis,
+        quorum_threshold=motion.quorum_threshold,
+        tally_yes=decision.tally_yes,
+        tally_no=decision.tally_no,
+        quorum_met=decision.quorum_met,
+        outcome=decision.outcome,
     )
 
 
-# The motion's outcome is publicly available.
+# The outcome of the motion is public.
 
 
-@router.get("/{motion_id}/tally", dependencies=[Depends(current_service)])
+@router.get(
+    "/{motion_id}/tally",
+    response_model=TallyResponse,
+    dependencies=[Depends(current_service)],
+)
 async def published_tally(
     motion_id: uuid.UUID,
     session: SessionDep,
@@ -547,8 +683,45 @@ async def published_tally(
             detail="decision does not exist for sealed motion",
         )
 
+    roster_root = await session.scalar(
+        select(RosterCommitment.merkle_root).where(
+            RosterCommitment.id == decision.roster_commitment_id
+        )
+    )
+
+    if not roster_root:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="roster root does not exist for sealed motion",
+        )
+
+    decision_digest_primitive = decision_digest(
+        motion_id,
+        chain.Kind.SEALED_ROOT,
+        decision.preimage_version,
+        bytes.fromhex(roster_root),
+        bytes.fromhex(decision.sealed_root),
+        motion.threshold,
+        motion.quorum_basis,
+        motion.quorum_threshold,
+        decision.tally_yes,
+        decision.tally_no,
+        decision.quorum_met,
+        decision.outcome,
+    )
+
+    if not verify_signature(
+        decision_digest_primitive,
+        bytes.fromhex(decision.signature),
+        chain.writer_address(settings.anchor_wallet_private_key),
+    ):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="could not verify decision digest signature",
+        )
+
     return TallyResponse(
-        motion_id=motion.id,
+        motion_id=motion_id,
         outcome=decision.outcome,
         tally_yes=decision.tally_yes,
         tally_no=decision.tally_no,
@@ -556,10 +729,23 @@ async def published_tally(
         sealed_root=decision.sealed_root,
         anchored_tx=decision.anchored_tx,
         sealed_at=decision.sealed_at,
+        signed_decision=SignedDecision(
+            primitive=decision_digest_primitive.hex(),
+            signature=decision.signature,
+            preimage_version=decision.preimage_version,
+        ),
+        roster_root=roster_root,
+        threshold=motion.threshold,
+        quorum_basis=motion.quorum_basis,
+        quorum_threshold=motion.quorum_threshold,
     )
 
 
-@router.get("/{motion_id}/roster", dependencies=[Depends(current_service)])
+@router.get(
+    "/{motion_id}/roster",
+    response_model=RosterResponse,
+    dependencies=[Depends(current_service)],
+)
 async def published_roster(
     motion_id: uuid.UUID,
     session: SessionDep,
@@ -584,7 +770,7 @@ async def published_roster(
     entries = (
         await session.scalars(
             select(RosterEntry)
-            .where(RosterEntry.motion_id == motion.id)
+            .where(RosterEntry.motion_id == motion_id)
             .order_by(RosterEntry.unit_id)
         )
     ).all()
@@ -598,8 +784,16 @@ async def published_roster(
 
     if not verify_root(
         [
-            roster_leaf(motion.id, unit_id, weight)
+            roster_leaf(motion_id, unit_id, weight)
             for unit_id, weight in collapsed_units.items()
+        ]
+        + [
+            policy_leaf(
+                motion_id,
+                motion.threshold,
+                motion.quorum_basis,
+                motion.quorum_threshold,
+            )
         ],
         roster.merkle_root,
     ):
@@ -608,13 +802,36 @@ async def published_roster(
             detail="rebuilt and provided root do not match",
         )
 
+    roster_digest_primitive = roster_digest(
+        motion_id,
+        chain.Kind.ROSTER_ROOT,
+        roster.preimage_version,
+        bytes.fromhex(roster.merkle_root),
+    )
+
+    if not verify_signature(
+        roster_digest_primitive,
+        bytes.fromhex(roster.signature),
+        chain.writer_address(settings.anchor_wallet_private_key),
+    ):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="could not verify roster digest signature",
+        )
+
     return RosterResponse(
-        motion_id=motion.id,
+        motion_id=motion_id,
         frozen_at=roster.frozen_at,
         entries=[
             RosterEntryRead(unit_id=unit_id, weight=weight)
             for unit_id, weight in collapsed_units.items()
         ],
+        roster_root=roster.merkle_root,
+        signature=roster.signature,
+        preimage_version=roster.preimage_version,
+        threshold=motion.threshold,
+        quorum_basis=motion.quorum_basis,
+        quorum_threshold=motion.quorum_threshold,
     )
 
 

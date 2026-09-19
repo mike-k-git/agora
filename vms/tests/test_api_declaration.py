@@ -5,7 +5,7 @@ from app.main import app
 
 
 def test_served_version_matches_the_declaration():
-    assert app.version == "0.3.0"
+    assert app.version == "0.4.0"
 
 
 async def test_retired_withdrawal_path_is_405(client: AsyncClient):

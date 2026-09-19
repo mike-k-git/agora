@@ -9,6 +9,7 @@ import pytest
 import pytest_asyncio
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
+from fastapi import status
 from httpx import AsyncClient
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -169,6 +170,34 @@ async def test_anchoring_motion_without_proof_row(
     assert r2.json()["on_chain"] is True
 
 
+async def test_local_commitment_does_not_match_on_chain(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    contract: AsyncContract,
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    # It is safe to use arbitrary bytes here, because there is no stored root
+    # for a motion in `ancoring` and with no proof row.
+    _ = await real_chain.commit(
+        chain,
+        contract,
+        motion_id,
+        real_chain.Kind.ROSTER_ROOT,
+        secrets.token_bytes(32),
+        settings.anchor_wallet_private_key,
+        settings.chain_id,
+        nonce_lock=cast(asyncio.Lock, app.state.nonce_lock),
+    )
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == status.HTTP_409_CONFLICT
+    assert r1.json()["detail"] == "local commitment does not match on-chain commitment"
+
+
 async def test_replay_reads_logs_from_the_configured_deploy_block(
     client: AsyncClient,
     chain: AsyncWeb3[AsyncHTTPProvider],
@@ -199,7 +228,7 @@ async def test_replay_reads_logs_from_the_configured_deploy_block(
     assert r2.status_code == 500
     assert (
         r2.json()["detail"]
-        == "local root matches on-chain root but no Committed log found"
+        == "local commitment matches on-chain commitment but no Committed log found"
     )
 
 
@@ -220,7 +249,7 @@ async def test_crash_between_broadcast_and_proof_recovers(
         contract: AsyncContract,
         motion_id: uuid.UUID,
         kind: real_chain.Kind,
-        root: bytes,
+        value: bytes,
         private_key: str,
         chain_id: int,
         *,
@@ -231,7 +260,7 @@ async def test_crash_between_broadcast_and_proof_recovers(
             contract,
             motion_id,
             kind,
-            root,
+            value,
             private_key,
             chain_id,
             nonce_lock=nonce_lock,
