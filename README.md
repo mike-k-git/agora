@@ -55,6 +55,7 @@ All 6 checks should pass. If anything fails, see Troubleshooting below.
 make dev          # start everything (attached, shows logs)
 make dev-detach   # start everything (background)
 make migrate-core # reapply pending Core Prisma migrations
+make migrate-vms  # reapply pending VMS Alembic migrations
 make down         # stop without removing containers
 make re           # restart without wiping data
 make re-hard      # restart and wipe all data (fresh DB)

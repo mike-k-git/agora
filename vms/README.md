@@ -135,8 +135,6 @@ start; the schema alone is served at `localhost:8001/openapi.json`.
 DC=(docker compose -f docker-compose.base.yml -f docker-compose.dev.yml \
     --env-file .env.example --env-file .env.dev)
 
-make migrate-vms
-
 MOTION=$(uuidgen | tr 'A-Z' 'a-z')
 SUB=$(uuidgen | tr 'A-Z' 'a-z')
 UNIT=$(uuidgen | tr 'A-Z' 'a-z')

@@ -30,7 +30,8 @@ openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem
 make dev
 ```
 
-This command starts three services. `vms-db` takes the host port 5433. `anvil` takes the host port 8545.
+This command starts four services. `vms-db` takes the host port 5433. `vms-migrate` runs
+`alembic upgrade head` against Postgres before `vms` starts. `anvil` takes the host port 8545.
 `anvil-deployer` deploys `Anchors` to the deterministic `ANCHOR_CONTRACT_ADDRESS`. The end-to-end tests
 drive the real chain. Anvil must therefore run, and the contract must be deployed.
 
@@ -49,8 +50,7 @@ the container from `.env.dev` through the dev overlay.
 
 `db-init/test-db.sql` creates the `agora_vms_test` database when the stack first comes up. `conftest.py`
 reads `TEST_DATABASE_URL` directly, and not through the settings of the application. It builds the
-schema with `create_all`. The tests therefore need no `alembic upgrade`. Only a run of the application
-needs one.
+schema with `create_all`. The tests therefore need no `alembic upgrade`.
 
 `make lint-vms` and `make typecheck-vms` also take `EXEC_FLAGS=-T`. The pre-push hook at
 `.githooks/pre-push` calls them that way. Use the same flag when you call them from a script.
@@ -95,8 +95,9 @@ make logs-vms-db    # follow the vms-db logs
 make migrate-vms    # alembic upgrade head, against the development database
 ```
 
-`make migrate-vms` upgrades the development database. The test suite does not need it, because
-`conftest.py` builds the schema with `create_all`.
+The `vms-migrate` compose service runs a database upgrade before `vms` starts. `make migrate-vms`
+upgrades the development database. The test suite does not need it, because `conftest.py` builds
+the schema with `create_all`.
 
 ## 4. Host tooling (optional)
 
