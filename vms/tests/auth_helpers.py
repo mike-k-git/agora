@@ -64,9 +64,13 @@ def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def user_token(sub: uuid.UUID | str, exp_delta: timedelta = DEFAULT_EXP_DELTA) -> str:
+def user_token(
+    sub: uuid.UUID | str,
+    exp_delta: timedelta = DEFAULT_EXP_DELTA,
+    private_pem: str | None = None,
+) -> str:
     return mint(
-        USER_PRIVATE_KEY,
+        USER_PRIVATE_KEY if private_pem is None else private_pem,
         iss="core",
         aud="cast-withdraw",
         typ="voting-user+jwt",
@@ -76,9 +80,9 @@ def user_token(sub: uuid.UUID | str, exp_delta: timedelta = DEFAULT_EXP_DELTA) -
     )
 
 
-def service_token() -> str:
+def service_token(private_pem: str | None = None) -> str:
     return mint(
-        SERVICE_PRIVATE_KEY,
+        SERVICE_PRIVATE_KEY if private_pem is None else private_pem,
         iss="core",
         aud="open-seal",
         typ="voting-service+jwt",
@@ -86,9 +90,9 @@ def service_token() -> str:
     )
 
 
-def erasure_token() -> str:
+def erasure_token(private_pem: str | None = None) -> str:
     return mint(
-        SERVICE_PRIVATE_KEY,
+        SERVICE_PRIVATE_KEY if private_pem is None else private_pem,
         iss="core",
         aud="account-erasure",
         typ="voting-service+jwt",

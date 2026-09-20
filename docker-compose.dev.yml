@@ -43,6 +43,8 @@ services:
     depends_on:
       anvil-deployer:
         condition: service_completed_successfully
+    ports:
+      - "8001:8000"               # exposed for curl and API clients
 
   anvil:
     build:

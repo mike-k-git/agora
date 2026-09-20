@@ -99,3 +99,70 @@ The project keeps three version numbers, and keeps them independent by design.
 
 To run the stack, read the root README and run `make dev`.
 To run the test suite, read [SETUP.md](SETUP.md).
+
+## Minting a token by hand
+
+Every token in the test suite comes from a pytest fixture. `scripts/mint_token.py` is the same
+minting path. There are no default dev keys. Generate them under `infra/keys/`.
+Service and erasure use the same key. The commands run from the monorepo root.
+
+```bash
+DC=(docker compose -f docker-compose.base.yml -f docker-compose.dev.yml \
+    --env-file .env.example --env-file .env.dev)
+
+"${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+    python scripts/mint_token.py service --private-key-file /keys/service_priv.pem
+
+"${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+    python scripts/mint_token.py erasure --private-key-file /keys/service_priv.pem
+
+"${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+    python scripts/mint_token.py user "<sub-uuid>" --private-key-file /keys/user_priv.pem
+```
+
+**A full lifecycle by curl**
+
+One motion, one voter, no pytest. Everything is reachable directly on `localhost:8001`,
+published by `docker-compose.dev.yml`. `/open` is idempotent on a repeat run against the
+same motion id. The identifiers are generated on every run, because the erasure step
+strips the roster identity for that subject.
+
+A minted token is valid for four minutes. Paste the block whole, or re-mint if you step
+through it one call at a time. Interactive docs need NGINX, which `make dev` does not
+start; the schema alone is served at `localhost:8001/openapi.json`.
+
+```bash
+DC=(docker compose -f docker-compose.base.yml -f docker-compose.dev.yml \
+    --env-file .env.example --env-file .env.dev)
+
+make migrate-vms
+
+MOTION=$(uuidgen | tr 'A-Z' 'a-z')
+SUB=$(uuidgen | tr 'A-Z' 'a-z')
+UNIT=$(uuidgen | tr 'A-Z' 'a-z')
+EVENT=$(uuidgen | tr 'A-Z' 'a-z')
+USER_TOKEN=$("${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+  python scripts/mint_token.py user "$SUB" --private-key-file /keys/user_priv.pem)
+SERVICE_TOKEN=$("${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+  python scripts/mint_token.py service --private-key-file /keys/service_priv.pem)
+ERASURE_TOKEN=$("${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+  python scripts/mint_token.py erasure --private-key-file /keys/service_priv.pem)
+
+curl -sS -w '\n%{http_code}\n' -X POST localhost:8001/motions/open \
+  -H "Authorization: Bearer $SERVICE_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"id\":\"$MOTION\",\"quorum_basis\":\"headcount\",\"quorum_threshold\":\"0.5\",
+      \"threshold\":\"0.5\",\"roster\":[{\"user_id\":\"$SUB\",\"unit_id\":\"$UNIT\",\"weight\":\"1\"}]}"
+
+curl -sS -w '\n%{http_code}\n' -X POST localhost:8001/motions/$MOTION/ballots \
+  -H "Authorization: Bearer $USER_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"choice\":\"yes\",\"unit_id\":\"$UNIT\"}"
+
+curl -sS -w '\n%{http_code}\n' -X POST "localhost:8001/motions/$MOTION/seal" -H "Authorization: Bearer $SERVICE_TOKEN"
+curl -sS -w '\n%{http_code}\n' "localhost:8001/motions/$MOTION/tally" -H "Authorization: Bearer $SERVICE_TOKEN"
+curl -sS -w '\n%{http_code}\n' "localhost:8001/motions/$MOTION/receipt/$UNIT" -H "Authorization: Bearer $SERVICE_TOKEN"
+
+curl -sS -w '\n%{http_code}\n' -X PUT "localhost:8001/internal/v1/account-erasures/$EVENT" \
+  -H "Authorization: Bearer $ERASURE_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"type\":\"core.account-erased.v1\",\"schemaVersion\":1,
+      \"subjectId\":\"$SUB\", \"erasedAt\":\"2026-08-11T10:00:00.000Z\"}"
+```

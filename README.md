@@ -24,10 +24,16 @@ git clone --recurse-submodules <repo-url> agora
 cd agora
 cp .env.example .env.dev
 # Open .env.dev and fill in the required values
-openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -out infra/keys/user_pub.pem
-openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -out infra/keys/service_pub.pem
+openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/user_priv.pem
+openssl ec -in infra/keys/user_priv.pem -pubout -out infra/keys/user_pub.pem
+openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem
+openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.pem
 make dev-detach
 ```
+
+Regenerate both private and public keys if only `*_pub.pem` are left from the previous
+setup. The erasure token is signed with `service_priv.pem`. VMS verifies it
+against `service_pub.pem`.
 
 Compose loads tracked development defaults from `.env.example`, then applies
 overrides from `.env.dev`. Explicit shell variables retain their normal highest
@@ -77,13 +83,14 @@ make help
 |---|---|---|
 | Core backend | via NGINX at `/api/core/` | Node/TypeScript Fastify REST API |
 | VMS | via NGINX at `/api/vms/` | Python/FastAPI voting engine |
+| VMS (direct) | http://localhost:8001 | Same engine, bypasses NGINX for curl (dev only) |
 | Frontend | http://localhost:3000 | React/TypeScript |
 | NGINX | http://localhost:81 | Entry point, routes to services |
 | Kibana | http://localhost:5601 | Log search and dashboards |
 | Elasticsearch | http://localhost:9200 | Log storage (also used by Kibana) |
 | Core DB | localhost:5434 | PostgreSQL (Core) |
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
-| Blockchain | localhost:8545 | Local Ganache node (dev only) |
+| Blockchain | localhost:8545 | Local Anvil node (dev only) |
 
 Core exposes `/api/core/health` for liveness and `/api/core/ready` for
 PostgreSQL readiness. OpenAPI documentation is available in development at
