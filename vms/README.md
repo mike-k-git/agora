@@ -128,8 +128,10 @@ same motion id. The identifiers are generated on every run, because the erasure 
 strips the roster identity for that subject.
 
 A minted token is valid for four minutes. Paste the block whole, or re-mint if you step
-through it one call at a time. Interactive docs need NGINX, which `make dev` does not
-start; the schema alone is served at `localhost:8001/openapi.json`.
+through it one call at a time. Interactive docs need the `/api/vms` prefix, which NGINX
+serves. `make dev-vms` starts no NGINX, so the page at `localhost:8001/docs` loads and
+its schema URL does not resolve. Read the schema at `localhost:8001/openapi.json`, or run
+`make dev` and open `localhost:81/api/vms/docs`.
 
 ```bash
 DC=(docker compose -f docker-compose.base.yml -f docker-compose.dev.yml \
