@@ -93,10 +93,10 @@ async def test_cancel_rejects_a_user_token(
     client: AsyncClient, make_motion: MakeMotion
 ):
     motion_id = uuid.uuid4()
-    motion = await make_motion(id=motion_id)
+    _ = await make_motion(id=motion_id)
 
     cancel_res = await client.post(
-        f"/motions/{motion}/cancel", headers=bearer(user_token(COOWNER_A))
+        f"/motions/{motion_id}/cancel", headers=bearer(user_token(COOWNER_A))
     )
     assert cancel_res.status_code == status.HTTP_401_UNAUTHORIZED
     assert cancel_res.json()["detail"] == "invalid_token"
@@ -461,7 +461,7 @@ async def test_cancel_during_anchoring_survives_the_anchor(
 
 
 @pytest.mark.usefixtures("chain")
-async def test_cancel_during_sealing_transaction(client: AsyncClient):
+async def test_cancel_during_sealing_transition(client: AsyncClient):
     motion = uuid.uuid4()
 
     open_res = await _open(client=client, motion_id=motion)
