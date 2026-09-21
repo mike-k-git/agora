@@ -68,7 +68,7 @@ The shared motion lookup raises `404 {"detail": "unknown motion"}`. The lookup r
 of any handler, on every `/motions/{motion_id}/…` route.
 
 A row lock timeout raises `503 {"detail": "lock is not available"}`. Postgres reports the timeout as
-`55P03`. The timeout can occur on `open`, `cast`, `withdraw`, `seal` and the erasure route.
+`55P03`. The timeout can occur on `open`, `cast`, `withdraw`, `seal`, `cancel`, and the erasure route.
 
 ## Decimal encoding
 
@@ -244,9 +244,9 @@ never writes one over that transition.
 
 | Status | `detail` | Trigger |
 | --- | --- | --- |
-| 401 | `Unathorized` | no `Authorization` header |
-| 401 | `invalid_taken` | the service token fails verification |
-| 404 | `unknown motion` | no such `moiton_id` |
+| 401 | `Unauthorized` | no `Authorization` header |
+| 401 | `invalid_token` | the service token fails verification |
+| 404 | `unknown motion` | no such `motion_id` |
 | 409 | `motion is sealing or sealed` | the status is `sealing` or `sealed` |
 | 503 | `lock is not available` | row lock timeout |
 
@@ -845,7 +845,7 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 ## Version history
 
 - **0.5.0** (#33) – `POST /motions/{motion_id}/cancel` records a terminal `cancelled` status,
-  admitted from `anchoring` and `open`. `open` gains `409 motion is cancelled` and
+  admitted from `anchoring`, `open`, and `cancelled`. `open` gains `409 motion is cancelled` and
   `409 motion was cancelled during anchoring`. `/roster` serves a motion cancelled after its anchor
   and answers 409 for one cancelled before it. Non-breaking: no existing shape changes.
 - **0.4.0** (#34) – `Receipt.signed_root` becomes `signed_decision`, with holds `primitive`, `signature` and
