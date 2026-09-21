@@ -31,6 +31,9 @@ class SignedDecisionResponseBody(TypedDict):
 QuorumBasisResponseBody = Literal["weight", "headcount"]
 ChoiceResponseBody = Literal["yes", "no", "withdrawn"]
 OutcomeResponseBody = Literal["passed", "failed", "no_quorum"]
+MotionStatusResponseBody = Literal[
+    "anchoring", "open", "sealing", "sealed", "cancelled"
+]
 
 
 class ReceiptResponseBody(TypedDict):
@@ -116,6 +119,13 @@ class Components(TypedDict):
 class OpenAPISchema(TypedDict):
     components: Components
     paths: dict[str, dict[str, Operation]]
+
+
+class MotionStateResponseBody(TypedDict):
+    motion_id: str
+    motion_status: MotionStatusResponseBody
+    anchored_tx: str | None
+    on_chain: bool | None
 
 
 def open_motion_payload(
