@@ -897,9 +897,10 @@ async def motion_state(
 )
 async def cancel(motion_id: uuid.UUID, motion: MotionDep, session: SessionDep):
     motion = await lock_motion(motion_id, session)
-    if motion.motion_status in {
-        MotionStatus.sealing,
-        MotionStatus.sealed,
+    if motion.motion_status not in {
+        MotionStatus.anchoring,
+        MotionStatus.open,
+        MotionStatus.cancelled,
     }:
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="motion is sealing or sealed"
