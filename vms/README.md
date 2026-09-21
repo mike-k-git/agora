@@ -72,6 +72,7 @@ constructor sets it to `msg.sender`. **Only the deploying key can ever execute**
 | POST | /motions/open |
 | POST | /motions/{motion_id}/ballots |
 | DELETE | /motions/{motion_id}/ballots/{unit_id} |
+| POST | /motions/{motion_id}/cancel |
 | POST | /motions/{motion_id}/seal |
 | GET | /motions/{motion_id}/receipt/{unit_id} |
 | GET | /motions/{motion_id}/tally |
