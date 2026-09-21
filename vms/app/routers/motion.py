@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app import chain
@@ -880,3 +880,26 @@ async def motion_state(
         anchored_tx=anchored_tx,
         on_chain=on_chain,
     )
+
+
+@router.post(
+    "/{motion_id}/cancel",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(dependency=current_service)],
+)
+async def cancel(motion_id: uuid.UUID, motion: MotionDep, session: SessionDep):
+    motion = await lock_motion(motion_id, session)
+    if motion.motion_status in {
+        MotionStatus.sealing,
+        MotionStatus.sealed,
+    }:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="motion is sealing or sealed"
+        )
+    _ = await session.execute(
+        update(Motion)
+        .where(Motion.id == motion_id)
+        .values(motion_status=MotionStatus.cancelled)
+    )
+    await session.commit()
+    return
