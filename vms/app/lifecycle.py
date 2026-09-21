@@ -14,6 +14,7 @@ from app import chain
 from app.base import Base
 from app.config import settings
 from app.models import Motion, MotionStatus
+from app.queries import lock_motion
 
 logger = logging.getLogger(__name__)
 
@@ -123,8 +124,12 @@ async def anchor_and_record(
                 "adopted on-chain anchor for motion %s, tx %s", motion_id, tx
             )
 
+    motion = await lock_motion(motion_id, session)
+    cancelled = motion.motion_status is MotionStatus.cancelled
     session.add(build_proof(tx))
-    motion.motion_status = terminal_status
+    if not cancelled:
+        motion.motion_status = terminal_status
+
     try:
         await session.commit()
     except IntegrityError as exc:
@@ -150,5 +155,10 @@ async def anchor_and_record(
                 "motion already has a proof row with a different commitment",
             ) from exc
         tx = t
+
+    if cancelled:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="motion was cancelled during anchoring"
+        )
 
     return tx
