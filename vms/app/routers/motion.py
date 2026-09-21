@@ -111,6 +111,9 @@ async def open_motion(
 
     motion = await lock_motion(body.id, session)
 
+    if motion.motion_status == MotionStatus.cancelled:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is cancelled")
+
     if (
         motion.threshold != body.threshold
         or motion.quorum_basis != body.quorum_basis
@@ -755,6 +758,7 @@ async def published_roster(
         MotionStatus.open,
         MotionStatus.sealing,
         MotionStatus.sealed,
+        MotionStatus.cancelled,
     ):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion was not opened")
 
@@ -763,6 +767,10 @@ async def published_roster(
     )
 
     if not roster:
+        if motion.motion_status == MotionStatus.cancelled:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, detail="motion was not opened"
+            )
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR, detail="no commitment for a motion"
         )
