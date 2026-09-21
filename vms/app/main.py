@@ -87,7 +87,7 @@ def create_app(*, openapi_enabled: bool) -> FastAPI:
         title="VMS",
         summary="The voting engine microservice",
         description=DESCRIPTION,
-        version="0.4.0",
+        version="0.5.0",
         lifespan=lifespan,
         openapi_url="/openapi.json" if openapi_enabled else None,
     )
