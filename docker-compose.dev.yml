@@ -49,6 +49,8 @@ services:
   vms-migrate:
     build:
       dockerfile: Dockerfile.dev
+    environment:
+      - CHECK_DATABASE_URL=${VMS_CHECK_DATABASE_URL}
     volumes:
       - ./vms:/app
 
