@@ -32,12 +32,39 @@ check_dev_keys = \
 			exit 1; \
 		fi; \
 	done
+
+check_certs = \
+	@if ! command -v openssl >/dev/null 2>&1; then \
+		echo "\033[31m >> OpenSSL is required to validate certificate and private key\033[0m"; \
+		exit 1; \
+	fi; \
+	if [ ! -s "infra/certs/cert.pem" ] || ! openssl x509 -noout -in "infra/certs/cert.pem" >/dev/null 2>&1; then \
+		echo "\033[31m >> Missing or invalid certificate: infra/certs/cert.pem\033[0m"; \
+		echo "\033[31m >> Generate it using make certs\033[0m"; \
+		exit 1; \
+	fi; \
+	if [ ! -s "infra/certs/key.pem" ] || ! openssl pkey -noout -in "infra/certs/key.pem" >/dev/null 2>&1; then \
+		echo "\033[31m >> Missing or invalid private key: infra/certs/key.pem\033[0m"; \
+		echo "\033[31m >> Generate it using make certs\033[0m"; \
+		exit 1; \
+	fi
 ############## HELPER FUNCTIONS ##############
+
+############## SETUP TARGETS ##############
+certs:
+	@echo "\033[33m\n-- GENERATING CERTIFICATE --\033[0m"
+	@openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+		-keyout infra/certs/key.pem -out infra/certs/cert.pem \
+		-days 365 -subj "/CN=localhost" \
+		-addext "subjectAltName = DNS:localhost, IP:127.0.0.1"
+	@echo "\033[32m\n ----- Certificate is generated! -----\033[0m"
+############## SETUP TARGETS ##############
 
 ############## DEV TARGETS ##############
 dev:
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
+	$(check_certs)
 	@echo "\033[33m\n-- BUILDING AND STARTING DEV ENVIRONMENT --\033[0m"
 	@$(DC_DEV) up --build
 	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
@@ -45,6 +72,7 @@ dev:
 dev-detach:
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
+	$(check_certs)
 	@echo "\033[33m\n-- STARTING DEV ENVIRONMENT (detached) --\033[0m"
 	@$(DC_DEV) up --build -d
 	@echo "\033[32m\n ----- Dev environment running in background -----\033[0m"
@@ -60,6 +88,7 @@ dev-vms:
 ############## PROD TARGETS ##############
 prod:
 	$(call check_env,$(ENV_PROD))
+	$(check_certs)
 	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
 	@$(DC_PROD) up --build -d
 	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
@@ -326,6 +355,9 @@ help:
 	@echo ""
 	@echo "\033[1mAgora — Available targets\033[0m"
 	@echo ""
+	@echo "\033[33mSetup:\033[0m"
+	@echo "  \033[32mcerts\033[0m             Generate certificate"
+	@echo ""
 	@echo "\033[33mDev:\033[0m"
 	@echo "  \033[32mdev\033[0m               Build and start dev environment (attached)"
 	@echo "  \033[32mdev-detach\033[0m        Build and start dev environment (background)"
@@ -431,7 +463,7 @@ hooks:
 
 ############## HOOK TARGETS ##############
 
-.PHONY: dev dev-detach dev-vms prod prod-vms \
+.PHONY: certs dev dev-detach dev-vms prod prod-vms \
 				stop clean clean-volumes fclean prune-all \
 				re re-hard \
 				migrate migrate-core migrate-vms migrate-check-vms \
