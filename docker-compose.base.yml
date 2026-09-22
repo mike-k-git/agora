@@ -196,10 +196,27 @@ services:
       timeout: 10s
       retries: 10
 
+  elasticsearch-setup:
+    image: curlimages/curl:latest
+    volumes:
+      - ./infra/elk/elasticsearch:/setup:ro
+      - ./infra/elk/kibana:/kibana:ro
+    command: ["/bin/sh", "/setup/setup.sh"]
+    networks:
+      - default
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kibana:
+        condition: service_healthy
+    restart: "no"
+
   logstash:
     image: logstash:8.12.0
     volumes:
       - ./infra/elk/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+    environment:
+      - LOGSTASH_PIPELINE_RELOAD_AUTOMATIC=true
     depends_on:
       elasticsearch:
         condition: service_healthy
@@ -211,6 +228,13 @@ services:
     depends_on:
       elasticsearch:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:5601/api/status | grep '\"status\":{\"overall\":{\"level\":\"available\"' "]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+
 
   filebeat:
     image: docker.elastic.co/beats/filebeat:8.12.0

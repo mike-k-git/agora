@@ -178,7 +178,7 @@ dev:
 	$(check_certs)
 	$(check_vault_key)
 	@echo "\033[33m\n-- BUILDING AND STARTING DEV ENVIRONMENT --\033[0m"
-	@$(DC_DEV) up --build
+	@$(DC_DEV) up --build --force-recreate
 	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
 
 dev-detach:
