@@ -1,0 +1,42 @@
+ARG NODE_VERSION=24.18.0-alpine
+
+FROM node:${NODE_VERSION} AS builder
+
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+
+RUN corepack enable && corepack prepare pnpm@10.14.0 --activate
+
+WORKDIR /workspace
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY core/backend/package.json core/backend/package.json
+RUN pnpm install --frozen-lockfile
+
+COPY core/backend core/backend
+
+WORKDIR /workspace/core/backend
+
+# Prisma generation only needs a syntactically valid URL during the build.
+RUN DATABASE_URL=postgresql://build:build@localhost:5432/build pnpm build
+
+WORKDIR /workspace
+RUN pnpm deploy --filter=@agora/core-backend --prod --legacy /prod
+
+FROM node:${NODE_VERSION} AS runtime
+
+ENV NODE_ENV=production
+
+WORKDIR /app
+
+RUN addgroup -S core && adduser -S core -G core
+
+COPY --from=builder --chown=core:core /prod/node_modules ./node_modules
+COPY --from=builder --chown=core:core /workspace/core/backend/dist ./dist
+COPY --from=builder --chown=core:core /prod/package.json ./package.json
+
+USER core
+
+EXPOSE 3000
+
+CMD ["node", "dist/index.js"]
