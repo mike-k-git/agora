@@ -24,8 +24,8 @@ git submodule update --init --recursive   # forge-std, for the Foundry suite
 
 Services:
 
-- Core API: <http://localhost:81/api/core/health>
-- VMS API: <http://localhost:81/api/vms/health>
+- Core API: <https://localhost:8443/api/core/health>
+- VMS API: <https://localhost:8443/api/vms/health>
 - Frontend: <http://localhost:5173>
 - Core database: localhost:5434
 - VMS database: localhost:5433

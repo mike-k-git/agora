@@ -28,8 +28,12 @@ openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/user_priv.pem
 openssl ec -in infra/keys/user_priv.pem -pubout -out infra/keys/user_pub.pem
 openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem
 openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.pem
+make certs
 make dev-detach
 ```
+
+The certificate is self-signed, so the browser shows a warning on the first visit to
+`https://localhost:8443`. Accept the warning to continue.
 
 Regenerate both private and public keys if only `*_pub.pem` are left from the previous
 setup. The erasure token is signed with `service_priv.pem`. VMS verifies it
@@ -45,7 +49,7 @@ When all containers are up, verify the stack:
 make test-smoke
 ```
 
-All 6 checks should pass. If anything fails, see Troubleshooting below.
+All 8 checks should pass. If anything fails, see Troubleshooting below.
 
 ---
 
@@ -86,7 +90,7 @@ make help
 | VMS | via NGINX at `/api/vms/` | Python/FastAPI voting engine |
 | VMS (direct) | http://localhost:8001 | Same engine, bypasses NGINX for curl (dev only) |
 | Frontend | http://localhost:3000 | React/TypeScript |
-| NGINX | http://localhost:81 | Entry point, routes to services |
+| NGINX | https://localhost:8443 | Entry point, routes to services (port 81 redirects to 8443) |
 | Kibana | http://localhost:5601 | Log search and dashboards |
 | Elasticsearch | http://localhost:9200 | Log storage (also used by Kibana) |
 | Core DB | localhost:5434 | PostgreSQL (Core) |
