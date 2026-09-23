@@ -8,6 +8,8 @@ ENV_PROD        = .env.prod
 DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file $(ENV_DEFAULTS) --env-file $(ENV_DEV)
 DC_PROD         = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
 EXEC_FLAGS      ?=
+NGINX_URL       = https://localhost:8443
+CURL_TLS        = curl --cacert infra/certs/cert.pem
 ############## DECLARATIONS ##############
 
 ############## HELPER FUNCTIONS ##############
@@ -245,10 +247,10 @@ status:
 health:
 	@echo "\033[33m\n-- CHECKING SERVICE HEALTH --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
-	@curl -sf http://localhost:81/api/core/ready | python3 -m json.tool 2>/dev/null \
+	@$(CURL_TLS) -sf $(NGINX_URL)/api/core/ready | python3 -m json.tool 2>/dev/null \
 		|| echo "\033[31m  UNREACHABLE\033[0m"
 	@echo "\n\033[33mVMS:\033[0m"
-	@curl -sf http://localhost:81/api/vms/health | python3 -m json.tool 2>/dev/null \
+	@$(CURL_TLS) -sf $(NGINX_URL)/api/vms/health | python3 -m json.tool 2>/dev/null \
 		|| echo "\033[31m  UNREACHABLE\033[0m"
 	@echo "\n\033[33mElasticsearch:\033[0m"
 	@curl -sf http://localhost:9200/_cluster/health | python3 -m json.tool 2>/dev/null \
@@ -260,37 +262,37 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/7] Core backend readiness...\033[0m"
-	@curl -sf http://localhost:81/api/core/ready > /dev/null \
+	@echo "\n\033[33m[1/8] Core backend readiness...\033[0m"
+	@$(CURL_TLS) -sf $(NGINX_URL)/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/7] VMS health...\033[0m"
-	@curl -sf http://localhost:81/api/vms/health > /dev/null \
+	@echo "\n\033[33m[2/8] VMS health...\033[0m"
+	@$(CURL_TLS) -sf $(NGINX_URL)/api/vms/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/7] Elasticsearch cluster health...\033[0m"
+	@echo "\n\033[33m[3/8] Elasticsearch cluster health...\033[0m"
 	@curl -sf http://localhost:9200/_cluster/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — elasticsearch unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/7] Kibana status...\033[0m"
+	@echo "\n\033[33m[4/8] Kibana status...\033[0m"
 	@curl -sf http://localhost:5601/api/status > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — kibana unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/7] Core DB connection...\033[0m"
+	@echo "\n\033[33m[5/8] Core DB connection...\033[0m"
 	@docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[6/7] VMS DB connection...\033[0m"
+	@echo "\n\033[33m[6/8] VMS DB connection...\033[0m"
 	@docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[7/7] Shipped logs in Elasticsearch...\033[0m"
+	@echo "\n\033[33m[7/8] Shipped logs in Elasticsearch...\033[0m"
 	@count=$$(curl -sf 'http://localhost:9200/agora-logs-*/_count' \
 		| python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])' 2>/dev/null \
 		|| echo 0); \
@@ -298,15 +300,20 @@ test-smoke:
 		&& echo "\033[32m  PASS — $$count documents\033[0m" \
 		|| (echo "\033[31m  FAIL — agora-logs-* holds no documents\033[0m" && exit 1)
 
+	@echo "\n\033[33m[8/8] Plaintext redirect...\033[0m"
+	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:81/)" = "301 $(NGINX_URL)/" ] \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — port 81 does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
+
 	@echo "\033[32m\n ----- All smoke tests passed! -----\033[0m"
 
 # Separate target if you want to see the actual responses
 test-smoke-verbose:
 	@echo "\033[33m\n-- SMOKE TEST RESPONSES --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
-	@curl -s http://localhost:81/api/core/ready | python3 -m json.tool
+	@$(CURL_TLS) -s $(NGINX_URL)/api/core/ready | python3 -m json.tool
 	@echo "\n\033[33mVMS:\033[0m"
-	@curl -s http://localhost:81/api/vms/health | python3 -m json.tool
+	@$(CURL_TLS) -s $(NGINX_URL)/api/vms/health | python3 -m json.tool
 	@echo "\n\033[33mElasticsearch:\033[0m"
 	@curl -s http://localhost:9200/_cluster/health | python3 -m json.tool
 

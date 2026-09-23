@@ -21,6 +21,7 @@ jobs:
           openssl ec -in /tmp/u.pem -pubout -out infra/keys/user_pub.pem
           openssl ecparam -name prime256v1 -genkey -noout -out /tmp/s.pem
           openssl ec -in /tmp/s.pem -pubout -out infra/keys/service_pub.pem
+          make certs
 
       - name: Free disk space for Elasticsearch
         run: |
