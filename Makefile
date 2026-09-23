@@ -123,12 +123,12 @@ migrate-core:
 
 migrate-vms:
 	@echo "\033[33m\n-- RUNNING VMS MIGRATIONS --\033[0m"
-	@$(DC_DEV) exec vms alembic upgrade head
+	@$(DC_DEV) run --build --rm vms-migrate
 	@echo "\033[32m\n ----- VMS migrations complete! -----\033[0m"
 
 migrate-check-vms:
 	@echo "\033[33m\n-- CHECKING VMS MIGRATION --\033[0m"
-	@$(DC_DEV) exec vms sh -c 'set -e; \
+	@$(DC_DEV) run --build --rm vms-migrate sh -c 'set -e; \
 		case "$$CHECK_DATABASE_URL" in \
 			"") echo "CHECK_DATABASE_URL is unset: add VMS_CHECK_DATABASE_URL to .env.dev" >&2; exit 1 ;; \
 			*_check) ;; \

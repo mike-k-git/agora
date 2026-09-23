@@ -148,6 +148,8 @@ services:
     depends_on:
       vms-db:
         condition: service_healthy
+      vms-migrate:
+        condition: service_completed_successfully
 
   vms-db:
     image: postgres:18-alpine
@@ -155,14 +157,27 @@ services:
       - POSTGRES_DB=${VMS_DB_NAME}
       - POSTGRES_USER=${VMS_DB_USER}
       - POSTGRES_PASSWORD=${VMS_DB_PASSWORD}
+      - POSTGRES_APP_DB_USER=${VMS_APP_DB_USER}
+      - POSTGRES_APP_DB_PASSWORD=${VMS_APP_DB_PASSWORD}
     volumes:
       - vms-db-data:/var/lib/postgresql
-      - ./vms/db-init/test-db.sql:/docker-entrypoint-initdb.d/test-db.sql:ro
+      - ./vms/db-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${VMS_DB_USER} -d ${VMS_DB_NAME}"]
       interval: 5s
       timeout: 5s
       retries: 5
+
+  vms-migrate:
+    build:
+      context: ./vms
+    environment:
+      - DATABASE_URL=${VMS_MIGRATE_DATABASE_URL}
+    depends_on:
+      vms-db:
+        condition: service_healthy
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
 
   elasticsearch:
     image: elasticsearch:8.12.0

@@ -59,6 +59,10 @@ services:
       vms-preflight:
         condition: service_completed_successfully
 
+  vms-migrate:
+    build:
+      dockerfile: Dockerfile.prod
+
   elasticsearch:
     environment:
       - ES_JAVA_OPTS=-Xms1g -Xmx1g   # more memory in prod

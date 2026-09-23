@@ -20,9 +20,10 @@ from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 
 from app import main as app_main
+from app.base import Base
 from app.chain import Commit, connect, verify, writer_address
 from app.config import settings
-from app.db import ENGINE_ARGS, Base
+from app.db import ENGINE_ARGS
 from app.deps import get_session
 from app.fixtures import FIXTURE_ROSTER
 from app.main import app

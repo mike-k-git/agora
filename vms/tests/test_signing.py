@@ -5,9 +5,9 @@ from decimal import Decimal
 import pytest
 from eth_utils.address import to_checksum_address
 
+from app.base import Base
 from app.chain import Kind, writer_address
 from app.config import settings
-from app.db import Base
 from app.models import Decision, Outcome, QuorumBasis, RosterCommitment
 from app.signing import decision_digest, roster_digest, sign
 from app.verify import verify_signature

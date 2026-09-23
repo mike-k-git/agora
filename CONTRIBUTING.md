@@ -37,6 +37,14 @@ backend starts. Reapply pending Core migrations manually with:
 make migrate-core
 ```
 
+VMS migrations are committed Alembic migrations, and the `vms-migrate` compose
+service runs them before `vms` starts. Run pending VMS migrations against the
+development database with:
+
+```bash
+make migrate-vms
+```
+
 To open a psql session:
 
 ```bash
