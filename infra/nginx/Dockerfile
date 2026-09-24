@@ -1,5 +1,8 @@
 # syntax=docker/dockerfile:1
 
+# A version change needs a new checksum. Verify the release signature by hand
+# with gpg before copying the hash. The nginx keys are at `nginx.org/en/pgp_keys.html`,
+# the CRS key at `coreruleset.org`, and the ModSecurity key at `keys.openpgp.org`.
 ARG NGINX_VERSION="1.31.3"
 ARG NGINX_SHA256="a7657c50811c2d92d9895395e8b873ef60398142c4db21eb647811c38f6dd525"
 ARG MODSEC_NGINX_VERSION="1.0.4"

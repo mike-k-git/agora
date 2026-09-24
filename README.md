@@ -150,7 +150,7 @@ step.
 | VMS | via NGINX at `/api/vms/` | Python/FastAPI voting engine |
 | VMS (direct) | http://localhost:8001 | Same engine, bypasses NGINX for curl (dev only) |
 | Frontend | http://localhost:3000 | React/TypeScript |
-| NGINX | https://localhost:8443 | Entry point, routes to services (port 81 redirects to 8443) |
+| NGINX | https://localhost:8443 | Entry point, WAF (ModSecurity, OWASP CRS), routes to services. Port 81 redirects to 8443 |
 | Kibana | http://localhost:5601 | Log search and dashboards |
 | Elasticsearch | http://localhost:9200 | Log storage (also used by Kibana) |
 | Core DB | localhost:5434 | PostgreSQL (Core) |
@@ -235,6 +235,19 @@ make logs-vms       # check VMS logs
 make logs-nginx     # check routing logs
 ```
 
+**A plain nginx 403 page**
+A request that returns the nginx `403 Forbidden` page instead of a JSON error
+met a ModSecurity rule. The audit record names the rule:
+
+```bash
+docker logs agora-nginx-1 | grep ruleId
+```
+
+`make logs-nginx` follows the log and does not exit, so do not pipe it into `grep`.
+Add a narrow exclusion for a legitimate request to
+`infra/nginx/modsec/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`.
+The Server Action rule in that file is the example.
+
 **Core migration reports that the database is not empty (`P3005`)**
 
 This can occur only with a disposable Core volume initialized by the earlier
@@ -287,6 +300,7 @@ make vault-unseal-prod
 Check what's using a port:
 ```bash
 sudo lsof -i :81
+sudo lsof -i :8443
 sudo lsof -i :5432
 ```
 Then update the conflicting port in `docker-compose.dev.yml`.
