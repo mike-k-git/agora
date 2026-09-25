@@ -221,10 +221,25 @@ services:
       logstash:
         condition: service_started
 
+  vault:
+    image: hashicorp/vault:2.1.1
+    environment:
+      - VAULT_ADDR=http://127.0.0.1:8200
+    command: ["vault", "server", "-config=/vault/config/config.hcl"]
+    volumes:
+      - ./infra/vault/config.hcl:/vault/config/config.hcl:ro
+      - vault-data:/vault/file
+    healthcheck:
+      test: ["CMD-SHELL", "vault status"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
 volumes:
   core-db-data:
   vms-db-data:
   es-data:
+  vault-data:
 
 networks:
   default:

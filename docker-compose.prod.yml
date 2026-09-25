@@ -71,3 +71,10 @@ services:
         limits:
           memory: 2g
     restart: unless-stopped
+
+  vault:
+    volumes:
+      - vault-prod-data:/vault/file
+
+volumes:
+  vault-prod-data:
