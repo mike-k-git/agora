@@ -37,6 +37,15 @@ check_dev_keys = \
 		fi; \
 	done
 
+wait_vault_status = \
+	$(1) exec -T vault sh -c 'set -e; \
+		i=0; \
+		until vault status >/dev/null 2>&1; [ $$? -ne 1 ]; do \
+			i=$$((i + 1)); \
+			[ $$i -ge 30 ] && echo "Vault listener did not become available" >&2 && exit 1; \
+			sleep 1; \
+		done;'
+
 check_certs = \
 	@if ! command -v openssl >/dev/null 2>&1; then \
 		echo "\033[31m >> OpenSSL is required to validate certificate and private key\033[0m"; \
@@ -62,6 +71,38 @@ certs:
 		-days 365 -subj "/CN=localhost" \
 		-addext "subjectAltName = $(CERT_SAN)"
 	@echo "\033[32m\n ----- Certificate is generated! -----\033[0m"
+
+vault-init: infra/vault/unseal.key
+
+infra/vault/unseal.key:
+	@echo "\033[33m\n-- INITIALIZING DEV VAULT --\033[0m"
+	@$(DC_DEV) up -d vault
+	@$(call wait_vault_status,$(DC_DEV))
+	@set -e; init=$$($(DC_DEV) exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json); \
+	umask 077; key=$$(echo "$$init" | jq -er '.unseal_keys_b64[0]'); \
+	printf '%s\n' "$$key" > infra/vault/unseal.key; \
+	$(DC_DEV) exec -T vault vault operator unseal "$$key" >/dev/null; \
+	VAULT_TOKEN="$$(echo "$$init" | jq -er .root_token)" \
+		$(DC_DEV) exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh
+	@echo "\033[32m\n ----- Dev Vault is initialized! The unseal key is in infra/vault/unseal.key -----\033[0m"
+
+vault-init-prod:
+	@echo "\033[33m\n-- INITIALIZING PROD VAULT --\033[0m"
+	@$(DC_PROD) up -d vault
+	@$(call wait_vault_status,$(DC_PROD))
+	@set -e; if $(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null; then \
+		echo "The vault is already initialized" >&2; exit 1; fi
+	@set -e; init=$$($(DC_PROD) exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json); \
+	key=$$(echo "$$init" | jq -er '.unseal_keys_b64[0]'); \
+	echo "===== Store the key outside this machine ====="; \
+	printf '%s\n' "$$key"; \
+	until $(DC_PROD) exec -T vault vault status >/dev/null 2>&1; do \
+		$(DC_PROD) exec vault vault operator unseal; \
+	done; \
+	VAULT_TOKEN="$$(echo "$$init" | jq -er .root_token)" \
+		$(DC_PROD) exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh
+	@echo "\033[32m\n ----- Prod Vault is initialized! -----\033[0m"
+
 ############## SETUP TARGETS ##############
 
 ############## DEV TARGETS ##############
@@ -121,6 +162,7 @@ clean-volumes:
 	@echo "\033[41m\n-- WARNING: REMOVING ALL VOLUMES (data will be lost) --\033[0m"
 	@$(DC_DEV) down -v 2>/dev/null || true
 	@$(DC_PROD) down -v 2>/dev/null || true
+	@rm -f infra/vault/unseal.key
 	@echo "\033[32m\n ----- Volumes removed! -----\033[0m"
 
 fclean:
@@ -519,4 +561,4 @@ hooks:
 				test test-ci test-core test-core-db test-vms lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod \
 				abi abi-check test-contracts \
-				require-vms hooks
+				require-vms hooks vault-init vault-init-prod

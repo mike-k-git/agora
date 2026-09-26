@@ -1,0 +1,43 @@
+#!/bin/sh
+
+set -eu
+
+trap 'vault token revoke -self >/dev/null' EXIT
+
+vault secrets enable -path=secret kv-v2 >/dev/null
+vault auth enable approle >/dev/null
+
+services="core-backend core-db core-frontend core-migrate vms-db vms-migrate vms"
+
+for service in $services; do
+  vault policy write "${service}" "/vault/policies/${service}.hcl" >/dev/null
+
+  vault write "auth/approle/role/${service}" \
+    token_policies="${service}" >/dev/null
+
+  vault kv put -mount=secret "${service}/test" \
+    value="test" >/dev/null
+done
+
+role_id=$(vault read -field=role_id auth/approle/role/vms/role-id)
+secret_id=$(vault write -field=secret_id -f auth/approle/role/vms/secret-id)
+
+token=$(vault write -field=token auth/approle/login \
+  role_id="$role_id" \
+  secret_id="$secret_id")
+
+VAULT_TOKEN="$token" vault kv get -mount=secret vms/test >/dev/null
+
+error=$(
+  VAULT_TOKEN="$token" vault kv get -mount=secret core-backend/test 2>&1 >/dev/null
+) || true
+
+case "$error" in *"permission denied"*) ;; *)
+  echo "expected permission denied on core-backend/test, got:" >&2
+  echo "$error" >&2
+  exit 1
+  ;;
+esac
+
+vault write auth/approle/role/vms/secret-id/destroy secret_id="$secret_id" >/dev/null
+VAULT_TOKEN="$token" vault token revoke -self >/dev/null

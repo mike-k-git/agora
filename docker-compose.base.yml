@@ -228,6 +228,7 @@ services:
     command: ["vault", "server", "-config=/vault/config/config.hcl"]
     volumes:
       - ./infra/vault/config.hcl:/vault/config/config.hcl:ro
+      - ./infra/vault/policies:/vault/policies:ro
       - vault-data:/vault/file
     healthcheck:
       test: ["CMD-SHELL", "vault status"]
