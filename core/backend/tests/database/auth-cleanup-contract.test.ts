@@ -671,11 +671,15 @@ test("cleanup skips a family busy with logout and retries it next pass", async (
   const database = createDatabaseClient(databaseUrl);
   const logoutDatabase = createDatabaseClient(databaseUrl);
   const controlDatabase = createDatabaseClient(databaseUrl);
-  const repository = createAuthRepository(database.prisma);
-  const logoutRepository = createAuthRepository(logoutDatabase.prisma);
   const refreshCredentials = createRefreshCredentialService();
   const createdAt = new Date("2026-08-03T12:00:00.000Z");
+  const changedAt = new Date("2026-08-04T12:00:00.000Z");
   const expiresAt = new Date("2026-09-02T12:00:00.000Z");
+  const repository = createAuthRepository(database.prisma, () => changedAt);
+  const logoutRepository = createAuthRepository(
+    logoutDatabase.prisma,
+    () => changedAt,
+  );
   const familyId = randomUUID();
   const userId = await createTestUser(database, createdAt);
   const initial = refreshCredentials.generate();
@@ -696,10 +700,11 @@ test("cleanup skips a family busy with logout and retries it next pass", async (
       createdAt,
       expiresAt,
     });
-    await repository.rotateRefreshSession({
+    const rotation = await repository.rotateRefreshSession({
       tokenHash: initial.tokenHash,
       successor: { id: randomUUID(), tokenHash: successor.tokenHash },
     });
+    assert.equal(rotation.kind, "rotated");
     heldLock = await holdRefreshFamilyLock(controlDatabase, familyId);
     logout = logoutRepository.revokeRefreshFamily({
       tokenHash: successor.tokenHash,
