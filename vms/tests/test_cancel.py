@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi import status
 from httpx import AsyncClient
-from sqlalchemy import update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
@@ -16,7 +16,7 @@ from app import chain as real_chain
 from app.deps import SessionDep, get_contract, get_motion
 from app.fixtures import FIXTURE_ROSTER
 from app.main import app
-from app.models import Motion, MotionStatus, QuorumBasis
+from app.models import Motion, MotionStatus, QuorumBasis, RosterCommitment, RosterEntry
 from tests.auth_helpers import bearer, service_token, user_token
 from tests.conftest import MakeMotion, commit_stub
 from tests.payloads import (
@@ -368,6 +368,37 @@ async def test_reopen_a_motion_cancelled_before_the_anchor_is_409(
 
 
 @pytest.mark.usefixtures("chain")
+async def test_reopen_a_cancelled_motion_without_rows_writes_none(
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    make_motion: MakeMotion,
+):
+    motion_id = uuid.uuid4()
+    _ = await make_motion(id=motion_id, motion_status=MotionStatus.cancelled, roster=[])
+
+    open_res = await _open(
+        client=client,
+        motion_id=motion_id,
+        roster=[
+            RosterEntryPayload(
+                user_id=str(e.user_id), unit_id=str(e.unit_id), weight=str(e.weight)
+            )
+            for e in FIXTURE_ROSTER
+        ],
+    )
+    assert open_res.status_code == status.HTTP_409_CONFLICT
+    assert open_res.json()["detail"] == "motion is cancelled"
+
+    async with sessionmaker_factory() as checker:
+        entries = (
+            await checker.scalars(
+                select(RosterEntry).where(RosterEntry.motion_id == motion_id)
+            )
+        ).all()
+        assert entries == []
+
+
+@pytest.mark.usefixtures("chain")
 async def test_roster_served_on_a_cancelled_motion(client: AsyncClient):
     motion = uuid.uuid4()
 
@@ -509,3 +540,120 @@ async def test_cancel_during_sealing_transition(client: AsyncClient):
         f"/motions/{motion}/tally", headers=bearer(service_token())
     )
     assert tally_res.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.usefixtures("chain")
+async def test_cancelled_retry_adopts_an_on_chain_roster_anchor(
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    motion = uuid.uuid4()
+
+    open_res = await _open(client=client, motion_id=motion)
+    assert open_res.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            delete(RosterCommitment).where(RosterCommitment.motion_id == motion)
+        )
+        _ = await editor.execute(
+            update(Motion)
+            .where(Motion.id == motion)
+            .values(motion_status=MotionStatus.anchoring)
+        )
+        await editor.commit()
+
+    cancel_res = await client.post(
+        f"/motions/{motion}/cancel", headers=bearer(service_token())
+    )
+    assert cancel_res.status_code == status.HTTP_204_NO_CONTENT
+
+    calls: list[int] = []
+
+    async def fake_broadcast(*args: object, **kwargs: object) -> None:
+        _ = args
+        _ = kwargs
+        calls.append(1)
+        return
+
+    monkeypatch.setattr(real_chain, "commit", fake_broadcast)
+
+    open_res_2 = await _open(client=client, motion_id=motion)
+    assert open_res_2.status_code == status.HTTP_409_CONFLICT
+    assert open_res_2.json()["detail"] == "motion was cancelled during anchoring"
+    assert calls == []
+
+    async with sessionmaker_factory() as checker:
+        rc = await checker.scalar(
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion)
+        )
+        assert rc is not None
+        assert rc.anchored_tx == open_res.json()["tx_hash"]
+
+    roster_res = await client.get(
+        f"/motions/{motion}/roster", headers=bearer(service_token())
+    )
+    assert roster_res.status_code == status.HTTP_200_OK
+
+    state_res = await client.get(f"/motions/{motion}", headers=bearer(service_token()))
+    assert state_res.status_code == status.HTTP_200_OK
+    data = cast(MotionStateResponseBody, state_res.json())
+    assert data["motion_status"] == MotionStatus.cancelled
+
+
+@pytest.mark.usefixtures("chain")
+async def test_cancelled_retry_with_nothing_on_chain_does_not_broadcast(
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+):
+
+    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
+        _ = args
+        _ = kwargs
+        raise RuntimeError("broadcast fails")
+
+    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+
+    motion = uuid.uuid4()
+
+    open_res = await _open(client=client, motion_id=motion)
+    assert open_res.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+    state_res = await client.get(f"/motions/{motion}", headers=bearer(service_token()))
+    assert state_res.status_code == status.HTTP_200_OK
+    data = cast(MotionStateResponseBody, state_res.json())
+    assert data["motion_status"] == MotionStatus.anchoring
+
+    cancel_res = await client.post(
+        f"/motions/{motion}/cancel", headers=bearer(service_token())
+    )
+    assert cancel_res.status_code == status.HTTP_204_NO_CONTENT
+
+    calls: list[int] = []
+
+    async def fake_broadcast(*args: object, **kwargs: object) -> None:
+        _ = args
+        _ = kwargs
+        calls.append(1)
+        return
+
+    monkeypatch.setattr(real_chain, "commit", fake_broadcast)
+
+    open_res = await _open(client=client, motion_id=motion)
+    assert open_res.status_code == status.HTTP_409_CONFLICT
+    assert open_res.json()["detail"] == "motion is cancelled"
+    assert calls == []
+
+    async with sessionmaker_factory() as checker:
+        rc = await checker.scalar(
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion)
+        )
+        assert rc is None
+
+    roster_res = await client.get(
+        f"/motions/{motion}/roster", headers=bearer(service_token())
+    )
+    assert roster_res.status_code == status.HTTP_409_CONFLICT
+    assert roster_res.json()["detail"] == "motion was not opened"
