@@ -10,6 +10,7 @@ git clone --recurse-submodules <repo-url> agora
 cd agora
 cp .env.example .env.dev    # fill in any required values
 make hooks
+make certs
 make dev-detach
 ```
 
@@ -26,7 +27,7 @@ Services:
 
 - Core API: <https://localhost:8443/api/core/health>
 - VMS API: <https://localhost:8443/api/vms/health>
-- Frontend: <http://localhost:5173>
+- Frontend: <https://localhost:8443>
 - Core database: localhost:5434
 - VMS database: localhost:5433
 

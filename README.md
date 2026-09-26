@@ -97,6 +97,8 @@ make help
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
 | Blockchain | localhost:8545 | Local Anvil node (dev only) |
 
+Every dev port binds to `127.0.0.1`.
+
 Core exposes `/api/core/health` for liveness and `/api/core/ready` for
 PostgreSQL readiness. OpenAPI documentation is available in development at
 `/api/core/documentation/`.
