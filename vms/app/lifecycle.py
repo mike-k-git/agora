@@ -31,6 +31,7 @@ async def anchor_and_record(
     build_proof: Callable[[str], Base],
     load_proof: Callable[[], Awaitable[tuple[str, str] | None]],
     nonce_lock: asyncio.Lock,
+    broadcast: bool = True,
 ) -> str:
 
     motion_id = motion.id
@@ -73,6 +74,8 @@ async def anchor_and_record(
         return anchored[-1]["transactionHash"].hex()
 
     tx = await look_at_chain()
+    if tx is None and not broadcast:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is cancelled")
     if tx is None:
         try:
             receipt = await chain.commit(
