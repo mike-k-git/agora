@@ -35,6 +35,11 @@ make dev-detach
 The certificate is self-signed, so the browser shows a warning on the first visit to
 `https://localhost:8443`. Accept the warning to continue.
 
+By default, `make certs` covers `localhost` and `127.0.0.1` only. Give more names through
+`CERT_SAN`, for example `make certs CERT_SAN=DNS:localhost,IP:127.0.0.1,IP:10.0.0.5`.
+For a certificate from a CA, place it as `infra/certs/cert.pem` and its key as
+`infra/certs/key.pem`.
+
 Regenerate both private and public keys if only `*_pub.pem` are left from the previous
 setup. The erasure token is signed with `service_priv.pem`. VMS verifies it
 against `service_pub.pem`.

@@ -10,6 +10,7 @@ DC_PROD         = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-fil
 EXEC_FLAGS      ?=
 NGINX_URL       = https://localhost:8443
 CURL_TLS        = curl --cacert infra/certs/cert.pem
+CERT_SAN        ?= DNS:localhost,IP:127.0.0.1
 ############## DECLARATIONS ##############
 
 ############## HELPER FUNCTIONS ##############
@@ -58,7 +59,7 @@ certs:
 	@openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
 		-keyout infra/certs/key.pem -out infra/certs/cert.pem \
 		-days 365 -subj "/CN=localhost" \
-		-addext "subjectAltName = DNS:localhost, IP:127.0.0.1"
+		-addext "subjectAltName = $(CERT_SAN)"
 	@echo "\033[32m\n ----- Certificate is generated! -----\033[0m"
 ############## SETUP TARGETS ##############
 
@@ -363,7 +364,7 @@ help:
 	@echo "\033[1mAgora — Available targets\033[0m"
 	@echo ""
 	@echo "\033[33mSetup:\033[0m"
-	@echo "  \033[32mcerts\033[0m             Generate certificate"
+	@echo "  \033[32mcerts\033[0m             Generate certificate (CERT_SAN=... adds names)"
 	@echo ""
 	@echo "\033[33mDev:\033[0m"
 	@echo "  \033[32mdev\033[0m               Build and start dev environment (attached)"
