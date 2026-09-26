@@ -40,6 +40,9 @@ By default, `make certs` covers `localhost` and `127.0.0.1` only. Give more name
 For a certificate from a CA, place it as `infra/certs/cert.pem` and its key as
 `infra/certs/key.pem`.
 
+A new name also needs its own entry in `server_name` in `infra/nginx/nginx.conf` and
+`infra/nginx/nginx.prod.conf`.
+
 Regenerate both private and public keys if only `*_pub.pem` are left from the previous
 setup. The erasure token is signed with `service_priv.pem`. VMS verifies it
 against `service_pub.pem`.
