@@ -93,7 +93,7 @@ that an operator must examine the motion.
 | --- | --- | --- |
 | 409 | `local commitment does not match on-chain commitment` | the chain already holds a different commitment for this motion and kind |
 | 409 | `motion already has a proof row with a different commitment` | the anchor landed, but a stored proof row disagrees with the commitment just computed |
-| 409 | `motion was cancelled during anchoring` | a cancel committed before the anchor completed |
+| 409 | `motion was cancelled during anchoring` | a cancel committed before the anchor completed, or the chain holds the roster root at a retry of `open` on a cancelled motion |
 | 500 | `local commitment matches on-chain commitment but no Committed log found` | the commitments agree but no `Committed` event exists to source a transaction hash |
 | 500 | `anchor transaction reverted` | the contract rejected the write |
 | 500 | `proof row conflict but no row found` | the proof insert conflicted and the engine could not read the conflicting row back |
@@ -107,6 +107,10 @@ left the motion.
 `open` alone returns `motion was cancelled during anchoring`. A seal never meets it, because the
 engine refuses a cancel from `sealing`. The engine writes the proof row before it answers. The
 chain holds the anchor and cannot undo it. `/roster` therefore serves that motion afterwards.
+
+A retry of `open` on a cancelled motion with no proof row reads the chain. It never writes
+to the chain. When the chain holds the roster root, the engine writes the proof row and returns
+this detail. Otherwise the engine returns `motion is cancelled`.
 
 ---
 
@@ -146,7 +150,7 @@ call, including an idempotent re-open.
 | 422 | `weight mismatch` | two roster rows name one `unit_id` with different weights |
 | 409 | `motion exists with different parameters` | `id` is already open with a different `threshold`, `quorum_basis` or `quorum_threshold` |
 | 409 | `motion exists with different roster` | `id` is  already open with a roster that differs as a multiset of `(user_id, unit_id, weight)` |
-| 409 | `motion is cancelled` | the motion is `cancelled`, whether or not it holds a proof row |
+| 409 | `motion is cancelled` | the motion is `cancelled`, and it holds a proof row, or it holds no roster rows, or the chain holds no roster root for it |
 | 500 | `roster_weights_disagree` | the stored roster rows for one unit carry different weights |
 | 500 * | `could not verify roster digest signature` | the engine signed the roster digest and could not recover its own writer address from the signature |
 | 503 | `lock is not available` | row lock timeout |
@@ -251,8 +255,9 @@ never writes one over that transition.
 | 503 | `lock is not available` | row lock timeout |
 
 A cancelled motion keeps what it already held. `/roster` still serves the frozen roster when the
-cancel followed the anchor. `open` on it answers `409 motion is cancelled`, and no route returns
-it to `open`.
+cancel followed the anchor. `open` on it returns 409 and never writes to the chain. When the anchor
+reached the chain and the proof row did not reach the database, `open` writes the proof row first.
+"Anchoring errors" describes that case. No route moves the motion back to `open`.
 
 ---
 
@@ -847,7 +852,9 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 - **0.5.0** (#33) – `POST /motions/{motion_id}/cancel` records a terminal `cancelled` status,
   admitted from `anchoring`, `open`, and `cancelled`. `open` gains `409 motion is cancelled` and
   `409 motion was cancelled during anchoring`. `/roster` serves a motion cancelled after its anchor
-  and answers 409 for one cancelled before it. Non-breaking: no existing shape changes.
+  and answers 409 for one cancelled before it. A retry of `open` on a cancelled motion
+  adopts a roster root that the chain already holds. It never broadcasts. Non-breaking: no existing
+  shape changes.
 - **0.4.0** (#34) – `Receipt.signed_root` becomes `signed_decision`, with holds `primitive`, `signature` and
   `preimage_version`. The receipt carries nine more fields, one for each value that the decision
   digest covers. `/tally` gains `signed_decision`, `roster_root` and the three policy scalars.
