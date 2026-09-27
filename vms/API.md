@@ -259,6 +259,12 @@ cancel followed the anchor. `open` on it returns 409 and never writes to the cha
 reached the chain and the proof row did not reach the database, `open` writes the proof row first.
 "Anchoring errors" describes that case. No route moves the motion back to `open`.
 
+A cancel before the outcome of `open` is known can leave an anchor on the chain with no proof row.
+After a timeout, a connection failure or `503 anchoring did not complete`, the roster transaction
+can still reach the chain. The caller therefore retries `open` until the engine returns a status
+other than 503. Only then does the caller send `cancel`. After `503 anchor wallet has insufficient
+funds`, the engine broadcast no transaction. The caller can send `cancel` immediately.
+
 ---
 
 ## POST /motions/{motion_id}/seal
