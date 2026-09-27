@@ -211,6 +211,7 @@ re:
 
 re-hard:
 	@$(MAKE) --no-print-directory clean-volumes
+	@$(MAKE) --no-print-directory vault-init
 	@$(MAKE) --no-print-directory dev
 ############## REBUILD TARGETS ##############
 
