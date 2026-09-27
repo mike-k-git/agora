@@ -68,12 +68,22 @@ const expectedColumnSpecs: Record<string, string> = {
     "id:uuid user_id:uuid organization_id:uuid unit_id:uuid " +
     "type:membership_type valid_from:timestamptz valid_to:timestamptz " +
     "created_at:timestamptz updated_at:timestamptz",
+  motion_commands:
+    "id:uuid motion_id:uuid type:motion_command_type " +
+    "status:motion_command_status next_attempt_at:timestamptz attempt_count:int4 " +
+    "last_error_code:varchar created_at:timestamptz completed_at:timestamptz",
+  motion_roster_authorizations: "id:uuid roster_unit_id:uuid user_id:uuid",
+  motion_roster_snapshots:
+    "motion_id:uuid organization_id:uuid passing_threshold:numeric " +
+    "quorum_basis:quorum_basis quorum_threshold:numeric frozen_at:timestamptz",
+  motion_roster_units: "id:uuid motion_id:uuid unit_id:uuid weight:numeric",
   motions:
     "id:uuid organization_id:uuid title:varchar description:text " +
     "status:motion_status vote_type:vote_type quorum_threshold:numeric " +
     "passing_threshold:numeric opens_at:timestamptz closes_at:timestamptz " +
     "created_by_user_id:uuid clause_id:uuid proposed_clause:text " +
-    "attachment_id:uuid created_at:timestamptz updated_at:timestamptz",
+    "attachment_id:uuid cancel_reason:text cancelled_at:timestamptz " +
+    "cancelled_by_user_id:uuid created_at:timestamptz updated_at:timestamptz",
   notifications:
     "id:uuid recipient_membership_id:uuid type:varchar title:varchar " +
     "message:text payload:jsonb read_at:timestamptz created_at:timestamptz",
@@ -119,6 +129,7 @@ const expectedPrimaryKeys: Record<string, string> = Object.fromEntries(
   Object.keys(expectedColumnSpecs).map((table) => [table, "id"]),
 );
 expectedPrimaryKeys.account_erasure_deliveries = "event_id";
+expectedPrimaryKeys.motion_roster_snapshots = "motion_id";
 
 const requiredColumns = new Set([
   ...Object.entries(expectedPrimaryKeys).map(
@@ -142,6 +153,22 @@ const requiredColumns = new Set([
   "invites.role",
   "invites.status",
   "memberships.type",
+  "motion_commands.motion_id",
+  "motion_commands.type",
+  "motion_commands.status",
+  "motion_commands.next_attempt_at",
+  "motion_commands.attempt_count",
+  "motion_commands.created_at",
+  "motion_roster_authorizations.roster_unit_id",
+  "motion_roster_authorizations.user_id",
+  "motion_roster_snapshots.organization_id",
+  "motion_roster_snapshots.passing_threshold",
+  "motion_roster_snapshots.quorum_basis",
+  "motion_roster_snapshots.quorum_threshold",
+  "motion_roster_snapshots.frozen_at",
+  "motion_roster_units.motion_id",
+  "motion_roster_units.unit_id",
+  "motion_roster_units.weight",
   "organization_requests.requester_user_id",
   "organization_requests.organization_name",
   "organization_requests.status",
@@ -153,6 +180,9 @@ const expectedColumnDefaults: Record<string, string> = {
   "account_erasure_deliveries.next_attempt_at": "CURRENT_TIMESTAMP",
   "account_erasure_deliveries.attempt_count": "0",
   "invites.status": "'PENDING'::invite_status",
+  "motion_commands.status": "'pending'::motion_command_status",
+  "motion_commands.next_attempt_at": "CURRENT_TIMESTAMP",
+  "motion_commands.attempt_count": "0",
   "organization_requests.status": "'PENDING'::organization_request_status",
 };
 
@@ -217,8 +247,15 @@ test("migration matches the approved tables, columns, keys, and types", async ()
       );
     }
     if (column.typeName === "numeric") {
-      assert.equal(column.numericPrecision, null);
-      assert.equal(column.numericScale, null);
+      const fixedPrecision =
+        columnKey === "motion_roster_units.weight"
+          ? { precision: 10, scale: 4 }
+          : columnKey === "motion_roster_snapshots.passing_threshold" ||
+              columnKey === "motion_roster_snapshots.quorum_threshold"
+            ? { precision: 5, scale: 4 }
+            : { precision: null, scale: null };
+      assert.equal(column.numericPrecision, fixedPrecision.precision);
+      assert.equal(column.numericScale, fixedPrecision.scale);
     }
   }
 
@@ -261,9 +298,12 @@ test("migration defines the required enum values", async () => {
         "clause_status",
         "invite_status",
         "membership_type",
+        "motion_command_status",
+        "motion_command_type",
         "motion_status",
         "organization_request_status",
         "proposal_status",
+        "quorum_basis",
         "vote_type",
       ],
     ],
@@ -284,6 +324,8 @@ test("migration defines the required enum values", async () => {
     clause_status: ["ACTIVE", "SUPERSEDED", "REPEALED"],
     invite_status: ["PENDING", "CLAIMED", "REVOKED"],
     membership_type: ["OWNER", "TENANT"],
+    motion_command_status: ["pending", "delivered", "blocked"],
+    motion_command_type: ["open", "seal", "cancel"],
     motion_status: [
       "DRAFT",
       "IN_PROGRESS",
@@ -297,6 +339,7 @@ test("migration defines the required enum values", async () => {
       "SEAL_FAILED",
     ],
     proposal_status: ["DRAFT", "OPEN", "CLOSED", "ARCHIVED"],
+    quorum_basis: ["headcount"],
     organization_request_status: ["PENDING", "APPROVED", "REJECTED"],
     vote_type: ["TENANT_VOTING", "OWNER_VOTING"],
   });
@@ -344,10 +387,26 @@ test("migration defines the approved foreign-key relationships", async () => {
         "FOREIGN KEY (unit_id) REFERENCES units(id)",
       memberships_user_id_fkey:
         "FOREIGN KEY (user_id) REFERENCES users(id)",
+      motion_commands_motion_id_fkey:
+        "FOREIGN KEY (motion_id) REFERENCES motions(id)",
+      motion_roster_authorizations_roster_unit_id_fkey:
+        "FOREIGN KEY (roster_unit_id) REFERENCES motion_roster_units(id)",
+      motion_roster_authorizations_user_id_fkey:
+        "FOREIGN KEY (user_id) REFERENCES users(id)",
+      motion_roster_snapshots_motion_id_fkey:
+        "FOREIGN KEY (motion_id) REFERENCES motions(id)",
+      motion_roster_snapshots_organization_id_fkey:
+        "FOREIGN KEY (organization_id) REFERENCES organizations(id)",
+      motion_roster_units_motion_id_fkey:
+        "FOREIGN KEY (motion_id) REFERENCES motion_roster_snapshots(motion_id)",
+      motion_roster_units_unit_id_fkey:
+        "FOREIGN KEY (unit_id) REFERENCES units(id)",
       motions_attachment_id_fkey:
         "FOREIGN KEY (attachment_id) REFERENCES attachments(id)",
       motions_clause_id_fkey:
         "FOREIGN KEY (clause_id) REFERENCES clauses(id)",
+      motions_cancelled_by_user_id_fkey:
+        "FOREIGN KEY (cancelled_by_user_id) REFERENCES users(id)",
       motions_created_by_user_id_fkey:
         "FOREIGN KEY (created_by_user_id) REFERENCES users(id)",
       motions_organization_id_fkey:
@@ -390,6 +449,11 @@ test("migration defines the authentication lookup indexes", async () => {
     "invites_token_hash_key",
     "memberships_user_id_unit_id_active_key",
     "memberships_user_id_valid_to_idx",
+    "motion_commands_motion_id_type_key",
+    "motion_commands_status_next_attempt_id_idx",
+    "motion_roster_authorizations_roster_unit_id_user_id_key",
+    "motion_roster_authorizations_user_id_idx",
+    "motion_roster_units_motion_id_unit_id_key",
     "organization_admins_user_id_idx",
     "organization_requests_pending_requester_key",
     "organization_requests_requester_user_id_status_idx",
@@ -481,6 +545,31 @@ memberships_user_id_unit_id_active_key: {
         columns: ["user_id", "valid_to"],
         isUnique: false,
         tableName: "memberships",
+      },
+      motion_commands_motion_id_type_key: {
+        columns: ["motion_id", "type"],
+        isUnique: true,
+        tableName: "motion_commands",
+      },
+      motion_commands_status_next_attempt_id_idx: {
+        columns: ["status", "next_attempt_at", "id"],
+        isUnique: false,
+        tableName: "motion_commands",
+      },
+      motion_roster_authorizations_roster_unit_id_user_id_key: {
+        columns: ["roster_unit_id", "user_id"],
+        isUnique: true,
+        tableName: "motion_roster_authorizations",
+      },
+      motion_roster_authorizations_user_id_idx: {
+        columns: ["user_id"],
+        isUnique: false,
+        tableName: "motion_roster_authorizations",
+      },
+      motion_roster_units_motion_id_unit_id_key: {
+        columns: ["motion_id", "unit_id"],
+        isUnique: true,
+        tableName: "motion_roster_units",
       },
       organization_admins_user_id_idx: {
         columns: ["user_id"],
