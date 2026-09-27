@@ -60,3 +60,60 @@ jobs:
       - name: Tear down
         if: always()
         run: make clean
+  
+  smoke-prod:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DC_PROD: docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Synthesize gitignored prod prerequisites
+        run: |
+          cp .env.example .env.prod
+          sed -i "s|^CORE_ACCESS_TOKEN_SECRET=.*|CORE_ACCESS_TOKEN_SECRET=$(openssl rand -base64 32)|" .env.prod
+          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/u.pem
+          openssl ec -in /tmp/u.pem -pubout -out infra/keys/user_pub.pem
+          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/s.pem
+          openssl ec -in /tmp/s.pem -pubout -out infra/keys/service_pub.pem
+          make certs
+
+      - name: Free disk space for the prod images
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Start core-backend and core-frontend
+        run: $DC_PROD up -d --build core-backend core-frontend
+
+      - name: Start nginx without vms dependency
+        run: $DC_PROD up -d --no-deps nginx
+
+      - name: Wait for services to report healthy
+        run: |
+          for i in $(seq 1 30); do
+            make test-smoke-prod && exit 0
+            echo "Not ready yet, retrying ($i/30)..."
+            sleep 10
+          done
+          echo "Services never became healthy"
+          exit 1
+
+      - name: Show logs on failure
+        if: failure()
+        timeout-minutes: 2
+        run: $DC_PROD logs > docker-logs-prod.txt 2>&1 || true
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: docker-logs-prod
+          path: docker-logs-prod.txt
+
+      - name: Tear down
+        if: always()
+        run: $DC_PROD down -v
+

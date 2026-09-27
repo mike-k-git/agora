@@ -11,6 +11,7 @@ EXEC_FLAGS      ?=
 NGINX_URL       = https://localhost:8443
 CURL_TLS        = curl --cacert infra/certs/cert.pem
 CERT_SAN        ?= DNS:localhost,IP:127.0.0.1
+PROD_URL        = https://localhost
 ############## DECLARATIONS ##############
 
 ############## HELPER FUNCTIONS ##############
@@ -308,6 +309,41 @@ test-smoke:
 
 	@echo "\033[32m\n ----- All smoke tests passed! -----\033[0m"
 
+test-smoke-prod:
+	@echo "\033[33m\n-- RUNNING PROD SMOKE TESTS --\033[0m"
+
+	@echo "\n\033[33m[1/5] Frontend over HTTPS...\033[0m"
+	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/); \
+		[ "$$code" = 200 ] \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
+
+	@echo "\n\033[33m[2/5] Plaintext redirect...\033[0m"
+	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" = "301 $(PROD_URL)/" ] \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — port 80 does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
+
+	@echo "\n\033[33m[3/5] Closed API routes...\033[0m"
+	@core=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/core/health); \
+		vms=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/vms/health); \
+		[ "$$core" = 404 ] && [ "$$vms" = 404 ] \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — return codes $$core and $$vms\033[0m" && exit 1)
+
+	@echo "\n\033[33m[4/5] HSTS header...\033[0m"
+	@$(CURL_TLS) -sI $(PROD_URL)/ | grep -qi '^strict-transport-security:' \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — no HSTS header\033[0m" && exit 1)
+
+	@echo "\n\033[33m[5/5] Unknown host rejected...\033[0m"
+	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' $(PROD_URL)/); \
+		case "$$code" in \
+			000|421) echo "\033[32m  PASS\033[0m" ;; \
+			*) echo "\033[31m  FAIL — return code $$code\033[0m"; exit 1 ;; \
+		esac
+
+	@echo "\033[32m\n ----- All prod smoke tests passed! -----\033[0m"
+
 # Separate target if you want to see the actual responses
 test-smoke-verbose:
 	@echo "\033[33m\n-- SMOKE TEST RESPONSES --\033[0m"
@@ -424,6 +460,7 @@ help:
 	@echo "\033[33mTests:\033[0m"
 	@echo "  \033[32mtest-smoke\033[0m        Run infrastructure smoke tests"
 	@echo "  \033[32mtest-smoke-verbose\033[0m  Show full responses from all services"
+	@echo "  \033[32mtest-smoke-prod\033[0m   Smoke-test the running prod edge"
 	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
 	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
@@ -480,6 +517,6 @@ hooks:
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
 				test test-ci test-core test-core-db test-vms lint-vms typecheck-vms \
-				test-smoke test-smoke-verbose \
+				test-smoke test-smoke-verbose test-smoke-prod \
 				abi abi-check test-contracts \
 				require-vms hooks
