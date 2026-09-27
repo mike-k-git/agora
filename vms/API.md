@@ -1,6 +1,6 @@
 # vms HTTP API
 
-API version **0.4.0**, as reported by `/openapi.json`.
+API version **0.5.0**, as reported by `/openapi.json`.
 
 This file records the complete external surface of the voting engine. It gives every request shape,
 every response shape and every status code that a caller uses. It is written from the routers and
@@ -32,7 +32,7 @@ pins `JWT_ALGORITHMS` to `["ES256"]` as the defence against `alg:none`.
 | Token | Sent by | Guards |
 | --- | --- | --- |
 | user | a resident who votes | `POST`/`DELETE` on `…/ballots…` |
-| service | Core | `open`, `seal`, and every `GET` under `/motions` |
+| service | Core | `open`, `seal`, `cancel`, and every `GET` under `/motions` |
 | erasure | Core's erasure job | `PUT …/account-erasures/{event_id}` |
 
 Send the token in the header: `Authorization: Bearer <jwt>`.
@@ -68,7 +68,7 @@ The shared motion lookup raises `404 {"detail": "unknown motion"}`. The lookup r
 of any handler, on every `/motions/{motion_id}/…` route.
 
 A row lock timeout raises `503 {"detail": "lock is not available"}`. Postgres reports the timeout as
-`55P03`. The timeout can occur on `open`, `cast`, `withdraw`, `seal` and the erasure route.
+`55P03`. The timeout can occur on `open`, `cast`, `withdraw`, `seal`, `cancel`, and the erasure route.
 
 ## Decimal encoding
 
@@ -93,6 +93,7 @@ that an operator must examine the motion.
 | --- | --- | --- |
 | 409 | `local commitment does not match on-chain commitment` | the chain already holds a different commitment for this motion and kind |
 | 409 | `motion already has a proof row with a different commitment` | the anchor landed, but a stored proof row disagrees with the commitment just computed |
+| 409 | `motion was cancelled during anchoring` | a cancel committed before the anchor completed, or the chain holds the roster root at a retry of `open` on a cancelled motion |
 | 500 | `local commitment matches on-chain commitment but no Committed log found` | the commitments agree but no `Committed` event exists to source a transaction hash |
 | 500 | `anchor transaction reverted` | the contract rejected the write |
 | 500 | `proof row conflict but no row found` | the proof insert conflicted and the engine could not read the conflicting row back |
@@ -102,6 +103,14 @@ that an operator must examine the motion.
 The two 503 details include the status of the motion at the point of failure. An open reports
 `anchoring`. A seal reports `sealing`. The caller therefore learns the state in which the engine
 left the motion.
+
+`open` alone returns `motion was cancelled during anchoring`. A seal never meets it, because the
+engine refuses a cancel from `sealing`. The engine writes the proof row before it answers. The
+chain holds the anchor and cannot undo it. `/roster` therefore serves that motion afterwards.
+
+A retry of `open` on a cancelled motion with no proof row reads the chain. It never writes
+to the chain. When the chain holds the roster root, the engine writes the proof row and returns
+this detail. Otherwise the engine returns `motion is cancelled`.
 
 ---
 
@@ -141,6 +150,7 @@ call, including an idempotent re-open.
 | 422 | `weight mismatch` | two roster rows name one `unit_id` with different weights |
 | 409 | `motion exists with different parameters` | `id` is already open with a different `threshold`, `quorum_basis` or `quorum_threshold` |
 | 409 | `motion exists with different roster` | `id` is  already open with a roster that differs as a multiset of `(user_id, unit_id, weight)` |
+| 409 | `motion is cancelled` | the motion is `cancelled`, and it holds a proof row, or it holds no roster rows, or the chain holds no roster root for it |
 | 500 | `roster_weights_disagree` | the stored roster rows for one unit carry different weights |
 | 500 * | `could not verify roster digest signature` | the engine signed the roster digest and could not recover its own writer address from the signature |
 | 503 | `lock is not available` | row lock timeout |
@@ -218,6 +228,42 @@ ballot, or the latest ballot of the unit is already `withdrawn`. Both cases retu
 
 **Errors:** the same set as cast. These are 401 in both forms, 403 in both details, 404 `unknown motion`,
 409 `motion is not open` and 503 `lock is not available`.
+
+---
+
+## POST /motions/{motion_id}/cancel
+
+Record that Core cancelled a motion. Send a service token. The route is idempotent. It reads no
+chain and it anchors nothing.
+
+**Path:** `motion_id` (UUID). Send no body.
+
+**204**: no body. A second cancel of a `cancelled` motion also returns 204.
+
+The route admits `anchoring`, `open` and `cancelled`. It takes the row lock before it reads the
+status. The engine therefore refuses a cancel that arrives while a seal transitions, and
+never writes one over that transition.
+
+**Errors:**
+
+| Status | `detail` | Trigger |
+| --- | --- | --- |
+| 401 | `Unauthorized` | no `Authorization` header |
+| 401 | `invalid_token` | the service token fails verification |
+| 404 | `unknown motion` | no such `motion_id` |
+| 409 | `motion is sealing or sealed` | the status is `sealing` or `sealed` |
+| 503 | `lock is not available` | row lock timeout |
+
+A cancelled motion keeps what it already held. `/roster` still serves the frozen roster when the
+cancel followed the anchor. `open` on it returns 409 and never writes to the chain. When the anchor
+reached the chain and the proof row did not reach the database, `open` writes the proof row first.
+"Anchoring errors" describes that case. No route moves the motion back to `open`.
+
+A cancel before the outcome of `open` is known can leave an anchor on the chain with no proof row.
+After a timeout, a connection failure or `503 anchoring did not complete`, the roster transaction
+can still reach the chain. The caller therefore retries `open` until the engine returns a status
+other than 503. Only then does the caller send `cancel`. After `503 anchor wallet has insufficient
+funds`, the engine broadcast no transaction. The caller can send `cancel` immediately.
 
 ---
 
@@ -417,8 +463,9 @@ therefore what lets a caller rebuild the roster root without help.
 | 401 | `Unauthorized` | no `Authorization` header |
 | 401 | `invalid_token` | the service token fails verification |
 | 404 | `unknown motion` | no such `motion_id` |
-| 409 | `motion was not opened` | the status is not one of `open`, `sealing`, `sealed` |
-| 500 | `no commitment for a motion` | no `RosterCommitment` row exists |
+| 409 | `motion was not opened` | the status is not one of `open`, `sealing`, `sealed`, `cancelled` |
+| 409 | `motion was not opened` | the motion is `cancelled` and holds no `RosterCommitment`, because the cancel preceded the anchor |
+| 500 | `no commitment for a motion` | no `RosterCommitment` row exists and the motion is not `cancelled` |
 | 500 | `roster_weights_disagree` | the stored roster rows for one unit carry different weights |
 | 500 | `rebuilt and provided root do not match` | the roster rebuilt from the database does not hash to the stored root |
 | 500 | `could not verify roster digest signature` | the digest rebuilt from the stored row does not verify against the stored signature |
@@ -797,8 +844,8 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 - **To confirm with Core when a ballot client is built:** the request shapes and the path shapes of
   cast and withdraw above.
 - **Provider coverage:** `vms/tests/test_api_declaration.py` pins two things. It pins that the served
-  version equals the **0.4.0** declared above. It pins the 405 on the retired withdrawal path.
-  `test_open.py`, `test_ballot.py`, `test_seal.py`, `test_erasure.py`, `test_lifecycle.py`,
+  version equals the **0.5.0** declared above. It pins the 405 on the retired withdrawal path.
+  `test_open.py`, `test_ballot.py`, `test_seal.py`, `test_cancel.py`, `test_erasure.py`, `test_lifecycle.py`,
   `test_state.py`, `test_openapi_gate.py` and `test_health.py` pin the status codes on the paths
   that they exercise. Not every `detail` string above has a test. The anchoring details, the 401
   bodies, `unknown motion`, and the roster and receipt 500s are documented from the code, and not
@@ -808,6 +855,12 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Version history
 
+- **0.5.0** (#33) – `POST /motions/{motion_id}/cancel` records a terminal `cancelled` status,
+  admitted from `anchoring`, `open`, and `cancelled`. `open` gains `409 motion is cancelled` and
+  `409 motion was cancelled during anchoring`. `/roster` serves a motion cancelled after its anchor
+  and answers 409 for one cancelled before it. A retry of `open` on a cancelled motion
+  adopts a roster root that the chain already holds. It never broadcasts. Non-breaking: no existing
+  shape changes.
 - **0.4.0** (#34) – `Receipt.signed_root` becomes `signed_decision`, with holds `primitive`, `signature` and
   `preimage_version`. The receipt carries nine more fields, one for each value that the decision
   digest covers. `/tally` gains `signed_decision`, `roster_root` and the three policy scalars.

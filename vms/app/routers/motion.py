@@ -3,11 +3,13 @@ import logging
 import secrets
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app import chain
@@ -39,6 +41,7 @@ from app.models import (
     ErasedSubject,
     Motion,
     MotionStatus,
+    QuorumBasis,
     RosterCommitment,
     RosterEntry,
 )
@@ -69,6 +72,46 @@ from app.verify import verify_root, verify_signature
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/motions", tags=["motions"])
+
+
+def _build_root_and_signature(
+    entries: Sequence[RosterEntry],
+    motion_id: uuid.UUID,
+    threshold: Decimal,
+    quorum_basis: QuorumBasis,
+    quorum_threshold: Decimal,
+) -> tuple[bytes, bytes]:
+
+    try:
+        units = collapse((e.unit_id, e.weight) for e in entries).items()
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="roster_weights_disagree"
+        ) from exc
+
+    leaves = [roster_leaf(motion_id, unit_id, weight) for unit_id, weight in units] + [
+        policy_leaf(motion_id, threshold, quorum_basis, quorum_threshold)
+    ]
+
+    root = merkle_root(leaves)
+
+    roster_digest_primitive = roster_digest(
+        motion_id, chain.Kind.ROSTER_ROOT, PREIMAGE_VERSION, root
+    )
+
+    sig = sign(roster_digest_primitive, settings.anchor_wallet_private_key)
+
+    if not verify_signature(
+        roster_digest_primitive,
+        sig,
+        chain.writer_address(settings.anchor_wallet_private_key),
+    ):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="could not verify roster digest signature",
+        )
+
+    return root, sig
 
 
 @router.post("/open", response_model=TxHash, dependencies=[Depends(current_service)])
@@ -110,6 +153,57 @@ async def open_motion(
     )
 
     motion = await lock_motion(body.id, session)
+
+    async def load_proof() -> tuple[str, str] | None:
+        proof = await session.scalar(
+            select(RosterCommitment).where(RosterCommitment.motion_id == body.id)
+        )
+
+        return None if proof is None else (proof.merkle_root, proof.anchored_tx)
+
+    if motion.motion_status == MotionStatus.cancelled:
+        proof = await session.scalar(
+            select(RosterCommitment).where(RosterCommitment.motion_id == motion.id)
+        )
+        entries = (
+            await session.scalars(
+                select(RosterEntry).where(RosterEntry.motion_id == motion.id)
+            )
+        ).all()
+        if proof is not None or not entries:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is cancelled")
+        root, sig = _build_root_and_signature(
+            entries,
+            motion.id,
+            motion.threshold,
+            motion.quorum_basis,
+            motion.quorum_threshold,
+        )
+
+        await session.commit()
+
+        # anchor_and_record always raises 409 on a cancelled motion
+        return {
+            "tx_hash": await anchor_and_record(
+                session=session,
+                w3=w3,
+                contract=contract,
+                motion=motion,
+                kind=chain.Kind.ROSTER_ROOT,
+                commitment=root,
+                terminal_status=MotionStatus.open,
+                build_proof=lambda tx: RosterCommitment(
+                    motion_id=body.id,
+                    merkle_root=root.hex(),
+                    preimage_version=PREIMAGE_VERSION,
+                    signature=sig.hex(),
+                    anchored_tx=tx,
+                ),
+                load_proof=load_proof,
+                nonce_lock=nonce_lock,
+                broadcast=False,
+            )
+        }
 
     if (
         motion.threshold != body.threshold
@@ -209,43 +303,12 @@ async def open_motion(
         )
     ).all()
 
-    try:
-        units = collapse((e.unit_id, e.weight) for e in roster_entries).items()
-    except ValueError as exc:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="roster_weights_disagree"
-        ) from exc
-
-    leaves = [roster_leaf(motion_id, unit_id, weight) for unit_id, weight in units] + [
-        policy_leaf(motion_id, threshold, quorum_basis, quorum_threshold)
-    ]
-
-    root = merkle_root(leaves)
-
-    roster_digest_primitive = roster_digest(
-        motion_id, chain.Kind.ROSTER_ROOT, PREIMAGE_VERSION, root
+    root, sig = _build_root_and_signature(
+        roster_entries, motion_id, threshold, quorum_basis, quorum_threshold
     )
-
-    sig = sign(roster_digest_primitive, settings.anchor_wallet_private_key)
-
-    if not verify_signature(
-        roster_digest_primitive,
-        sig,
-        chain.writer_address(settings.anchor_wallet_private_key),
-    ):
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="could not verify roster digest signature",
-        )
 
     # release the read snapshot before the RPC
     await session.commit()
-
-    async def load_proof() -> tuple[str, str] | None:
-        proof = await session.scalar(
-            select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
-        )
-        return None if proof is None else (proof.merkle_root, proof.anchored_tx)
 
     return {
         "tx_hash": await anchor_and_record(
@@ -755,6 +818,7 @@ async def published_roster(
         MotionStatus.open,
         MotionStatus.sealing,
         MotionStatus.sealed,
+        MotionStatus.cancelled,
     ):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion was not opened")
 
@@ -763,6 +827,10 @@ async def published_roster(
     )
 
     if not roster:
+        if motion.motion_status == MotionStatus.cancelled:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, detail="motion was not opened"
+            )
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR, detail="no commitment for a motion"
         )
@@ -880,3 +948,27 @@ async def motion_state(
         anchored_tx=anchored_tx,
         on_chain=on_chain,
     )
+
+
+@router.post(
+    "/{motion_id}/cancel",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(dependency=current_service)],
+)
+async def cancel(motion_id: uuid.UUID, motion: MotionDep, session: SessionDep):
+    motion = await lock_motion(motion_id, session)
+    if motion.motion_status not in {
+        MotionStatus.anchoring,
+        MotionStatus.open,
+        MotionStatus.cancelled,
+    }:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="motion is sealing or sealed"
+        )
+    _ = await session.execute(
+        update(Motion)
+        .where(Motion.id == motion_id)
+        .values(motion_status=MotionStatus.cancelled)
+    )
+    await session.commit()
+    return
