@@ -8,6 +8,10 @@ ENV_PROD        = .env.prod
 DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file $(ENV_DEFAULTS) --env-file $(ENV_DEV)
 DC_PROD         = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
 EXEC_FLAGS      ?=
+NGINX_URL       = https://localhost:8443
+CURL_TLS        = curl --cacert infra/certs/cert.pem
+CERT_SAN        ?= DNS:localhost,IP:127.0.0.1
+PROD_URL        = https://localhost
 ############## DECLARATIONS ##############
 
 ############## HELPER FUNCTIONS ##############
@@ -32,12 +36,39 @@ check_dev_keys = \
 			exit 1; \
 		fi; \
 	done
+
+check_certs = \
+	@if ! command -v openssl >/dev/null 2>&1; then \
+		echo "\033[31m >> OpenSSL is required to validate certificate and private key\033[0m"; \
+		exit 1; \
+	fi; \
+	if [ ! -s "infra/certs/cert.pem" ] || ! openssl x509 -noout -in "infra/certs/cert.pem" >/dev/null 2>&1; then \
+		echo "\033[31m >> Missing or invalid certificate: infra/certs/cert.pem\033[0m"; \
+		echo "\033[31m >> Generate it using make certs\033[0m"; \
+		exit 1; \
+	fi; \
+	if [ ! -s "infra/certs/key.pem" ] || ! openssl pkey -noout -in "infra/certs/key.pem" >/dev/null 2>&1; then \
+		echo "\033[31m >> Missing or invalid private key: infra/certs/key.pem\033[0m"; \
+		echo "\033[31m >> Generate it using make certs\033[0m"; \
+		exit 1; \
+	fi
 ############## HELPER FUNCTIONS ##############
+
+############## SETUP TARGETS ##############
+certs:
+	@echo "\033[33m\n-- GENERATING CERTIFICATE --\033[0m"
+	@openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+		-keyout infra/certs/key.pem -out infra/certs/cert.pem \
+		-days 365 -subj "/CN=localhost" \
+		-addext "subjectAltName = $(CERT_SAN)"
+	@echo "\033[32m\n ----- Certificate is generated! -----\033[0m"
+############## SETUP TARGETS ##############
 
 ############## DEV TARGETS ##############
 dev:
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
+	$(check_certs)
 	@echo "\033[33m\n-- BUILDING AND STARTING DEV ENVIRONMENT --\033[0m"
 	@$(DC_DEV) up --build
 	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
@@ -45,6 +76,7 @@ dev:
 dev-detach:
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
+	$(check_certs)
 	@echo "\033[33m\n-- STARTING DEV ENVIRONMENT (detached) --\033[0m"
 	@$(DC_DEV) up --build -d
 	@echo "\033[32m\n ----- Dev environment running in background -----\033[0m"
@@ -60,6 +92,7 @@ dev-vms:
 ############## PROD TARGETS ##############
 prod:
 	$(call check_env,$(ENV_PROD))
+	$(check_certs)
 	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
 	@$(DC_PROD) up --build -d
 	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
@@ -216,10 +249,10 @@ status:
 health:
 	@echo "\033[33m\n-- CHECKING SERVICE HEALTH --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
-	@curl -sf http://localhost:81/api/core/ready | python3 -m json.tool 2>/dev/null \
+	@$(CURL_TLS) -sf $(NGINX_URL)/api/core/ready | python3 -m json.tool 2>/dev/null \
 		|| echo "\033[31m  UNREACHABLE\033[0m"
 	@echo "\n\033[33mVMS:\033[0m"
-	@curl -sf http://localhost:81/api/vms/health | python3 -m json.tool 2>/dev/null \
+	@$(CURL_TLS) -sf $(NGINX_URL)/api/vms/health | python3 -m json.tool 2>/dev/null \
 		|| echo "\033[31m  UNREACHABLE\033[0m"
 	@echo "\n\033[33mElasticsearch:\033[0m"
 	@curl -sf http://localhost:9200/_cluster/health | python3 -m json.tool 2>/dev/null \
@@ -231,37 +264,37 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/7] Core backend readiness...\033[0m"
-	@curl -sf http://localhost:81/api/core/ready > /dev/null \
+	@echo "\n\033[33m[1/8] Core backend readiness...\033[0m"
+	@$(CURL_TLS) -sf $(NGINX_URL)/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/7] VMS health...\033[0m"
-	@curl -sf http://localhost:81/api/vms/health > /dev/null \
+	@echo "\n\033[33m[2/8] VMS health...\033[0m"
+	@$(CURL_TLS) -sf $(NGINX_URL)/api/vms/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/7] Elasticsearch cluster health...\033[0m"
+	@echo "\n\033[33m[3/8] Elasticsearch cluster health...\033[0m"
 	@curl -sf http://localhost:9200/_cluster/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — elasticsearch unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/7] Kibana status...\033[0m"
+	@echo "\n\033[33m[4/8] Kibana status...\033[0m"
 	@curl -sf http://localhost:5601/api/status > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — kibana unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/7] Core DB connection...\033[0m"
+	@echo "\n\033[33m[5/8] Core DB connection...\033[0m"
 	@docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[6/7] VMS DB connection...\033[0m"
+	@echo "\n\033[33m[6/8] VMS DB connection...\033[0m"
 	@docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[7/7] Shipped logs in Elasticsearch...\033[0m"
+	@echo "\n\033[33m[7/8] Shipped logs in Elasticsearch...\033[0m"
 	@count=$$(curl -sf 'http://localhost:9200/agora-logs-*/_count' \
 		| python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])' 2>/dev/null \
 		|| echo 0); \
@@ -269,15 +302,55 @@ test-smoke:
 		&& echo "\033[32m  PASS — $$count documents\033[0m" \
 		|| (echo "\033[31m  FAIL — agora-logs-* holds no documents\033[0m" && exit 1)
 
+	@echo "\n\033[33m[8/8] Plaintext redirect...\033[0m"
+	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:81/)" = "301 $(NGINX_URL)/" ] \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — port 81 does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
+
 	@echo "\033[32m\n ----- All smoke tests passed! -----\033[0m"
+
+test-smoke-prod:
+	@echo "\033[33m\n-- RUNNING PROD SMOKE TESTS --\033[0m"
+
+	@echo "\n\033[33m[1/5] Frontend over HTTPS...\033[0m"
+	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/); \
+		[ "$$code" = 200 ] \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
+
+	@echo "\n\033[33m[2/5] Plaintext redirect...\033[0m"
+	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" = "301 $(PROD_URL)/" ] \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — port 80 does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
+
+	@echo "\n\033[33m[3/5] Closed API routes...\033[0m"
+	@core=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/core/health); \
+		vms=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/vms/health); \
+		[ "$$core" = 404 ] && [ "$$vms" = 404 ] \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — return codes $$core and $$vms\033[0m" && exit 1)
+
+	@echo "\n\033[33m[4/5] HSTS header...\033[0m"
+	@$(CURL_TLS) -sI $(PROD_URL)/ | grep -qi '^strict-transport-security:' \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — no HSTS header\033[0m" && exit 1)
+
+	@echo "\n\033[33m[5/5] Unknown host rejected...\033[0m"
+	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' $(PROD_URL)/); \
+		case "$$code" in \
+			000|421) echo "\033[32m  PASS\033[0m" ;; \
+			*) echo "\033[31m  FAIL — return code $$code\033[0m"; exit 1 ;; \
+		esac
+
+	@echo "\033[32m\n ----- All prod smoke tests passed! -----\033[0m"
 
 # Separate target if you want to see the actual responses
 test-smoke-verbose:
 	@echo "\033[33m\n-- SMOKE TEST RESPONSES --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
-	@curl -s http://localhost:81/api/core/ready | python3 -m json.tool
+	@$(CURL_TLS) -s $(NGINX_URL)/api/core/ready | python3 -m json.tool
 	@echo "\n\033[33mVMS:\033[0m"
-	@curl -s http://localhost:81/api/vms/health | python3 -m json.tool
+	@$(CURL_TLS) -s $(NGINX_URL)/api/vms/health | python3 -m json.tool
 	@echo "\n\033[33mElasticsearch:\033[0m"
 	@curl -s http://localhost:9200/_cluster/health | python3 -m json.tool
 
@@ -325,6 +398,9 @@ test: test-smoke test-core test-contracts abi-check test-vms
 help:
 	@echo ""
 	@echo "\033[1mAgora — Available targets\033[0m"
+	@echo ""
+	@echo "\033[33mSetup:\033[0m"
+	@echo "  \033[32mcerts\033[0m             Generate certificate (CERT_SAN=... adds names)"
 	@echo ""
 	@echo "\033[33mDev:\033[0m"
 	@echo "  \033[32mdev\033[0m               Build and start dev environment (attached)"
@@ -384,6 +460,7 @@ help:
 	@echo "\033[33mTests:\033[0m"
 	@echo "  \033[32mtest-smoke\033[0m        Run infrastructure smoke tests"
 	@echo "  \033[32mtest-smoke-verbose\033[0m  Show full responses from all services"
+	@echo "  \033[32mtest-smoke-prod\033[0m   Smoke-test the running prod edge"
 	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
 	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
@@ -431,7 +508,7 @@ hooks:
 
 ############## HOOK TARGETS ##############
 
-.PHONY: dev dev-detach dev-vms prod prod-vms \
+.PHONY: certs dev dev-detach dev-vms prod prod-vms \
 				stop clean clean-volumes fclean prune-all \
 				re re-hard \
 				migrate migrate-core migrate-vms migrate-check-vms \
@@ -440,6 +517,6 @@ hooks:
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
 				test test-ci test-core test-core-db test-vms lint-vms typecheck-vms \
-				test-smoke test-smoke-verbose \
+				test-smoke test-smoke-verbose test-smoke-prod \
 				abi abi-check test-contracts \
 				require-vms hooks

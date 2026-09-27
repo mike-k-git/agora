@@ -131,7 +131,7 @@ A minted token is valid for four minutes. Paste the block whole, or re-mint if y
 through it one call at a time. Interactive docs need the `/api/vms` prefix, which NGINX
 serves. `make dev-vms` starts no NGINX, so the page at `localhost:8001/docs` loads and
 its schema URL does not resolve. Read the schema at `localhost:8001/openapi.json`, or run
-`make dev` and open `localhost:81/api/vms/docs`.
+`make dev` and open `https://localhost:8443/api/vms/docs`.
 
 ```bash
 DC=(docker compose -f docker-compose.base.yml -f docker-compose.dev.yml \

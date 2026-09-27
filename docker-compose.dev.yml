@@ -3,7 +3,10 @@
 services:
   nginx:
     ports:
-      - "81:80"
+      - "127.0.0.1:81:80"
+      - "127.0.0.1:8443:443"
+    volumes:
+      - ./infra/certs:/etc/nginx/certs:ro
 
   core-backend:
     build:
@@ -28,7 +31,7 @@ services:
       # state directory leave routes that exist in the source answering 404.
       - /app/.next
     ports:
-      - "3000:3000"               # Next.js dev server direct access
+      - "127.0.0.1:3000:3000"      # Next.js dev server direct access
 
   vms:
     build:
@@ -44,7 +47,7 @@ services:
       anvil-deployer:
         condition: service_completed_successfully
     ports:
-      - "8001:8000"               # exposed for curl and API clients
+      - "127.0.0.1:8001:8000"      # exposed for curl and API clients
 
   vms-migrate:
     build:
@@ -59,7 +62,7 @@ services:
       context: ./infra/anvil
       dockerfile: Dockerfile
     ports:
-      - "8545:8545"
+      - "127.0.0.1:8545:8545"
     healthcheck:
       test:
         ["CMD", "cast", "block-number", "--rpc-url", "http://localhost:8545"]
@@ -95,16 +98,16 @@ services:
 
   vms-db:
     ports:
-      - "5433:5432"               # exposed for local DB tools
+      - "127.0.0.1:5433:5432"      # exposed for local DB tools
 
   core-db:
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
 
   elasticsearch:
     ports:
-      - "9200:9200"
+      - "127.0.0.1:9200:9200"
 
   kibana:
     ports:
-      - "5601:5601"               # Kibana UI direct access in dev
+      - "127.0.0.1:5601:5601"      # Kibana UI direct access in dev
