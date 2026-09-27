@@ -11,6 +11,7 @@ cd agora
 cp .env.example .env.dev    # fill in any required values
 make hooks
 make certs
+make vault-init
 make dev-detach
 ```
 
