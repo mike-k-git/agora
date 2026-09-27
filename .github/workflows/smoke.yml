@@ -29,6 +29,9 @@ jobs:
             /opt/hostedtoolcache/CodeQL
           df -h /
 
+      - name: Initialize Vault
+        run: make vault-init
+
       - name: Start the full dev environment
         run: make dev-detach
 

@@ -37,6 +37,10 @@ check_dev_keys = \
 		fi; \
 	done
 
+check_vault_key = \
+	@[ -f infra/vault/unseal.key ] && [ -s infra/vault/unseal.key ] \
+	|| { echo "\033[31m >> Missing or empty unseal key. Generate it using 'make vault-init'\033[0m"; exit 1; }
+
 wait_vault_status = \
 	$(1) exec -T vault sh -c 'set -e; \
 		i=0; \
@@ -110,6 +114,7 @@ dev:
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
 	$(check_certs)
+	$(check_vault_key)
 	@echo "\033[33m\n-- BUILDING AND STARTING DEV ENVIRONMENT --\033[0m"
 	@$(DC_DEV) up --build
 	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
@@ -118,6 +123,7 @@ dev-detach:
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
 	$(check_certs)
+	$(check_vault_key)
 	@echo "\033[33m\n-- STARTING DEV ENVIRONMENT (detached) --\033[0m"
 	@$(DC_DEV) up --build -d
 	@echo "\033[32m\n ----- Dev environment running in background -----\033[0m"

@@ -112,3 +112,16 @@ services:
   kibana:
     ports:
       - "127.0.0.1:5601:5601"      # Kibana UI direct access in dev
+
+  vault-unseal:
+    image: hashicorp/vault:2.1.1
+    depends_on:
+      vault:
+        condition: service_started
+    environment:
+      - VAULT_ADDR=http://vault:8200
+    volumes:
+      - ./infra/vault/unseal.key:/unseal.key:ro
+      - ./infra/vault/dev_unseal.sh:/dev_unseal.sh:ro
+    command: ["sh", "/dev_unseal.sh", "/unseal.key"]
+    restart: "no"
