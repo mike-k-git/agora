@@ -65,6 +65,11 @@ check_certs = \
 		echo "\033[31m >> Generate it using make certs\033[0m"; \
 		exit 1; \
 	fi
+
+unseal_prompt = \
+	until $(1) exec -T vault vault status >/dev/null 2>&1; do \
+		$(1) exec vault vault operator unseal || echo "The key did not unseal Vault. Try again." >&2; \
+	done
 ############## HELPER FUNCTIONS ##############
 
 ############## SETUP TARGETS ##############
@@ -79,6 +84,7 @@ certs:
 vault-init: infra/vault/unseal.key
 
 infra/vault/unseal.key:
+	$(call check_env,$(ENV_DEV))
 	@echo "\033[33m\n-- INITIALIZING DEV VAULT --\033[0m"
 	@$(DC_DEV) up -d vault
 	@$(call wait_vault_status,$(DC_DEV))
@@ -91,21 +97,32 @@ infra/vault/unseal.key:
 	@echo "\033[32m\n ----- Dev Vault is initialized! The unseal key is in infra/vault/unseal.key -----\033[0m"
 
 vault-init-prod:
+	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- INITIALIZING PROD VAULT --\033[0m"
+	@[ -t 0 ] || { echo "vault-init-prod needs a terminal to ask for the unseal key" >&2; exit 1; }
 	@$(DC_PROD) up -d vault
 	@$(call wait_vault_status,$(DC_PROD))
 	@set -e; if $(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null; then \
-		echo "The vault is already initialized" >&2; exit 1; fi
+		echo "Vault is already initialized" >&2; exit 1; fi
 	@set -e; init=$$($(DC_PROD) exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json); \
 	key=$$(echo "$$init" | jq -er '.unseal_keys_b64[0]'); \
 	echo "===== Store the key outside this machine ====="; \
 	printf '%s\n' "$$key"; \
-	until $(DC_PROD) exec -T vault vault status >/dev/null 2>&1; do \
-		$(DC_PROD) exec vault vault operator unseal; \
-	done; \
+	$(call unseal_prompt,$(DC_PROD)); \
 	VAULT_TOKEN="$$(echo "$$init" | jq -er .root_token)" \
 		$(DC_PROD) exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh
 	@echo "\033[32m\n ----- Prod Vault is initialized! -----\033[0m"
+
+vault-unseal-prod:
+	$(call check_env,$(ENV_PROD))
+	@echo "\033[33m\n-- UNSEALING PROD VAULT --\033[0m"
+	@[ -t 0 ] || { echo "vault-unseal-prod needs a terminal to ask for the unseal key" >&2; exit 1; }
+	@$(DC_PROD) up -d vault
+	@$(call wait_vault_status,$(DC_PROD))
+	@$(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null \
+		|| { echo "Vault is not initialized. Run make vault-init-prod" >&2; exit 1; }
+	@$(call unseal_prompt,$(DC_PROD))
+	@echo "\033[32m\n ----- Prod Vault is unsealed! -----\033[0m"
 
 ############## SETUP TARGETS ##############
 
@@ -142,6 +159,7 @@ prod:
 	$(check_certs)
 	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
 	@$(DC_PROD) up --build -d
+	@$(MAKE) --no-print-directory vault-unseal-prod
 	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
 
 prod-vms:
@@ -451,6 +469,7 @@ help:
 	@echo "  \033[32mcerts\033[0m             Generate certificate (CERT_SAN=... adds names)"
 	@echo "  \033[32mvault-init\033[0m        Initialize the dev Vault and write its unseal key"
 	@echo "  \033[32mvault-init-prod\033[0m   Initialize the prod Vault and print its unseal key once"
+	@echo "  \033[32mvault-unseal-prod\033[0m Ask for the key and unseal the prod Vault"
 	@echo ""
 	@echo "\033[33mDev:\033[0m"
 	@echo "  \033[32mdev\033[0m               Build and start dev environment (attached)"
@@ -569,4 +588,4 @@ hooks:
 				test test-ci test-core test-core-db test-vms lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod \
 				abi abi-check test-contracts \
-				require-vms hooks vault-init vault-init-prod
+				require-vms hooks vault-init vault-init-prod vault-unseal-prod
