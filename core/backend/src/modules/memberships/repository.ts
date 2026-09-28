@@ -3,9 +3,12 @@ import {
   DEFAULT_USER_LIFECYCLE_TIMEOUTS,
   InactiveUserError,
   isActiveLifecycleUser,
-  withUserLifecycleLocks,
   type UserLifecycleTimeouts,
 } from "../auth/user-lifecycle";
+import {
+  lockUserLifecyclesShared,
+  withOrganizationMembershipLock,
+} from "./coordination";
 
 export type MembershipTypeValue = "OWNER" | "TENANT";
 
@@ -172,10 +175,15 @@ export function createMembershipsRepository(
   return {
     async createMembership(input) {
       try {
-        return await withUserLifecycleLocks(
+        return await withOrganizationMembershipLock(
           prisma,
-          [input.actorUserId, input.userId],
-          async (transaction, users) => {
+          input.organizationId,
+          "exclusive",
+          async (transaction) => {
+            const users = await lockUserLifecyclesShared(transaction, [
+              input.actorUserId,
+              input.userId,
+            ]);
             if (!isActiveLifecycleUser(users.get(input.actorUserId))) {
               throw new InactiveUserError();
             }
@@ -244,16 +252,21 @@ export function createMembershipsRepository(
       try {
         const target = await prisma.membership.findUnique({
           where: { id: membershipId },
-          select: { userId: true },
+          select: { organizationId: true, userId: true },
         });
-        const targetUserId = target?.userId ?? null;
+        if (target === null || target.organizationId === null) {
+          return { kind: "not-found" as const };
+        }
+        const targetUserId = target.userId;
         const userIds =
           targetUserId === null ? [actorUserId] : [actorUserId, targetUserId];
 
-        return await withUserLifecycleLocks(
+        return await withOrganizationMembershipLock(
           prisma,
-          userIds,
-          async (transaction, users) => {
+          target.organizationId,
+          "exclusive",
+          async (transaction) => {
+            const users = await lockUserLifecyclesShared(transaction, userIds);
             if (!isActiveLifecycleUser(users.get(actorUserId))) {
               throw new InactiveUserError();
             }
@@ -266,10 +279,18 @@ export function createMembershipsRepository(
 
             const current = await transaction.membership.findUnique({
               where: { id: membershipId },
-              select: { userId: true, unitId: true, validTo: true },
+              select: {
+                organizationId: true,
+                userId: true,
+                unitId: true,
+                validTo: true,
+              },
             });
 
-            if (current === null) {
+            if (
+              current === null ||
+              current.organizationId !== target.organizationId
+            ) {
               return { kind: "not-found" as const };
             }
 
