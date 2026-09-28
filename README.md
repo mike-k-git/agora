@@ -235,9 +235,12 @@ make logs-vms       # check VMS logs
 make logs-nginx     # check routing logs
 ```
 
-**A plain nginx 403 page**
+**A plain nginx 403 or 400 page**
 A request that returns the nginx `403 Forbidden` page instead of a JSON error
-met a ModSecurity rule. The audit record names the rule:
+met a ModSecurity rule. A plain `400 Bad Request` page comes from the same
+module. Rules 200002, 200003 and 200007 of the upstream `modsecurity.conf`
+reject a request body that does not parse or that holds too many arguments.
+The audit record names the rule:
 
 ```bash
 docker logs agora-nginx-1 | grep ruleId
