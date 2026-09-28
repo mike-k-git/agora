@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "401-no-header",
+  "state": "new_motion",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "none",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 401, "body": { "detail": "Unauthorized" } },
+  "core": "operator"
+}

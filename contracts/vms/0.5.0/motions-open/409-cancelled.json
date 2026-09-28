@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "409-cancelled",
+  "state": "cancelled_with_a_proof_row",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 409, "body": { "detail": "motion is cancelled" } },
+  "core": "cancelled"
+}

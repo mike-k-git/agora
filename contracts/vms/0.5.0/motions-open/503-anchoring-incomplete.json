@@ -1,0 +1,16 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "503-anchoring-incomplete",
+  "state": "broadcast_fails",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service",
+    "body": { "$ref": "request.json" }
+  },
+  "response": {
+    "status": 503,
+    "body": { "detail": "anchoring did not complete, motion is in 'anchoring'" }
+  },
+  "core": "retry"
+}

@@ -1,0 +1,37 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "422-duplicate-user-unit",
+  "state": "new_motion",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service",
+    "body": {
+      "$ref": "request.json",
+      "roster": [
+        {
+          "user_id": "461a84f2-0b04-4ef1-8ecb-1978df7e911a",
+          "unit_id": "674d9051-de44-48a2-970d-b76e506a4567",
+          "weight": "1.0000"
+        },
+        {
+          "user_id": "f55b38da-ed80-41f9-9cc1-97def1b88987",
+          "unit_id": "674d9051-de44-48a2-970d-b76e506a4567",
+          "weight": "1.0000"
+        },
+        {
+          "user_id": "f3810d0e-4601-4a7c-bb86-9fc2a1efbc22",
+          "unit_id": "899c4aeb-0d43-45a0-8425-b21ed5ab57c8",
+          "weight": "1.0000"
+        },
+        {
+          "user_id": "f3810d0e-4601-4a7c-bb86-9fc2a1efbc22",
+          "unit_id": "899c4aeb-0d43-45a0-8425-b21ed5ab57c8",
+          "weight": "1.0000"
+        }
+      ]
+    }
+  },
+  "response": { "status": 422, "body": { "detail": "duplicate user-unit in roster" } },
+  "core": "operator"
+}

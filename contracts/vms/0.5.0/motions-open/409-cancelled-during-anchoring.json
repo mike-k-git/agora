@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "409-cancelled-during-anchoring",
+  "state": "cancelled_with_the_root_on_chain",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 409, "body": { "detail": "motion was cancelled during anchoring" } },
+  "core": "cancelled"
+}

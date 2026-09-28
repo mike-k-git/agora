@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "422-empty-roster",
+  "state": "new_motion",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service",
+    "body": { "$ref": "request.json", "roster": [] }
+  },
+  "response": { "status": 422, "body": { "detail": "empty roster" } },
+  "core": "operator"
+}
