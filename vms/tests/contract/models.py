@@ -1,0 +1,81 @@
+import enum
+from datetime import timedelta
+from typing import ClassVar, Literal, Self
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    model_validator,
+)
+
+
+class _Strict(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+
+class Auth(enum.StrEnum):
+    SERVICE = "service"
+    NONE = "none"
+    SERVICE_UNKNOWN_KEY = "service-unknown-key"
+
+
+class CoreClass(enum.StrEnum):
+    SUCCESS = "success"
+    RETRY = "retry"
+    RETRY_OR_CANCEL = "retry-or-cancel"
+    CONFLICT = "conflict"
+    CANCELLED = "cancelled"
+    OPERATOR = "operator"
+
+
+class Request(_Strict):
+    method: Literal["POST"]
+    path: str = Field(pattern=r"^/")
+    auth: Auth
+    body: dict[str, JsonValue]
+
+
+class Response(_Strict):
+    status: int = Field(ge=200, le=599)
+    body: JsonValue
+
+
+class Case(_Strict):
+    schema_: Literal["../case.schema.json"] = Field(alias="$schema")
+    case: str = Field(pattern=r"^[0-9]{3}(?:-[a-z]+)+$")
+    state: str = Field(pattern=r"^[a-z]+(?:_[a-z]+)*$")
+    request: Request
+    response: Response
+    core: CoreClass
+
+    @model_validator(mode="after")
+    def check_status_code(self) -> Self:
+        if self.case[:3] != str(self.response.status):
+            raise ValueError(
+                f"Case {self.case} does not match status {self.response.status}."
+            )
+        return self
+
+
+class TokenHeader(_Strict):
+    alg: Literal["ES256"]
+    typ: str
+
+
+class TokenClaims(_Strict):
+    iss: str
+    aud: str
+    sub: str
+    exp: str = Field(pattern=r"^\+[0-9]+s$")
+
+    @property
+    def exp_delta(self) -> timedelta:
+        return timedelta(seconds=int(self.exp.removeprefix("+").removesuffix("s")))
+
+
+class TokenTemplate(_Strict):
+    schema_: Literal["../token.schema.json"] = Field(alias="$schema")
+    header: TokenHeader
+    claims: TokenClaims
