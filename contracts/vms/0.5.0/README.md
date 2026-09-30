@@ -26,7 +26,7 @@ Each operation has its own directory.
 
 | Key | Content |
 | --- | --- |
-| `$schema` | `"../case.schema.json"`, for editors and validators |
+| `$schema` | `"../case.schema.json"`, required, for editors and validators |
 | `case` | the file name without `.json` |
 | `state` | the provider state, in snake case |
 | `request` | `method`, `path`, `auth` and `body` |
@@ -60,12 +60,17 @@ replace `id` with a new UUID for each case. The Core consumer tests keep the lit
 ## Response comparison
 
 The comparison covers the status and the body. It does not cover the headers. A 401 also returns a
-`WWW-Authenticate` header. The fixtures do not describe it.
+`WWW-Authenticate` header. The fixtures do not describe it. A case compares one response. It does
+not compare two responses, such as an open and its replay.
 
 Every value compares exactly. An extra key or a missing key fails the case. `true` and `1` differ.
+A fixture holds a decimal value as a string, such as a weight. The VMS matcher compares
+`1` and `1.0` as different values.
 
 A leaf `{"$match": "<regex>"}` compares a string with a full regex match. It stands for a value
-that changes from run to run, such as `tx_hash`.
+that changes from run to run, such as `tx_hash`. A pattern uses only the syntax that Python `re`
+and JavaScript `RegExp` share. Write `[0-9]`, not `\d`. Python `\d` also matches non-ASCII digits.
+The match covers the whole string, as `re.fullmatch` does.
 
 ## Provider states
 
@@ -113,12 +118,14 @@ container mounts `contracts/` read-only.
 uv run python -m tests.contract.models ../contracts/vms/0.5.0
 ```
 
-The schemas have two limits:
+The schemas have three limits:
 
 - `case.schema.json` does not hold the rule that the three digits of `case` equal
   `response.status`. JSON Schema cannot compare two fields. The VMS loader checks the rule.
 - A Pydantic upgrade can change the generated files. The schema test then fails and names the
   command above.
+- `case` equals the file name, and `$ref` is a string. The schema does not hold either rule. The
+  VMS loader checks both.
 
 ## New cases
 
