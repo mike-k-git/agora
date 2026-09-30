@@ -75,6 +75,7 @@ services:
   vault:
     volumes:
       - vault-prod-data:/vault/file
+    restart: unless-stopped
 
 volumes:
   vault-prod-data:
