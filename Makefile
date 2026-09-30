@@ -90,10 +90,10 @@ infra/vault/unseal.key:
 	@$(call wait_vault_status,$(DC_DEV))
 	@set -e; init=$$($(DC_DEV) exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json); \
 	umask 077; key=$$(echo "$$init" | jq -er '.unseal_keys_b64[0]'); \
-	printf '%s\n' "$$key" > infra/vault/unseal.key; \
 	$(DC_DEV) exec -T vault vault operator unseal "$$key" >/dev/null; \
 	VAULT_TOKEN="$$(echo "$$init" | jq -er .root_token)" \
-		$(DC_DEV) exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh
+		$(DC_DEV) exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh; \
+	printf '%s\n' "$$key" > infra/vault/unseal.key
 	@echo "\033[32m\n ----- Dev Vault is initialized! The unseal key is in infra/vault/unseal.key -----\033[0m"
 
 vault-init-prod:
