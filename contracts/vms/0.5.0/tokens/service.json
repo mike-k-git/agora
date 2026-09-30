@@ -1,0 +1,10 @@
+{
+  "$schema": "../token.schema.json",
+  "header": { "alg": "ES256", "typ": "voting-service+jwt" },
+  "claims": {
+    "iss": "core",
+    "aud": "open-seal",
+    "sub": "core",
+    "exp": "+240s"
+  }
+}

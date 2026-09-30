@@ -1,0 +1,75 @@
+{
+  "$defs": {
+    "TokenClaims": {
+      "additionalProperties": false,
+      "properties": {
+        "iss": {
+          "title": "Iss",
+          "type": "string"
+        },
+        "aud": {
+          "title": "Aud",
+          "type": "string"
+        },
+        "sub": {
+          "title": "Sub",
+          "type": "string"
+        },
+        "exp": {
+          "pattern": "^\\+[0-9]+s$",
+          "title": "Exp",
+          "type": "string"
+        }
+      },
+      "required": [
+        "iss",
+        "aud",
+        "sub",
+        "exp"
+      ],
+      "title": "TokenClaims",
+      "type": "object"
+    },
+    "TokenHeader": {
+      "additionalProperties": false,
+      "properties": {
+        "alg": {
+          "const": "ES256",
+          "title": "Alg",
+          "type": "string"
+        },
+        "typ": {
+          "title": "Typ",
+          "type": "string"
+        }
+      },
+      "required": [
+        "alg",
+        "typ"
+      ],
+      "title": "TokenHeader",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "const": "../token.schema.json",
+      "title": "$Schema",
+      "type": "string"
+    },
+    "header": {
+      "$ref": "#/$defs/TokenHeader"
+    },
+    "claims": {
+      "$ref": "#/$defs/TokenClaims"
+    }
+  },
+  "required": [
+    "$schema",
+    "header",
+    "claims"
+  ],
+  "title": "TokenTemplate",
+  "type": "object"
+}

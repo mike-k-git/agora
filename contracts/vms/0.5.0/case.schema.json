@@ -1,0 +1,116 @@
+{
+  "$defs": {
+    "Auth": {
+      "enum": [
+        "service",
+        "none",
+        "service-unknown-key"
+      ],
+      "title": "Auth",
+      "type": "string"
+    },
+    "CoreClass": {
+      "enum": [
+        "success",
+        "retry",
+        "retry-or-cancel",
+        "conflict",
+        "cancelled",
+        "operator"
+      ],
+      "title": "CoreClass",
+      "type": "string"
+    },
+    "JsonValue": {},
+    "Request": {
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "const": "POST",
+          "title": "Method",
+          "type": "string"
+        },
+        "path": {
+          "pattern": "^/",
+          "title": "Path",
+          "type": "string"
+        },
+        "auth": {
+          "$ref": "#/$defs/Auth"
+        },
+        "body": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Body",
+          "type": "object"
+        }
+      },
+      "required": [
+        "method",
+        "path",
+        "auth",
+        "body"
+      ],
+      "title": "Request",
+      "type": "object"
+    },
+    "Response": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "maximum": 599,
+          "minimum": 200,
+          "title": "Status",
+          "type": "integer"
+        },
+        "body": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "status",
+        "body"
+      ],
+      "title": "Response",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "const": "../case.schema.json",
+      "title": "$Schema",
+      "type": "string"
+    },
+    "case": {
+      "pattern": "^[0-9]{3}(?:-[a-z]+)+$",
+      "title": "Case",
+      "type": "string"
+    },
+    "state": {
+      "pattern": "^[a-z]+(?:_[a-z]+)*$",
+      "title": "State",
+      "type": "string"
+    },
+    "request": {
+      "$ref": "#/$defs/Request"
+    },
+    "response": {
+      "$ref": "#/$defs/Response"
+    },
+    "core": {
+      "$ref": "#/$defs/CoreClass"
+    }
+  },
+  "required": [
+    "$schema",
+    "case",
+    "state",
+    "request",
+    "response",
+    "core"
+  ],
+  "title": "Case",
+  "type": "object"
+}

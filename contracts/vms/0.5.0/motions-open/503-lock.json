@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "503-lock",
+  "state": "motion_row_locked",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 503, "body": { "detail": "lock is not available" } },
+  "core": "retry"
+}

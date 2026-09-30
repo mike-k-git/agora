@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "500-roster-weights-disagree",
+  "state": "cancelled_with_split_weights",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 500, "body": { "detail": "roster_weights_disagree" } },
+  "core": "operator"
+}

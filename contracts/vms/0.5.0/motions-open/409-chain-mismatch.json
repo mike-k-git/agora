@@ -1,0 +1,18 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "409-chain-mismatch",
+  "state": "another_root_on_chain",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service",
+    "body": {
+      "$ref": "request.json"
+    }
+  },
+  "response": {
+    "status": 409,
+    "body": { "detail": "local commitment does not match on-chain commitment" }
+  },
+  "core": "operator"
+}

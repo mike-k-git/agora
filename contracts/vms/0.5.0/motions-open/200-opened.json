@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "200-opened",
+  "state": "new_motion",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 200, "body": { "tx_hash": { "$match": "^[0-9a-f]{64}$" } } },
+  "core": "success"
+}

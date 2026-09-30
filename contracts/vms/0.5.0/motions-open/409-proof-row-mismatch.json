@@ -1,0 +1,16 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "409-proof-row-mismatch",
+  "state": "proof_row_with_another_root",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service",
+    "body": { "$ref": "request.json" }
+  },
+  "response": {
+    "status": 409,
+    "body": { "detail": "motion already has a proof row with a different commitment" }
+  },
+  "core": "operator"
+}

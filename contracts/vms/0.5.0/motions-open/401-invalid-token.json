@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "401-invalid-token",
+  "state": "new_motion",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service-unknown-key",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 401, "body": { "detail": "invalid_token" } },
+  "core": "operator"
+}

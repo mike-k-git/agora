@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "409-different-roster",
+  "state": "opened_with_another_roster",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 409, "body": { "detail": "motion exists with different roster" } },
+  "core": "conflict"
+}

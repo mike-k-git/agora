@@ -6,6 +6,7 @@ on:
       - "vms/**"
       - "infra/anvil/**"
       - ".github/workflows/vms.yml"
+      - "contracts/vms/**"
   pull_request:
     paths: *vms_paths
 

@@ -1,0 +1,36 @@
+import pytest
+from pydantic import BaseModel, JsonValue, TypeAdapter
+
+from tests.contract.loader import case_files, load_case
+from tests.contract.models import Case, TokenTemplate
+from tests.contract.paths import FIXTURES
+from tests.contract.states import STATES
+
+
+def test_fixtures_exist_for_the_served_version():
+    assert FIXTURES.is_dir()
+    assert case_files()
+
+
+def test_every_state_has_a_case():
+    assert set(STATES) == {load_case(p).state for p in case_files()}
+
+
+def test_every_case_file_is_collected():
+    on_disk = {
+        p.name
+        for p in (FIXTURES / "motions-open").iterdir()
+        if p.name != "request.json" and not p.name.startswith(".")
+    }
+    assert on_disk == {p.name for p in case_files()}
+
+
+@pytest.mark.parametrize(("name", "model"), [("case", Case), ("token", TokenTemplate)])
+def test_schema_matches_the_model(name: str, model: type[BaseModel]):
+    committed = TypeAdapter(dict[str, JsonValue]).validate_json(
+        (FIXTURES / f"{name}.schema.json").read_bytes()
+    )
+    assert committed == model.model_json_schema(), (
+        f"run `uv run python -m tests.contract.models ../contracts/vms/{FIXTURES.name}`"
+        + " from vms/"
+    )

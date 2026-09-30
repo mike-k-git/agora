@@ -38,6 +38,7 @@ services:
       dockerfile: Dockerfile.dev
     volumes:
       - ./vms:/app                 # hot reload via uvicorn --reload
+      - ./contracts:/contracts:ro  # contract fixtures for the provider tests
     environment:
       - TEST_DATABASE_URL=${VMS_TEST_DATABASE_URL}
       - CHECK_DATABASE_URL=${VMS_CHECK_DATABASE_URL}
