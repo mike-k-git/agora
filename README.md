@@ -61,7 +61,7 @@ When all containers are up, verify the stack:
 make test-smoke
 ```
 
-All 8 checks should pass. If anything fails, see Troubleshooting below.
+All 9 checks should pass. If anything fails, see Troubleshooting below.
 
 ---
 

@@ -331,37 +331,37 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/8] Core backend readiness...\033[0m"
+	@echo "\n\033[33m[1/9] Core backend readiness...\033[0m"
 	@$(CURL_TLS) -sf $(NGINX_URL)/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/8] VMS health...\033[0m"
+	@echo "\n\033[33m[2/9] VMS health...\033[0m"
 	@$(CURL_TLS) -sf $(NGINX_URL)/api/vms/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/8] Elasticsearch cluster health...\033[0m"
+	@echo "\n\033[33m[3/9] Elasticsearch cluster health...\033[0m"
 	@curl -sf http://localhost:9200/_cluster/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — elasticsearch unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/8] Kibana status...\033[0m"
+	@echo "\n\033[33m[4/9] Kibana status...\033[0m"
 	@curl -sf http://localhost:5601/api/status > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — kibana unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/8] Core DB connection...\033[0m"
+	@echo "\n\033[33m[5/9] Core DB connection...\033[0m"
 	@docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[6/8] VMS DB connection...\033[0m"
+	@echo "\n\033[33m[6/9] VMS DB connection...\033[0m"
 	@docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[7/8] Shipped logs in Elasticsearch...\033[0m"
+	@echo "\n\033[33m[7/9] Shipped logs in Elasticsearch...\033[0m"
 	@count=$$(curl -sf 'http://localhost:9200/agora-logs-*/_count' \
 		| python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])' 2>/dev/null \
 		|| echo 0); \
@@ -369,10 +369,15 @@ test-smoke:
 		&& echo "\033[32m  PASS — $$count documents\033[0m" \
 		|| (echo "\033[31m  FAIL — agora-logs-* holds no documents\033[0m" && exit 1)
 
-	@echo "\n\033[33m[8/8] Plaintext redirect...\033[0m"
+	@echo "\n\033[33m[8/9] Plaintext redirect...\033[0m"
 	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:81/)" = "301 $(NGINX_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port 81 does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
+
+	@echo "\n\033[33m[9/9] Vault unsealed...\033[0m"
+	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 
 	@echo "\033[32m\n ----- All smoke tests passed! -----\033[0m"
 
