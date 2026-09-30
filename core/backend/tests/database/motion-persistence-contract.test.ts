@@ -429,6 +429,175 @@ test("invalid or empty published motions leave no partial open state", async () 
   }
 });
 
+test("non-published motions cannot freeze a roster or enqueue open", async () => {
+  const fixture = await createFixture();
+  const repository = createMotionsRepository(fixture.database.prisma);
+
+  try {
+    await addMembership(fixture, {
+      type: "OWNER",
+      unitId: fixture.unitIds[0]!,
+      userId: fixture.userIds[0]!,
+    });
+    await fixture.database.prisma.motion.update({
+      where: { id: fixture.motionId },
+      data: { status: "DRAFT" },
+    });
+
+    await assert.rejects(
+      repository.freezeRosterAndEnqueueOpen({
+        motionId: fixture.motionId,
+        frozenAt: FROZEN_AT,
+      }),
+      InvalidFrozenRosterError,
+    );
+    assert.equal(
+      await fixture.database.prisma.motionRosterSnapshot.count({
+        where: { motionId: fixture.motionId },
+      }),
+      0,
+    );
+    assert.equal(
+      await fixture.database.prisma.motionCommand.count({
+        where: { motionId: fixture.motionId },
+      }),
+      0,
+    );
+  } finally {
+    await deleteFixture(fixture);
+  }
+});
+
+test("the database rejects incomplete snapshots and open commands atomically", async () => {
+  const fixture = await createFixture();
+  const cases = [
+    { name: "command without snapshot", snapshot: false, unit: false, command: true },
+    { name: "snapshot without units", snapshot: true, unit: false, command: true },
+    { name: "unit without authorization", snapshot: true, unit: true, command: true },
+    { name: "snapshot without command", snapshot: true, unit: false, command: false },
+  ];
+
+  try {
+    for (const scenario of cases) {
+      await assert.rejects(
+        fixture.database.prisma.$transaction(async (transaction) => {
+          if (scenario.snapshot) {
+            await transaction.motionRosterSnapshot.create({
+              data: {
+                motionId: fixture.motionId,
+                organizationId: fixture.organizationId,
+                passingThreshold: "0.5000",
+                quorumBasis: "HEADCOUNT",
+                quorumThreshold: "0.5000",
+                frozenAt: FROZEN_AT,
+              },
+            });
+          }
+          if (scenario.unit) {
+            await transaction.motionRosterUnit.create({
+              data: {
+                id: randomUUID(),
+                motionId: fixture.motionId,
+                unitId: fixture.unitIds[0]!,
+                weight: "1.0000",
+              },
+            });
+          }
+          if (scenario.command) {
+            await transaction.motionCommand.create({
+              data: {
+                id: randomUUID(),
+                motionId: fixture.motionId,
+                type: "OPEN",
+                createdAt: FROZEN_AT,
+              },
+            });
+          }
+        }),
+        (error) => getPostgresErrorCode(error) === "23514",
+        scenario.name,
+      );
+      assert.equal(
+        await fixture.database.prisma.motionRosterSnapshot.count({
+          where: { motionId: fixture.motionId },
+        }),
+        0,
+        scenario.name,
+      );
+      assert.equal(
+        await fixture.database.prisma.motionRosterUnit.count({
+          where: { motionId: fixture.motionId },
+        }),
+        0,
+        scenario.name,
+      );
+      assert.equal(
+        await fixture.database.prisma.motionCommand.count({
+          where: { motionId: fixture.motionId },
+        }),
+        0,
+        scenario.name,
+      );
+    }
+  } finally {
+    await deleteFixture(fixture);
+  }
+});
+
+test("the database rejects a roster unit from another organization", async () => {
+  const fixture = await createFixture();
+
+  try {
+    await assert.rejects(
+      fixture.database.prisma.$transaction(async (transaction) => {
+        await transaction.motionRosterSnapshot.create({
+          data: {
+            motionId: fixture.motionId,
+            organizationId: fixture.organizationId,
+            passingThreshold: "0.5000",
+            quorumBasis: "HEADCOUNT",
+            quorumThreshold: "0.5000",
+            frozenAt: FROZEN_AT,
+            units: {
+              create: {
+                id: randomUUID(),
+                unitId: fixture.unitIds.at(-1)!,
+                weight: "1.0000",
+                authorizations: {
+                  create: { id: randomUUID(), userId: fixture.userIds[0]! },
+                },
+              },
+            },
+          },
+        });
+        await transaction.motionCommand.create({
+          data: {
+            id: randomUUID(),
+            motionId: fixture.motionId,
+            type: "OPEN",
+            createdAt: FROZEN_AT,
+          },
+        });
+      }),
+      (error) => getPostgresErrorCode(error) === "23514",
+    );
+    assert.equal(
+      await fixture.database.prisma.motionRosterSnapshot.count({
+        where: { motionId: fixture.motionId },
+      }),
+      0,
+    );
+    assert.equal(
+      await fixture.database.prisma.motionCommand.count({
+        where: { motionId: fixture.motionId },
+      }),
+      0,
+    );
+  } finally {
+    await deleteFixture(fixture);
+  }
+});
+
 test("concurrent exact opens create one snapshot and command", async () => {
   const fixture = await createFixture();
   const secondDatabase = createDatabaseClient(testDatabaseUrl);
@@ -660,6 +829,39 @@ test("the committed snapshot and command remain immutable", async () => {
     await assert.rejects(
       fixture.database.prisma.motionCommand.delete({ where: { id: command.id } }),
       (error) => getPostgresErrorCode(error) === "55000",
+    );
+    await assert.rejects(
+      fixture.database.prisma.motionRosterUnit.create({
+        data: {
+          id: randomUUID(),
+          motionId: fixture.motionId,
+          unitId: fixture.unitIds[1]!,
+          weight: "1.0000",
+        },
+      }),
+      (error) => getPostgresErrorCode(error) === "55000",
+    );
+    await assert.rejects(
+      fixture.database.prisma.motionRosterAuthorization.create({
+        data: {
+          id: randomUUID(),
+          rosterUnitId: unit.id,
+          userId: fixture.userIds[1]!,
+        },
+      }),
+      (error) => getPostgresErrorCode(error) === "55000",
+    );
+    assert.equal(
+      await fixture.database.prisma.motionRosterUnit.count({
+        where: { motionId: fixture.motionId },
+      }),
+      1,
+    );
+    assert.equal(
+      await fixture.database.prisma.motionRosterAuthorization.count({
+        where: { rosterUnitId: unit.id },
+      }),
+      1,
     );
   } finally {
     await deleteFixture(fixture);
