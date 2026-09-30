@@ -28,12 +28,17 @@ token=$(vault write -field=token auth/approle/login \
   secret_id="$secret_id")
 
 VAULT_TOKEN="$token" vault kv get -mount=secret vms/test >/dev/null
+echo "the vms AppRole reads vms/test"
 
-error=$(
-  VAULT_TOKEN="$token" vault kv get -mount=secret core-backend/test 2>&1 >/dev/null
-) || true
+if error=$(VAULT_TOKEN="$token" vault kv get -mount=secret core-backend/test 2>&1 >/dev/null); then
+  echo "the vms AppRole can read core-backend/test" >&2
+  exit 1
+fi
 
-case "$error" in *"permission denied"*) ;; *)
+case "$error" in *"permission denied"*)
+  echo "the vms AppRole cannot read core-backend/test (permission denied)"
+  ;;
+*)
   echo "expected permission denied on core-backend/test, got:" >&2
   echo "$error" >&2
   exit 1
