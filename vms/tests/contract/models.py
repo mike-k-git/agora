@@ -1,5 +1,8 @@
 import enum
+import json
+import sys
 from datetime import timedelta
+from pathlib import Path
 from typing import ClassVar, Literal, Self
 
 from pydantic import (
@@ -79,3 +82,11 @@ class TokenTemplate(_Strict):
     schema_: Literal["../token.schema.json"] = Field(alias="$schema")
     header: TokenHeader
     claims: TokenClaims
+
+
+if __name__ == "__main__":
+    out = Path(sys.argv[1])
+    for name, model in ("case", Case), ("token", TokenTemplate):
+        _ = (out / f"{name}.schema.json").write_text(
+            json.dumps(model.model_json_schema(), indent=2) + "\n"
+        )
