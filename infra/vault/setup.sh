@@ -4,6 +4,7 @@ set -eu
 
 trap 'vault token revoke -self >/dev/null' EXIT
 
+vault audit enable file file_path=stdout >/dev/null
 vault secrets enable -path=secret kv-v2 >/dev/null
 vault auth enable approle >/dev/null
 
