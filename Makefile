@@ -79,6 +79,18 @@ check_jq = \
 		exit 1; \
 	fi
 
+remove_dev_vault = \
+	set -e; \
+	command -v jq >/dev/null || { echo "\033[31m >> jq is required to init or reset Vault\033[0m"; exit 1; }; \
+	name=$$($(DC_DEV) config --format json | jq -er '.volumes["vault-data"].name'); \
+	docker volume rm "$$name" || true; \
+	left=$$(docker volume ls -q --filter "name=^$$name$$"); \
+	if [ -n "$$left" ]; then \
+		echo "\033[31m >> The volume $$name still exists. The key stays.\033[0m" >&2; exit 1; \
+	fi; \
+	rm -rf infra/vault/unseal.key; \
+	rm -f infra/vault/setup.done
+
 ############## HELPER FUNCTIONS ##############
 
 ############## SETUP TARGETS ##############
@@ -153,15 +165,7 @@ vault-reset:
 	$(check_jq)
 	@echo "\033[33m\n-- RESETTING DEV VAULT --\033[0m"
 	@$(DC_DEV) rm -sf vault vault-unseal
-	@set -e; \
-		name=$$($(DC_DEV) config --format json | jq -er '.volumes["vault-data"].name'); \
-		docker volume rm "$$name" || true; \
-		left=$$(docker volume ls -q --filter "name=^$$name$$"); \
-		if [ -n "$$left" ]; then \
-			echo "\033[31m >> The volume $$name still exists. The key stays.\033[0m" >&2; exit 1; \
-		fi; \
-		rm -rf infra/vault/unseal.key; \
-		rm -f infra/vault/setup.done; \
+	@$(remove_dev_vault); \
 		echo "\033[32m\n ----- Dev Vault is reset! -----\033[0m"
 
 ############## SETUP TARGETS ##############
@@ -224,9 +228,15 @@ clean:
 
 clean-volumes:
 	@echo "\033[41m\n-- WARNING: REMOVING ALL VOLUMES (data will be lost) --\033[0m"
-	@$(DC_DEV) down -v 2>/dev/null || true
-	@$(DC_PROD) down -v 2>/dev/null || true
-	@rm -f infra/vault/unseal.key
+	@if [ -f $(ENV_DEV) ]; then \
+		$(DC_DEV) down -v; \
+	fi
+	@if [ -f $(ENV_PROD) ]; then \
+		$(DC_PROD) down -v; \
+	fi
+	@if [ -f infra/vault/unseal.key ] || [ -f infra/vault/setup.done ]; then \
+		$(remove_dev_vault); \
+	fi
 	@echo "\033[32m\n ----- Volumes removed! -----\033[0m"
 
 fclean:

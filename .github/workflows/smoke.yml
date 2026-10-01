@@ -48,6 +48,25 @@ jobs:
       - name: Run full test suite
         run: make test
 
+      - name: Keep the Vault key while the Vault volume is in use
+        run: |
+          name=$(docker volume ls -q --filter label=com.docker.compose.volume=vault-data)
+          [ -z "$name" ] && exit 1
+          docker run -d --name holder -v "$name":/x hashicorp/vault:2.1.1 sleep 600
+          trap 'docker rm -f holder' EXIT
+          if out=$(make clean-volumes 2>&1); then echo "$out"; exit 1; fi
+          case "$out" in *"The key stays"*) ;; *) echo "$out"; exit 1; ;; esac
+          [ -s infra/vault/unseal.key ] || exit 1
+          [ -f infra/vault/setup.done ] || exit 1
+
+      - name: Remove the Vault key with the Vault volume
+        run: |
+          make clean-volumes
+          if [ -e infra/vault/unseal.key ]; then exit 1; fi
+          if [ -e infra/vault/setup.done ]; then exit 1; fi
+          name=$(docker volume ls -q --filter label=com.docker.compose.volume=vault-data)
+          [ -z "$name" ] || exit 1
+
       - name: Show logs on failure
         if: failure()
         timeout-minutes: 2
@@ -63,7 +82,7 @@ jobs:
       - name: Tear down
         if: always()
         run: make clean
-  
+
   smoke-prod:
     runs-on: ubuntu-latest
     timeout-minutes: 25
