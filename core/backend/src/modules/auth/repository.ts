@@ -464,7 +464,10 @@ export function createAuthRepository(
         prisma.membership.findMany({
           where: {
             userId,
-            OR: [{ validTo: null }, { validTo: { gt: now } }],
+            AND: [
+              { OR: [{ validFrom: null }, { validFrom: { lte: now } }] },
+              { OR: [{ validTo: null }, { validTo: { gt: now } }] },
+            ],
           },
           select: {
             id: true,

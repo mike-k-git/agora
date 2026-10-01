@@ -121,19 +121,25 @@ export function createOrganizationsRepository(
   currentTime: () => Date = () => new Date(),
   lifecycleTimeouts: UserLifecycleTimeouts = DEFAULT_USER_LIFECYCLE_TIMEOUTS,
 ): OrganizationsRepository {
-  const visibleWhere = (userId: string) => ({
-    OR: [
-      { organizationAdmins: { some: { userId } } },
-      {
-        memberships: {
-          some: {
-            userId,
-            OR: [{ validTo: null }, { validTo: { gt: currentTime() } }],
+  const visibleWhere = (userId: string) => {
+    const now = currentTime();
+    return {
+      OR: [
+        { organizationAdmins: { some: { userId } } },
+        {
+          memberships: {
+            some: {
+              userId,
+              AND: [
+                { OR: [{ validFrom: null }, { validFrom: { lte: now } }] },
+                { OR: [{ validTo: null }, { validTo: { gt: now } }] },
+              ],
+            },
           },
         },
-      },
-    ],
-  });
+      ],
+    };
+  };
 
   return {
     listVisibleOrganizations(userId) {

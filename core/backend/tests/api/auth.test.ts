@@ -119,6 +119,7 @@ interface StoredMembership {
   unitId: string | null;
   unitNumber: string | null;
   type: "OWNER" | "TENANT";
+  validFrom?: Date | null;
   validTo: Date | null;
 }
 
@@ -252,6 +253,8 @@ class MemoryAuthRepository implements AuthRepository {
         .filter(
           ([key, membership]) =>
             matches(key) &&
+            (membership.validFrom == null ||
+              membership.validFrom.getTime() <= now.getTime()) &&
             (membership.validTo === null ||
               now.getTime() < membership.validTo.getTime()),
         )
@@ -1392,7 +1395,7 @@ test("GET /auth/me merges memberships and admin rights across organizations", as
   });
 });
 
-test("GET /auth/me excludes ended memberships and keeps future ones until they end", async () => {
+test("GET /auth/me excludes ended memberships and keeps active ones until their future end", async () => {
   await withTestApp(async ({ app, repository, setCurrentDate }) => {
     const registration = await app.inject({
       method: "POST",
@@ -1460,7 +1463,7 @@ test("GET /auth/me excludes ended memberships and keeps future ones until they e
       ],
     });
 
-    setCurrentDate(new Date("2027-01-02T00:00:00.000Z"));
+    setCurrentDate(new Date("2027-01-01T00:00:00.000Z"));
 
     const laterLogin = await app.inject({
       method: "POST",
@@ -1476,6 +1479,61 @@ test("GET /auth/me excludes ended memberships and keeps future ones until they e
       email: "timed@example.com",
       organizations: [],
     });
+  });
+});
+
+test("GET /auth/me excludes future memberships until their exact start", async () => {
+  await withTestApp(async ({ app, repository, currentDate, setCurrentDate }) => {
+    const registration = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: { email: "future-member@example.com", password: "password-123" },
+    });
+    const userId = registration.json<{ id: string }>().id;
+    const login = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: "future-member@example.com", password: "password-123" },
+    });
+    const headers = {
+      authorization: `Bearer ${login.json<{ accessToken: string }>().accessToken}`,
+    };
+    const startsAt = new Date(currentDate().getTime() + 1);
+    const endsAt = new Date(startsAt.getTime() + 1);
+    const organizationId = randomUUID();
+    const membershipId = randomUUID();
+    const unitId = randomUUID();
+    repository.seedMembership(userId, {
+      membershipId,
+      organizationId,
+      organizationName: "Future building",
+      organizationAddress: null,
+      unitId,
+      unitNumber: "1A",
+      type: "TENANT",
+      validFrom: startsAt,
+      validTo: endsAt,
+    });
+
+    const beforeStart = await app.inject({ method: "GET", url: "/auth/me", headers });
+    assert.equal(beforeStart.statusCode, 200);
+    assert.deepEqual(beforeStart.json().organizations, []);
+
+    setCurrentDate(startsAt);
+    const atStart = await app.inject({ method: "GET", url: "/auth/me", headers });
+    assert.equal(atStart.statusCode, 200);
+    assert.deepEqual(atStart.json().organizations, [{
+      organizationId,
+      organizationName: "Future building",
+      organizationAddress: null,
+      isAdmin: false,
+      memberships: [{ membershipId, unitRole: "TENANT", unit: "1A", unitId }],
+    }]);
+
+    setCurrentDate(endsAt);
+    const atEnd = await app.inject({ method: "GET", url: "/auth/me", headers });
+    assert.equal(atEnd.statusCode, 200);
+    assert.deepEqual(atEnd.json().organizations, []);
   });
 });
 
