@@ -39,7 +39,9 @@ check_dev_keys = \
 
 check_vault_key = \
 	@[ -f infra/vault/unseal.key ] && [ -s infra/vault/unseal.key ] \
-	|| { echo "\033[31m >> Missing or empty unseal key. Generate it using 'make vault-init'\033[0m"; exit 1; }
+	|| { echo "\033[31m >> Missing or empty unseal key. Run 'make vault-init'\033[0m"; exit 1; }; \
+	[ -f infra/vault/setup.done ] \
+	|| { echo "\033[31m >> The dev Vault setup did not finish. Run 'make vault-reset', then 'make vault-init'\033[0m"; exit 1; }
 
 wait_vault_status = \
 	$(1) exec -T vault sh -c 'set -e; \
@@ -70,6 +72,13 @@ unseal_prompt = \
 	until $(1) exec -T vault vault status >/dev/null 2>&1; do \
 		$(1) exec vault vault operator unseal || echo "The key did not unseal Vault. Try again." >&2; \
 	done
+
+check_jq = \
+	@if ! command -v jq >/dev/null 2>&1; then \
+		echo "\033[31m >> jq is required to init or reset Vault\033[0m"; \
+		exit 1; \
+	fi
+
 ############## HELPER FUNCTIONS ##############
 
 ############## SETUP TARGETS ##############
@@ -81,22 +90,37 @@ certs:
 		-addext "subjectAltName = $(CERT_SAN)"
 	@echo "\033[32m\n ----- Certificate is generated! -----\033[0m"
 
-vault-init: infra/vault/unseal.key
-
-infra/vault/unseal.key:
+vault-init:
 	$(call check_env,$(ENV_DEV))
+	$(check_jq)
 	@echo "\033[33m\n-- INITIALIZING DEV VAULT --\033[0m"
 	@$(DC_DEV) up -d vault
 	@$(call wait_vault_status,$(DC_DEV))
-	@set -e; init=$$($(DC_DEV) exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json); \
-	umask 077; key=$$(echo "$$init" | jq -er '.unseal_keys_b64[0]'); \
-	$(DC_DEV) exec -T vault vault operator unseal "$$key" >/dev/null; \
-	VAULT_TOKEN="$$(echo "$$init" | jq -er .root_token)" \
-		$(DC_DEV) exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh; \
-	printf '%s\n' "$$key" > infra/vault/unseal.key
-	@echo "\033[32m\n ----- Dev Vault is initialized! The unseal key is in infra/vault/unseal.key -----\033[0m"
+	@set -e; \
+		if [ -d infra/vault/unseal.key ]; then \
+			echo "\033[31m >> unseal.key is a directory\033[0m"; \
+			exit 1; \
+		fi; \
+		if $(DC_DEV) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null; then \
+			if [ -f infra/vault/unseal.key ] && [ -f infra/vault/setup.done ]; then \
+				echo "\033[34m >> Vault is already initialized\033[0m" >&2; exit 0; \
+			else \
+				echo "\033[31m >> The dev Vault is initialized, but its key or its setup marker is missing. Run 'make vault-reset', then 'make vault-init'.\033[0m" >&2; exit 1; \
+			fi \
+		fi; \
+		umask 077; touch infra/vault/unseal.key; \
+		rm -f infra/vault/setup.done; \
+		init=$$($(DC_DEV) exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json); \
+		key=$$(echo "$$init" | jq -er '.unseal_keys_b64[0]'); \
+		printf '%s\n' "$$key" > infra/vault/unseal.key; \
+		$(DC_DEV) exec -T vault vault operator unseal "$$key" >/dev/null; \
+		VAULT_TOKEN="$$(echo "$$init" | jq -er .root_token)" \
+			$(DC_DEV) exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh; \
+		touch infra/vault/setup.done; \
+		echo "\033[32m\n ----- Dev Vault is initialized! The unseal key is in infra/vault/unseal.key -----\033[0m"
 
 vault-init-prod:
+	$(check_jq)
 	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- INITIALIZING PROD VAULT --\033[0m"
 	@[ -t 0 ] || { echo "vault-init-prod needs a terminal to ask for the unseal key" >&2; exit 1; }
@@ -123,6 +147,22 @@ vault-unseal-prod:
 		|| { echo "Vault is not initialized. Run make vault-init-prod" >&2; exit 1; }
 	@$(call unseal_prompt,$(DC_PROD))
 	@echo "\033[32m\n ----- Prod Vault is unsealed! -----\033[0m"
+
+vault-reset:
+	$(call check_env,$(ENV_DEV))
+	$(check_jq)
+	@echo "\033[33m\n-- RESETTING DEV VAULT --\033[0m"
+	@$(DC_DEV) rm -sf vault vault-unseal
+	@set -e; \
+		name=$$($(DC_DEV) config --format json | jq -er '.volumes["vault-data"].name'); \
+		docker volume rm "$$name" || true; \
+		left=$$(docker volume ls -q --filter "name=^$$name$$"); \
+		if [ -n "$$left" ]; then \
+			echo "\033[31m >> The volume $$name still exists. The key stays.\033[0m" >&2; exit 1; \
+		fi; \
+		rm -rf infra/vault/unseal.key; \
+		rm -f infra/vault/setup.done; \
+		echo "\033[32m\n ----- Dev Vault is reset! -----\033[0m"
 
 ############## SETUP TARGETS ##############
 
@@ -476,6 +516,7 @@ help:
 	@echo "  \033[32mvault-init\033[0m        Initialize the dev Vault and write its unseal key"
 	@echo "  \033[32mvault-init-prod\033[0m   Initialize the prod Vault and print its unseal key once"
 	@echo "  \033[32mvault-unseal-prod\033[0m Ask for the key and unseal the prod Vault"
+	@echo "  \033[32mvault-reset\033[0m       Remove the dev Vault, its data and its key"
 	@echo ""
 	@echo "\033[33mDev:\033[0m"
 	@echo "  \033[32mdev\033[0m               Build and start dev environment (attached)"
@@ -594,4 +635,4 @@ hooks:
 				test test-ci test-core test-core-db test-vms lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod \
 				abi abi-check test-contracts \
-				require-vms hooks vault-init vault-init-prod vault-unseal-prod
+				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset
