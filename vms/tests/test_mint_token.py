@@ -27,45 +27,28 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
 class KeyFiles(NamedTuple):
     user: Path
     service: Path
+    erasure: Path
     wrong_curve: Path
     empty: Path
     directory: Path
     missing: Path
 
 
+def _write_key(p: Path, c: ec.EllipticCurve) -> Path:
+    curve = ec.generate_private_key(c)
+    _ = p.write_bytes(
+        curve.private_bytes(
+            encoding=ser.Encoding.PEM,
+            format=ser.PrivateFormat.PKCS8,
+            encryption_algorithm=ser.NoEncryption(),
+        )
+    )
+    return p
+
+
 @pytest.fixture(scope="module")
 def key_files(tmp_path_factory: pytest.TempPathFactory) -> KeyFiles:
     d = tmp_path_factory.mktemp("keys")
-
-    user = d / "user_priv.pem"
-    user_curve = ec.generate_private_key(ec.SECP256R1())
-    _ = user.write_bytes(
-        user_curve.private_bytes(
-            encoding=ser.Encoding.PEM,
-            format=ser.PrivateFormat.PKCS8,
-            encryption_algorithm=ser.NoEncryption(),
-        )
-    )
-
-    service = d / "service_priv.pem"
-    service_curve = ec.generate_private_key(ec.SECP256R1())
-    _ = service.write_bytes(
-        service_curve.private_bytes(
-            encoding=ser.Encoding.PEM,
-            format=ser.PrivateFormat.PKCS8,
-            encryption_algorithm=ser.NoEncryption(),
-        )
-    )
-
-    wrong_curve = d / "wrong.pem"
-    wrong = ec.generate_private_key(ec.SECP384R1())
-    _ = wrong_curve.write_bytes(
-        wrong.private_bytes(
-            encoding=ser.Encoding.PEM,
-            format=ser.PrivateFormat.PKCS8,
-            encryption_algorithm=ser.NoEncryption(),
-        )
-    )
 
     empty = d / "empty.pem"
     _ = empty.touch()
@@ -73,9 +56,10 @@ def key_files(tmp_path_factory: pytest.TempPathFactory) -> KeyFiles:
     missing = d / "missing.pem"
 
     return KeyFiles(
-        user=user,
-        service=service,
-        wrong_curve=wrong_curve,
+        user=_write_key(d / "user_priv.pem", ec.SECP256R1()),
+        service=_write_key(d / "service_priv.pem", ec.SECP256R1()),
+        erasure=_write_key(d / "erasure_priv.pem", ec.SECP256R1()),
+        wrong_curve=_write_key(d / "wrong.pem", ec.SECP384R1()),
         empty=empty,
         directory=d,
         missing=missing,
@@ -115,17 +99,17 @@ def test_user_token(key_files: KeyFiles):
     assert jwt.get_unverified_header(r.stdout.strip())["typ"] == "voting-user+jwt"
 
 
-def test_service_erasure_token(key_files: KeyFiles):
-    r = run("erasure", "--private-key-file", str(key_files.service))
+def test_erasure_token(key_files: KeyFiles):
+    r = run("erasure", "--private-key-file", str(key_files.erasure))
     claims = jwt.decode(
         r.stdout.strip(),
-        public_key(key_files.service.read_text()),
+        public_key(key_files.erasure.read_text()),
         algorithms=["ES256"],
         audience="account-erasure",
     )
     assert claims["iss"] == "core"
     assert claims["sub"] == "core"
-    assert jwt.get_unverified_header(r.stdout.strip())["typ"] == "voting-service+jwt"
+    assert jwt.get_unverified_header(r.stdout.strip())["typ"] == "voting-erasure+jwt"
     assert r.returncode == 0
 
 
