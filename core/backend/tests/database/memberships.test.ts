@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
+import { Pool } from "pg";
+
 import {
   createDatabaseClient,
   type DatabaseClient,
 } from "../../src/database/prisma";
+import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
+import { ORGANIZATION_MEMBERSHIP_LOCK_NAME_PREFIX } from "../../src/modules/memberships/coordination";
 import {
   ActiveMembershipExistsError,
   createMembershipsRepository,
@@ -114,6 +118,97 @@ test("assignment creates the membership and blocks active duplicates", async () 
     await cleanupMembershipRows(
       database,
       membershipIds,
+      organizationId,
+      unitId,
+      [userId],
+    );
+    await database.disconnect();
+  }
+});
+
+test("assignment waits for the organization roster boundary before user locks", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createMembershipsRepository(database.prisma, {
+    lockTimeoutMs: 50,
+    statementTimeoutMs: 100,
+  });
+  const { organizationId, unitId, userId } =
+    await seedOrganizationUnitUser(database);
+  const pool = new Pool({ connectionString: databaseUrl, max: 1 });
+  const blocker = await pool.connect();
+
+  try {
+    await blocker.query("BEGIN");
+    await blocker.query(
+      `SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 0::bigint))`,
+      [`${ORGANIZATION_MEMBERSHIP_LOCK_NAME_PREFIX}${organizationId}`],
+    );
+    await assert.rejects(
+      repository.createMembership(
+        makeCreateInput({ userId, organizationId, unitId }),
+      ),
+      UserLifecycleTimeoutError,
+    );
+    assert.equal(
+      await database.prisma.membership.count({ where: { organizationId } }),
+      0,
+    );
+  } finally {
+    await blocker.query("ROLLBACK");
+    blocker.release();
+    await pool.end();
+    await cleanupMembershipRows(
+      database,
+      [],
+      organizationId,
+      unitId,
+      [userId],
+    );
+    await database.disconnect();
+  }
+});
+
+test("membership updates wait for the organization roster boundary", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const setupRepository = createMembershipsRepository(database.prisma);
+  const repository = createMembershipsRepository(database.prisma, {
+    lockTimeoutMs: 50,
+    statementTimeoutMs: 100,
+  });
+  const { organizationId, unitId, userId } =
+    await seedOrganizationUnitUser(database);
+  const membership = await setupRepository.createMembership(
+    makeCreateInput({ userId, organizationId, unitId }),
+  );
+  const pool = new Pool({ connectionString: databaseUrl, max: 1 });
+  const blocker = await pool.connect();
+
+  try {
+    await blocker.query("BEGIN");
+    await blocker.query(
+      `SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 0::bigint))`,
+      [`${ORGANIZATION_MEMBERSHIP_LOCK_NAME_PREFIX}${organizationId}`],
+    );
+    await assert.rejects(
+      repository.updateMembership(userId, membership.id, {
+        type: "TENANT",
+        updatedAt: FIXED_NOW,
+      }),
+      UserLifecycleTimeoutError,
+    );
+    assert.equal(
+      (await database.prisma.membership.findUniqueOrThrow({
+        where: { id: membership.id },
+      })).type,
+      "OWNER",
+    );
+  } finally {
+    await blocker.query("ROLLBACK");
+    blocker.release();
+    await pool.end();
+    await cleanupMembershipRows(
+      database,
+      [membership.id],
       organizationId,
       unitId,
       [userId],

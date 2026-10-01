@@ -8,11 +8,13 @@ import {
   createDatabaseClient,
   type DatabaseClient,
 } from "../../src/database/prisma";
+import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
 import {
   createInvitationsRepository,
   PendingInviteExistsError,
 } from "../../src/modules/invitations/repository";
 import { createInvitationTokenService } from "../../src/modules/invitations/invitation-token";
+import { ORGANIZATION_MEMBERSHIP_LOCK_NAME_PREFIX } from "../../src/modules/memberships/coordination";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -25,8 +27,6 @@ const databaseName = decodeURIComponent(new URL(databaseUrl).pathname.slice(1));
 if (!databaseName.endsWith("_test")) {
   throw new Error("Database tests require a database name ending in _test");
 }
-
-const pool = new Pool({ connectionString: databaseUrl });
 
 function makeInviteInput(
   actorUserId: string,
@@ -149,6 +149,70 @@ test("at most one pending invite per email and organization", async () => {
       organizationId,
       unitId,
       userIds,
+    );
+    await database.disconnect();
+  }
+});
+
+test("invite claim waits for the organization roster boundary", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createInvitationsRepository(database.prisma, {
+    lockTimeoutMs: 50,
+    statementTimeoutMs: 100,
+  });
+  const { actorUserId, organizationId, unitId } =
+    await seedOrganizationUnit(database);
+  const claim = makeClaimInput();
+  const inviteId = randomUUID();
+  const tokenHash = createInvitationTokenService().generate().tokenHash;
+  const localPool = new Pool({ connectionString: databaseUrl, max: 1 });
+  const blocker = await localPool.connect();
+
+  try {
+    await seedUser(database, claim.userId);
+    await database.prisma.invite.create({
+      data: {
+        id: inviteId,
+        email: "waiting@example.com",
+        organizationId,
+        unitId,
+        role: "OWNER",
+        tokenHash,
+        status: "PENDING",
+        expiresAt: new Date(claim.now.getTime() + 60_000),
+        createdAt: claim.now,
+        updatedAt: claim.now,
+      },
+    });
+    await blocker.query("BEGIN");
+    await blocker.query(
+      `SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 0::bigint))`,
+      [`${ORGANIZATION_MEMBERSHIP_LOCK_NAME_PREFIX}${organizationId}`],
+    );
+    await assert.rejects(
+      repository.claimInvite({ ...claim, tokenHash }),
+      UserLifecycleTimeoutError,
+    );
+    assert.equal(
+      (await database.prisma.invite.findUniqueOrThrow({ where: { id: inviteId } }))
+        .status,
+      "PENDING",
+    );
+    assert.equal(
+      await database.prisma.membership.count({ where: { id: claim.membershipId } }),
+      0,
+    );
+  } finally {
+    await blocker.query("ROLLBACK");
+    blocker.release();
+    await localPool.end();
+    await cleanupInviteRows(
+      database,
+      [inviteId],
+      [claim.membershipId],
+      organizationId,
+      unitId,
+      [actorUserId, claim.userId],
     );
     await database.disconnect();
   }

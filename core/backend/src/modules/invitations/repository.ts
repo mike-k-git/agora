@@ -1,9 +1,15 @@
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
 import {
   DEFAULT_USER_LIFECYCLE_TIMEOUTS,
+  InactiveUserError,
+  isActiveLifecycleUser,
   withActiveUserLifecycle,
   type UserLifecycleTimeouts,
 } from "../auth/user-lifecycle";
+import {
+  lockUserLifecyclesShared,
+  withOrganizationMembershipLock,
+} from "../memberships/coordination";
 import { acquireMembershipIdentityLock } from "../memberships/repository";
 
 export type MembershipTypeValue = "OWNER" | "TENANT";
@@ -287,10 +293,29 @@ export function createInvitationsRepository(
       return memberships.map(toMembershipRecord);
     },
     async claimInvite(input) {
-      return withActiveUserLifecycle(
+      const identity = await prisma.invite.findUnique({
+        where: { tokenHash: input.tokenHash },
+        select: { organizationId: true },
+      });
+      if (identity === null) {
+        return withActiveUserLifecycle(
+          prisma,
+          input.userId,
+          async () => ({ kind: "invalid" as const }),
+          lifecycleTimeouts,
+        );
+      }
+
+      return withOrganizationMembershipLock(
         prisma,
-        input.userId,
+        identity.organizationId,
+        "exclusive",
         async (transaction): Promise<ClaimInviteResult> => {
+          const users = await lockUserLifecyclesShared(transaction, [input.userId]);
+          if (!isActiveLifecycleUser(users.get(input.userId))) {
+            throw new InactiveUserError();
+          }
+
           const invite = await transaction.invite.findUnique({
             where: { tokenHash: input.tokenHash },
             select: {
@@ -301,7 +326,10 @@ export function createInvitationsRepository(
             },
           });
 
-          if (invite === null) {
+          if (
+            invite === null ||
+            invite.organizationId !== identity.organizationId
+          ) {
             return { kind: "invalid" };
           }
 

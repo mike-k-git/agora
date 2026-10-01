@@ -1,30 +1,18 @@
 import { randomUUID } from "node:crypto";
 
-import {
-  Prisma,
-  type PrismaClient,
-  type MotionRosterSnapshot,
-} from "../../generated/prisma/client";
+import { Prisma, type PrismaClient } from "../../generated/prisma/client";
 import {
   DEFAULT_USER_LIFECYCLE_TIMEOUTS,
-  isActiveLifecycleUser,
-  withUserLifecycleLocks,
   type UserLifecycleTimeouts,
 } from "../auth/user-lifecycle";
-
-export interface FrozenRosterUnitInput {
-  unitId: string;
-  weight: string;
-  userIds: readonly string[];
-}
+import {
+  lockUserLifecyclesShared,
+  withOrganizationMembershipLock,
+} from "../memberships/coordination";
 
 export interface FreezeRosterInput {
   motionId: string;
-  organizationId: string;
-  passingThreshold: string;
-  quorumThreshold: string;
   frozenAt: Date;
-  units: readonly FrozenRosterUnitInput[];
 }
 
 export type FreezeRosterResult = "created" | "existing";
@@ -42,126 +30,66 @@ export class InvalidFrozenRosterError extends Error {
   }
 }
 
-export class InactiveRosterUserError extends Error {
-  constructor() {
-    super("The frozen roster contains a missing or inactive user");
-    this.name = "InactiveRosterUserError";
-  }
+interface LockedMotion {
+  id: string;
+  organizationId: string | null;
+  passingThreshold: Prisma.Decimal | null;
+  quorumThreshold: Prisma.Decimal | null;
+  status: string | null;
+  voteType: string | null;
 }
 
-export class MotionOpenConflictError extends Error {
-  constructor() {
-    super("The motion already has a different frozen open payload");
-    this.name = "MotionOpenConflictError";
-  }
+interface CandidateUser {
+  userId: string;
 }
 
-type StoredSnapshot = MotionRosterSnapshot & {
-  units: Array<{
+interface EligibleAuthorization {
+  unitId: string;
+  userId: string;
+}
+
+function canonicalPolicyDecimal(
+  value: Prisma.Decimal | null,
+  minimum: "zero" | "positive",
+): string {
+  const lowerBoundIsValid =
+    value !== null && (minimum === "zero" ? value.greaterThanOrEqualTo(0) : value.greaterThan(0));
+  if (
+    value === null ||
+    !value.isFinite() ||
+    value.decimalPlaces() > 4 ||
+    !lowerBoundIsValid ||
+    value.greaterThan(1)
+  ) {
+    throw new InvalidFrozenRosterError(
+      "The published motion has an invalid voting policy",
+    );
+  }
+  return value.toFixed(4);
+}
+
+function groupRoster(rows: readonly EligibleAuthorization[]) {
+  const units: Array<{
     unitId: string;
-    weight: Prisma.Decimal;
-    authorizations: Array<{ userId: string }>;
-  }>;
-};
+    weight: string;
+    userIds: string[];
+  }> = [];
 
-const snapshotInclude = {
-  units: {
-    select: {
-      unitId: true,
-      weight: true,
-      authorizations: { select: { userId: true } },
-    },
-  },
-} as const;
-
-function canonicalDecimal(value: string): string {
-  try {
-    const decimal = new Prisma.Decimal(value);
-    if (!decimal.isFinite() || decimal.decimalPlaces() > 4) {
-      throw new Error("decimal must be finite and have at most four places");
+  for (const row of rows) {
+    const current = units.at(-1);
+    if (current?.unitId === row.unitId) {
+      current.userIds.push(row.userId);
+    } else {
+      units.push({ unitId: row.unitId, weight: "1.0000", userIds: [row.userId] });
     }
-    return decimal.toFixed(4);
-  } catch (error) {
-    throw new InvalidFrozenRosterError(`Invalid decimal value: ${String(error)}`);
-  }
-}
-
-function matchesStoredDecimal(
-  stored: Prisma.Decimal | null,
-  canonical: string,
-): boolean {
-  return (
-    stored !== null &&
-    stored.isFinite() &&
-    stored.decimalPlaces() <= 4 &&
-    stored.equals(canonical)
-  );
-}
-
-function normalizedInput(input: FreezeRosterInput) {
-  if (input.units.length === 0) {
-    throw new InvalidFrozenRosterError("A frozen roster must contain at least one unit");
   }
 
-  const seenUnits = new Set<string>();
-  const units = input.units.map((unit) => {
-    if (seenUnits.has(unit.unitId)) {
-      throw new InvalidFrozenRosterError("A frozen roster cannot repeat a unit");
-    }
-    seenUnits.add(unit.unitId);
-
-    const userIds = [...new Set(unit.userIds)].sort();
-    if (userIds.length === 0) {
-      throw new InvalidFrozenRosterError(
-        "Every frozen roster unit requires an authorization",
-      );
-    }
-
-    return {
-      unitId: unit.unitId,
-      weight: canonicalDecimal(unit.weight),
-      userIds,
-    };
-  });
-
-  units.sort((left, right) => left.unitId.localeCompare(right.unitId));
-  return {
-    ...input,
-    passingThreshold: canonicalDecimal(input.passingThreshold),
-    quorumThreshold: canonicalDecimal(input.quorumThreshold),
-    units,
-  };
-}
-
-function matchesSnapshot(
-  snapshot: StoredSnapshot,
-  input: ReturnType<typeof normalizedInput>,
-): boolean {
-  const units = snapshot.units
-    .map((unit) => ({
-      unitId: unit.unitId,
-      weight: unit.weight.toFixed(4),
-      userIds: unit.authorizations.map(({ userId }) => userId).sort(),
-    }))
-    .sort((left, right) => left.unitId.localeCompare(right.unitId));
-
-  return (
-    snapshot.organizationId === input.organizationId &&
-    snapshot.passingThreshold.toFixed(4) === input.passingThreshold &&
-    snapshot.quorumBasis === "HEADCOUNT" &&
-    snapshot.quorumThreshold.toFixed(4) === input.quorumThreshold &&
-    JSON.stringify(units) === JSON.stringify(input.units)
-  );
-}
-
-function assertMatchingSnapshot(
-  snapshot: StoredSnapshot,
-  input: ReturnType<typeof normalizedInput>,
-): FreezeRosterResult {
-  if (!matchesSnapshot(snapshot, input)) {
-    throw new MotionOpenConflictError();
+  if (units.length === 0) {
+    throw new InvalidFrozenRosterError(
+      "The published motion has no eligible roster",
+    );
   }
-  return "existing";
+  return units;
 }
 
 export function createMotionsRepository(
@@ -176,81 +104,161 @@ export function createMotionsRepository(
     options.lifecycleTimeouts ?? DEFAULT_USER_LIFECYCLE_TIMEOUTS;
 
   return {
-    async freezeRosterAndEnqueueOpen(rawInput) {
-      const input = normalizedInput(rawInput);
+    async freezeRosterAndEnqueueOpen(input) {
       const existing = await prisma.motionRosterSnapshot.findUnique({
         where: { motionId: input.motionId },
-        include: snapshotInclude,
+        select: { motionId: true },
       });
       if (existing !== null) {
-        return assertMatchingSnapshot(existing, input);
+        return "existing";
       }
 
-      const userIds = input.units.flatMap((unit) => unit.userIds);
-      return withUserLifecycleLocks(
-        prisma,
-        userIds,
-        async (transaction, users) => {
-          for (const userId of userIds) {
-            if (!isActiveLifecycleUser(users.get(userId))) {
-              throw new InactiveRosterUserError();
-            }
-          }
+      const identity = await prisma.motion.findUnique({
+        where: { id: input.motionId },
+        select: { organizationId: true },
+      });
+      if (identity === null || identity.organizationId === null) {
+        throw new InvalidFrozenRosterError(
+          "The motion does not belong to an organization",
+        );
+      }
 
-          const motions = await transaction.$queryRaw<
-            Array<{
-              id: string;
-              organizationId: string | null;
-              passingThreshold: Prisma.Decimal | null;
-              quorumThreshold: Prisma.Decimal | null;
-              status: string | null;
-            }>
-          >`
-            SELECT id
-                 , organization_id AS "organizationId"
-                 , passing_threshold AS "passingThreshold"
-                 , quorum_threshold AS "quorumThreshold"
-                 , status::text AS status
+      return withOrganizationMembershipLock(
+        prisma,
+        identity.organizationId,
+        "shared",
+        async (transaction) => {
+          const motions = await transaction.$queryRaw<LockedMotion[]>`
+            SELECT id,
+                   organization_id AS "organizationId",
+                   passing_threshold AS "passingThreshold",
+                   quorum_threshold AS "quorumThreshold",
+                   status::text AS status,
+                   vote_type::text AS "voteType"
             FROM motions
             WHERE id = ${input.motionId}::uuid
             FOR UPDATE
           `;
           const motion = motions[0];
-          if (motion === undefined) {
-            throw new InvalidFrozenRosterError("The motion does not exist");
-          }
           if (
+            motion === undefined ||
+            motion.organizationId === null ||
+            motion.organizationId !== identity.organizationId ||
             motion.status !== "PUBLISHED" ||
-            motion.organizationId !== input.organizationId ||
-            !matchesStoredDecimal(
-              motion.passingThreshold,
-              input.passingThreshold,
-            ) ||
-            !matchesStoredDecimal(motion.quorumThreshold, input.quorumThreshold)
+            (motion.voteType !== "OWNER_VOTING" &&
+              motion.voteType !== "TENANT_VOTING")
           ) {
             throw new InvalidFrozenRosterError(
-              "The frozen open policy does not match the published motion",
+              "The motion is not ready to open",
             );
           }
+          const organizationId = motion.organizationId;
 
           const concurrent = await transaction.motionRosterSnapshot.findUnique({
             where: { motionId: input.motionId },
-            include: snapshotInclude,
+            select: { motionId: true },
           });
           if (concurrent !== null) {
-            return assertMatchingSnapshot(concurrent, input);
+            return "existing";
           }
+
+          const candidates = await transaction.$queryRaw<CandidateUser[]>`
+            SELECT DISTINCT memberships.user_id AS "userId"
+            FROM memberships
+            INNER JOIN units
+              ON units.id = memberships.unit_id
+             AND units.organization_id = memberships.organization_id
+            WHERE memberships.organization_id = ${organizationId}::uuid
+              AND memberships.user_id IS NOT NULL
+              AND (
+                memberships.valid_from IS NULL
+                OR memberships.valid_from <= ${input.frozenAt}
+              )
+              AND (
+                memberships.valid_to IS NULL
+                OR memberships.valid_to > ${input.frozenAt}
+              )
+            ORDER BY memberships.user_id
+          `;
+          await lockUserLifecyclesShared(
+            transaction,
+            candidates.map(({ userId }) => userId),
+          );
+
+          const authorizations =
+            await transaction.$queryRaw<EligibleAuthorization[]>`
+              WITH active_memberships AS (
+                SELECT DISTINCT
+                       memberships.unit_id,
+                       memberships.user_id,
+                       memberships.type
+                FROM memberships
+                INNER JOIN units
+                  ON units.id = memberships.unit_id
+                 AND units.organization_id = memberships.organization_id
+                INNER JOIN users
+                  ON users.id = memberships.user_id
+                 AND users.anonymized_at IS NULL
+                WHERE memberships.organization_id = ${organizationId}::uuid
+                  AND (
+                    memberships.valid_from IS NULL
+                    OR memberships.valid_from <= ${input.frozenAt}
+                  )
+                  AND (
+                    memberships.valid_to IS NULL
+                    OR memberships.valid_to > ${input.frozenAt}
+                  )
+              ),
+              active_units AS (
+                SELECT unit_id
+                FROM active_memberships
+                GROUP BY unit_id
+                HAVING bool_or(type = 'OWNER'::membership_type)
+              )
+              SELECT memberships.unit_id AS "unitId",
+                     memberships.user_id AS "userId"
+              FROM active_memberships AS memberships
+              INNER JOIN active_units USING (unit_id)
+              WHERE (
+                  ${motion.voteType} = 'OWNER_VOTING'
+                  AND memberships.type = 'OWNER'::membership_type
+                ) OR (
+                  ${motion.voteType} = 'TENANT_VOTING'
+                  AND (
+                    memberships.type = 'TENANT'::membership_type
+                    OR (
+                      memberships.type = 'OWNER'::membership_type
+                      AND NOT EXISTS (
+                        SELECT 1
+                        FROM active_memberships AS tenants
+                        WHERE tenants.unit_id = memberships.unit_id
+                          AND tenants.type = 'TENANT'::membership_type
+                      )
+                    )
+                  )
+                )
+              ORDER BY memberships.unit_id, memberships.user_id
+            `;
+          const units = groupRoster(authorizations);
+          const passingThreshold = canonicalPolicyDecimal(
+            motion.passingThreshold,
+            "positive",
+          );
+          const quorumThreshold = canonicalPolicyDecimal(
+            motion.quorumThreshold,
+            "zero",
+          );
 
           await transaction.motionRosterSnapshot.create({
             data: {
-              motionId: input.motionId,
-              organizationId: input.organizationId,
-              passingThreshold: input.passingThreshold,
+              motionId: motion.id,
+              organizationId,
+              passingThreshold,
               quorumBasis: "HEADCOUNT",
-              quorumThreshold: input.quorumThreshold,
+              quorumThreshold,
               frozenAt: input.frozenAt,
               units: {
-                create: input.units.map((unit) => ({
+                create: units.map((unit) => ({
                   id: createId(),
                   unitId: unit.unitId,
                   weight: unit.weight,
@@ -267,7 +275,7 @@ export function createMotionsRepository(
           await transaction.motionCommand.create({
             data: {
               id: createId(),
-              motionId: input.motionId,
+              motionId: motion.id,
               type: "OPEN",
               status: "PENDING",
               nextAttemptAt: input.frozenAt,
