@@ -12,6 +12,7 @@ COPY core/backend/package.json core/backend/package.json
 RUN pnpm install --frozen-lockfile
 
 COPY core/backend core/backend
+COPY contracts/vms/0.5.0 /workspace/contracts/vms/0.5.0
 
 WORKDIR /workspace/core/backend
 
