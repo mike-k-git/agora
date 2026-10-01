@@ -28,6 +28,8 @@ openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/user_priv.pem
 openssl ec -in infra/keys/user_priv.pem -pubout -out infra/keys/user_pub.pem
 openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem
 openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.pem
+openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/erasure_priv.pem
+openssl ec -in infra/keys/erasure_priv.pem -pubout -out infra/keys/erasure_pub.pem
 make certs
 make dev-detach
 ```
@@ -44,8 +46,8 @@ A new name also needs its own entry in `server_name` in `infra/nginx/nginx.conf`
 `infra/nginx/nginx.prod.conf`.
 
 Regenerate both private and public keys if only `*_pub.pem` are left from the previous
-setup. The erasure token is signed with `service_priv.pem`. VMS verifies it
-against `service_pub.pem`.
+setup. The erasure token is signed with `erasure_priv.pem`. VMS verifies it
+against `erasure_pub.pem`.
 
 Compose loads tracked development defaults from `.env.example`, then applies
 overrides from `.env.dev`. Explicit shell variables retain their normal highest

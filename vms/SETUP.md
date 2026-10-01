@@ -8,20 +8,19 @@ container. There is no Python installation on the host.
 ## Prerequisites
 
 - Docker, for the stack that `make dev` starts.
-- `infra/keys/user_pub.pem` and `infra/keys/service_pub.pem`. The application loads the public keys
-  of Core at startup. It fails immediately when a key is absent. Both files are gitignored.
-  Generate throwaway ES256 public keys locally when you do not hold the keys of Core.
-- `infra/keys/user_pub.pem` and `infra/keys/service_pub.pem` present. The application leads the
-  public keys of Core at startup. It fails immediately when a key is absent. Both files are
-  gitignored. Generate a throwaway ES256 keypair locally when you do not hold the keys or Core.
-  `scripts/mint_token.py --private-key-file` signs with them. The engine answers 401 to a token
-  signed by any other key.
+- `infra/keys/user_pub.pem`, `infra/keys/service_pub.pem` and `infra/keys/erasure_pub.pem` present. The
+  application loads the public keys of Core at startup. It fails immediately when a key is absent.
+  The three files are gitignored. Generate three throwaway ES256 keypairs locally when you do not
+  hold the keys of Core. `scripts/mint_token.py --private-key-file` signs with them. The engine
+  answers 401 to a token signed by any other key.
 
 ```bash
 openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/user_priv.pem \
   && openssl ec -in infra/keys/user_priv.pem -pubout -out infra/keys/user_pub.pem
 openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem \
   && openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.pem
+openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/erasure_priv.pem \
+  && openssl ec -in infra/keys/erasure_priv.pem -pubout -out infra/keys/erasure_pub.pem
 ```
 
 ## 1. Bring up the stack
