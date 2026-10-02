@@ -123,5 +123,6 @@ services:
     volumes:
       - ./infra/vault/unseal.key:/unseal.key:ro
       - ./infra/vault/dev_unseal.sh:/dev_unseal.sh:ro
+    user: "0"
     command: ["sh", "/dev_unseal.sh", "/unseal.key"]
     restart: "no"
