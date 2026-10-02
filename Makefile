@@ -434,35 +434,40 @@ test-smoke:
 test-smoke-prod:
 	@echo "\033[33m\n-- RUNNING PROD SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/5] Frontend over HTTPS...\033[0m"
+	@echo "\n\033[33m[1/6] Frontend over HTTPS...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/); \
 		[ "$$code" = 200 ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/5] Plaintext redirect...\033[0m"
+	@echo "\n\033[33m[2/6] Plaintext redirect...\033[0m"
 	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" = "301 $(PROD_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port 80 does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/5] Closed API routes...\033[0m"
+	@echo "\n\033[33m[3/6] Closed API routes...\033[0m"
 	@core=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/core/health); \
 		vms=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/vms/health); \
 		[ "$$core" = 404 ] && [ "$$vms" = 404 ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return codes $$core and $$vms\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/5] HSTS header...\033[0m"
+	@echo "\n\033[33m[4/6] HSTS header...\033[0m"
 	@$(CURL_TLS) -sI $(PROD_URL)/ | grep -qi '^strict-transport-security:' \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — no HSTS header\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/5] Unknown host rejected...\033[0m"
+	@echo "\n\033[33m[5/6] Unknown host rejected...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' $(PROD_URL)/); \
 		case "$$code" in \
 			000|421) echo "\033[32m  PASS\033[0m" ;; \
 			*) echo "\033[31m  FAIL — return code $$code\033[0m"; exit 1 ;; \
 		esac
+
+	@echo "\n\033[33m[6/6] Vault unsealed...\033[0m"
+	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 
 	@echo "\033[32m\n ----- All prod smoke tests passed! -----\033[0m"
 

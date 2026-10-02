@@ -116,6 +116,38 @@ jobs:
       - name: Start nginx without vms dependency
         run: $DC_PROD up -d --no-deps nginx
 
+      - name: Initialize, recreate and unseal Vault
+        run: |
+          wait_vault_status() {
+            $DC_PROD exec -T vault sh -c 'set -e;
+              i=0;
+              until vault status >/dev/null 2>&1; [ $? -ne 1 ]; do
+                i=$((i + 1));
+                [ $i -ge 30 ] && echo "Vault listener did not become available" >&2 && exit 1;
+                sleep 1;
+              done;'
+          }
+          $DC_PROD up -d vault
+          wait_vault_status
+          init=$($DC_PROD exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json)
+          key=$(echo "$init" | jq -er '.unseal_keys_b64[0]')
+          root=$(echo "$init" | jq -er '.root_token')
+          echo "::add-mask::$key"
+          echo "::add-mask::$root"
+          $DC_PROD exec -T vault vault operator unseal "$key" >/dev/null
+          VAULT_TOKEN="$root" $DC_PROD exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh
+          $DC_PROD up -d --force-recreate vault
+          wait_vault_status
+          if ! $DC_PROD exec -T vault vault status -format=json | jq -e '.initialized and .sealed' >/dev/null; then
+            echo "Vault is not initialized or is not sealed" >&2
+            exit 1
+          fi
+          $DC_PROD exec -T vault vault operator unseal "$key" >/dev/null
+          if ! $DC_PROD exec -T vault vault status -format=json | jq -e '.sealed == false' >/dev/null; then
+            echo "Vault is sealed" >&2
+            exit 1
+          fi
+
       - name: Wait for services to report healthy
         run: |
           for i in $(seq 1 30); do
