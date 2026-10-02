@@ -116,6 +116,9 @@ jobs:
       - name: Start nginx without vms dependency
         run: $DC_PROD up -d --no-deps nginx
 
+      - name: Install expect
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends expect
+
       - name: Initialize, recreate and unseal Vault
         run: |
           wait_vault_status() {
@@ -142,7 +145,35 @@ jobs:
             echo "Vault is not initialized or is not sealed" >&2
             exit 1
           fi
-          $DC_PROD exec -T vault vault operator unseal "$key" >/dev/null
+          KEY="$key" expect -c '
+            set timeout 60
+            if {[info exists env(KEY)]} {
+              set key $env(KEY)
+            } else {
+              puts stderr "Error: KEY environment variable not set."; exit 1
+            }
+            spawn make vault-unseal-prod
+            expect {
+              "Unseal Key" {
+                send -- "$key\r"
+                expect {
+                  "Unseal Key" { puts stderr "Error: Received second unseal prompt. Key did not unseal Vault."; exit 1 }
+                  timeout { puts stderr "Error: Timed out waiting for response after sending key."; exit 1 }
+                  eof {
+                    catch wait result
+                    set exit_code [lindex $result 3]
+                    exit $exit_code
+                  }
+                }
+              }
+              timeout { puts stderr "Error: Timed out waiting for initial Unseal Key prompt."; exit 1 }
+              eof {
+                catch wait result
+                set exit_code [lindex $result 3]
+                exit $exit_code
+              }
+            }
+          '
           if ! $DC_PROD exec -T vault vault status -format=json | jq -e '.sealed == false' >/dev/null; then
             echo "Vault is sealed" >&2
             exit 1
