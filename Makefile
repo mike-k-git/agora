@@ -549,7 +549,7 @@ help:
 	@echo "\033[33mStop / Clean:\033[0m"
 	@echo "  \033[32mstop\033[0m              Stop containers without removing them"
 	@echo "  \033[32mclean\033[0m             Stop and remove containers"
-	@echo "  \033[32mclean-volumes\033[0m     Stop, remove containers and volumes, delete dev Vault key (data lost)"
+	@echo "  \033[32mclean-volumes\033[0m     Stop and remove containers and volumes, then the dev Vault key (data lost)"
 	@echo "  \033[32mfclean\033[0m            Full reset: containers, volumes, images, cache"
 	@echo "  \033[32mprune-all\033[0m         Prune entire Docker system"
 	@echo ""

@@ -16,6 +16,7 @@ Full design decisions and architecture: see `RFC.md`,
 - Make
 - Git
 - OpenSSL
+- jq
 
 ## First-time setup
 
@@ -75,6 +76,7 @@ make migrate-vms  # reapply pending VMS Alembic migrations
 make down         # stop without removing containers
 make re           # restart without wiping data
 make re-hard      # restart and wipe all data (fresh DB)
+make vault-reset  # remove only the dev Vault, its data and its key
 ```
 
 Run all tests:
@@ -104,10 +106,18 @@ through `docker compose exec vault`.
 
 Run `make vault-init` once for each new volume. The target initializes Vault,
 writes the unseal key to `infra/vault/unseal.key` and creates an AppRole for
-each service. The key file lies beside the Vault data, on the same disk. A key
-beside the data is acceptable only in dev. The `vault-unseal` service reads the
-key file and unseals Vault on every `make dev`. `make clean-volumes` deletes the
-key file together with the volume.
+each service. It writes the key immediately after `vault operator init`. It
+writes the marker `infra/vault/setup.done` after it creates the AppRoles. On
+an initialized Vault with both files, the target does not change anything.
+
+The key file lies beside the Vault data, on the same disk. A key beside the
+data is acceptable only in dev. The `vault-unseal` service reads the key file
+and unseals Vault on every `make dev`.
+
+`make vault-reset` removes the dev Vault container, its volume, the key and the
+marker. It does not remove any other volume. `make clean-volumes` deletes the
+key and the marker only after Docker removes the Vault volume. While another
+container uses that volume, the target stops and keeps the key.
 
 ### Prod
 
@@ -238,7 +248,7 @@ make dev-detach
 Do not remove the volume if its data must be retained; create a reviewed
 baseline migration instead.
 
-**A missing or empty unseal key**
+**A missing unseal key or an unfinished setup**
 
 `make dev` stops with "Missing or empty unseal key" when `infra/vault/unseal.key`
 does not exist or is empty. Initialize Vault:
@@ -248,9 +258,20 @@ make vault-init
 make dev-detach
 ```
 
-A key file from an old volume does not unseal a new volume. `make vault-init`
-also reports "Nothing to be done", because the key file exists. Delete
-`infra/vault/unseal.key`. Then run `make vault-init` again.
+`make dev` stops with "The dev Vault setup did not finish" when a setup stopped
+before its end. `make vault-init` stops with the same instruction when Vault is
+initialized but the key or the marker is missing. `make vault-reset` deletes
+the data of the dev Vault. The databases keep their data. Reset the dev Vault,
+then initialize it again:
+
+```bash
+make vault-reset
+make vault-init
+```
+
+A key file from an old volume does not unseal a new volume.
+Run `make vault-init`. The target finds the new volume uninitialized and
+initializes it.
 
 **A sealed prod Vault after a restart**
 
