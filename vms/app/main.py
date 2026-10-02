@@ -26,6 +26,16 @@ def load_es256_public_key(path: Path) -> EllipticCurvePublicKey:
     return key
 
 
+def guard_against_same_key(
+    erasure_key: EllipticCurvePublicKey, service_key: EllipticCurvePublicKey
+) -> None:
+    if erasure_key.public_numbers() == service_key.public_numbers():
+        raise RuntimeError(
+            "ERASURE_TOKEN__PUBLIC_KEY_FILE and SERVICE_TOKEN__PUBLIC_KEY_FILE "
+            + "must be different"
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     w3, contract = connect(
@@ -42,10 +52,11 @@ async def lifespan(app: FastAPI):
     )
 
     user_key = load_es256_public_key(settings.user_token.public_key_file)
-
     service_key = load_es256_public_key(settings.service_token.public_key_file)
-
     erasure_key = load_es256_public_key(settings.erasure_token.public_key_file)
+
+    guard_against_same_key(erasure_key, service_key)
+
     nonce_lock = asyncio.Lock()
 
     set_app_state(

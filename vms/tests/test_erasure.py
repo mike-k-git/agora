@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from collections.abc import Awaitable, Coroutine
+from collections.abc import Coroutine
 from copy import deepcopy
 from decimal import Decimal
 from typing import Callable, NamedTuple, Protocol
@@ -25,7 +25,15 @@ from app.models import (
     RosterCommitment,
     RosterEntry,
 )
-from tests.auth_helpers import bearer, erasure_token, service_token, user_token
+from tests.auth_helpers import (
+    ERASURE_PRIVATE_KEY,
+    SERVICE_PRIVATE_KEY,
+    bearer,
+    erasure_token,
+    mint,
+    service_token,
+    user_token,
+)
 from tests.conftest import MakeTombstone
 from tests.payloads import MotionPayload, RosterEntryPayload, open_motion_payload
 
@@ -83,9 +91,42 @@ async def put_erasure(client: AsyncClient) -> PutErasure:
 
 
 async def test_service_token_returns_401(
-    put_erasure: Callable[..., Awaitable[Response]],
+    put_erasure: PutErasure,
 ):
     r = await put_erasure(token=service_token)
+    assert r.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+async def test_erasure_token_signed_with_service_pk_returns_401(
+    put_erasure: PutErasure,
+):
+    r = await put_erasure(token=lambda: erasure_token(SERVICE_PRIVATE_KEY))
+    assert r.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+async def test_erasure_token_with_service_typ_returns_401(
+    put_erasure: PutErasure,
+):
+    r = await put_erasure(
+        token=lambda: mint(
+            ERASURE_PRIVATE_KEY,
+            iss="core",
+            aud="account-erasure",
+            typ="voting-service+jwt",
+            sub="core",
+        )
+    )
+    assert r.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+async def test_service_token_signed_with_erasure_pk_returns_401_on_open(
+    client: AsyncClient,
+):
+    r = await client.post(
+        "/motions/open",
+        json={},
+        headers=bearer(service_token(ERASURE_PRIVATE_KEY)),
+    )
     assert r.status_code == status.HTTP_401_UNAUTHORIZED
 
 

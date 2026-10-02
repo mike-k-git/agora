@@ -29,11 +29,11 @@ The engine accepts three bearer tokens, one for each caller class. All three are
 **verify-only**. The engine holds only the public keys. The engine cannot mint a token. The code
 pins `JWT_ALGORITHMS` to `["ES256"]` as the defence against `alg:none`.
 
-| Token | Sent by | Guards |
-| --- | --- | --- |
-| user | a resident who votes | `POST`/`DELETE` on `…/ballots…` |
-| service | Core | `open`, `seal`, `cancel`, and every `GET` under `/motions` |
-| erasure | Core's erasure job | `PUT …/account-erasures/{event_id}` |
+| Token | Typ | Aud | Public key (dev) | Sent by | Guards |
+| --- | --- | --- | --- | --- | --- |
+| user | `voting-user+jwt` | `cast-withdraw` | `infra/keys/user_pub.pem` | a resident who votes | `POST`/`DELETE` on `…/ballots…` |
+| service | `voting-service+jwt` | `open-seal` | `infra/keys/service_pub.pem` | Core | `open`, `seal`, `cancel`, and every `GET` under `/motions` |
+| erasure | `voting-erasure+jwt` | `account-erasure` | `infra/keys/erasure_pub.pem` | Core's erasure job | `PUT …/account-erasures/{event_id}` |
 
 Send the token in the header: `Authorization: Bearer <jwt>`.
 
@@ -836,6 +836,8 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
   frontend code casts, withdraws, opens, seals or reads a tally. The shapes above are the
   declaration of the engine, and not a negotiated agreement. No separate vms-to-Core contract
   document exists for them, and no ADR exists for them. This file is that record.
+  `vms-erasure-client.ts` still signs with the service key and the service typ. VMS returns 401 to
+  it until Core switches under #132.
 - **Breaking changes in #119** (issue #36), against the previous engine surface: withdrawal moved
   from `DELETE /motions/{motion_id}/ballots` to `DELETE /motions/{motion_id}/ballots/{unit_id}`,
   and `BallotCreate` gained a required `unit_id`. The engine keeps no compatibility route. The old
@@ -855,6 +857,10 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Version history
 
+- **0.5.0** (amended by #135) – An erasure token carries `typ` `voting-erasure+jwt` and is signed
+  with its own key. `/openapi.json` names the `ErasureToken` scheme on the erasure route.
+  VMS does not start when the erasure policy shares its `typ` or its key with the service
+  policy. The paths, the bodies and the statuses do not change.
 - **0.5.0** (#33) – `POST /motions/{motion_id}/cancel` records a terminal `cancelled` status,
   admitted from `anchoring`, `open`, and `cancelled`. `open` gains `409 motion is cancelled` and
   `409 motion was cancelled during anchoring`. `/roster` serves a motion cancelled after its anchor

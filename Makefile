@@ -29,7 +29,7 @@ check_dev_keys = \
 		echo "\033[31m >> OpenSSL is required to validate development verification keys\033[0m"; \
 		exit 1; \
 	fi; \
-	for key in infra/keys/user_pub.pem infra/keys/service_pub.pem; do \
+	for key in infra/keys/user_pub.pem infra/keys/service_pub.pem infra/keys/erasure_pub.pem; do \
 		if [ ! -s "$$key" ] || ! openssl ec -pubin -in "$$key" -noout -check >/dev/null 2>&1; then \
 			echo "\033[31m >> Missing or invalid development verification key: $$key\033[0m"; \
 			echo "\033[31m >> Generate it using the commands in README.md\033[0m"; \

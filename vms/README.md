@@ -105,7 +105,7 @@ To run the test suite, read [SETUP.md](SETUP.md).
 
 Every token in the test suite comes from a pytest fixture. `scripts/mint_token.py` is the same
 minting path. There are no default dev keys. Generate them under `infra/keys/`.
-Service and erasure use the same key. The commands run from the monorepo root.
+The commands run from the monorepo root.
 
 ```bash
 DC=(docker compose -f docker-compose.base.yml -f docker-compose.dev.yml \
@@ -115,7 +115,7 @@ DC=(docker compose -f docker-compose.base.yml -f docker-compose.dev.yml \
     python scripts/mint_token.py service --private-key-file /keys/service_priv.pem
 
 "${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
-    python scripts/mint_token.py erasure --private-key-file /keys/service_priv.pem
+    python scripts/mint_token.py erasure --private-key-file /keys/erasure_priv.pem
 
 "${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
     python scripts/mint_token.py user "<sub-uuid>" --private-key-file /keys/user_priv.pem
@@ -147,7 +147,7 @@ USER_TOKEN=$("${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
 SERVICE_TOKEN=$("${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
   python scripts/mint_token.py service --private-key-file /keys/service_priv.pem)
 ERASURE_TOKEN=$("${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
-  python scripts/mint_token.py erasure --private-key-file /keys/service_priv.pem)
+  python scripts/mint_token.py erasure --private-key-file /keys/erasure_priv.pem)
 
 curl -sS -w '\n%{http_code}\n' -X POST localhost:8001/motions/open \
   -H "Authorization: Bearer $SERVICE_TOKEN" -H "Content-Type: application/json" \

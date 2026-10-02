@@ -21,6 +21,14 @@ omUxQ6qcdvxXfmI+tfzfcgSqXSWTw8+ewA==
 -----END EC PRIVATE KEY-----
 """
 
+ERASURE_PRIVATE_KEY = """
+-----BEGIN EC PRIVATE KEY-----
+MHcCAQEEIHS8vpl9uVkNbr4qxEjCG5kFqYHoe36M+mVB0Q8V85/coAoGCCqGSM49
+AwEHoUQDQgAEQNgGGNVnXI4LQ02dcJoxzRGDcPBgfqJIHkoE4dUEDex5zgQ4mJzp
+iRGupxH7vBWY7p7kkXq1yK156NdFXLNz7Q==
+-----END EC PRIVATE KEY-----
+"""
+
 
 # sub is a uuid | str union because the service sub is the plain string "core"
 
@@ -92,9 +100,9 @@ def service_token(private_pem: str | None = None) -> str:
 
 def erasure_token(private_pem: str | None = None) -> str:
     return mint(
-        SERVICE_PRIVATE_KEY if private_pem is None else private_pem,
+        ERASURE_PRIVATE_KEY if private_pem is None else private_pem,
         iss="core",
         aud="account-erasure",
-        typ="voting-service+jwt",
+        typ="voting-erasure+jwt",
         sub="core",
     )

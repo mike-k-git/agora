@@ -28,14 +28,23 @@ USER_BEARER = HTTPBearer(
     + f"aud: '{settings.user_token.audience_key}', "
     + f"typ: '{settings.user_token.typ}', exp: int (required), sub: uuid (required)",
 )
+
 SERVICE_BEARER = HTTPBearer(
     auto_error=False,
     scheme_name="ServiceToken",
     bearerFormat="JWT",
     description=f"iss: '{settings.issuer}', "
-    + f"aud: '{settings.service_token.audience_key}'/"
-    + f"'{settings.erasure_token.audience_key}', "
+    + f"aud: '{settings.service_token.audience_key}', "
     + f"typ: '{settings.service_token.typ}', exp: int (required)",
+)
+
+ERASURE_BEARER = HTTPBearer(
+    auto_error=False,
+    scheme_name="ErasureToken",
+    bearerFormat="JWT",
+    description=f"iss: '{settings.issuer}', "
+    + f"aud: '{settings.erasure_token.audience_key}', "
+    + f"typ: '{settings.erasure_token.typ}', exp: int (required)",
 )
 
 
@@ -126,8 +135,13 @@ def require_bearer(bearer: HTTPBearer):
 type UserCreds = Annotated[
     HTTPAuthorizationCredentials, Depends(require_bearer(USER_BEARER))
 ]
+
 type ServiceCreds = Annotated[
     HTTPAuthorizationCredentials, Depends(require_bearer(SERVICE_BEARER))
+]
+
+type ErasureCreds = Annotated[
+    HTTPAuthorizationCredentials, Depends(require_bearer(ERASURE_BEARER))
 ]
 
 
@@ -188,7 +202,7 @@ async def current_service(request: Request, creds: ServiceCreds) -> str:
     return claims["sub"]
 
 
-async def current_erasure_caller(request: Request, creds: ServiceCreds) -> str:
+async def current_erasure_caller(request: Request, creds: ErasureCreds) -> str:
     claims = _verify_token(
         creds, settings.erasure_token, app_state(request).erasure_key
     )

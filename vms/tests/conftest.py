@@ -29,7 +29,12 @@ from app.fixtures import FIXTURE_ROSTER
 from app.main import app
 from app.models import ErasedSubject, Motion, MotionStatus, QuorumBasis, RosterEntry
 from app.schemas import RosterRow
-from tests.auth_helpers import SERVICE_PRIVATE_KEY, USER_PRIVATE_KEY, public_key
+from tests.auth_helpers import (
+    ERASURE_PRIVATE_KEY,
+    SERVICE_PRIVATE_KEY,
+    USER_PRIVATE_KEY,
+    public_key,
+)
 from tests.payloads import DEFAULT_QUORUM_THRESHOLD, DEFAULT_THRESHOLD
 
 TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
@@ -77,7 +82,7 @@ async def client(db_engine: AsyncEngine) -> AsyncIterator[AsyncClient]:
     app.dependency_overrides[get_session] = override_get_session
     app.state.user_key = public_key(USER_PRIVATE_KEY)
     app.state.service_key = public_key(SERVICE_PRIVATE_KEY)
-    app.state.erasure_key = public_key(SERVICE_PRIVATE_KEY)
+    app.state.erasure_key = public_key(ERASURE_PRIVATE_KEY)
     transport = ASGITransport(app=app)
     try:
         async with AsyncClient(transport=transport, base_url="http://test") as ac:

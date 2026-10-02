@@ -1,6 +1,6 @@
 from datetime import timedelta
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Self
 
 from eth_typing import ChecksumAddress
 from pydantic import (
@@ -10,6 +10,7 @@ from pydantic import (
     FilePath,
     PostgresDsn,
     field_validator,
+    model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from web3 import Web3
@@ -67,6 +68,14 @@ class Settings(BaseSettings):
     @classmethod
     def _checksum_address(cls, address: str) -> ChecksumAddress:
         return Web3.to_checksum_address(address)
+
+    @model_validator(mode="after")
+    def _distinct_typs(self) -> Self:
+        if self.erasure_token.typ == self.service_token.typ:
+            raise ValueError(
+                "ERASURE_TOKEN__TYP and SERVICE_TOKEN__TYP must be different"
+            )
+        return self
 
 
 settings = Settings()

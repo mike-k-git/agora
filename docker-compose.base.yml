@@ -128,7 +128,7 @@ services:
       - SERVICE_TOKEN__PUBLIC_KEY_FILE=/run/keys/service_pub.pem
       - SERVICE_TOKEN__AUDIENCE_KEY=${SERVICE_TOKEN__AUDIENCE_KEY}
       - SERVICE_TOKEN__TYP=${SERVICE_TOKEN__TYP}
-      - ERASURE_TOKEN__PUBLIC_KEY_FILE=/run/keys/service_pub.pem
+      - ERASURE_TOKEN__PUBLIC_KEY_FILE=/run/keys/erasure_pub.pem
       - ERASURE_TOKEN__AUDIENCE_KEY=${ERASURE_TOKEN__AUDIENCE_KEY}
       - ERASURE_TOKEN__TYP=${ERASURE_TOKEN__TYP}
     healthcheck:
@@ -145,6 +145,7 @@ services:
     volumes:
       - ./infra/keys/user_pub.pem:/run/keys/user_pub.pem:ro
       - ./infra/keys/service_pub.pem:/run/keys/service_pub.pem:ro
+      - ./infra/keys/erasure_pub.pem:/run/keys/erasure_pub.pem:ro
     depends_on:
       vms-db:
         condition: service_healthy
