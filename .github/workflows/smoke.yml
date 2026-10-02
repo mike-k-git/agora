@@ -32,6 +32,9 @@ jobs:
       - name: Initialize Vault
         run: make vault-init
 
+      - name: Restart Vault
+        run: docker restart agora-vault-1
+
       - name: Start the full dev environment
         run: make dev-detach
 
