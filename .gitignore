@@ -6,6 +6,8 @@
 
 # Keys / secrets - never commit these
 *.pem
+infra/vault/unseal.key
+infra/vault/setup.done
 
 # Dependencies
 node_modules/

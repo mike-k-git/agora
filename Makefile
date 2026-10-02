@@ -37,6 +37,21 @@ check_dev_keys = \
 		fi; \
 	done
 
+check_vault_key = \
+	@[ -f infra/vault/unseal.key ] && [ -s infra/vault/unseal.key ] \
+	|| { echo "\033[31m >> Missing or empty unseal key. Run 'make vault-init'\033[0m"; exit 1; }; \
+	[ -f infra/vault/setup.done ] \
+	|| { echo "\033[31m >> The dev Vault setup did not finish. Run 'make vault-reset', then 'make vault-init'\033[0m"; exit 1; }
+
+wait_vault_status = \
+	$(1) exec -T vault sh -c 'set -e; \
+		i=0; \
+		until vault status >/dev/null 2>&1; [ $$? -ne 1 ]; do \
+			i=$$((i + 1)); \
+			[ $$i -ge 30 ] && echo "Vault listener did not become available" >&2 && exit 1; \
+			sleep 1; \
+		done;'
+
 check_certs = \
 	@if ! command -v openssl >/dev/null 2>&1; then \
 		echo "\033[31m >> OpenSSL is required to validate certificate and private key\033[0m"; \
@@ -52,6 +67,30 @@ check_certs = \
 		echo "\033[31m >> Generate it using make certs\033[0m"; \
 		exit 1; \
 	fi
+
+unseal_prompt = \
+	until $(1) exec -T vault vault status >/dev/null 2>&1; do \
+		$(1) exec vault vault operator unseal || echo "The key did not unseal Vault. Try again." >&2; \
+	done
+
+check_jq = \
+	@if ! command -v jq >/dev/null 2>&1; then \
+		echo "\033[31m >> jq is required to init or reset Vault\033[0m"; \
+		exit 1; \
+	fi
+
+remove_dev_vault = \
+	set -e; \
+	command -v jq >/dev/null || { echo "\033[31m >> jq is required to init or reset Vault\033[0m"; exit 1; }; \
+	name=$$($(DC_DEV) config --format json | jq -er '.volumes["vault-data"].name'); \
+	docker volume rm "$$name" || true; \
+	left=$$(docker volume ls -q --filter "name=^$$name$$"); \
+	if [ -n "$$left" ]; then \
+		echo "\033[31m >> The volume $$name still exists. The key stays.\033[0m" >&2; exit 1; \
+	fi; \
+	rm -rf infra/vault/unseal.key; \
+	rm -f infra/vault/setup.done
+
 ############## HELPER FUNCTIONS ##############
 
 ############## SETUP TARGETS ##############
@@ -62,6 +101,73 @@ certs:
 		-days 365 -subj "/CN=localhost" \
 		-addext "subjectAltName = $(CERT_SAN)"
 	@echo "\033[32m\n ----- Certificate is generated! -----\033[0m"
+
+vault-init:
+	$(call check_env,$(ENV_DEV))
+	$(check_jq)
+	@echo "\033[33m\n-- INITIALIZING DEV VAULT --\033[0m"
+	@$(DC_DEV) up -d vault
+	@$(call wait_vault_status,$(DC_DEV))
+	@set -e; \
+		if [ -d infra/vault/unseal.key ]; then \
+			echo "\033[31m >> unseal.key is a directory\033[0m"; \
+			exit 1; \
+		fi; \
+		if $(DC_DEV) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null; then \
+			if [ -f infra/vault/unseal.key ] && [ -f infra/vault/setup.done ]; then \
+				echo "\033[34m >> Vault is already initialized\033[0m" >&2; exit 0; \
+			else \
+				echo "\033[31m >> The dev Vault is initialized, but its key or its setup marker is missing. Run 'make vault-reset', then 'make vault-init'.\033[0m" >&2; exit 1; \
+			fi \
+		fi; \
+		umask 077; touch infra/vault/unseal.key; \
+		rm -f infra/vault/setup.done; \
+		init=$$($(DC_DEV) exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json); \
+		key=$$(echo "$$init" | jq -er '.unseal_keys_b64[0]'); \
+		printf '%s\n' "$$key" > infra/vault/unseal.key; \
+		$(DC_DEV) exec -T vault vault operator unseal "$$key" >/dev/null; \
+		VAULT_TOKEN="$$(echo "$$init" | jq -er .root_token)" \
+			$(DC_DEV) exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh; \
+		touch infra/vault/setup.done; \
+		echo "\033[32m\n ----- Dev Vault is initialized! The unseal key is in infra/vault/unseal.key -----\033[0m"
+
+vault-init-prod:
+	$(check_jq)
+	$(call check_env,$(ENV_PROD))
+	@echo "\033[33m\n-- INITIALIZING PROD VAULT --\033[0m"
+	@[ -t 0 ] || { echo "vault-init-prod needs a terminal to ask for the unseal key" >&2; exit 1; }
+	@$(DC_PROD) up -d vault
+	@$(call wait_vault_status,$(DC_PROD))
+	@set -e; if $(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null; then \
+		echo "Vault is already initialized" >&2; exit 1; fi
+	@set -e; init=$$($(DC_PROD) exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json); \
+	key=$$(echo "$$init" | jq -er '.unseal_keys_b64[0]'); \
+	echo "===== Store the key outside this machine ====="; \
+	printf '%s\n' "$$key"; \
+	$(call unseal_prompt,$(DC_PROD)); \
+	VAULT_TOKEN="$$(echo "$$init" | jq -er .root_token)" \
+		$(DC_PROD) exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh
+	@echo "\033[32m\n ----- Prod Vault is initialized! -----\033[0m"
+
+vault-unseal-prod:
+	$(call check_env,$(ENV_PROD))
+	@echo "\033[33m\n-- UNSEALING PROD VAULT --\033[0m"
+	@[ -t 0 ] || { echo "vault-unseal-prod needs a terminal to ask for the unseal key" >&2; exit 1; }
+	@$(DC_PROD) up -d vault
+	@$(call wait_vault_status,$(DC_PROD))
+	@$(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null \
+		|| { echo "Vault is not initialized. Run make vault-init-prod" >&2; exit 1; }
+	@$(call unseal_prompt,$(DC_PROD))
+	@echo "\033[32m\n ----- Prod Vault is unsealed! -----\033[0m"
+
+vault-reset:
+	$(call check_env,$(ENV_DEV))
+	$(check_jq)
+	@echo "\033[33m\n-- RESETTING DEV VAULT --\033[0m"
+	@$(DC_DEV) rm -sf vault vault-unseal
+	@$(remove_dev_vault); \
+		echo "\033[32m\n ----- Dev Vault is reset! -----\033[0m"
+
 ############## SETUP TARGETS ##############
 
 ############## DEV TARGETS ##############
@@ -69,6 +175,7 @@ dev:
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
 	$(check_certs)
+	$(check_vault_key)
 	@echo "\033[33m\n-- BUILDING AND STARTING DEV ENVIRONMENT --\033[0m"
 	@$(DC_DEV) up --build
 	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
@@ -77,6 +184,7 @@ dev-detach:
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
 	$(check_certs)
+	$(check_vault_key)
 	@echo "\033[33m\n-- STARTING DEV ENVIRONMENT (detached) --\033[0m"
 	@$(DC_DEV) up --build -d
 	@echo "\033[32m\n ----- Dev environment running in background -----\033[0m"
@@ -95,6 +203,7 @@ prod:
 	$(check_certs)
 	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
 	@$(DC_PROD) up --build -d
+	@$(MAKE) --no-print-directory vault-unseal-prod
 	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
 
 prod-vms:
@@ -119,8 +228,15 @@ clean:
 
 clean-volumes:
 	@echo "\033[41m\n-- WARNING: REMOVING ALL VOLUMES (data will be lost) --\033[0m"
-	@$(DC_DEV) down -v 2>/dev/null || true
-	@$(DC_PROD) down -v 2>/dev/null || true
+	@if [ -f $(ENV_DEV) ]; then \
+		$(DC_DEV) down -v; \
+	fi
+	@if [ -f $(ENV_PROD) ]; then \
+		$(DC_PROD) down -v; \
+	fi
+	@if [ -f infra/vault/unseal.key ] || [ -f infra/vault/setup.done ]; then \
+		$(remove_dev_vault); \
+	fi
 	@echo "\033[32m\n ----- Volumes removed! -----\033[0m"
 
 fclean:
@@ -145,6 +261,7 @@ re:
 
 re-hard:
 	@$(MAKE) --no-print-directory clean-volumes
+	@$(MAKE) --no-print-directory vault-init
 	@$(MAKE) --no-print-directory dev
 ############## REBUILD TARGETS ##############
 
@@ -264,37 +381,37 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/8] Core backend readiness...\033[0m"
+	@echo "\n\033[33m[1/9] Core backend readiness...\033[0m"
 	@$(CURL_TLS) -sf $(NGINX_URL)/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/8] VMS health...\033[0m"
+	@echo "\n\033[33m[2/9] VMS health...\033[0m"
 	@$(CURL_TLS) -sf $(NGINX_URL)/api/vms/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/8] Elasticsearch cluster health...\033[0m"
+	@echo "\n\033[33m[3/9] Elasticsearch cluster health...\033[0m"
 	@curl -sf http://localhost:9200/_cluster/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — elasticsearch unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/8] Kibana status...\033[0m"
+	@echo "\n\033[33m[4/9] Kibana status...\033[0m"
 	@curl -sf http://localhost:5601/api/status > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — kibana unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/8] Core DB connection...\033[0m"
+	@echo "\n\033[33m[5/9] Core DB connection...\033[0m"
 	@docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[6/8] VMS DB connection...\033[0m"
+	@echo "\n\033[33m[6/9] VMS DB connection...\033[0m"
 	@docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[7/8] Shipped logs in Elasticsearch...\033[0m"
+	@echo "\n\033[33m[7/9] Shipped logs in Elasticsearch...\033[0m"
 	@count=$$(curl -sf 'http://localhost:9200/agora-logs-*/_count' \
 		| python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])' 2>/dev/null \
 		|| echo 0); \
@@ -302,45 +419,55 @@ test-smoke:
 		&& echo "\033[32m  PASS — $$count documents\033[0m" \
 		|| (echo "\033[31m  FAIL — agora-logs-* holds no documents\033[0m" && exit 1)
 
-	@echo "\n\033[33m[8/8] Plaintext redirect...\033[0m"
+	@echo "\n\033[33m[8/9] Plaintext redirect...\033[0m"
 	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:81/)" = "301 $(NGINX_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port 81 does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
+
+	@echo "\n\033[33m[9/9] Vault unsealed...\033[0m"
+	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 
 	@echo "\033[32m\n ----- All smoke tests passed! -----\033[0m"
 
 test-smoke-prod:
 	@echo "\033[33m\n-- RUNNING PROD SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/5] Frontend over HTTPS...\033[0m"
+	@echo "\n\033[33m[1/6] Frontend over HTTPS...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/); \
 		[ "$$code" = 200 ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/5] Plaintext redirect...\033[0m"
+	@echo "\n\033[33m[2/6] Plaintext redirect...\033[0m"
 	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" = "301 $(PROD_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port 80 does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/5] Closed API routes...\033[0m"
+	@echo "\n\033[33m[3/6] Closed API routes...\033[0m"
 	@core=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/core/health); \
 		vms=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/vms/health); \
 		[ "$$core" = 404 ] && [ "$$vms" = 404 ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return codes $$core and $$vms\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/5] HSTS header...\033[0m"
+	@echo "\n\033[33m[4/6] HSTS header...\033[0m"
 	@$(CURL_TLS) -sI $(PROD_URL)/ | grep -qi '^strict-transport-security:' \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — no HSTS header\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/5] Unknown host rejected...\033[0m"
+	@echo "\n\033[33m[5/6] Unknown host rejected...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' $(PROD_URL)/); \
 		case "$$code" in \
 			000|421) echo "\033[32m  PASS\033[0m" ;; \
 			*) echo "\033[31m  FAIL — return code $$code\033[0m"; exit 1 ;; \
 		esac
+
+	@echo "\n\033[33m[6/6] Vault unsealed...\033[0m"
+	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 
 	@echo "\033[32m\n ----- All prod smoke tests passed! -----\033[0m"
 
@@ -401,6 +528,10 @@ help:
 	@echo ""
 	@echo "\033[33mSetup:\033[0m"
 	@echo "  \033[32mcerts\033[0m             Generate certificate (CERT_SAN=... adds names)"
+	@echo "  \033[32mvault-init\033[0m        Initialize the dev Vault and write its unseal key"
+	@echo "  \033[32mvault-init-prod\033[0m   Initialize the prod Vault and print its unseal key once"
+	@echo "  \033[32mvault-unseal-prod\033[0m Ask for the key and unseal the prod Vault"
+	@echo "  \033[32mvault-reset\033[0m       Remove the dev Vault, its data and its key"
 	@echo ""
 	@echo "\033[33mDev:\033[0m"
 	@echo "  \033[32mdev\033[0m               Build and start dev environment (attached)"
@@ -418,7 +549,7 @@ help:
 	@echo "\033[33mStop / Clean:\033[0m"
 	@echo "  \033[32mstop\033[0m              Stop containers without removing them"
 	@echo "  \033[32mclean\033[0m             Stop and remove containers"
-	@echo "  \033[32mclean-volumes\033[0m     Stop, remove containers and volumes (data lost)"
+	@echo "  \033[32mclean-volumes\033[0m     Stop and remove containers and volumes, then the dev Vault key (data lost)"
 	@echo "  \033[32mfclean\033[0m            Full reset: containers, volumes, images, cache"
 	@echo "  \033[32mprune-all\033[0m         Prune entire Docker system"
 	@echo ""
@@ -519,4 +650,4 @@ hooks:
 				test test-ci test-core test-core-db test-vms lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod \
 				abi abi-check test-contracts \
-				require-vms hooks
+				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset

@@ -16,6 +16,7 @@ Full design decisions and architecture: see `RFC.md`,
 - Make
 - Git
 - OpenSSL
+- jq
 
 ## First-time setup
 
@@ -29,6 +30,7 @@ openssl ec -in infra/keys/user_priv.pem -pubout -out infra/keys/user_pub.pem
 openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem
 openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.pem
 make certs
+make vault-init
 make dev-detach
 ```
 
@@ -42,6 +44,9 @@ For a certificate from a CA, place it as `infra/certs/cert.pem` and its key as
 
 A new name also needs its own entry in `server_name` in `infra/nginx/nginx.conf` and
 `infra/nginx/nginx.prod.conf`.
+
+`make vault-init` starts Vault, initializes it and writes its unseal key. The "Vault"
+section below describes the key.
 
 Regenerate both private and public keys if only `*_pub.pem` are left from the previous
 setup. The erasure token is signed with `service_priv.pem`. VMS verifies it
@@ -57,7 +62,7 @@ When all containers are up, verify the stack:
 make test-smoke
 ```
 
-All 8 checks should pass. If anything fails, see Troubleshooting below.
+All 9 checks should pass. If anything fails, see Troubleshooting below.
 
 ---
 
@@ -71,6 +76,7 @@ make migrate-vms  # reapply pending VMS Alembic migrations
 make down         # stop without removing containers
 make re           # restart without wiping data
 make re-hard      # restart and wipe all data (fresh DB)
+make vault-reset  # remove only the dev Vault, its data and its key
 ```
 
 Run all tests:
@@ -90,6 +96,50 @@ make help
 
 ---
 
+## Vault
+
+Vault keeps its data on a Docker volume. Vault starts sealed. The host does not
+publish a Vault port. Every Vault command therefore runs inside the container,
+through `docker compose exec vault`.
+
+### Dev
+
+Run `make vault-init` once for each new volume. The target initializes Vault,
+writes the unseal key to `infra/vault/unseal.key` and creates an AppRole for
+each service. It writes the key immediately after `vault operator init`. It
+writes the marker `infra/vault/setup.done` after it creates the AppRoles. On
+an initialized Vault with both files, the target does not change anything.
+
+The key file lies beside the Vault data, on the same disk. A key beside the
+data is acceptable only in dev. The `vault-unseal` service reads the key file
+and unseals Vault on every `make dev`.
+
+`make vault-reset` removes the dev Vault container, its volume, the key and the
+marker. It does not remove any other volume. `make clean-volumes` deletes the
+key and the marker only after Docker removes the Vault volume. While another
+container uses that volume, the target stops and keeps the key.
+
+### Prod
+
+`make vault-init-prod` prints the unseal key once. Store the key outside this
+machine before you continue.
+
+Run `make vault-init-prod` once for each new volume, on the machine that runs
+the stack. The target does not write the key to a file. The target then asks
+for the key. That prompt shows that the operator stored the key. `make prod`
+asks for the key on every start. `make vault-unseal-prod` asks for the key
+again after a Vault restart.
+
+### The root token
+
+`setup.sh` revokes the root token after it creates the AppRoles. The operator
+needs a new root token to change a policy or a role. Do not remove the volume
+to get one, because that also removes every secret. Create the token with
+`vault operator generate-root` and the unseal key. Keep the unseal key for this
+step.
+
+---
+
 ## Services
 
 | Service | URL (dev) | Description |
@@ -104,6 +154,7 @@ make help
 | Core DB | localhost:5434 | PostgreSQL (Core) |
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
 | Blockchain | localhost:8545 | Local Anvil node (dev only) |
+| Vault | not published | Secret store, with one AppRole for each service |
 
 Every dev port binds to `127.0.0.1`.
 
@@ -197,6 +248,39 @@ make dev-detach
 Do not remove the volume if its data must be retained; create a reviewed
 baseline migration instead.
 
+**A missing unseal key or an unfinished setup**
+
+`make dev` stops with "Missing or empty unseal key" when `infra/vault/unseal.key`
+does not exist or is empty. Initialize Vault:
+
+```bash
+make vault-init
+make dev-detach
+```
+
+`make dev` stops with "The dev Vault setup did not finish" when a setup stopped
+before its end. `make vault-init` stops with the same instruction when Vault is
+initialized but the key or the marker is missing. `make vault-reset` deletes
+the data of the dev Vault. The databases keep their data. Reset the dev Vault,
+then initialize it again:
+
+```bash
+make vault-reset
+make vault-init
+```
+
+A key file from an old volume does not unseal a new volume.
+Run `make vault-init`. The target finds the new volume uninitialized and
+initializes it.
+
+**A sealed prod Vault after a restart**
+
+Every restart seals Vault. Unseal it with the stored key:
+
+```bash
+make vault-unseal-prod
+```
+
 **Port conflicts**
 Check what's using a port:
 ```bash
@@ -208,6 +292,7 @@ Then update the conflicting port in `docker-compose.dev.yml`.
 **Full reset**
 ```bash
 make fclean   # removes Agora containers, images, volumes
+make vault-init
 make dev
 ```
 

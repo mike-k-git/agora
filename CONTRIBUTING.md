@@ -2,8 +2,8 @@
 
 ## Getting started
 
-**Prerequisites:** Docker and Docker Compose installed. Node.js 24 and pnpm 10
-are required only when running Core tooling outside containers.
+**Prerequisites:** Docker, Docker Compose and jq installed. Node.js 24 and
+pnpm 10 are required only when running Core tooling outside containers.
 
 ```bash
 git clone --recurse-submodules <repo-url> agora
@@ -11,6 +11,7 @@ cd agora
 cp .env.example .env.dev    # fill in any required values
 make hooks
 make certs
+make vault-init
 make dev-detach
 ```
 

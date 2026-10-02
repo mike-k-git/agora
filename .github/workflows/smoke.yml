@@ -29,6 +29,12 @@ jobs:
             /opt/hostedtoolcache/CodeQL
           df -h /
 
+      - name: Initialize Vault
+        run: make vault-init
+
+      - name: Restart Vault
+        run: docker restart agora-vault-1
+
       - name: Start the full dev environment
         run: make dev-detach
 
@@ -45,6 +51,25 @@ jobs:
       - name: Run full test suite
         run: make test
 
+      - name: Keep the Vault key while the Vault volume is in use
+        run: |
+          name=$(docker volume ls -q --filter label=com.docker.compose.volume=vault-data)
+          [ -z "$name" ] && exit 1
+          docker run -d --name holder -v "$name":/x hashicorp/vault:2.1.1 sleep 600
+          trap 'docker rm -f holder' EXIT
+          if out=$(make clean-volumes 2>&1); then echo "$out"; exit 1; fi
+          case "$out" in *"The key stays"*) ;; *) echo "$out"; exit 1; ;; esac
+          [ -s infra/vault/unseal.key ] || exit 1
+          [ -f infra/vault/setup.done ] || exit 1
+
+      - name: Remove the Vault key with the Vault volume
+        run: |
+          make clean-volumes
+          if [ -e infra/vault/unseal.key ]; then exit 1; fi
+          if [ -e infra/vault/setup.done ]; then exit 1; fi
+          name=$(docker volume ls -q --filter label=com.docker.compose.volume=vault-data)
+          [ -z "$name" ] || exit 1
+
       - name: Show logs on failure
         if: failure()
         timeout-minutes: 2
@@ -60,7 +85,7 @@ jobs:
       - name: Tear down
         if: always()
         run: make clean
-  
+
   smoke-prod:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -90,6 +115,69 @@ jobs:
 
       - name: Start nginx without vms dependency
         run: $DC_PROD up -d --no-deps nginx
+
+      - name: Install expect
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends expect
+
+      - name: Initialize, recreate and unseal Vault
+        run: |
+          wait_vault_status() {
+            $DC_PROD exec -T vault sh -c 'set -e;
+              i=0;
+              until vault status >/dev/null 2>&1; [ $? -ne 1 ]; do
+                i=$((i + 1));
+                [ $i -ge 30 ] && echo "Vault listener did not become available" >&2 && exit 1;
+                sleep 1;
+              done;'
+          }
+          $DC_PROD up -d vault
+          wait_vault_status
+          init=$($DC_PROD exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json)
+          key=$(echo "$init" | jq -er '.unseal_keys_b64[0]')
+          root=$(echo "$init" | jq -er '.root_token')
+          echo "::add-mask::$key"
+          echo "::add-mask::$root"
+          $DC_PROD exec -T vault vault operator unseal "$key" >/dev/null
+          VAULT_TOKEN="$root" $DC_PROD exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh
+          $DC_PROD up -d --force-recreate vault
+          wait_vault_status
+          if ! $DC_PROD exec -T vault vault status -format=json | jq -e '.initialized and .sealed' >/dev/null; then
+            echo "Vault is not initialized or is not sealed" >&2
+            exit 1
+          fi
+          KEY="$key" expect -c '
+            set timeout 60
+            if {[info exists env(KEY)]} {
+              set key $env(KEY)
+            } else {
+              puts stderr "Error: KEY environment variable not set."; exit 1
+            }
+            spawn make vault-unseal-prod
+            expect {
+              "Unseal Key" {
+                send -- "$key\r"
+                expect {
+                  "Unseal Key" { puts stderr "Error: Received second unseal prompt. Key did not unseal Vault."; exit 1 }
+                  timeout { puts stderr "Error: Timed out waiting for response after sending key."; exit 1 }
+                  eof {
+                    catch wait result
+                    set exit_code [lindex $result 3]
+                    exit $exit_code
+                  }
+                }
+              }
+              timeout { puts stderr "Error: Timed out waiting for initial Unseal Key prompt."; exit 1 }
+              eof {
+                catch wait result
+                set exit_code [lindex $result 3]
+                exit $exit_code
+              }
+            }
+          '
+          if ! $DC_PROD exec -T vault vault status -format=json | jq -e '.sealed == false' >/dev/null; then
+            echo "Vault is sealed" >&2
+            exit 1
+          fi
 
       - name: Wait for services to report healthy
         run: |
