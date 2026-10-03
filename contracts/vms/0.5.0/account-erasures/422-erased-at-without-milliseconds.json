@@ -1,0 +1,26 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "422-erased-at-without-milliseconds",
+  "state": "nothing_erased",
+  "request": {
+    "method": "PUT",
+    "path": "/internal/v1/account-erasures/85d5f1bb-4d7c-428c-b3be-71f1e14dcf58",
+    "auth": "erasure",
+    "body": { "$ref": "request.json", "erasedAt": "2026-08-11T10:00:00Z" }
+  },
+  "response": {
+    "status": 422,
+    "body": {
+      "detail": [
+        {
+          "type": "value_error",
+          "loc": ["body", "erasedAt"],
+          "msg": "Value error, timestamp must be formatted as 2026-08-11T10:00:00.000Z",
+          "input": "2026-08-11T10:00:00Z",
+          "ctx": { "error": {} }
+        }
+      ]
+    }
+  },
+  "core": "operator"
+}

@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "204-replayed",
+  "state": "event_recorded",
+  "request": {
+    "method": "PUT",
+    "path": "/internal/v1/account-erasures/85d5f1bb-4d7c-428c-b3be-71f1e14dcf58",
+    "auth": "erasure",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 204, "body": null },
+  "core": "success"
+}

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
 
-from tests.conftest import MakeMotion
+from tests.conftest import MakeMotion, MakeTombstone
 from tests.contract.loader import (
     auth_headers,
     case_files,
@@ -34,6 +34,7 @@ async def test_case(
     contract: AsyncContract,
     make_motion: MakeMotion,
     monkeypatch: pytest.MonkeyPatch,
+    make_tombstone: MakeTombstone,
 ):
     case = load_case(path)
     motion_id = uuid.uuid4()
@@ -48,6 +49,8 @@ async def test_case(
         monkeypatch=monkeypatch,
         motion_id=motion_id,
         body=body,
+        request_path=case.request.path,
+        make_tombstone=make_tombstone,
     )
 
     async with STATES[case.state](ctx):

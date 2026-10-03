@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "409-event-id-conflict",
+  "state": "event_recorded_with_other_fields",
+  "request": {
+    "method": "PUT",
+    "path": "/internal/v1/account-erasures/85d5f1bb-4d7c-428c-b3be-71f1e14dcf58",
+    "auth": "erasure",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 409, "body": { "detail": "event_id_conflict" } },
+  "core": "operator"
+}

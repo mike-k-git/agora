@@ -5,6 +5,7 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import PurePosixPath
 from typing import NoReturn, cast
 
 import pytest
@@ -22,9 +23,9 @@ from web3.types import TxReceipt
 from app import chain as real_chain
 from app.config import settings
 from app.main import app
-from app.models import Motion, MotionStatus, RosterCommitment
+from app.models import Motion, MotionStatus, RosterCommitment, RosterEntry
 from app.schemas import RosterRow
-from tests.conftest import MakeMotion, commit_stub
+from tests.conftest import MakeMotion, MakeTombstone, commit_stub
 from tests.contract.loader import auth_headers
 from tests.contract.models import Auth
 
@@ -40,6 +41,8 @@ class Ctx:
     monkeypatch: pytest.MonkeyPatch
     motion_id: uuid.UUID
     body: Mapping[str, JsonValue]
+    request_path: str
+    make_tombstone: MakeTombstone
 
 
 @asynccontextmanager
@@ -258,6 +261,78 @@ async def wallet_drained(ctx: Ctx) -> AsyncGenerator[None]:
         )
 
 
+def _text(ctx: Ctx, key: str) -> str:
+    raw = ctx.body[key]
+    assert isinstance(raw, str)
+    return raw
+
+
+def _event_id(ctx: Ctx) -> uuid.UUID:
+    return uuid.UUID(PurePosixPath(ctx.request_path).name)
+
+
+@asynccontextmanager
+async def nothing_erased(_ctx: Ctx) -> AsyncGenerator[None]:
+    yield
+
+
+@asynccontextmanager
+async def event_recorded(ctx: Ctx) -> AsyncGenerator[None]:
+    _ = await ctx.make_tombstone(
+        event_id=_event_id(ctx),
+        subject_id=uuid.UUID(_text(ctx, "subjectId")),
+        erased_at=_text(ctx, "erasedAt"),
+    )
+    yield
+
+
+@asynccontextmanager
+async def subject_erased_under_another_event(ctx: Ctx) -> AsyncGenerator[None]:
+    _ = await ctx.make_tombstone(
+        event_id=uuid.UUID("7dfb06e8-4a05-4328-a19d-f6585c402fc0"),
+        subject_id=uuid.UUID(_text(ctx, "subjectId")),
+        erased_at=_text(ctx, "erasedAt"),
+    )
+    yield
+
+
+@asynccontextmanager
+async def event_recorded_with_other_fields(ctx: Ctx) -> AsyncGenerator[None]:
+    other = "2026-08-12T10:00:00.000Z"
+    assert _text(ctx, "erasedAt") != other
+    _ = await ctx.make_tombstone(
+        event_id=_event_id(ctx),
+        subject_id=uuid.UUID(_text(ctx, "subjectId")),
+        erased_at=other,
+    )
+    yield
+
+
+@asynccontextmanager
+async def roster_row_locked(ctx: Ctx) -> AsyncGenerator[None]:
+    subject_id = uuid.UUID(_text(ctx, "subjectId"))
+    _ = await ctx.make_motion(
+        id=ctx.motion_id,
+        roster=[
+            RosterRow(
+                user_id=subject_id,
+                unit_id=uuid.uuid4(),
+                weight=Decimal("1.0000"),
+            )
+        ],
+    )
+    async with ctx.sessionmaker_factory() as competitor:
+        _ = await competitor.execute(
+            select(RosterEntry)
+            .where(
+                RosterEntry.motion_id == ctx.motion_id,
+                RosterEntry.user_id == subject_id,
+            )
+            .with_for_update(read=True)
+        )
+        yield
+
+
 STATES = {
     "new_motion": new_motion,
     "opened_with_the_same_body": opened_with_the_same_body,
@@ -272,4 +347,9 @@ STATES = {
     "broadcast_fails": broadcast_fails,
     "motion_row_locked": motion_row_locked,
     "wallet_drained": wallet_drained,
+    "nothing_erased": nothing_erased,
+    "event_recorded": event_recorded,
+    "subject_erased_under_another_event": subject_erased_under_another_event,
+    "event_recorded_with_other_fields": event_recorded_with_other_fields,
+    "roster_row_locked": roster_row_locked,
 }
