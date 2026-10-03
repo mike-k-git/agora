@@ -17,12 +17,14 @@ def test_every_state_has_a_case():
 
 
 def test_every_case_file_is_collected():
+    dirs = [d for d in FIXTURES.iterdir() if d.is_dir() and d.name != "tokens"]
     on_disk = {
-        p.name
-        for p in (FIXTURES / "motions-open").iterdir()
+        f"{d.name}/{p.name}"
+        for d in dirs
+        for p in d.iterdir()
         if p.name != "request.json" and not p.name.startswith(".")
     }
-    assert on_disk == {p.name for p in case_files()}
+    assert on_disk == {f"{p.parent.name}/{p.name}" for p in case_files()}
 
 
 @pytest.mark.parametrize(("name", "model"), [("case", Case), ("token", TokenTemplate)])

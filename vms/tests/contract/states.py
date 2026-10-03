@@ -25,7 +25,7 @@ from app.main import app
 from app.models import Motion, MotionStatus, RosterCommitment
 from app.schemas import RosterRow
 from tests.conftest import MakeMotion, commit_stub
-from tests.contract.loader import auth_headers, load_token
+from tests.contract.loader import auth_headers
 from tests.contract.models import Auth
 
 
@@ -51,7 +51,7 @@ async def _open(ctx: Ctx, body: Mapping[str, JsonValue]) -> None:
     response = await ctx.client.post(
         "/motions/open",
         json=body,
-        headers=auth_headers(Auth.SERVICE, load_token("service")),
+        headers=auth_headers(Auth.SERVICE),
     )
     assert response.status_code == status.HTTP_200_OK
 
@@ -59,7 +59,7 @@ async def _open(ctx: Ctx, body: Mapping[str, JsonValue]) -> None:
 async def _cancel(ctx: Ctx) -> None:
     response = await ctx.client.post(
         f"/motions/{ctx.motion_id}/cancel",
-        headers=auth_headers(Auth.SERVICE, load_token("service")),
+        headers=auth_headers(Auth.SERVICE),
     )
     assert response.status_code == status.HTTP_204_NO_CONTENT
 
