@@ -15,6 +15,7 @@ export interface ErasureDeliverySummary {
   duplicates: number;
   blocked: number;
   pending: number;
+  leaseLost: number;
   statusCounts: {
     pending: number;
     delivered: number;
@@ -38,7 +39,6 @@ interface ErasureDeliveryDependencies {
   batchSize: number;
   leaseSeconds: number;
   maxBackoffSeconds: number;
-  now?: () => Date;
   enabled: boolean;
   stopTimeoutMs?: number;
 }
@@ -70,7 +70,6 @@ export function createErasureDeliveryService({
   batchSize,
   leaseSeconds,
   maxBackoffSeconds,
-  now = () => new Date(),
   enabled,
   stopTimeoutMs = DEFAULT_STOP_TIMEOUT_MS,
 }: ErasureDeliveryDependencies) {
@@ -80,54 +79,55 @@ export function createErasureDeliveryService({
   let stopped = false;
 
   async function runOnce(): Promise<ErasureDeliverySummary> {
-    const current = now();
-    const events = await repository.claimPending(
-      batchSize,
-      current,
-      new Date(current.getTime() + leaseSeconds * 1_000),
-    );
     const summary: ErasureDeliverySummary = {
-      claimed: events.length,
+      claimed: 0,
       delivered: 0,
       duplicates: 0,
       blocked: 0,
       pending: 0,
+      leaseLost: 0,
       statusCounts: { pending: 0, delivered: 0, duplicate: 0, blocked: 0 },
     };
 
-    for (const event of events) {
+    for (let slot = 0; slot < batchSize && !stopped; slot += 1) {
+      // Lease only the next runnable request, rather than pre-leasing an entire
+      // sequential batch. Dispatch permission is checked immediately before use.
+      const [event] = await repository.claimPending(1, leaseSeconds);
+      if (event === undefined) break;
+      summary.claimed += 1;
+      if (!(await repository.beginDispatch(event))) {
+        summary.leaseLost += 1;
+        continue;
+      }
       let result: ErasureDeliveryResult;
       try {
         result = await client.deliver(event);
       } catch {
-        result = { kind: "retry", errorCode: "delivery_failure" };
+        result = { kind: "blocked", errorCode: "delivery_failure" };
       }
 
+      let applied: boolean;
       if (result.kind === "delivered") {
-        await repository.markDelivered(event.eventId);
-        summary.delivered += 1;
+        applied = await repository.markDelivered(event);
+        if (applied) summary.delivered += 1;
       } else if (result.kind === "duplicate") {
-        await repository.markDuplicate(event.eventId);
-        summary.duplicates += 1;
+        applied = await repository.markDuplicate(event);
+        if (applied) summary.duplicates += 1;
       } else if (result.kind === "blocked") {
-        await repository.markBlocked(event.eventId, result.errorCode);
-        summary.blocked += 1;
+        applied = await repository.markBlocked(event, result.errorCode);
+        if (applied) summary.blocked += 1;
       } else {
-        const nextAttemptAt = new Date(
-          now().getTime() +
-            backoffSeconds(
-              event.attemptCount,
-              intervalSeconds,
-              maxBackoffSeconds,
-            ) *
-              1_000,
-        );
-        await repository.reschedule(
-          event.eventId,
-          nextAttemptAt,
+        applied = await repository.reschedule(
+          event,
+          backoffSeconds(event.attemptCount, intervalSeconds, maxBackoffSeconds),
           result.errorCode,
         );
-        summary.pending += 1;
+        if (applied) summary.pending += 1;
+      }
+      if (!applied) {
+        summary.leaseLost += 1;
+        logger.info({ eventId: event.eventId }, "Account erasure delivery lease lost");
+        continue;
       }
 
       const code = errorCode(result);
@@ -161,6 +161,7 @@ export function createErasureDeliveryService({
         duplicates: 0,
         blocked: 0,
         pending: 0,
+        leaseLost: 0,
         statusCounts: { pending: 0, delivered: 0, duplicate: 0, blocked: 0 },
       };
     }).finally(() => {
@@ -203,7 +204,7 @@ export function createErasureDeliveryService({
     },
     runOnce,
     requeueTerminal(eventId: string): Promise<boolean> {
-      return repository.requeueTerminal(eventId, now());
+      return repository.requeueTerminal(eventId);
     },
   };
 }

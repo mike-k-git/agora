@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 
 import { jwtVerify } from "jose";
 import { test } from "node:test";
@@ -12,7 +12,10 @@ import type {
   AccountErasureDeliveryEvent,
   AccountErasureDeliveryRepository,
 } from "../../src/modules/auth/erasure-delivery-repository";
-import { createVmsErasureClient } from "../../src/modules/auth/vms-erasure-client";
+import {
+  createVmsErasureClient,
+  type VmsErasureClient,
+} from "../../src/modules/auth/vms-erasure-client";
 
 const event: AccountErasureDeliveryEvent = {
   eventId: "8bea62a2-cc3f-4b5a-a24f-b5f69226583b",
@@ -21,6 +24,8 @@ const event: AccountErasureDeliveryEvent = {
   subjectId: "6b773d03-0649-4309-8b49-6c99034d0d29",
   erasedAt: new Date("2026-08-11T10:00:00.000Z"),
   attemptCount: 2,
+  leaseToken: randomUUID(),
+  leaseExpiresAt: new Date("2026-08-11T10:01:00.000Z"),
 };
 
 function silentLogger(): ErasureDeliveryLogger {
@@ -33,20 +38,31 @@ function fakeRepository(
   calls: Array<{ method: string; args: unknown[] }>;
 } {
   const calls: Array<{ method: string; args: unknown[] }> = [];
+  const pending = [...events];
   return {
     calls,
     async claimPending(...args) {
       calls.push({ method: "claimPending", args });
-      return events;
+      return pending.splice(0, args[0]);
+    },
+    async beginDispatch(...args) {
+      calls.push({ method: "beginDispatch", args });
+      return true;
+    },
+    async heartbeat() {
+      return true;
     },
     async markDelivered(...args) {
       calls.push({ method: "markDelivered", args });
+      return true;
     },
     async markDuplicate(...args) {
       calls.push({ method: "markDuplicate", args });
+      return true;
     },
     async markBlocked(...args) {
       calls.push({ method: "markBlocked", args });
+      return true;
     },
     async requeueTerminal(...args) {
       calls.push({ method: "requeueTerminal", args });
@@ -54,6 +70,7 @@ function fakeRepository(
     },
     async reschedule(...args) {
       calls.push({ method: "reschedule", args });
+      return true;
     },
     async getStatusCounts() {
       calls.push({ method: "getStatusCounts", args: [] });
@@ -75,7 +92,6 @@ test("delivery pass handles each event independently and backs off retries", asy
     { kind: "delivered" as const },
     { kind: "retry" as const, errorCode: "transport_failure" },
   ];
-  const now = new Date("2026-08-11T10:00:00.000Z");
   const service = createErasureDeliveryService({
     repository,
     client: {
@@ -86,7 +102,6 @@ test("delivery pass handles each event independently and backs off retries", asy
     batchSize: 10,
     leaseSeconds: 60,
     maxBackoffSeconds: 3_600,
-    now: () => now,
     enabled: true,
   });
 
@@ -98,14 +113,12 @@ test("delivery pass handles each event independently and backs off retries", asy
     duplicates: 0,
     blocked: 0,
     pending: 1,
+    leaseLost: 0,
     statusCounts: { pending: 1, delivered: 1, duplicate: 0, blocked: 0 },
   });
-  assert.equal(repository.calls[1]?.method, "markDelivered");
-  assert.equal(repository.calls[2]?.method, "reschedule");
-  assert.equal(
-    (repository.calls[2]?.args[1] as Date).toISOString(),
-    "2026-08-11T10:00:30.000Z",
-  );
+  assert.deepEqual(repository.calls.filter((call) => call.method === "claimPending").map((call) => call.args), [[1, 60], [1, 60], [1, 60]]);
+  assert.equal(repository.calls.find((call) => call.method === "markDelivered")?.args[0], event);
+  assert.equal(repository.calls.find((call) => call.method === "reschedule")?.args[1], 30);
 });
 
 test("delivery maps duplicate and blocked outcomes without logging payloads", async () => {
@@ -137,8 +150,8 @@ test("delivery maps duplicate and blocked outcomes without logging payloads", as
 
   assert.equal(summary.duplicates, 1);
   assert.equal(summary.blocked, 1);
-  assert.equal(repository.calls[1]?.method, "markDuplicate");
-  assert.equal(repository.calls[2]?.method, "markBlocked");
+  assert.ok(repository.calls.some((call) => call.method === "markDuplicate"));
+  assert.ok(repository.calls.some((call) => call.method === "markBlocked"));
   assert.deepEqual(errors, [
     {
       eventId: "9bea62a2-cc3f-4b5a-a24f-b5f69226583b",
@@ -146,6 +159,59 @@ test("delivery maps duplicate and blocked outcomes without logging payloads", as
     },
   ]);
   assert.equal(JSON.stringify(errors).includes(event.subjectId), false);
+});
+
+function serviceFor(repository: AccountErasureDeliveryRepository, client: VmsErasureClient) {
+  return createErasureDeliveryService({
+    repository, client, logger: silentLogger(), intervalSeconds: 30,
+    batchSize: 10, leaseSeconds: 60, maxBackoffSeconds: 3_600, enabled: true,
+  });
+}
+
+test("delivery never calls HTTP after losing dispatch ownership", async () => {
+  const repository = fakeRepository([event]);
+  repository.beginDispatch = async () => false;
+  let calls = 0;
+  const summary = await serviceFor(repository, { deliver: async () => {
+    calls += 1; return { kind: "delivered" };
+  } }).runOnce();
+  assert.equal(calls, 0);
+  assert.equal(summary.leaseLost, 1);
+  assert.equal(summary.delivered, 0);
+  assert.equal(repository.calls.some((call) => call.method === "markDelivered"), false);
+});
+
+test("a late unfenced acknowledgement is not counted as delivered", async () => {
+  const repository = fakeRepository([event]);
+  repository.markDelivered = async () => false;
+  const summary = await serviceFor(repository, { deliver: async () => ({ kind: "delivered" }) }).runOnce();
+  assert.equal(summary.delivered, 0);
+  assert.equal(summary.leaseLost, 1);
+});
+
+test("local client failures block one event rather than blindly retrying it", async () => {
+  const repository = fakeRepository([event]);
+  const summary = await serviceFor(repository, { deliver: async () => { throw new Error("local signing failure"); } }).runOnce();
+  assert.equal(summary.blocked, 1);
+  assert.equal(summary.pending, 0);
+  assert.equal(repository.calls.find((call) => call.method === "markBlocked")?.args[1], "delivery_failure");
+  assert.equal(repository.calls.some((call) => call.method === "reschedule"), false);
+});
+
+test("a sequential worker does not pre-lease work while its first request is running", async () => {
+  const repository = fakeRepository([event, { ...event, eventId: randomUUID(), leaseToken: randomUUID() }]);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const pass = serviceFor(repository, { deliver: async () => {
+    started.resolve(); await release.promise; return { kind: "delivered" };
+  } }).runOnce();
+  await started.promise;
+  assert.equal(repository.calls.filter((call) => call.method === "claimPending").length, 1);
+  release.resolve();
+  const summary = await pass;
+  assert.equal(summary.delivered, 2);
+  const methods = repository.calls.map((call) => call.method);
+  assert.ok(methods.indexOf("markDelivered") < methods.indexOf("claimPending", 1));
 });
 
 test("VMS client signs the Core erasure contract and maps responses", async () => {

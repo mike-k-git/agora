@@ -45,6 +45,15 @@ enum MotionCommandStatus {
   @@map("motion_command_status")
 }
 
+enum DeliveryAttemptState {
+  CLAIMED     @map("claimed")
+  DISPATCHING @map("dispatching")
+  UNRESOLVED  @map("unresolved")
+  RESPONDED   @map("responded")
+
+  @@map("delivery_attempt_state")
+}
+
 enum VoteType {
   TENANT_VOTING
   OWNER_VOTING
@@ -161,7 +170,10 @@ model AccountErasureDelivery {
   nextAttemptAt  DateTime                     @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
   attemptCount   Int                          @default(0) @map("attempt_count")
   lastErrorCode  String?                      @map("last_error_code") @db.VarChar(255)
+  leaseToken     String?                      @map("lease_token") @db.Uuid
+  leaseExpiresAt DateTime?                    @map("lease_expires_at") @db.Timestamptz(6)
   event          AccountErasureEvent          @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "account_erasure_deliveries_event_id_fkey")
+  attempts       DeliveryAttempt[]
 
   @@index([status, nextAttemptAt, eventId], map: "account_erasure_deliveries_status_next_attempt_event_id_idx")
   @@map("account_erasure_deliveries")
@@ -398,11 +410,34 @@ model MotionCommand {
   lastErrorCode String?             @map("last_error_code") @db.VarChar(255)
   createdAt     DateTime            @map("created_at") @db.Timestamptz(6)
   completedAt   DateTime?           @map("completed_at") @db.Timestamptz(6)
+  leaseToken    String?             @map("lease_token") @db.Uuid
+  leaseExpiresAt DateTime?          @map("lease_expires_at") @db.Timestamptz(6)
   motion        Motion              @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_commands_motion_id_fkey")
+  attempts      DeliveryAttempt[]
 
   @@unique([motionId, type], map: "motion_commands_motion_id_type_key")
   @@index([status, nextAttemptAt, id], map: "motion_commands_status_next_attempt_id_idx")
   @@map("motion_commands")
+}
+
+model DeliveryAttempt {
+  id                    String                  @id @db.Uuid
+  motionCommandId       String?                 @map("motion_command_id") @db.Uuid
+  erasureEventId         String?                 @map("erasure_event_id") @db.Uuid
+  state                 DeliveryAttemptState    @default(CLAIMED)
+  createdAt             DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  initialLeaseExpiresAt DateTime?               @map("initial_lease_expires_at") @db.Timestamptz(6)
+  dispatchStartedAt     DateTime?               @map("dispatch_started_at") @db.Timestamptz(6)
+  observedAt            DateTime?               @map("observed_at") @db.Timestamptz(6)
+  outcome               String?                 @db.VarChar(255)
+  errorCode             String?                 @map("error_code") @db.VarChar(255)
+  legacy                Boolean                 @default(false)
+  motionCommand         MotionCommand?          @relation(fields: [motionCommandId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "delivery_attempts_motion_command_id_fkey")
+  erasureDelivery       AccountErasureDelivery? @relation(fields: [erasureEventId], references: [eventId], onDelete: NoAction, onUpdate: NoAction, map: "delivery_attempts_erasure_event_id_fkey")
+
+  @@index([motionCommandId, createdAt], map: "delivery_attempts_motion_created_idx")
+  @@index([erasureEventId, createdAt], map: "delivery_attempts_erasure_created_idx")
+  @@map("delivery_attempts")
 }
 
 model Clause {
