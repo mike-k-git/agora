@@ -1,126 +1,56 @@
 import type { PrismaClient } from "../../generated/prisma/client";
+import { createFencedOutbox, type DeliveryLease } from "../delivery/outbox";
 
-export interface AccountErasureDeliveryEvent {
+export interface AccountErasureDeliveryEvent extends DeliveryLease {
   eventId: string;
   type: string;
   schemaVersion: number;
   subjectId: string;
   erasedAt: Date;
-  attemptCount: number;
 }
 
 export interface AccountErasureDeliveryRepository {
-  claimPending(
-    limit: number,
-    now: Date,
-    leaseUntil: Date,
-  ): Promise<AccountErasureDeliveryEvent[]>;
-  markDelivered(eventId: string): Promise<void>;
-  markDuplicate(eventId: string): Promise<void>;
-  markBlocked(eventId: string, errorCode: string): Promise<void>;
-  requeueTerminal(eventId: string, now: Date): Promise<boolean>;
-  reschedule(
-    eventId: string,
-    nextAttemptAt: Date,
-    errorCode: string,
-  ): Promise<void>;
-  getStatusCounts(): Promise<{
-    pending: number;
-    delivered: number;
-    duplicate: number;
-    blocked: number;
-  }>;
+  claimPending(limit: number, leaseSeconds: number): Promise<AccountErasureDeliveryEvent[]>;
+  beginDispatch(claim: AccountErasureDeliveryEvent): Promise<boolean>;
+  heartbeat(claim: AccountErasureDeliveryEvent, leaseSeconds: number): Promise<boolean>;
+  markDelivered(claim: AccountErasureDeliveryEvent): Promise<boolean>;
+  markDuplicate(claim: AccountErasureDeliveryEvent): Promise<boolean>;
+  markBlocked(claim: AccountErasureDeliveryEvent, errorCode: string): Promise<boolean>;
+  requeueTerminal(eventId: string): Promise<boolean>;
+  reschedule(claim: AccountErasureDeliveryEvent, retrySeconds: number, errorCode: string): Promise<boolean>;
+  getStatusCounts(): Promise<{ pending: number; delivered: number; duplicate: number; blocked: number }>;
 }
 
-export function createAccountErasureDeliveryRepository(
-  prisma: PrismaClient,
-): AccountErasureDeliveryRepository {
+export function createAccountErasureDeliveryRepository(prisma: PrismaClient): AccountErasureDeliveryRepository {
+  const outbox = createFencedOutbox(prisma, "erasure");
   return {
-    claimPending(limit, now, leaseUntil) {
-      return prisma.$transaction(async (transaction) => {
-        const events = await transaction.$queryRaw<AccountErasureDeliveryEvent[]>`
-          SELECT
-            deliveries.event_id AS "eventId",
-            events.type AS "type",
-            events.schema_version AS "schemaVersion",
-            events.subject_id AS "subjectId",
-            events.erased_at AS "erasedAt",
-            deliveries.attempt_count AS "attemptCount"
-          FROM account_erasure_deliveries AS deliveries
-          INNER JOIN account_erasure_events AS events
-            ON events.id = deliveries.event_id
-          WHERE deliveries.status = 'pending'
-            AND deliveries.next_attempt_at <= ${now}
-          ORDER BY deliveries.next_attempt_at, deliveries.event_id
-          FOR UPDATE OF deliveries SKIP LOCKED
-          LIMIT ${limit}
-        `;
-
-        for (const event of events) {
-          await transaction.accountErasureDelivery.update({
-            where: { eventId: event.eventId },
-            data: {
-              nextAttemptAt: leaseUntil,
-              attemptCount: { increment: 1 },
-            },
-          });
-        }
-
-        return events;
+    async claimPending(limit, leaseSeconds) {
+      const claims = await outbox.claimPending(limit, leaseSeconds);
+      const events = await prisma.accountErasureEvent.findMany({
+        where: { id: { in: claims.map((claim) => claim.jobId) } },
+      });
+      const byId = new Map(events.map((event) => [event.id, event]));
+      return claims.map((claim) => {
+        const event = byId.get(claim.jobId)!;
+        return {
+          eventId: event.id, type: event.type, schemaVersion: event.schemaVersion,
+          subjectId: event.subjectId, erasedAt: event.erasedAt,
+          attemptCount: claim.attemptCount, leaseToken: claim.leaseToken,
+          leaseExpiresAt: claim.leaseExpiresAt,
+        };
       });
     },
-    async markDelivered(eventId) {
-      await prisma.accountErasureDelivery.update({
-        where: { eventId },
-        data: { status: "DELIVERED", lastErrorCode: null },
-      });
-    },
-    async markDuplicate(eventId) {
-      await prisma.accountErasureDelivery.update({
-        where: { eventId },
-        data: { status: "DUPLICATE", lastErrorCode: null },
-      });
-    },
-    async markBlocked(eventId, errorCode) {
-      await prisma.accountErasureDelivery.update({
-        where: { eventId },
-        data: { status: "BLOCKED", lastErrorCode: errorCode },
-      });
-    },
-    async requeueTerminal(eventId, now) {
-      const result = await prisma.accountErasureDelivery.updateMany({
-        where: {
-          eventId,
-          status: { in: ["DELIVERED", "DUPLICATE", "BLOCKED"] },
-        },
-        data: {
-          status: "PENDING",
-          nextAttemptAt: now,
-          lastErrorCode: null,
-        },
-      });
-      return result.count === 1;
-    },
-    async reschedule(eventId, nextAttemptAt, errorCode) {
-      await prisma.accountErasureDelivery.update({
-        where: { eventId },
-        data: {
-          status: "PENDING",
-          nextAttemptAt,
-          lastErrorCode: errorCode,
-        },
-      });
-    },
+    beginDispatch: (claim) => outbox.beginDispatch(claim.eventId, claim.leaseToken),
+    heartbeat: (claim, leaseSeconds) => outbox.heartbeat(claim.eventId, claim.leaseToken, leaseSeconds),
+    markDelivered: (claim) => outbox.finish(claim.eventId, claim.leaseToken, { kind: "delivered" }),
+    markDuplicate: (claim) => outbox.finish(claim.eventId, claim.leaseToken, { kind: "duplicate" }),
+    markBlocked: (claim, errorCode) => outbox.finish(claim.eventId, claim.leaseToken, { kind: "blocked", errorCode }),
+    requeueTerminal: (eventId) => outbox.requeueTerminal(eventId),
+    reschedule: (claim, retrySeconds, errorCode) => outbox.finish(claim.eventId, claim.leaseToken, { kind: "retry", errorCode }, retrySeconds),
     async getStatusCounts() {
-      const rows = await prisma.$queryRaw<
-        Array<{ status: "pending" | "delivered" | "duplicate" | "blocked"; count: number }>
-      >`
-        SELECT status::text AS status, count(*)::integer AS count
-        FROM account_erasure_deliveries
-        GROUP BY status
-      `;
+      const rows = await prisma.accountErasureDelivery.groupBy({ by: ["status"], _count: true });
       const counts = { pending: 0, delivered: 0, duplicate: 0, blocked: 0 };
-      for (const row of rows) counts[row.status] = row.count;
+      for (const row of rows) counts[row.status.toLowerCase() as keyof typeof counts] = row._count;
       return counts;
     },
   };

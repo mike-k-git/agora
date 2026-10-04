@@ -573,7 +573,6 @@ test("delivery claims lease pending events and makes a second worker skip the le
   const createdAt = new Date("2026-08-12T13:00:00.000Z");
   const fixture = await createFixture(database, createdAt);
   const repository = createAccountErasureDeliveryRepository(database.prisma);
-  const leaseUntil = new Date(createdAt.getTime() + 60_000);
 
   try {
     await database.prisma.accountErasureEvent.create({
@@ -593,22 +592,25 @@ test("delivery claims lease pending events and makes a second worker skip the le
       },
     });
 
-    const first = await repository.claimPending(10, createdAt, leaseUntil);
+    const first = await repository.claimPending(10, 60);
     assert.equal(first.length, 1);
     assert.equal(first[0]?.eventId, fixture.eventId);
     assert.equal(first[0]?.subjectId, fixture.userId);
-    assert.equal(first[0]?.attemptCount, 0);
+    assert.equal(first[0]?.attemptCount, 1);
 
-    const second = await repository.claimPending(10, createdAt, leaseUntil);
+    const second = await repository.claimPending(10, 60);
     assert.deepEqual(second, []);
 
     const leased = await database.prisma.accountErasureDelivery.findUniqueOrThrow({
       where: { eventId: fixture.eventId },
     });
     assert.equal(leased.attemptCount, 1);
-    assert.equal(leased.nextAttemptAt.getTime(), leaseUntil.getTime());
+    assert.equal(leased.nextAttemptAt.getTime(), createdAt.getTime());
+    assert.equal(leased.leaseToken, first[0]!.leaseToken);
+    assert.equal(leased.leaseExpiresAt?.getTime(), first[0]!.leaseExpiresAt.getTime());
 
-    await repository.markDelivered(fixture.eventId);
+    assert.equal(await repository.beginDispatch(first[0]!), true);
+    assert.equal(await repository.markDelivered(first[0]!), true);
     const delivered =
       await database.prisma.accountErasureDelivery.findUniqueOrThrow({
         where: { eventId: fixture.eventId },
@@ -616,12 +618,19 @@ test("delivery claims lease pending events and makes a second worker skip the le
     assert.equal(delivered.status, "DELIVERED");
 
     assert.equal(
-      await repository.requeueTerminal(fixture.eventId, createdAt),
+      await repository.requeueTerminal(fixture.eventId),
       true,
     );
-    const replay = await repository.claimPending(10, createdAt, leaseUntil);
+    const replay = await repository.claimPending(10, 60);
     assert.equal(replay.length, 1);
+    assert.notEqual(replay[0]!.leaseToken, first[0]!.leaseToken);
   } finally {
+    await database.prisma.$executeRaw`ALTER TABLE delivery_attempts DISABLE TRIGGER delivery_attempts_immutable`;
+    try {
+      await database.prisma.deliveryAttempt.deleteMany({ where: { erasureEventId: fixture.eventId } });
+    } finally {
+      await database.prisma.$executeRaw`ALTER TABLE delivery_attempts ENABLE TRIGGER delivery_attempts_immutable`;
+    }
     await deleteFixture(database, fixture);
     await database.disconnect();
   }

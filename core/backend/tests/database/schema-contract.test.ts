@@ -48,7 +48,8 @@ after(async () => {
 const expectedColumnSpecs: Record<string, string> = {
   account_erasure_deliveries:
     "event_id:uuid status:account_erasure_delivery_status " +
-    "next_attempt_at:timestamptz attempt_count:int4 last_error_code:varchar",
+    "next_attempt_at:timestamptz attempt_count:int4 last_error_code:varchar " +
+    "lease_token:uuid lease_expires_at:timestamptz",
   account_erasure_events:
     "id:uuid type:varchar schema_version:int4 subject_id:uuid erased_at:timestamptz",
   attachments:
@@ -59,6 +60,10 @@ const expectedColumnSpecs: Record<string, string> = {
     "content:text version:int4 parent_clause_id:uuid status:clause_status " +
     "valid_from:timestamptz valid_to:timestamptz created_by_motion_id:uuid " +
     "created_at:timestamptz updated_at:timestamptz",
+  delivery_attempts:
+    "id:uuid motion_command_id:uuid erasure_event_id:uuid state:delivery_attempt_state " +
+    "created_at:timestamptz initial_lease_expires_at:timestamptz dispatch_started_at:timestamptz " +
+    "observed_at:timestamptz outcome:varchar error_code:varchar legacy:bool",
   invites:
     "id:uuid email:varchar organization_id:uuid unit_id:uuid " +
     "role:membership_type token_hash:varchar status:invite_status " +
@@ -71,7 +76,8 @@ const expectedColumnSpecs: Record<string, string> = {
   motion_commands:
     "id:uuid motion_id:uuid type:motion_command_type " +
     "status:motion_command_status next_attempt_at:timestamptz attempt_count:int4 " +
-    "last_error_code:varchar created_at:timestamptz completed_at:timestamptz",
+    "last_error_code:varchar created_at:timestamptz completed_at:timestamptz " +
+    "lease_token:uuid lease_expires_at:timestamptz",
   motion_roster_authorizations: "id:uuid roster_unit_id:uuid user_id:uuid",
   motion_roster_snapshots:
     "motion_id:uuid organization_id:uuid passing_threshold:numeric " +
@@ -145,6 +151,9 @@ const requiredColumns = new Set([
   "account_erasure_events.schema_version",
   "account_erasure_events.subject_id",
   "account_erasure_events.erased_at",
+  "delivery_attempts.state",
+  "delivery_attempts.created_at",
+  "delivery_attempts.legacy",
   "invites.email",
   "invites.organization_id",
   "invites.unit_id",
@@ -179,6 +188,9 @@ const requiredColumns = new Set([
 const expectedColumnDefaults: Record<string, string> = {
   "account_erasure_deliveries.next_attempt_at": "CURRENT_TIMESTAMP",
   "account_erasure_deliveries.attempt_count": "0",
+  "delivery_attempts.state": "'claimed'::delivery_attempt_state",
+  "delivery_attempts.created_at": "CURRENT_TIMESTAMP",
+  "delivery_attempts.legacy": "false",
   "invites.status": "'PENDING'::invite_status",
   "motion_commands.status": "'pending'::motion_command_status",
   "motion_commands.next_attempt_at": "CURRENT_TIMESTAMP",
@@ -296,6 +308,7 @@ test("migration defines the required enum values", async () => {
       [
         "account_erasure_delivery_status",
         "clause_status",
+        "delivery_attempt_state",
         "invite_status",
         "membership_type",
         "motion_command_status",
@@ -322,6 +335,7 @@ test("migration defines the required enum values", async () => {
       "blocked",
     ],
     clause_status: ["ACTIVE", "SUPERSEDED", "REPEALED"],
+    delivery_attempt_state: ["claimed", "dispatching", "unresolved", "responded"],
     invite_status: ["PENDING", "CLAIMED", "REVOKED"],
     membership_type: ["OWNER", "TENANT"],
     motion_command_status: ["pending", "delivered", "blocked"],
@@ -374,6 +388,10 @@ test("migration defines the approved foreign-key relationships", async () => {
         "FOREIGN KEY (organization_id) REFERENCES organizations(id)",
       clauses_parent_clause_id_fkey:
         "FOREIGN KEY (parent_clause_id) REFERENCES clauses(id)",
+      delivery_attempts_motion_command_id_fkey:
+        "FOREIGN KEY (motion_command_id) REFERENCES motion_commands(id)",
+      delivery_attempts_erasure_event_id_fkey:
+        "FOREIGN KEY (erasure_event_id) REFERENCES account_erasure_deliveries(event_id)",
       invites_claimed_by_user_id_fkey:
         "FOREIGN KEY (claimed_by_user_id) REFERENCES users(id)",
       invites_organization_id_fkey:
@@ -443,6 +461,8 @@ test("migration defines the authentication lookup indexes", async () => {
   const expectedIndexNames = [
     "account_erasure_deliveries_status_next_attempt_event_id_idx",
     "account_erasure_events_subject_id_key",
+    "delivery_attempts_motion_created_idx",
+    "delivery_attempts_erasure_created_idx",
     "invites_email_idx",
     "invites_organization_id_email_pending_key",
     "invites_organization_id_status_idx",
@@ -515,6 +535,16 @@ test("migration defines the authentication lookup indexes", async () => {
         columns: ["subject_id"],
         isUnique: true,
         tableName: "account_erasure_events",
+      },
+      delivery_attempts_motion_created_idx: {
+        columns: ["motion_command_id", "created_at"],
+        isUnique: false,
+        tableName: "delivery_attempts",
+      },
+      delivery_attempts_erasure_created_idx: {
+        columns: ["erasure_event_id", "created_at"],
+        isUnique: false,
+        tableName: "delivery_attempts",
       },
       invites_email_idx: {
         columns: ["email"],
