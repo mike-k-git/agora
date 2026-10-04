@@ -57,7 +57,57 @@ export function createFencedOutbox(prisma: PrismaClient, kind: "motion" | "erasu
     `;
   }
 
+  // Callers composing a domain transition must lock the domain row first, then
+  // use this operation in the same bounded transaction. A lost lease may record
+  // its own observation, but onApplied runs only for the current fenced owner.
+  async function finishInTransaction(
+    tx: Prisma.TransactionClient,
+    jobId: string,
+    token: string,
+    outcome: OutboxOutcome,
+    retrySeconds = 1,
+    onApplied?: () => Promise<void>,
+  ): Promise<boolean> {
+    if (outcome.kind === "duplicate" && motion) throw new Error("Motion delivery cannot be duplicate");
+    if (outcome.kind === "retry") seconds(retrySeconds);
+    const errorCode = "errorCode" in outcome ? outcome.errorCode : null;
+    if (errorCode !== null && !/^[a-z][a-z0-9_]{0,254}$/u.test(errorCode)) {
+      throw new Error("Delivery error code must be a sanitized identifier");
+    }
+    await lockJob(tx, jobId);
+    // This is a client-reported observation, not a guarantee of remote
+    // quiescence. Preserve it even when the subsequent job fence rejects it.
+    const observed = await tx.$executeRaw`
+      UPDATE delivery_attempts
+      SET state = ${outcome.kind === "retry" ? "unresolved" : "responded"}::delivery_attempt_state,
+          observed_at = clock_timestamp(), outcome = ${outcome.kind}, error_code = ${errorCode}
+      WHERE id = ${token}::uuid AND ${attemptKey} = ${jobId}::uuid
+        AND state IN ('dispatching', 'unresolved') AND observed_at IS NULL AND NOT legacy
+    `;
+    if (observed !== 1) return false;
+    const status = outcome.kind === "delivered" ? "delivered"
+      : outcome.kind === "duplicate" ? "duplicate"
+      : outcome.kind === "blocked" ? "blocked" : "pending";
+    const completion = motion
+      ? Prisma.sql`, completed_at = ${outcome.kind === "retry" ? Prisma.sql`NULL` : Prisma.sql`clock_timestamp()`}`
+      : Prisma.empty;
+    const changed = await tx.$executeRaw`
+      UPDATE ${table}
+      SET status = ${status}::${statusType}, last_error_code = ${errorCode},
+          lease_token = NULL, lease_expires_at = NULL
+          ${outcome.kind === "retry" ? Prisma.sql`, next_attempt_at = clock_timestamp() + ${retrySeconds} * interval '1 second'` : Prisma.empty}
+          ${completion}
+      WHERE ${key} = ${jobId}::uuid AND status = 'pending'
+        AND lease_token = ${token}::uuid AND lease_expires_at > clock_timestamp()
+    `;
+    if (changed !== 1) return false;
+    await onApplied?.();
+    return true;
+  }
+
   return {
+    withTransaction: transaction,
+    finishInTransaction,
     async claimPending(limit: number, leaseSeconds: number): Promise<OutboxClaim[]> {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
         throw new Error("Delivery claim limit must be between 1 and 100");
@@ -114,7 +164,8 @@ export function createFencedOutbox(prisma: PrismaClient, kind: "motion" | "erasu
       });
     },
 
-    async beginDispatch(jobId: string, token: string): Promise<boolean> {
+    async beginDispatch(jobId: string, token: string, minimumRemainingSeconds = 0): Promise<boolean> {
+      if (minimumRemainingSeconds !== 0) seconds(minimumRemainingSeconds);
       return transaction(async (tx) => {
         await lockJob(tx, jobId);
         const changed = await tx.$executeRaw`
@@ -125,7 +176,7 @@ export function createFencedOutbox(prisma: PrismaClient, kind: "motion" | "erasu
             AND EXISTS (
               SELECT 1 FROM ${table} WHERE ${key} = ${jobId}::uuid
                 AND status = 'pending' AND lease_token = ${token}::uuid
-                AND lease_expires_at > clock_timestamp()
+                AND lease_expires_at > clock_timestamp() + ${minimumRemainingSeconds} * interval '1 second'
             )
         `;
         return changed === 1;
@@ -152,43 +203,7 @@ export function createFencedOutbox(prisma: PrismaClient, kind: "motion" | "erasu
     },
 
     async finish(jobId: string, token: string, outcome: OutboxOutcome, retrySeconds = 1): Promise<boolean> {
-      if (outcome.kind === "duplicate" && motion) throw new Error("Motion delivery cannot be duplicate");
-      if (outcome.kind === "retry") seconds(retrySeconds);
-      const errorCode = "errorCode" in outcome ? outcome.errorCode : null;
-      if (errorCode !== null && !/^[a-z][a-z0-9_]{0,254}$/u.test(errorCode)) {
-        throw new Error("Delivery error code must be a sanitized identifier");
-      }
-      return transaction(async (tx) => {
-        await lockJob(tx, jobId);
-        // Preserve a late observation in its own attempt, even after takeover.
-        // This evidence does not grant permission to mutate the current job.
-        // RESPONDED means a client-reported non-retry outcome; a local failure
-        // or malformed/provider error can be BLOCKED, not remote-quiescence proof.
-        const observed = await tx.$executeRaw`
-          UPDATE delivery_attempts
-          SET state = ${outcome.kind === "retry" ? "unresolved" : "responded"}::delivery_attempt_state,
-              observed_at = clock_timestamp(), outcome = ${outcome.kind}, error_code = ${errorCode}
-          WHERE id = ${token}::uuid AND ${attemptKey} = ${jobId}::uuid
-            AND state IN ('dispatching', 'unresolved') AND observed_at IS NULL AND NOT legacy
-        `;
-        if (observed !== 1) return false;
-        const status = outcome.kind === "delivered" ? "delivered"
-          : outcome.kind === "duplicate" ? "duplicate"
-          : outcome.kind === "blocked" ? "blocked" : "pending";
-        const completion = motion
-          ? Prisma.sql`, completed_at = ${outcome.kind === "retry" ? Prisma.sql`NULL` : Prisma.sql`clock_timestamp()`}`
-          : Prisma.empty;
-        const changed = await tx.$executeRaw`
-          UPDATE ${table}
-          SET status = ${status}::${statusType}, last_error_code = ${errorCode},
-              lease_token = NULL, lease_expires_at = NULL
-              ${outcome.kind === "retry" ? Prisma.sql`, next_attempt_at = clock_timestamp() + ${retrySeconds} * interval '1 second'` : Prisma.empty}
-              ${completion}
-          WHERE ${key} = ${jobId}::uuid AND status = 'pending'
-            AND lease_token = ${token}::uuid AND lease_expires_at > clock_timestamp()
-        `;
-        return changed === 1;
-      });
+      return transaction((tx) => finishInTransaction(tx, jobId, token, outcome, retrySeconds));
     },
 
     async requeueTerminal(jobId: string): Promise<boolean> {
