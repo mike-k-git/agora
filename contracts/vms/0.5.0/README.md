@@ -107,8 +107,9 @@ A case with an unknown state fails the VMS tests. A registered state without a c
 
 ## Core handling
 
-`core` names the Core handling that Core approved: contract v2 (#132) for `open`, and #145 for the
-erasure. VMS checks only that the value is valid. The Core consumer tests assert the handling.
+`core` names the Core handling that Core approved: contract v2 (#132) for `open`, with the cancel
+rule of #132 comment 5974310789, and #145 for the erasure. VMS checks only that the value is valid.
+The Core consumer tests assert the handling.
 
 | Value | Core handling |
 | --- | --- |
@@ -119,9 +120,10 @@ erasure. VMS checks only that the value is valid. The Core consumer tests assert
 | `cancelled` | Core records `CANCELLED_BY_ADMIN` and does not retry |
 | `operator` | Core stops the automatic delivery of this command or event until an operator acts. For the erasure, the stop covers one event |
 
-A value describes one command or one event. Core decides the order of several commands. For `open`,
-`retry` means that Core retries until VMS returns a status other than 503. Core sends `cancel`
-only after that.
+A value describes one command or one event. The order of several commands follows contract v2,
+section 2. For `open`, `retry` means that Core retries until VMS returns a status other than 503.
+Core sends `cancel` only after that. An `open` attempt is unresolved after a timeout, a connection
+failure or `503 anchoring did not complete`, until a later `open` returns a status other than 503.
 
 ## Token templates
 
