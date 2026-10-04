@@ -8,18 +8,23 @@ prove every case. The Core consumer tests read the same files.
 
 ## Layout
 
-Each operation has its own directory.
+Each operation has its own directory. `tokens/` contains the token templates
+and is not an operation.
 
 ```text
 0.5.0/
   README.md
   case.schema.json        # the schema of a case file
   token.schema.json       # the schema of a token template
-  motions-open/
+  motions-open/           # POST /motions/open
     request.json          # the canonical request body
     <status>-<name>.json  # one case for each file
+  account-erasures/       # PUT /internal/v1/account-erasures/{event_id}
+    request.json
+    <status>-<name>.json
   tokens/
     service.json          # the service token template
+    erasure.json          # the erasure token template
 ```
 
 ## Case files
@@ -29,12 +34,14 @@ Each operation has its own directory.
 | `$schema` | `"../case.schema.json"`, required, for editors and validators |
 | `case` | the file name without `.json` |
 | `state` | the provider state, in snake case |
-| `request` | `method`, `path`, `auth` and `body` |
+| `request` | `method` (`POST` or `PUT`), `path`, `auth` and `body` |
 | `response` | `status` and `body` |
 | `core` | the Core handling |
 
 A case file name is `<status>-<kebab words>.json`. The three digits equal `response.status`. The
-loaders collect only the names that match `[1-5][0-9][0-9]-*.json`. `request.json` is not a case.
+VMS loader reads every operation directory. It collects only the names that match
+`[1-5][0-9][0-9]-*.json`. `request.json` is not a case. A test id is `<directory>/<case>`,
+because two directories can have the same case name.
 
 ### `auth`
 
@@ -44,7 +51,9 @@ loaders collect only the names that match `[1-5][0-9][0-9]-*.json`. `request.jso
 | --- | --- |
 | `service` | a service token, signed from `tokens/service.json` with the test service key |
 | `none` | the request does not have the header |
-| `service-unknown-key` | the claims of `tokens/service.json`, signed with a key that VMS does not hold |
+| `service-unknown-key` | the claims of `tokens/service.json`, signed with a key that VMS does not have |
+| `erasure` | an erasure token, signed from `tokens/erasure.json` with the test erasure key |
+| `erasure-unknown-key` | the claims of `tokens/erasure.json`, signed with a key that VMS does not have |
 
 ### `body` and `$ref`
 
@@ -55,7 +64,18 @@ name. The override is shallow. A `roster` key replaces the whole roster, as in t
 ### The motion id
 
 The VMS test chain keeps every anchor for the whole test run. The VMS provider tests therefore
-replace `id` with a new UUID for each case. The Core consumer tests keep the literal id.
+replace a body key `id` with a new UUID for each case, in every directory. The Core consumer tests
+keep the literal id.
+
+An `open` body has `id`. An erasure body does not, because it forbids extra fields. A case therefore
+does not use `id` as a key for another purpose.
+
+### The event id
+
+The path of an erasure case contains one fixed lowercase UUID. The VMS provider tests keep it,
+because each test starts with an empty database. The erasure does not write to the chain. The
+provider states read the event id from the path and the subject from the body. A Core consumer
+test compares the path exactly, as the `open` test does.
 
 ## Response comparison
 
@@ -72,6 +92,11 @@ that changes from run to run, such as `tx_hash`. A pattern uses only the syntax 
 and JavaScript `RegExp` share. Write `[0-9]`, not `\d`. Python `\d` also matches non-ASCII digits.
 The match covers the whole string, as `re.fullmatch` does.
 
+`"body": null` means that the response has no bytes, as a 204 has. It is not a JSON `null`. The
+VMS provider tests compare the content with empty bytes and do not parse it. A 422 case contains
+the whole body, with every entry of `detail`. The Core handling of a 422 depends only on the
+status.
+
 ## Provider states
 
 `state` names the situation of VMS before the request. VMS implements each state in
@@ -82,23 +107,31 @@ A case with an unknown state fails the VMS tests. A registered state without a c
 
 ## Core handling
 
-`core` holds the Core handling from contract v2 (#132). VMS checks only that the value is valid. The
-Core consumer tests assert the handling.
+`core` names the Core handling that Core approved: contract v2 (#132) for `open`, and #145 for the
+erasure. VMS checks only that the value is valid. The Core consumer tests assert the handling.
 
 | Value | Core handling |
 | --- | --- |
-| `success` | Core records the response |
-| `retry` | Core retries `open` until VMS returns a status other than 503, and sends `cancel` only after that |
-| `retry-or-cancel` | Core may retry or cancel at once, because VMS did not broadcast |
-| `conflict` | Core stops the command, because VMS holds the motion with other data |
+| `success` | Core records the delivery of the command or event |
+| `retry` | Core delivers the command or event again later |
+| `retry-or-cancel` | Core may retry, or cancel at once when no older `open` attempt is unresolved. This request did not broadcast, but an older attempt can still reach the chain |
+| `conflict` | Core stops the command, because VMS stores the motion with other data |
 | `cancelled` | Core records `CANCELLED_BY_ADMIN` and does not retry |
-| `operator` | Core stops automatic delivery until an operator acts |
+| `operator` | Core stops the automatic delivery of this command or event until an operator acts. For the erasure, the stop covers one event |
+
+A value describes one command or one event. Core decides the order of several commands. For `open`,
+`retry` means that Core retries until VMS returns a status other than 503. Core sends `cancel`
+only after that.
 
 ## Token templates
 
-`tokens/service.json` holds the header and the claims of the service token. It does not hold a
-signed token, because a signed token expires. `exp` is relative. `+240s` means 240 s after the
-signing time. Each side signs the template at test time with its own test key.
+`tokens/service.json` and `tokens/erasure.json` contain the header and the claims of each
+token. A template does not contain a signed token, because a signed token expires. `exp` is
+relative. `+240s` means 240 s after the signing time. Each side signs the template at test time
+with its own test key.
+
+The `auth` value of a case selects the template. The erasure template omits `iat`. Core's signer
+may send it, and VMS accepts it.
 
 ## Version
 
@@ -129,6 +162,7 @@ The schemas have three limits:
 
 ## New cases
 
-1. Add `<status>-<name>.json` to the directory of the operation.
+1. Add `<status>-<name>.json` to the directory of the operation. A new operation gets its own
+   directory and a `request.json`.
 2. For a new state, add a function to `STATES` in `vms/tests/contract/states.py`.
 3. Run `make test-vms`.
