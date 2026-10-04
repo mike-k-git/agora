@@ -24,6 +24,8 @@ class Auth(enum.StrEnum):
     SERVICE = "service"
     NONE = "none"
     SERVICE_UNKNOWN_KEY = "service-unknown-key"
+    ERASURE = "erasure"
+    ERASURE_UNKNOWN_KEY = "erasure-unknown-key"
 
 
 class CoreClass(enum.StrEnum):
@@ -36,7 +38,7 @@ class CoreClass(enum.StrEnum):
 
 
 class Request(_Strict):
-    method: Literal["POST"]
+    method: Literal["POST", "PUT"]
     path: str = Field(pattern=r"^/")
     auth: Auth
     body: dict[str, JsonValue]

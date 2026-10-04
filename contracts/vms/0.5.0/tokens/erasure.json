@@ -1,0 +1,10 @@
+{
+  "$schema": "../token.schema.json",
+  "header": { "alg": "ES256", "typ": "voting-erasure+jwt" },
+  "claims": {
+    "iss": "core",
+    "aud": "account-erasure",
+    "sub": "core",
+    "exp": "+300s"
+  }
+}

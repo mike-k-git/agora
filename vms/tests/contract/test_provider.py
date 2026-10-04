@@ -9,12 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
 
-from tests.conftest import MakeMotion
+from tests.conftest import MakeMotion, MakeTombstone
 from tests.contract.loader import (
     auth_headers,
     case_files,
+    case_id,
     load_case,
-    load_token,
     resolve_body,
 )
 from tests.contract.matcher import mismatch
@@ -24,8 +24,8 @@ _RESPONSE_BODY = TypeAdapter(dict[str, JsonValue])
 CASE_FILES = case_files()
 
 
-@pytest.mark.parametrize("path", CASE_FILES, ids=[p.stem for p in CASE_FILES])
-async def test_open_case(
+@pytest.mark.parametrize("path", CASE_FILES, ids=[case_id(p) for p in CASE_FILES])
+async def test_case(
     path: Path,
     client: AsyncClient,
     db_session: AsyncSession,
@@ -34,6 +34,7 @@ async def test_open_case(
     contract: AsyncContract,
     make_motion: MakeMotion,
     monkeypatch: pytest.MonkeyPatch,
+    make_tombstone: MakeTombstone,
 ):
     case = load_case(path)
     motion_id = uuid.uuid4()
@@ -48,6 +49,8 @@ async def test_open_case(
         monkeypatch=monkeypatch,
         motion_id=motion_id,
         body=body,
+        request_path=case.request.path,
+        make_tombstone=make_tombstone,
     )
 
     async with STATES[case.state](ctx):
@@ -56,16 +59,18 @@ async def test_open_case(
                 case.request.method,
                 case.request.path,
                 json=body,
-                headers=auth_headers(case.request.auth, load_token("service")),
+                headers=auth_headers(case.request.auth),
             ),
             10,
         )
 
-    assert response.status_code == case.response.status
-    assert (
-        mismatch(
+    assert response.status_code == case.response.status, response.text
+
+    if case.response.body is None:
+        assert response.content == b"", response.text
+    else:
+        found = mismatch(
             case.response.body,
             _RESPONSE_BODY.validate_json(response.content),
         )
-        is None
-    )
+        assert found is None, f"mismatch at {found}: {response.text}"

@@ -30,12 +30,14 @@ from tests.auth_helpers import (
     SERVICE_PRIVATE_KEY,
     bearer,
     erasure_token,
-    mint,
     service_token,
     user_token,
 )
 from tests.conftest import MakeTombstone
+from tests.contract.loader import load_token, sign
 from tests.payloads import MotionPayload, RosterEntryPayload, open_motion_payload
+
+_ERASURE_TEMPLATE = load_token("erasure")
 
 
 class PutErasure(Protocol):
@@ -100,23 +102,21 @@ async def test_service_token_returns_401(
 async def test_erasure_token_signed_with_service_pk_returns_401(
     put_erasure: PutErasure,
 ):
-    r = await put_erasure(token=lambda: erasure_token(SERVICE_PRIVATE_KEY))
+    r = await put_erasure(token=lambda: sign(_ERASURE_TEMPLATE, SERVICE_PRIVATE_KEY))
     assert r.status_code == status.HTTP_401_UNAUTHORIZED
+    assert r.json()["detail"] == "invalid_token"
 
 
-async def test_erasure_token_with_service_typ_returns_401(
-    put_erasure: PutErasure,
-):
-    r = await put_erasure(
-        token=lambda: mint(
-            ERASURE_PRIVATE_KEY,
-            iss="core",
-            aud="account-erasure",
-            typ="voting-service+jwt",
-            sub="core",
-        )
+async def test_erasure_token_with_service_typ_returns_401(put_erasure: PutErasure):
+    service_typ = load_token("service").header.typ
+    copy = _ERASURE_TEMPLATE.model_copy(
+        update={
+            "header": _ERASURE_TEMPLATE.header.model_copy(update={"typ": service_typ})
+        }
     )
+    r = await put_erasure(token=lambda: sign(copy, ERASURE_PRIVATE_KEY))
     assert r.status_code == status.HTTP_401_UNAUTHORIZED
+    assert r.json()["detail"] == "invalid_token"
 
 
 async def test_service_token_signed_with_erasure_pk_returns_401_on_open(
@@ -128,6 +128,15 @@ async def test_service_token_signed_with_erasure_pk_returns_401_on_open(
         headers=bearer(service_token(ERASURE_PRIVATE_KEY)),
     )
     assert r.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+async def test_erasure_token_with_iat_returns_204(
+    put_erasure: PutErasure,
+):
+    r = await put_erasure(
+        token=lambda: sign(_ERASURE_TEMPLATE, ERASURE_PRIVATE_KEY, iat=True)
+    )
+    assert r.status_code == status.HTTP_204_NO_CONTENT
 
 
 async def test_user_token_returns_401(put_erasure: PutErasure):

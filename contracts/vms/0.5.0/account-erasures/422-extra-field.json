@@ -1,0 +1,25 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "422-extra-field",
+  "state": "nothing_erased",
+  "request": {
+    "method": "PUT",
+    "path": "/internal/v1/account-erasures/85d5f1bb-4d7c-428c-b3be-71f1e14dcf58",
+    "auth": "erasure",
+    "body": { "$ref": "request.json", "extra": true }
+  },
+  "response": {
+    "status": 422,
+    "body": {
+      "detail": [
+        {
+          "type": "extra_forbidden",
+          "loc": ["body", "extra"],
+          "msg": "Extra inputs are not permitted",
+          "input": true
+        }
+      ]
+    }
+  },
+  "core": "operator"
+}

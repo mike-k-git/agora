@@ -4,7 +4,9 @@
       "enum": [
         "service",
         "none",
-        "service-unknown-key"
+        "service-unknown-key",
+        "erasure",
+        "erasure-unknown-key"
       ],
       "title": "Auth",
       "type": "string"
@@ -26,7 +28,10 @@
       "additionalProperties": false,
       "properties": {
         "method": {
-          "const": "POST",
+          "enum": [
+            "POST",
+            "PUT"
+          ],
           "title": "Method",
           "type": "string"
         },
