@@ -851,9 +851,9 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
   version equals the **0.5.0** declared above. It pins the 405 on the retired withdrawal path.
   `test_open.py`, `test_ballot.py`, `test_seal.py`, `test_cancel.py`, `test_erasure.py`, `test_lifecycle.py`,
   `test_state.py`, `test_openapi_gate.py` and `test_health.py` pin the status codes on the paths
-  that they exercise. Not every `detail` string above has a test. The anchoring details, the 401
-  bodies, `unknown motion`, and the roster and receipt 500s are documented from the code, and not
-  from a test.
+  that they exercise. The provider test of `contracts/vms/0.5.0/` pins the whole response of every
+  `open` and erasure case. Not every `detail` string above has a test. `unknown motion` and the
+  roster and receipt 500s are documented from the code, and not from a test.
 
 ---
 

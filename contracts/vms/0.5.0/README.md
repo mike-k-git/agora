@@ -18,7 +18,7 @@ and is not an operation.
   token.schema.json       # the schema of a token template
   motions-open/           # POST /motions/open
     request.json          # the canonical request body
-    <status>-<name>.json  # one case for each file
+    <status>-<name>.json  # one file for each case
   account-erasures/       # PUT /internal/v1/account-erasures/{event_id}
     request.json
     <status>-<name>.json
@@ -39,9 +39,9 @@ and is not an operation.
 | `core` | the Core handling |
 
 A case file name is `<status>-<kebab words>.json`. The three digits equal `response.status`. The
-VMS loader reads every operation directory. It collects only the names that match
-`[1-5][0-9][0-9]-*.json`. `request.json` is not a case. A test id is `<directory>/<case>`,
-because two directories can have the same case name.
+loaders collect only the names that match `[1-5][0-9][0-9]-*.json`. `request.json` is not a case.
+The VMS loader reads every operation directory. A test id is `<directory>/<case>`, because two
+directories can have the same case name.
 
 ### `auth`
 
@@ -59,7 +59,8 @@ because two directories can have the same case name.
 
 A request body is an object. `{"$ref": "request.json"}` takes the body from `request.json` in the
 directory of the case. Every other top-level key of the case body replaces the key of the same
-name. The override is shallow. A `roster` key replaces the whole roster, as in the 422 cases.
+name. The override is shallow. A `roster` key replaces the whole roster, as in the `open` 422
+cases.
 
 ### The motion id
 
@@ -72,9 +73,10 @@ does not use `id` as a key for another purpose.
 
 ### The event id
 
-The path of an erasure case contains one fixed lowercase UUID. The VMS provider tests keep it,
-because each test starts with an empty database. The erasure does not write to the chain. The
-provider states read the event id from the path and the subject from the body. A Core consumer
+The path of every erasure case contains the same lowercase UUID
+`85d5f1bb-4d7c-428c-b3be-71f1e14dcf58`. `request.json` does not contain it. The VMS provider tests
+keep it, because each test starts with an empty database. The erasure does not write to the chain.
+The provider states read the event id from the path and the subject from the body. A Core consumer
 test compares the path exactly, as the `open` test does.
 
 ## Response comparison
@@ -92,10 +94,10 @@ that changes from run to run, such as `tx_hash`. A pattern uses only the syntax 
 and JavaScript `RegExp` share. Write `[0-9]`, not `\d`. Python `\d` also matches non-ASCII digits.
 The match covers the whole string, as `re.fullmatch` does.
 
-`"body": null` means that the response has no bytes, as a 204 has. It is not a JSON `null`. The
-VMS provider tests compare the content with empty bytes and do not parse it. A 422 case contains
-the whole body, with every entry of `detail`. The Core handling of a 422 depends only on the
-status.
+`"body": null` means that the response has no bytes. Only a 204 case uses it. It is not a JSON
+`null`. The VMS provider tests compare the content with empty bytes and do not parse it. A 422
+case contains the whole body, with every entry of `detail`. The Core handling of a 422 depends
+only on the status.
 
 ## Provider states
 
