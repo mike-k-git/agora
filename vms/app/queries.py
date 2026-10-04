@@ -157,3 +157,17 @@ async def verify_seal(
             detail="roster_diverged_from_anchor",
         )
     return roster_commitment.id, collapsed_units
+
+
+async def tombstoned_subjects(
+    user_ids: list[uuid.UUID], session: AsyncSession
+) -> set[uuid.UUID]:
+    return set(
+        (
+            await session.scalars(
+                select(ErasedSubject.subject_id).where(
+                    ErasedSubject.subject_id.in_(user_ids)
+                )
+            )
+        ).all()
+    )
