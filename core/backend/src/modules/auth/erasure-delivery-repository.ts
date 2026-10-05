@@ -11,7 +11,7 @@ export interface AccountErasureDeliveryEvent extends DeliveryLease {
 
 export interface AccountErasureDeliveryRepository {
   claimPending(limit: number, leaseSeconds: number): Promise<AccountErasureDeliveryEvent[]>;
-  beginDispatch(claim: AccountErasureDeliveryEvent): Promise<boolean>;
+  beginDispatch(claim: AccountErasureDeliveryEvent, minimumRemainingSeconds?: number): Promise<boolean>;
   heartbeat(claim: AccountErasureDeliveryEvent, leaseSeconds: number): Promise<boolean>;
   markDelivered(claim: AccountErasureDeliveryEvent): Promise<boolean>;
   markDuplicate(claim: AccountErasureDeliveryEvent): Promise<boolean>;
@@ -40,7 +40,7 @@ export function createAccountErasureDeliveryRepository(prisma: PrismaClient): Ac
         };
       });
     },
-    beginDispatch: (claim) => outbox.beginDispatch(claim.eventId, claim.leaseToken),
+    beginDispatch: (claim, minimumRemainingSeconds = 0) => outbox.beginDispatch(claim.eventId, claim.leaseToken, minimumRemainingSeconds),
     heartbeat: (claim, leaseSeconds) => outbox.heartbeat(claim.eventId, claim.leaseToken, leaseSeconds),
     markDelivered: (claim) => outbox.finish(claim.eventId, claim.leaseToken, { kind: "delivered" }),
     markDuplicate: (claim) => outbox.finish(claim.eventId, claim.leaseToken, { kind: "duplicate" }),

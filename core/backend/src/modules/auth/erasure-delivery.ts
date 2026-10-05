@@ -3,6 +3,7 @@ import type {
   AccountErasureDeliveryRepository,
 } from "./erasure-delivery-repository";
 import type { ErasureDeliveryResult, VmsErasureClient } from "./vms-erasure-client";
+import { erasureDispatchBudgetSeconds } from "./erasure-delivery-budget";
 
 export interface ErasureDeliveryLogger {
   info(object: object, message: string): void;
@@ -73,13 +74,23 @@ export function createErasureDeliveryService({
   enabled,
   stopTimeoutMs = DEFAULT_STOP_TIMEOUT_MS,
 }: ErasureDeliveryDependencies) {
+  const minimumRemainingSeconds = erasureDispatchBudgetSeconds(client.requestTimeoutMs);
+  for (const duration of [intervalSeconds, leaseSeconds, maxBackoffSeconds]) {
+    if (!Number.isSafeInteger(duration) || duration < 1 || duration > 86_400) {
+      throw new Error("Invalid erasure worker duration");
+    }
+  }
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 100 ||
+      !Number.isSafeInteger(stopTimeoutMs) || stopTimeoutMs < 1 || stopTimeoutMs > 300_000 ||
+      leaseSeconds <= minimumRemainingSeconds) {
+    throw new Error("Erasure worker requires bounded capacity and a lease covering HTTP plus completion margin");
+  }
   let timer: NodeJS.Timeout | undefined;
   let running: Promise<ErasureDeliverySummary> | undefined;
-  let stopTimer: NodeJS.Timeout | undefined;
   let stopped = false;
 
-  async function runOnce(): Promise<ErasureDeliverySummary> {
-    const summary: ErasureDeliverySummary = {
+  function emptySummary(): ErasureDeliverySummary {
+    return {
       claimed: 0,
       delivered: 0,
       duplicates: 0,
@@ -88,6 +99,10 @@ export function createErasureDeliveryService({
       leaseLost: 0,
       statusCounts: { pending: 0, delivered: 0, duplicate: 0, blocked: 0 },
     };
+  }
+
+  async function pass(): Promise<ErasureDeliverySummary> {
+    const summary = emptySummary();
 
     for (let slot = 0; slot < batchSize && !stopped; slot += 1) {
       // Lease only the next runnable request, rather than pre-leasing an entire
@@ -95,7 +110,8 @@ export function createErasureDeliveryService({
       const [event] = await repository.claimPending(1, leaseSeconds);
       if (event === undefined) break;
       summary.claimed += 1;
-      if (!(await repository.beginDispatch(event))) {
+      if (stopped) break;
+      if (!(await repository.beginDispatch(event, minimumRemainingSeconds))) {
         summary.leaseLost += 1;
         continue;
       }
@@ -110,9 +126,6 @@ export function createErasureDeliveryService({
       if (result.kind === "delivered") {
         applied = await repository.markDelivered(event);
         if (applied) summary.delivered += 1;
-      } else if (result.kind === "duplicate") {
-        applied = await repository.markDuplicate(event);
-        if (applied) summary.duplicates += 1;
       } else if (result.kind === "blocked") {
         applied = await repository.markBlocked(event, result.errorCode);
         if (applied) summary.blocked += 1;
@@ -147,25 +160,24 @@ export function createErasureDeliveryService({
     return summary;
   }
 
+  function runOnce(): Promise<ErasureDeliverySummary> {
+    if (!enabled || stopped) return Promise.resolve(emptySummary());
+    if (running !== undefined) return running;
+    const current = Promise.resolve().then(pass).finally(() => {
+      if (running === current) running = undefined;
+    });
+    running = current;
+    return current;
+  }
+
   function tick(): void {
     if (running !== undefined || stopped) return;
 
-    running = runOnce().catch((error: unknown) => {
+    void runOnce().catch((error: unknown) => {
       logger.error(
         { errorType: error instanceof Error ? error.name : typeof error },
         "Account erasure delivery pass failed",
       );
-      return {
-        claimed: 0,
-        delivered: 0,
-        duplicates: 0,
-        blocked: 0,
-        pending: 0,
-        leaseLost: 0,
-        statusCounts: { pending: 0, delivered: 0, duplicate: 0, blocked: 0 },
-      };
-    }).finally(() => {
-      running = undefined;
     });
   }
 
@@ -184,11 +196,12 @@ export function createErasureDeliveryService({
       if (running === undefined) return;
 
       const pass = running;
+      let stopTimer: NodeJS.Timeout | undefined;
       const timeout = new Promise<"timeout">((resolve) => {
         stopTimer = setTimeout(() => resolve("timeout"), stopTimeoutMs);
       });
       const outcome = await Promise.race([
-        pass.then(() => "completed" as const),
+        pass.then(() => "completed" as const, () => "completed" as const),
         timeout,
       ]);
       if (stopTimer !== undefined) {

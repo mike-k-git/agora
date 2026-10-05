@@ -1,18 +1,16 @@
-import { createPrivateKey, type KeyObject } from "node:crypto";
+import { createPrivateKey } from "node:crypto";
 
 import { SignJWT } from "jose";
+import { z } from "zod";
 
-import type {
-  AccountErasureDeliveryEvent,
-} from "./erasure-delivery-repository";
+import type { AccountErasureDeliveryEvent } from "./erasure-delivery-repository";
 
 export type ErasureDeliveryResult =
   | { kind: "delivered" }
-  | { kind: "duplicate" }
-  | { kind: "blocked"; errorCode: string }
-  | { kind: "retry"; errorCode: string };
+  | { kind: "blocked" | "retry"; errorCode: string };
 
 export interface VmsErasureClient {
+  readonly requestTimeoutMs: number;
   deliver(event: AccountErasureDeliveryEvent): Promise<ErasureDeliveryResult>;
 }
 
@@ -26,32 +24,18 @@ interface VmsErasureClientOptions {
   fetch?: typeof fetch;
 }
 
-const ERASURE_AUDIENCE = "account-erasure";
-const ERASURE_TOKEN_TYPE = "voting-service+jwt";
+const lowercaseUuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
+const eventSchema = z.object({
+  eventId: lowercaseUuid,
+  type: z.literal("core.account-erased.v1"),
+  schemaVersion: z.literal(1),
+  subjectId: lowercaseUuid,
+  erasedAt: z.date(),
+});
+const lockError = z.object({ detail: z.literal("lock is not available") }).strict();
 
-function importPrivateKey(privateKeyBase64: string): KeyObject {
-  return createPrivateKey({
-    key: Buffer.from(privateKeyBase64, "base64"),
-    format: "pem",
-  });
-}
-
-async function readDetail(response: Response): Promise<string | null> {
-  try {
-    const body: unknown = await response.json();
-    if (
-      typeof body === "object" &&
-      body !== null &&
-      "detail" in body &&
-      typeof body.detail === "string"
-    ) {
-      return body.detail;
-    }
-  } catch {
-    // The status code still determines the retry class.
-  }
-
-  return null;
+function invalidResponse(): ErasureDeliveryResult {
+  return { kind: "blocked", errorCode: "invalid_erasure_response" };
 }
 
 export function createVmsErasureClient({
@@ -63,61 +47,82 @@ export function createVmsErasureClient({
   now = () => new Date(),
   fetch: fetchImplementation = fetch,
 }: VmsErasureClientOptions): VmsErasureClient {
-  const normalizedBaseUrl = baseUrl.replace(/\/+$/u, "");
-  const privateKey = importPrivateKey(privateKeyBase64);
-
-  async function token(): Promise<string> {
-    const issuedAt = Math.floor(now().getTime() / 1_000);
-    return new SignJWT({})
-      .setProtectedHeader({ alg: "ES256", typ: ERASURE_TOKEN_TYPE })
-      .setIssuer(issuer)
-      .setSubject("core")
-      .setAudience(ERASURE_AUDIENCE)
-      .setIssuedAt(issuedAt)
-      .setExpirationTime(issuedAt + tokenLifetimeSeconds)
-      .sign(privateKey);
+  const base = new URL(baseUrl);
+  if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
+    throw new Error("Invalid VMS erasure base URL");
   }
+  if (issuer !== "core" || !Number.isSafeInteger(requestTimeoutMs) || requestTimeoutMs < 1 ||
+      requestTimeoutMs > 4_294_967_295 || !Number.isSafeInteger(tokenLifetimeSeconds) || tokenLifetimeSeconds < 1) {
+    throw new Error("Invalid VMS erasure issuer, timeout or token lifetime");
+  }
+  const privateKey = createPrivateKey({ key: Buffer.from(privateKeyBase64, "base64"), format: "pem" });
+  if (privateKey.asymmetricKeyType !== "ec" || privateKey.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+    throw new Error("VMS erasure requires a dedicated ES256 P-256 private key");
+  }
+  const prefix = `${base.href.replace(/\/+$/u, "")}/internal/v1/account-erasures`;
 
   return {
+    requestTimeoutMs,
     async deliver(event) {
-      const url = `${normalizedBaseUrl}/internal/v1/account-erasures/${event.eventId}`;
-      const body = JSON.stringify({
-        type: event.type,
-        schemaVersion: event.schemaVersion,
-        subjectId: event.subjectId,
-        erasedAt: event.erasedAt.toISOString(),
-      });
+      const parsed = eventSchema.safeParse(event);
+      if (!parsed.success) return { kind: "blocked", errorCode: "invalid_erasure_event" };
+      const { eventId, erasedAt, ...fields } = parsed.data;
+      const body = JSON.stringify({ ...fields, erasedAt: erasedAt.toISOString() });
+      let token: string;
+      try {
+        const issuedAt = Math.floor(now().getTime() / 1_000);
+        if (!Number.isSafeInteger(issuedAt + tokenLifetimeSeconds)) throw new Error("Invalid expiration");
+        token = await new SignJWT({})
+          .setProtectedHeader({ alg: "ES256", typ: "voting-erasure+jwt" })
+          .setIssuer(issuer)
+          .setSubject("core")
+          .setAudience("account-erasure")
+          .setExpirationTime(issuedAt + tokenLifetimeSeconds)
+          .sign(privateKey);
+      } catch {
+        // Local signing failures are operator-required, never transport retries.
+        return { kind: "blocked", errorCode: "erasure_signing_failure" };
+      }
 
+      const signal = AbortSignal.timeout(requestTimeoutMs);
       let response: Response;
       try {
-        response = await fetchImplementation(url, {
+        response = await fetchImplementation(`${prefix}/${eventId}`, {
           method: "PUT",
-          headers: {
-            authorization: `Bearer ${await token()}`,
-            "content-type": "application/json",
-          },
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
           body,
-          signal: AbortSignal.timeout(requestTimeoutMs),
+          signal,
+          redirect: "error",
         });
       } catch {
         return { kind: "retry", errorCode: "transport_failure" };
       }
 
-      if (response.status === 204) {
-        return { kind: "delivered" };
+      // Both 409s and all 500s/validation/auth failures stop this event. Do not
+      // read/log potentially personal error bodies or retry on a broken body.
+      if ([401, 403, 409, 422].includes(response.status) || response.status === 500) {
+        void response.body?.cancel().catch(() => {});
+        return { kind: "blocked", errorCode: `http_${response.status}` };
       }
-
-      if (response.status === 409) {
-        return (await readDetail(response)) === "subject_already_erased"
-          ? { kind: "duplicate" }
-          : { kind: "blocked", errorCode: "http_409_conflict" };
+      if (![204, 503].includes(response.status)) {
+        void response.body?.cancel().catch(() => {});
+        return invalidResponse();
       }
-
-      if (response.status >= 500) {
-        return { kind: "retry", errorCode: `http_${response.status}` };
+      try {
+        if (response.status === 204) {
+          const text = await response.text();
+          const contentLength = response.headers.get("content-length");
+          return text === "" && (contentLength === null || /^0+$/u.test(contentLength))
+            ? { kind: "delivered" }
+            : invalidResponse();
+        }
+        const error = lockError.safeParse(await response.json());
+        return error.success ? { kind: "retry", errorCode: "lock_unavailable" } : invalidResponse();
+      } catch (error) {
+        return signal.aborted || !(error instanceof SyntaxError)
+          ? { kind: "retry", errorCode: "response_transport_failure" }
+          : invalidResponse();
       }
-
-      return { kind: "blocked", errorCode: `http_${response.status}` };
     },
   };
 }

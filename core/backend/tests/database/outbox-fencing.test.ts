@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -13,6 +13,9 @@ import { Prisma } from "../../src/generated/prisma/client";
 import { createFencedOutbox } from "../../src/modules/delivery/outbox";
 import { createMotionDeliveryRepository } from "../../src/modules/motions/delivery-repository";
 import { createMotionsRepository } from "../../src/modules/motions/repository";
+import { createAccountErasureDeliveryRepository } from "../../src/modules/auth/erasure-delivery-repository";
+import { createErasureDeliveryService } from "../../src/modules/auth/erasure-delivery";
+import { createVmsErasureClient } from "../../src/modules/auth/vms-erasure-client";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (databaseUrl === undefined) throw new Error("TEST_DATABASE_URL is required");
@@ -25,6 +28,75 @@ type Kind = "motion" | "erasure";
 interface Item { userId: string; unitId: string; motionId: string; commandId: string; eventId: string }
 interface Fixture { database: DatabaseClient; organizationId: string; items: Item[] }
 const initialTime = new Date("2026-08-01T12:00:00.000Z");
+
+function erasureWorker(database: DatabaseClient, transport: typeof fetch) {
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+  return createErasureDeliveryService({
+    repository: createAccountErasureDeliveryRepository(database.prisma),
+    client: createVmsErasureClient({
+      baseUrl: "http://vms:8000", issuer: "core", requestTimeoutMs: 15_000,
+      privateKeyBase64: Buffer.from(key.export({ format: "pem", type: "pkcs8" })).toString("base64"),
+      fetch: transport,
+    }),
+    logger: { info: () => {}, error: () => {} }, intervalSeconds: 30,
+    batchSize: 10, leaseSeconds: 120, maxBackoffSeconds: 3_600, enabled: true,
+  });
+}
+
+test("erasure consumer blocks conflicts per event while later events deliver", async () => {
+  await withFixture(async ({ database, items }) => {
+    let sent = 0;
+    const summary = await erasureWorker(database, async () => ++sent === 1
+      ? Response.json({ detail: "subject_already_erased" }, { status: 409 })
+      : new Response(null, { status: 204 })).runOnce();
+    assert.equal(summary.blocked, 1);
+    assert.equal(summary.delivered, 1);
+    assert.equal(summary.duplicates, 0);
+    assert.equal(summary.statusCounts.duplicate, 0);
+    const rows = await database.prisma.accountErasureDelivery.findMany({ where: { eventId: { in: items.map((item) => item.eventId) } } });
+    assert.deepEqual(rows.map((row) => row.status).sort(), ["BLOCKED", "DELIVERED"]);
+    const blocked = rows.find((row) => row.status === "BLOCKED")!;
+    assert.equal(blocked.lastErrorCode, "http_409");
+    assert.equal(blocked.leaseToken, null);
+  }, 2);
+});
+
+test("historical duplicate erasure state remains untouched until immutable exact replay", async () => {
+  await withFixture(async ({ database, items }) => {
+    const item = items[0]!;
+    const repository = createAccountErasureDeliveryRepository(database.prisma);
+    const [legacy] = await repository.claimPending(1, 120);
+    assert.equal(await repository.beginDispatch(legacy!), true);
+    assert.equal(await repository.markDuplicate(legacy!), true);
+    const sent: Array<{ url: string; body: string }> = [];
+    const service = erasureWorker(database, async (url, init) => {
+      sent.push({ url: String(url), body: String(init?.body) });
+      return new Response(null, { status: 204 });
+    });
+    assert.equal((await service.runOnce()).claimed, 0);
+    assert.equal((await database.prisma.accountErasureDelivery.findUniqueOrThrow({ where: { eventId: item.eventId } })).status, "DUPLICATE");
+    assert.equal(await service.requeueTerminal(item.eventId), true);
+    assert.equal((await service.runOnce()).delivered, 1);
+    assert.deepEqual(sent, [{
+      url: `http://vms:8000/internal/v1/account-erasures/${item.eventId}`,
+      body: JSON.stringify({ type: "core.account-erased.v1", schemaVersion: 1, subjectId: item.userId, erasedAt: initialTime.toISOString() }),
+    }]);
+    assert.equal((await database.prisma.deliveryAttempt.findUniqueOrThrow({ where: { id: legacy!.leaseToken } })).outcome, "duplicate");
+  });
+});
+
+test("erasure dispatch rejects a claim with insufficient database-clock completion budget", async () => {
+  await withFixture(async ({ database, items }) => {
+    const repository = createAccountErasureDeliveryRepository(database.prisma);
+    const [claim] = await repository.claimPending(1, 120);
+    await database.prisma.$executeRaw`
+      UPDATE account_erasure_deliveries SET lease_expires_at = clock_timestamp() + interval '10 seconds'
+      WHERE event_id = ${items[0]!.eventId}::uuid
+    `;
+    assert.equal(await repository.beginDispatch(claim!, 85), false);
+    assert.equal((await database.prisma.deliveryAttempt.findUniqueOrThrow({ where: { id: claim!.leaseToken } })).state, "CLAIMED");
+  });
+});
 
 async function withFixture(callback: (fixture: Fixture) => Promise<void>, count = 1): Promise<void> {
   const database = createDatabaseClient(testDatabaseUrl);

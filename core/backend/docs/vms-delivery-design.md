@@ -190,6 +190,43 @@ CANCEL dispatcher or eligibility guard.
 
 ## 4. Provider-owned OPEN/erasure safety (option A)
 
+### Core erasure consumer implementation slice
+
+The consumer signs the unchanged event with `VMS_ERASURE_PRIVATE_KEY_BASE64`,
+`typ: voting-erasure+jwt`, `aud: account-erasure`, and `iss/sub: core`. It never
+falls back to the OPEN/SEAL service key. Empty `204` responses, including exact
+replay, deliver the event. Both erasure `409`s, authentication/validation errors,
+all `500`s and unknown responses block the individual event for operator action.
+Only documented lock `503`s and transport/header/body interruption retry. Local
+invalid events and signing failures block before HTTP; error bodies are not logged.
+Historical `DUPLICATE` records remain intact; operator replay retains their event
+ID/payload and a valid empty `204` records delivered, not a new duplicate outcome.
+
+Core's defaults are a **15-second HTTP deadline and a 120-second lease**. The
+HTTP default accommodates the global lock plus several row-lock waits, but is
+not a total VMS latency guarantee: each lock acquisition has its own 3-second
+timeout and the number of affected roster rows is unbounded. Operators may tune
+the client deadline up to 30 seconds; timeouts remain safely replayable. Dispatch
+requires more than HTTP + 5-second transaction acquisition + 60-second completion
+transaction + 5-second margin remaining on the database clock (85 seconds with
+the default deadline). Concurrent manual/scheduled passes are single-flight,
+disabled services cannot manually dispatch, and shutdown stops further claims.
+
+This slice changes only Core configuration. Existing Compose defaults explicitly
+pass 5 seconds/60 seconds and do not forward the new erasure key. An owner-reviewed
+configuration follow-up must forward `VMS_ERASURE_PRIVATE_KEY_BASE64` and supply
+the revised deadline/lease before enabling delivery. Disabled legacy configuration
+remains startup-compatible; enabled configuration fails closed if the dedicated
+key or lease budget is missing. No credentials, fixtures or shared Compose files
+are changed by the consumer slice.
+
+[#149](https://github.com/mike-k-git/agora/pull/149) implements the provider lock
+and is merged. Deployment to every reachable provider remains a prerequisite;
+a mixed rollout or existing raced links are not repaired merely by merging it.
+Operator replay of original events remains the repair path for historical links.
+Delivery stays disabled by default until that deployment and end-to-end erasure/
+replay acceptance are verified.
+
 ### Why a single worker or expiring lease is insufficient
 
 ```text

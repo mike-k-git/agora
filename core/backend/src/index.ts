@@ -83,12 +83,12 @@ async function start(): Promise<void> {
   const erasureDelivery =
     environment.ERASURE_DELIVERY_ENABLED &&
     environment.VMS_URL !== undefined &&
-    environment.VMS_SERVICE_PRIVATE_KEY_BASE64 !== undefined
+    environment.VMS_ERASURE_PRIVATE_KEY_BASE64 !== undefined
       ? createErasureDeliveryService({
           repository: createAccountErasureDeliveryRepository(database.prisma),
           client: createVmsErasureClient({
             baseUrl: environment.VMS_URL,
-            privateKeyBase64: environment.VMS_SERVICE_PRIVATE_KEY_BASE64,
+            privateKeyBase64: environment.VMS_ERASURE_PRIVATE_KEY_BASE64,
             issuer: "core",
             requestTimeoutMs: environment.ERASURE_DELIVERY_REQUEST_TIMEOUT_MS,
           }),

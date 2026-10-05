@@ -95,12 +95,13 @@ test("delivery pass handles each event independently and backs off retries", asy
   const service = createErasureDeliveryService({
     repository,
     client: {
+      requestTimeoutMs: 15_000,
       deliver: async () => results.shift() ?? { kind: "delivered" as const },
     },
     logger: silentLogger(),
     intervalSeconds: 30,
     batchSize: 10,
-    leaseSeconds: 60,
+    leaseSeconds: 120,
     maxBackoffSeconds: 3_600,
     enabled: true,
   });
@@ -116,12 +117,13 @@ test("delivery pass handles each event independently and backs off retries", asy
     leaseLost: 0,
     statusCounts: { pending: 1, delivered: 1, duplicate: 0, blocked: 0 },
   });
-  assert.deepEqual(repository.calls.filter((call) => call.method === "claimPending").map((call) => call.args), [[1, 60], [1, 60], [1, 60]]);
+  assert.deepEqual(repository.calls.filter((call) => call.method === "claimPending").map((call) => call.args), [[1, 120], [1, 120], [1, 120]]);
+  assert.equal(repository.calls.find((call) => call.method === "beginDispatch")?.args[1], 85);
   assert.equal(repository.calls.find((call) => call.method === "markDelivered")?.args[0], event);
   assert.equal(repository.calls.find((call) => call.method === "reschedule")?.args[1], 30);
 });
 
-test("delivery maps duplicate and blocked outcomes without logging payloads", async () => {
+test("delivery blocks conflicts independently without reporting duplicates or logging payloads", async () => {
   const repository = fakeRepository([
     event,
     { ...event, eventId: "9bea62a2-cc3f-4b5a-a24f-b5f69226583b" },
@@ -130,9 +132,10 @@ test("delivery maps duplicate and blocked outcomes without logging payloads", as
   const service = createErasureDeliveryService({
     repository,
     client: {
+      requestTimeoutMs: 15_000,
       deliver: async (current) =>
         current.eventId === event.eventId
-          ? { kind: "duplicate" as const }
+          ? { kind: "blocked" as const, errorCode: "http_409" }
           : { kind: "blocked" as const, errorCode: "http_422" },
     },
     logger: {
@@ -141,18 +144,19 @@ test("delivery maps duplicate and blocked outcomes without logging payloads", as
     },
     intervalSeconds: 30,
     batchSize: 10,
-    leaseSeconds: 60,
+    leaseSeconds: 120,
     maxBackoffSeconds: 3_600,
     enabled: true,
   });
 
   const summary = await service.runOnce();
 
-  assert.equal(summary.duplicates, 1);
-  assert.equal(summary.blocked, 1);
-  assert.ok(repository.calls.some((call) => call.method === "markDuplicate"));
+  assert.equal(summary.duplicates, 0);
+  assert.equal(summary.blocked, 2);
+  assert.equal(repository.calls.some((call) => call.method === "markDuplicate"), false);
   assert.ok(repository.calls.some((call) => call.method === "markBlocked"));
   assert.deepEqual(errors, [
+    { eventId: event.eventId, errorCode: "http_409" },
     {
       eventId: "9bea62a2-cc3f-4b5a-a24f-b5f69226583b",
       errorCode: "http_422",
@@ -161,10 +165,14 @@ test("delivery maps duplicate and blocked outcomes without logging payloads", as
   assert.equal(JSON.stringify(errors).includes(event.subjectId), false);
 });
 
-function serviceFor(repository: AccountErasureDeliveryRepository, client: VmsErasureClient) {
+function serviceFor(
+  repository: AccountErasureDeliveryRepository,
+  client: Omit<VmsErasureClient, "requestTimeoutMs">,
+  overrides: { enabled?: boolean; stopTimeoutMs?: number; leaseSeconds?: number } = {},
+) {
   return createErasureDeliveryService({
-    repository, client, logger: silentLogger(), intervalSeconds: 30,
-    batchSize: 10, leaseSeconds: 60, maxBackoffSeconds: 3_600, enabled: true,
+    repository, client: { requestTimeoutMs: 15_000, ...client }, logger: silentLogger(), intervalSeconds: 30,
+    batchSize: 10, leaseSeconds: 120, maxBackoffSeconds: 3_600, enabled: true, ...overrides,
   });
 }
 
@@ -258,6 +266,52 @@ test("VMS client signs the Core erasure contract and maps responses", async () =
     audience: "account-erasure",
     currentDate: new Date("2026-08-11T10:00:00.000Z"),
   });
-  assert.equal(verified.protectedHeader.typ, "voting-service+jwt");
+  assert.equal(verified.protectedHeader.typ, "voting-erasure+jwt");
   assert.equal(verified.payload.sub, "core");
+});
+
+test("manual erasure passes are single-flight and shutdown stops new claims", async () => {
+  const repository = fakeRepository([event, { ...event, eventId: randomUUID(), leaseToken: randomUUID() }]);
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const service = serviceFor(repository, { deliver: async () => {
+    started.resolve(); await release.promise; return { kind: "delivered" };
+  } }, { stopTimeoutMs: 10 });
+  const first = service.runOnce(), second = service.runOnce();
+  assert.equal(first, second);
+  await started.promise;
+  await service.stop();
+  release.resolve();
+  assert.equal((await first).delivered, 1);
+  assert.equal(repository.calls.filter((call) => call.method === "claimPending").length, 1);
+  assert.equal((await service.runOnce()).claimed, 0);
+});
+
+test("disabled erasure delivery does not claim even through runOnce", async () => {
+  const repository = fakeRepository([event]);
+  const service = serviceFor(repository, { deliver: async () => { throw new Error("must not send"); } }, { enabled: false });
+  service.start();
+  assert.equal((await service.runOnce()).claimed, 0);
+  assert.deepEqual(repository.calls, []);
+  await service.stop();
+});
+
+test("erasure service rejects a lease that cannot cover HTTP plus completion", () => {
+  assert.throws(() => serviceFor(fakeRepository([]), { deliver: async () => ({ kind: "delivered" }) }, { leaseSeconds: 85 }));
+});
+
+test("real-client signing failure blocks the event without being a transport retry", async () => {
+  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+  let sent = 0;
+  const client = createVmsErasureClient({
+    baseUrl: "http://vms:8000", issuer: "core", requestTimeoutMs: 15_000,
+    privateKeyBase64: Buffer.from(key.export({ format: "pem", type: "pkcs8" })).toString("base64"),
+    now: () => new Date(NaN),
+    fetch: async () => { sent += 1; return new Response(null, { status: 204 }); },
+  });
+  const repository = fakeRepository([event]);
+  const summary = await serviceFor(repository, client).runOnce();
+  assert.equal(sent, 0);
+  assert.equal(summary.blocked, 1);
+  assert.equal(summary.pending, 0);
+  assert.equal(repository.calls.find((call) => call.method === "markBlocked")?.args[1], "erasure_signing_failure");
 });
