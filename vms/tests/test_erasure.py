@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 from fastapi import status
 from httpx import AsyncClient, Response
-from sqlalchemy import select, update
+from sqlalchemy import column, func, select, table, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncWeb3
 from web3.providers import AsyncHTTPProvider
@@ -25,6 +25,7 @@ from app.models import (
     RosterCommitment,
     RosterEntry,
 )
+from app.queries import tombstoned_subjects
 from tests.auth_helpers import (
     ERASURE_PRIVATE_KEY,
     SERVICE_PRIVATE_KEY,
@@ -38,6 +39,25 @@ from tests.contract.loader import load_token, sign
 from tests.payloads import MotionPayload, RosterEntryPayload, open_motion_payload
 
 _ERASURE_TEMPLATE = load_token("erasure")
+
+_ACTIVITY = table(
+    "pg_stat_activity",
+    column("datname"),
+    column("wait_event_type"),
+)
+
+
+async def lock_waits(sessionmaker_factory: async_sessionmaker[AsyncSession]) -> int:
+    async with sessionmaker_factory() as probe:
+        locks = await probe.scalar(
+            select(func.count())
+            .select_from(_ACTIVITY)
+            .where(
+                _ACTIVITY.c.datname == func.current_database(),
+                _ACTIVITY.c.wait_event_type == "Lock",
+            )
+        )
+        return locks or 0
 
 
 class PutErasure(Protocol):
@@ -1436,3 +1456,65 @@ async def test_faithful_reopen_with_erased_coowners_is_idempotent(
     )
     assert r.status_code == status.HTTP_200_OK
     assert r.json()["tx_hash"] == tx_hash
+
+
+@pytest.mark.usefixtures("chain")
+@pytest.mark.xfail(strict=True, raises=AssertionError)
+async def test_erasure_after_the_tombstone_read_clears_the_new_rows(
+    put_erasure: PutErasure,
+    monkeypatch: pytest.MonkeyPatch,
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    subject_1, subject_2, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    erasures: list[asyncio.Task[Response]] = []
+
+    async def read_then_erase(
+        user_ids: list[uuid.UUID], session: AsyncSession
+    ) -> set[uuid.UUID]:
+        found = await tombstoned_subjects(user_ids, session)
+        for subject_id in subject_1, subject_2:
+            erasures.append(
+                asyncio.create_task(
+                    put_erasure(
+                        subject_id=subject_id,
+                        event_id=uuid.uuid4(),
+                    )
+                )
+            )
+
+        async with asyncio.timeout(5):
+            # Postgres sets the lock wait, so an asyncio.Event cannot signal it.
+            while (  # noqa: ASYNC110
+                sum(task.done() for task in erasures)
+                + await lock_waits(sessionmaker_factory)
+                < 2
+            ):
+                await asyncio.sleep(0.01)
+        return found
+
+    monkeypatch.setattr("app.routers.motion.tombstoned_subjects", read_then_erase)
+
+    payload = open_motion_payload(
+        motion,
+        users=(subject_1, subject_2),
+        units=(uuid.uuid4(), uuid.uuid4()),
+    )
+    r_open = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r_open.status_code == status.HTTP_200_OK
+
+    r_erasures = await asyncio.gather(*erasures)
+    assert [r.status_code for r in r_erasures] == [
+        status.HTTP_204_NO_CONTENT,
+        status.HTTP_204_NO_CONTENT,
+    ]
+
+    async with sessionmaker_factory() as checker:
+        rows = (
+            await checker.scalars(
+                select(RosterEntry).where(RosterEntry.motion_id == motion)
+            )
+        ).all()
+        assert [row.user_id for row in rows] == [None, None]
