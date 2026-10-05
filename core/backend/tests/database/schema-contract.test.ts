@@ -77,7 +77,7 @@ const expectedColumnSpecs: Record<string, string> = {
     "id:uuid motion_id:uuid type:motion_command_type " +
     "status:motion_command_status next_attempt_at:timestamptz attempt_count:int4 " +
     "last_error_code:varchar created_at:timestamptz completed_at:timestamptz " +
-    "lease_token:uuid lease_expires_at:timestamptz",
+    "lease_token:uuid lease_expires_at:timestamptz provider_tx_hash:varchar",
   motion_roster_authorizations: "id:uuid roster_unit_id:uuid user_id:uuid",
   motion_roster_snapshots:
     "motion_id:uuid organization_id:uuid passing_threshold:numeric " +

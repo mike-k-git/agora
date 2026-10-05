@@ -410,6 +410,7 @@ model MotionCommand {
   lastErrorCode String?             @map("last_error_code") @db.VarChar(255)
   createdAt     DateTime            @map("created_at") @db.Timestamptz(6)
   completedAt   DateTime?           @map("completed_at") @db.Timestamptz(6)
+  providerTxHash String?            @map("provider_tx_hash") @db.VarChar(255)
   leaseToken    String?             @map("lease_token") @db.Uuid
   leaseExpiresAt DateTime?          @map("lease_expires_at") @db.Timestamptz(6)
   motion        Motion              @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_commands_motion_id_fkey")

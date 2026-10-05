@@ -16,6 +16,7 @@ export type MotionOpenResult =
     };
 
 export interface VmsOpenClient {
+  readonly requestTimeoutMs: number;
   open(snapshot: FrozenMotionOpenSnapshot): Promise<MotionOpenResult>;
 }
 
@@ -99,6 +100,7 @@ export function createVmsOpenClient({
   const url = `${base.href.replace(/\/+$/u, "")}/motions/open`;
 
   return {
+    requestTimeoutMs,
     async open(snapshot) {
       const body = JSON.stringify(serializeMotionOpen(snapshot));
       const issuedAt = Math.floor(now().getTime() / 1_000);

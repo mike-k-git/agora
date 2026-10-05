@@ -13,6 +13,8 @@ It does not authorize runtime delivery activation.
 - [VMS owner decisions](https://github.com/mike-k-git/agora/issues/132#issuecomment-5973479797)
   select option A and clarify insufficient-funds handling for older attempts.
 - [VMS identity-insertion race, #94](https://github.com/mike-k-git/agora/issues/94).
+- [Bounded provider-contention clarification](https://github.com/mike-k-git/agora/issues/94#issuecomment-5983589881)
+  permits transient retryable contention without a Core subject dependency barrier.
 - [Erasure fixtures, #145](https://github.com/mike-k-git/agora/issues/145) and
   [Core classification decisions](https://github.com/mike-k-git/agora/issues/145#issuecomment-5970906844).
 - `RFC.md` I4 and D11 define frozen eligibility and account-erasure ordering.
@@ -156,6 +158,36 @@ does not change a response's wire status/body.
 Pending-state HTTP/frontend presentation and later SEAL/CANCEL consumers need
 their own interface review and fixtures before activation.
 
+### OPEN worker implementation slice
+
+The OPEN worker consumes only the immutable frozen snapshot and records dispatch
+permission immediately before delivery. It is disabled by default and has no
+`index.ts` runtime caller. Each execution slot claims one command immediately;
+manual and scheduled passes share a single-flight guard. Retries use bounded
+exponential backoff with jitter, and shutdown stops new claims with a bounded
+wait for the current request.
+
+Completion takes the motion lock before the command lock and atomically fences
+the attempt observation, command outcome, validated receipt and permitted motion
+transition. Only a current unexpired owner can apply domain/receipt writes. A
+durable CANCEL command suppresses `PUBLISHED` to `OPEN` promotion; a newer closed
+or cancelled motion is not reopened. Cancellation responses preserve Core-owned
+cancellation metadata. The first receipt requires delivered state, remains
+immutable across operator replay, and a contradictory receipt blocks the command.
+Existing commands are not backfilled with fabricated receipts.
+
+Dispatch checks actual remaining lease time against the client's configured HTTP
+budget plus the completion transaction's 5-second acquisition budget, 60-second
+execution budget and a 5-second margin. A 40-second client therefore requires
+more than 110 seconds remaining; the worker's default lease is 120 seconds.
+
+Both retry classes remain OPEN retries. In particular, an attempt recorded as
+`UNRESOLVED` may have an observed `anchor_insufficient_funds` error code. Future
+CANCEL eligibility must inspect individual attempt evidence/error codes rather
+than infer ambiguity from the journal state alone. Non-broadcast evidence for
+one request never clears older ambiguous or legacy attempts. This slice adds no
+CANCEL dispatcher or eligibility guard.
+
 ## 4. Provider-owned OPEN/erasure safety (option A)
 
 ### Why a single worker or expiring lease is insufficient
@@ -240,7 +272,10 @@ activation prerequisite.
 12. Pause an old worker after dispatch permission but before HTTP; resume it after
     a newer attempt succeeds and erasure starts. It must not reintroduce identity.
 13. Multiple OPENs naming one subject, and one OPEN naming several erased subjects,
-    preserve erased identity under #94 while unrelated events progress independently.
+    preserve erased identity under #94. Unrelated events have no Core dependency
+    barrier; bounded provider lock contention may return retryable `503`, and
+    retries progress once contention clears. Provider locks are released before
+    anchoring/network I/O.
 14. A later insufficient-funds/terminal response does not silently settle an older
     ambiguous attempt; provider evidence determines the allowed cancel transition.
 15. Late/operator-replayed OPEN and erasure requests leave frozen units/weights,
