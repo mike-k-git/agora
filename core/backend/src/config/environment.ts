@@ -3,6 +3,12 @@ import { resolve } from "node:path";
 import { config as loadEnvironment } from "dotenv";
 import { z } from "zod";
 
+import {
+  DEFAULT_ERASURE_LEASE_SECONDS,
+  DEFAULT_ERASURE_REQUEST_TIMEOUT_MS,
+  erasureDispatchBudgetSeconds,
+} from "../modules/auth/erasure-delivery-budget";
+
 const workspaceRoot = resolve(__dirname, "../../../..");
 const developmentAccessTokenSecret =
   "EzCXptP8M7Mw+Ae8pXXy4hpxsWsYmguKjhNOq6ELKkg=";
@@ -123,6 +129,10 @@ const environmentSchema = z
       (value) => (value === "" ? undefined : value),
       z.string().min(1).optional(),
     ),
+    VMS_ERASURE_PRIVATE_KEY_BASE64: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
     ERASURE_DELIVERY_ENABLED: booleanEnvironmentVariableSchema.optional(),
     ERASURE_DELIVERY_INTERVAL_SECONDS: z.coerce
       .number()
@@ -141,13 +151,13 @@ const environmentSchema = z
       .int()
       .min(100)
       .max(30_000)
-      .default(5_000),
+      .default(DEFAULT_ERASURE_REQUEST_TIMEOUT_MS),
     ERASURE_DELIVERY_LEASE_SECONDS: z.coerce
       .number()
       .int()
       .min(1)
       .max(86_400)
-      .default(60),
+      .default(DEFAULT_ERASURE_LEASE_SECONDS),
     ERASURE_DELIVERY_MAX_BACKOFF_SECONDS: z.coerce
       .number()
       .int()
@@ -184,10 +194,10 @@ const environmentSchema = z
           message: "is required when ERASURE_DELIVERY_ENABLED is true",
         });
       }
-      if (environment.VMS_SERVICE_PRIVATE_KEY_BASE64 === undefined) {
+      if (environment.VMS_ERASURE_PRIVATE_KEY_BASE64 === undefined) {
         context.addIssue({
           code: "custom",
-          path: ["VMS_SERVICE_PRIVATE_KEY_BASE64"],
+          path: ["VMS_ERASURE_PRIVATE_KEY_BASE64"],
           message:
             "is required when ERASURE_DELIVERY_ENABLED is true",
         });
@@ -195,14 +205,18 @@ const environmentSchema = z
     }
 
     if (
-      environment.ERASURE_DELIVERY_LEASE_SECONDS * 1_000 <
-      environment.ERASURE_DELIVERY_REQUEST_TIMEOUT_MS
+      environment.ERASURE_DELIVERY_ENABLED === true &&
+      Number.isSafeInteger(environment.ERASURE_DELIVERY_REQUEST_TIMEOUT_MS) &&
+      environment.ERASURE_DELIVERY_REQUEST_TIMEOUT_MS >= 100 &&
+      environment.ERASURE_DELIVERY_REQUEST_TIMEOUT_MS <= 30_000 &&
+      environment.ERASURE_DELIVERY_LEASE_SECONDS <=
+      erasureDispatchBudgetSeconds(environment.ERASURE_DELIVERY_REQUEST_TIMEOUT_MS)
     ) {
       context.addIssue({
         code: "custom",
         path: ["ERASURE_DELIVERY_LEASE_SECONDS"],
         message:
-          "must be at least ERASURE_DELIVERY_REQUEST_TIMEOUT_MS",
+          "must cover the HTTP timeout plus completion transaction and margin",
       });
     }
 

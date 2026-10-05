@@ -159,7 +159,7 @@ test("environment requires erasure delivery transport settings when enabled", ()
 
   assert.throws(
     () => parseEnvironment(baseEnvironment),
-    /VMS_URL|VMS_SERVICE_PRIVATE_KEY_BASE64/u,
+    /VMS_URL|VMS_ERASURE_PRIVATE_KEY_BASE64/u,
   );
 
   assert.throws(
@@ -168,11 +168,36 @@ test("environment requires erasure delivery transport settings when enabled", ()
         ...baseEnvironment,
         VMS_URL: "http://vms:8000",
         VMS_SERVICE_PRIVATE_KEY_BASE64: "c2VydmljZS1rZXk=",
+        VMS_ERASURE_PRIVATE_KEY_BASE64: "ZXJhc3VyZS1rZXk=",
         ERASURE_DELIVERY_REQUEST_TIMEOUT_MS: "5000",
         ERASURE_DELIVERY_LEASE_SECONDS: "4",
       }),
     /ERASURE_DELIVERY_LEASE_SECONDS/u,
   );
+  assert.throws(() => parseEnvironment({
+    ...baseEnvironment,
+    VMS_URL: "http://vms:8000",
+    VMS_SERVICE_PRIVATE_KEY_BASE64: "c2VydmljZS1rZXk=",
+  }), /VMS_ERASURE_PRIVATE_KEY_BASE64/u, "the service key is never an erasure fallback");
+  const defaults = parseEnvironment({
+    ...baseEnvironment,
+    VMS_URL: "http://vms:8000",
+    VMS_ERASURE_PRIVATE_KEY_BASE64: "ZXJhc3VyZS1rZXk=",
+  });
+  assert.equal(defaults.ERASURE_DELIVERY_REQUEST_TIMEOUT_MS, 15_000);
+  assert.equal(defaults.ERASURE_DELIVERY_LEASE_SECONDS, 120);
+  for (const leaseSeconds of [15, 85]) {
+    assert.throws(() => parseEnvironment({
+      ...baseEnvironment,
+      VMS_URL: "http://vms:8000",
+      VMS_ERASURE_PRIVATE_KEY_BASE64: "ZXJhc3VyZS1rZXk=",
+      ERASURE_DELIVERY_LEASE_SECONDS: String(leaseSeconds),
+    }), /ERASURE_DELIVERY_LEASE_SECONDS/u);
+  }
+  assert.equal(parseEnvironment({
+    ...baseEnvironment, ERASURE_DELIVERY_ENABLED: "false",
+    ERASURE_DELIVERY_REQUEST_TIMEOUT_MS: "5000", ERASURE_DELIVERY_LEASE_SECONDS: "60",
+  }).ERASURE_DELIVERY_ENABLED, false, "disabled legacy Compose settings remain startup-compatible");
 });
 
 test("lifecycle transactions keep server timeouts authoritative", () => {
