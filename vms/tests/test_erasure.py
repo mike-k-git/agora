@@ -12,8 +12,11 @@ from httpx import AsyncClient, Response
 from sqlalchemy import column, func, select, table, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncWeb3
+from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
+from web3.types import TxReceipt
 
+from app import chain as real_chain
 from app.deps import CHALLENGE_INVALID_TOKEN
 from app.merkle import DECIMAL_QUANT
 from app.models import (
@@ -34,7 +37,7 @@ from tests.auth_helpers import (
     service_token,
     user_token,
 )
-from tests.conftest import MakeTombstone
+from tests.conftest import MakeTombstone, commit_stub
 from tests.contract.loader import load_token, sign
 from tests.payloads import MotionPayload, RosterEntryPayload, open_motion_payload
 
@@ -1586,3 +1589,155 @@ async def test_open_does_not_wait_for_another_open(
             2,
         )
         assert r.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.usefixtures("chain")
+async def test_open_blocked_by_an_erasure_returns_503_and_a_retry_succeeds(
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    client: AsyncClient,
+):
+    motion = uuid.uuid4()
+    payload = open_motion_payload(
+        motion,
+        users=(uuid.uuid4(), uuid.uuid4()),
+        units=(uuid.uuid4(), uuid.uuid4()),
+    )
+
+    async with sessionmaker_factory() as competitor:
+        await lock_tombstones(competitor, exclusive=True)
+        r = await asyncio.wait_for(
+            client.post("/motions/open", json=payload, headers=bearer(service_token())),
+            5,
+        )
+        assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert r.json()["detail"] == "lock is not available"
+
+        motion_row = await competitor.scalar(select(Motion).where(Motion.id == motion))
+        assert motion_row is None
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as checker:
+        motion_row = (
+            await checker.execute(select(Motion).where(Motion.id == motion))
+        ).scalar_one()
+
+
+async def test_erasure_blocked_by_an_open_past_the_bound_returns_503(
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    put_erasure: PutErasure,
+):
+    subject = uuid.uuid4()
+    async with sessionmaker_factory() as competitor:
+        await lock_tombstones(competitor, exclusive=False)
+        r = await asyncio.wait_for(put_erasure(subject_id=subject), 5)
+        assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert r.json()["detail"] == "lock is not available"
+
+    async with sessionmaker_factory() as checker:
+        tombstone_row = (
+            await checker.execute(
+                select(ErasedSubject).where(ErasedSubject.subject_id == subject)
+            )
+        ).scalar_one_or_none()
+        assert tombstone_row is None
+
+
+@pytest.mark.usefixtures("chain")
+async def test_open_waits_for_the_tombstone_lock_without_the_motion_row(
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    motion = uuid.uuid4()
+    payload = open_motion_payload(
+        motion,
+        users=(uuid.uuid4(), uuid.uuid4()),
+        units=(uuid.uuid4(), uuid.uuid4()),
+    )
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as competitor:
+        await lock_tombstones(competitor, exclusive=True)
+        replay_task = asyncio.create_task(
+            client.post("/motions/open", json=payload, headers=bearer(service_token()))
+        )
+
+        async with asyncio.timeout(5):
+            # Postgres sets the lock wait, so an asyncio.Event cannot signal it.
+            while await lock_waits(sessionmaker_factory) != 1:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+
+        async with sessionmaker_factory() as probe:
+            _ = await probe.execute(
+                select(Motion).where(Motion.id == motion).with_for_update(nowait=True)
+            )
+
+    r2 = await replay_task
+    assert r2.status_code == status.HTTP_200_OK
+    assert r.json()["tx_hash"] == r2.json()["tx_hash"]
+
+
+@pytest.mark.usefixtures("chain")
+async def test_erasure_during_anchoring_returns_204(
+    monkeypatch: pytest.MonkeyPatch,
+    put_erasure: PutErasure,
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    subject, subject_unit, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    real_commit: real_chain.Commit = real_chain.commit
+
+    @commit_stub
+    async def erase_during_anchoring(
+        w3: AsyncWeb3[AsyncHTTPProvider],
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: real_chain.Kind,
+        value: bytes,
+        private_key: str,
+        chain_id: int,
+        *,
+        nonce_lock: asyncio.Lock,
+    ) -> TxReceipt:
+        r = await asyncio.wait_for(
+            put_erasure(subject_id=subject, event_id=uuid.uuid4()), 2
+        )
+        assert r.status_code == status.HTTP_204_NO_CONTENT
+        return await real_commit(
+            w3,
+            contract,
+            motion_id,
+            kind,
+            value,
+            private_key,
+            chain_id,
+            nonce_lock=nonce_lock,
+        )
+
+    monkeypatch.setattr(real_chain, "commit", erase_during_anchoring)
+
+    payload = open_motion_payload(
+        motion,
+        users=(subject, uuid.uuid4()),
+        units=(subject_unit, uuid.uuid4()),
+    )
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as checker:
+        roster_row_id = (
+            await checker.execute(
+                select(RosterEntry.user_id).where(RosterEntry.unit_id == subject_unit)
+            )
+        ).scalar_one()
+        assert roster_row_id is None
