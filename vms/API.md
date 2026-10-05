@@ -67,8 +67,17 @@ open or a cast that carries one succeeds, and the engine drops the key.
 The shared motion lookup raises `404 {"detail": "unknown motion"}`. The lookup runs before the body
 of any handler, on every `/motions/{motion_id}/…` route.
 
-A row lock timeout raises `503 {"detail": "lock is not available"}`. Postgres reports the timeout as
-`55P03`. The timeout can occur on `open`, `cast`, `withdraw`, `seal`, `cancel`, and the erasure route.
+A lock timeout raises `503 {"detail": "lock is not available"}`. Postgres reports the timeout as
+`55P03`. The timeout can occur on `open`, `cast`, `withdraw`, `seal`, `cancel`, and the erasure
+route. `lock_timeout` is 3 s. It applies to each lock wait, not to the request.
+
+`open` and the erasure route take one tombstone lock for all subjects, as their first database
+statement. `open` takes it in shared mode, which does not block another `open`. The erasure route
+takes it in exclusive mode and waits for every `open` in progress. `open` releases the lock before
+it anchors.
+
+An erasure waits for the tombstone lock, then for each roster row that another request has locked.
+`open` waits for the tombstone lock, then for the motion row before and after the anchor.
 
 ## Decimal encoding
 
@@ -153,7 +162,7 @@ call, including an idempotent re-open.
 | 409 | `motion is cancelled` | the motion is `cancelled`, and it holds a proof row, or it holds no roster rows, or the chain holds no roster root for it |
 | 500 | `roster_weights_disagree` | the stored roster rows for one unit carry different weights |
 | 500 * | `could not verify roster digest signature` | the engine signed the roster digest and could not recover its own writer address from the signature |
-| 503 | `lock is not available` | row lock timeout |
+| 503 | `lock is not available` | tombstone lock or row lock timeout |
 
 \* This error occurs before the anchor. The engine therefore leaves the motion unanchored, not
 half-committed.
@@ -172,6 +181,10 @@ and the weight. It does not cover the identity.
 
 The engine accepts a `user_id` that it has already erased. It stores the roster identity of that row
 as `NULL`. It logs the open. It does not reject the open.
+
+An erasure that runs during an `open` waits until the `open` commits its roster rows. It then nulls
+them. An `open` that waits for an erasure reads the tombstone after the erasure commits. It stores
+`NULL` for the subject.
 
 ---
 
@@ -519,7 +532,9 @@ token. The route is idempotent on `event_id`.
 | `erasedAt` | string | `YYYY-MM-DDTHH:MM:SS.sssZ`, and a real datetime |
 
 **204**: the engine recorded the erasure, or the request is a replay of the same `event_id` with
-identical fields. On a replay the engine runs the roster nulling again and returns 204.
+identical fields. On a replay the engine runs the roster nulling again and returns 204. After the
+204, the roster rows do not contain the subject id. A later or replayed `open` stores `NULL` for
+the subject.
 
 **Errors:**
 
@@ -533,7 +548,7 @@ identical fields. On a replay the engine runs the roster nulling again and retur
 | 422 | `list` | the shape of `erasedAt` is wrong. `msg` is `Value error, timestamp must be formatted as 2026-08-11T10:00:00.000Z` |
 | 422 | `list` | the shape of `erasedAt` is right and the value is impossible. `msg` is `Value error, timestamp must be valid date time` |
 | 422 | `list` | `type` or `schemaVersion` is wrong, or the body carries an extra field |
-| 503 | `lock is not available` | row lock timeout during the roster nulling |
+| 503 | `lock is not available` | tombstone lock timeout, or row lock timeout during the roster nulling |
 
 The hash-anchored vote survives an erasure. The engine nulls `roster_entry.user_id` only. It does not
 change the unit, the weight of the unit, or any ballot leaf.
@@ -859,6 +874,11 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Version history
 
+- **0.5.0** (amended by #94) – `open` and the erasure route take one tombstone lock. After the 204
+  of an erasure, the roster rows do not contain the subject id. A later `open` stores `NULL` for
+  it. A wait for the tombstone lock can return `503 lock is not available`. A cast and an erasure
+  for one subject with two units on one motion do not deadlock any more. The paths, the bodies and
+  the statuses do not change.
 - **0.5.0** (amended by #135) – An erasure token carries `typ` `voting-erasure+jwt` and is signed
   with its own key. `/openapi.json` names the `ErasureToken` scheme on the erasure route.
   VMS does not start when the erasure policy shares its `typ` or its key with the service
