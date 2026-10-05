@@ -51,6 +51,7 @@ from app.queries import (
     latest_ballot,
     leaf_of,
     lock_motion,
+    lock_tombstones,
     tombstoned_subjects,
     verify_seal,
 )
@@ -140,6 +141,8 @@ async def open_motion(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail="weight mismatch"
         ) from exc
+
+    await lock_tombstones(session, exclusive=False)
 
     _ = await session.execute(
         pg_insert(Motion)

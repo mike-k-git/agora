@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deps import SessionDep, current_erasure_caller
 from app.models import ErasedSubject, RosterEntry
-from app.queries import translate_lock_timeout
+from app.queries import lock_tombstones, translate_lock_timeout
 from app.schemas import AccountErased, LowercaseUUID
 
 router = APIRouter(prefix="/internal/v1/account-erasures", tags=["internal"])
@@ -64,6 +64,8 @@ async def record_erasure(
     body: AccountErased,
     session: SessionDep,
 ):
+    await lock_tombstones(session, exclusive=True)
+
     if await _already_recorded(event_id, body, session):
         with translate_lock_timeout():
             await _clear_roster_identity(body.subject_id, session)

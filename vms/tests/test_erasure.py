@@ -25,7 +25,7 @@ from app.models import (
     RosterCommitment,
     RosterEntry,
 )
-from app.queries import tombstoned_subjects
+from app.queries import lock_tombstones, tombstoned_subjects
 from tests.auth_helpers import (
     ERASURE_PRIVATE_KEY,
     SERVICE_PRIVATE_KEY,
@@ -1459,7 +1459,6 @@ async def test_faithful_reopen_with_erased_coowners_is_idempotent(
 
 
 @pytest.mark.usefixtures("chain")
-@pytest.mark.xfail(strict=True, raises=AssertionError)
 async def test_erasure_after_the_tombstone_read_clears_the_new_rows(
     put_erasure: PutErasure,
     monkeypatch: pytest.MonkeyPatch,
@@ -1518,3 +1517,72 @@ async def test_erasure_after_the_tombstone_read_clears_the_new_rows(
             )
         ).all()
         assert [row.user_id for row in rows] == [None, None]
+
+
+@pytest.mark.usefixtures("chain")
+async def test_open_waits_for_an_erasure_in_progress_and_stores_null(
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    client: AsyncClient,
+):
+    subject_id = uuid.uuid4()
+    subject_unit = uuid.uuid4()
+
+    payload = open_motion_payload(
+        uuid.uuid4(),
+        users=(subject_id, uuid.uuid4()),
+        units=(subject_unit, uuid.uuid4()),
+    )
+
+    async with sessionmaker_factory() as competitor:
+        await lock_tombstones(competitor, exclusive=True)
+        competitor.add(
+            ErasedSubject(
+                subject_id=subject_id,
+                erased_at="2026-08-11T10:00:00.000Z",
+                event_id=uuid.uuid4(),
+                type="core.account-erased.v1",
+                schema_version=1,
+            )
+        )
+        await competitor.flush()
+
+        open_task = asyncio.create_task(
+            client.post("/motions/open", json=payload, headers=bearer(service_token()))
+        )
+        async with asyncio.timeout(5):
+            # Postgres sets the lock wait, so an asyncio.Event cannot signal it.
+            while await lock_waits(sessionmaker_factory) != 1:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+
+        await competitor.commit()
+
+    r = await open_task
+    assert r.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as checker:
+        subject_in_roster = (
+            await checker.execute(
+                select(RosterEntry.user_id).where(RosterEntry.unit_id == subject_unit)
+            )
+        ).scalar_one()
+        assert subject_in_roster is None
+
+
+@pytest.mark.usefixtures("chain")
+async def test_open_does_not_wait_for_another_open(
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    client: AsyncClient,
+):
+    payload = open_motion_payload(
+        uuid.uuid4(),
+        users=(uuid.uuid4(), uuid.uuid4()),
+        units=(uuid.uuid4(), uuid.uuid4()),
+    )
+
+    async with sessionmaker_factory() as competitor:
+        await lock_tombstones(competitor, exclusive=False)
+        r = await asyncio.wait_for(
+            client.post("/motions/open", json=payload, headers=bearer(service_token())),
+            2,
+        )
+        assert r.status_code == status.HTTP_200_OK
