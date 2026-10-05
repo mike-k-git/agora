@@ -67,6 +67,7 @@ async def get_voter_entries(
                     .where(ErasedSubject.subject_id == user_id)
                     .exists(),
                 )
+                .order_by(RosterEntry.unit_id)
                 .with_for_update(read=True)
             )
         ).all()

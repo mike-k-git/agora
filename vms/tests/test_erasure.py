@@ -1741,3 +1741,60 @@ async def test_erasure_during_anchoring_returns_204(
             )
         ).scalar_one()
         assert roster_row_id is None
+
+
+@pytest.mark.usefixtures("chain")
+async def test_cast_and_erasure_of_a_co_owner_do_not_deadlock(
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    put_erasure: PutErasure,
+):
+    subject, motion = uuid.uuid4(), uuid.uuid4()
+    unit_a, unit_b = sorted([uuid.uuid4(), uuid.uuid4()])
+    payload = open_motion_payload(
+        motion_id=motion,
+        users=(subject, subject),
+        units=(unit_b, unit_a),
+    )
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as competitor:
+        _ = await competitor.execute(
+            select(RosterEntry)
+            .where(
+                RosterEntry.motion_id == motion,
+                RosterEntry.user_id == subject,
+                RosterEntry.unit_id == unit_a,
+            )
+            .with_for_update(key_share=True)
+        )
+
+        cast_task = asyncio.create_task(
+            client.post(
+                f"/motions/{motion}/ballots",
+                json={"unit_id": str(unit_a), "choice": "yes"},
+                headers=bearer(user_token(subject)),
+            )
+        )
+
+        async with asyncio.timeout(5):
+            # Postgres sets the lock wait, so an asyncio.Event cannot signal it.
+            while await lock_waits(sessionmaker_factory) != 1:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+
+        erasure_task = asyncio.create_task(put_erasure(subject_id=subject))
+
+        async with asyncio.timeout(5):
+            # Postgres sets the lock wait, so an asyncio.Event cannot signal it.
+            while await lock_waits(sessionmaker_factory) != 2:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+
+    r_cast = await cast_task
+    assert r_cast.status_code in {status.HTTP_201_CREATED, status.HTTP_403_FORBIDDEN}
+
+    r_erasure = await erasure_task
+    assert r_erasure.status_code == status.HTTP_204_NO_CONTENT

@@ -47,6 +47,13 @@ async def _already_recorded(
 
 
 async def _clear_roster_identity(subject_id: uuid.UUID, session: AsyncSession) -> None:
+    # Lock the rows in the order of the cast, so the update cannot deadlock with it.
+    _ = await session.execute(
+        select(RosterEntry.id)
+        .where(RosterEntry.user_id == subject_id)
+        .order_by(RosterEntry.motion_id, RosterEntry.unit_id)
+        .with_for_update(key_share=True)
+    )
     _ = await session.execute(
         update(RosterEntry)
         .where(RosterEntry.user_id == subject_id)
