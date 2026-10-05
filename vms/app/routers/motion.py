@@ -38,7 +38,6 @@ from app.models import (
     BallotEvent,
     Choice,
     Decision,
-    ErasedSubject,
     Motion,
     MotionStatus,
     QuorumBasis,
@@ -52,6 +51,8 @@ from app.queries import (
     latest_ballot,
     leaf_of,
     lock_motion,
+    lock_tombstones,
+    tombstoned_subjects,
     verify_seal,
 )
 from app.schemas import (
@@ -141,6 +142,8 @@ async def open_motion(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail="weight mismatch"
         ) from exc
 
+    await lock_tombstones(session, exclusive=False)
+
     _ = await session.execute(
         pg_insert(Motion)
         .values(
@@ -222,15 +225,7 @@ async def open_motion(
 
     is_new = not roster_entries
 
-    tombstoned = set(
-        (
-            await session.scalars(
-                select(ErasedSubject.subject_id).where(
-                    ErasedSubject.subject_id.in_([e.user_id for e in body.roster])
-                )
-            )
-        ).all()
-    )
+    tombstoned = await tombstoned_subjects([e.user_id for e in body.roster], session)
 
     if not is_new:
         raced = {e.user_id for e in roster_entries if e.user_id in tombstoned}
