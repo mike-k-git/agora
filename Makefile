@@ -12,6 +12,7 @@ NGINX_URL       = https://localhost:8443
 CURL_TLS        = curl --cacert infra/certs/cert.pem
 CERT_SAN        ?= DNS:localhost,IP:127.0.0.1
 PROD_URL        = https://localhost
+SMOKE_RUN       := $(shell date +%s)
 ############## DECLARATIONS ##############
 
 ############## HELPER FUNCTIONS ##############
@@ -381,37 +382,37 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/10] Core backend readiness...\033[0m"
+	@echo "\n\033[33m[1/11] Core backend readiness...\033[0m"
 	@$(CURL_TLS) -sf $(NGINX_URL)/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/10] VMS health...\033[0m"
+	@echo "\n\033[33m[2/11] VMS health...\033[0m"
 	@$(CURL_TLS) -sf $(NGINX_URL)/api/vms/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/10] Elasticsearch cluster health...\033[0m"
+	@echo "\n\033[33m[3/11] Elasticsearch cluster health...\033[0m"
 	@curl -sf http://localhost:9200/_cluster/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — elasticsearch unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/10] Kibana status...\033[0m"
+	@echo "\n\033[33m[4/11] Kibana status...\033[0m"
 	@curl -sf http://localhost:5601/api/status > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — kibana unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/10] Core DB connection...\033[0m"
+	@echo "\n\033[33m[5/11] Core DB connection...\033[0m"
 	@docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[6/10] VMS DB connection...\033[0m"
+	@echo "\n\033[33m[6/11] VMS DB connection...\033[0m"
 	@docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[7/10] Shipped logs in Elasticsearch...\033[0m"
+	@echo "\n\033[33m[7/11] Shipped logs in Elasticsearch...\033[0m"
 	@count=$$(curl -sf 'http://localhost:9200/agora-logs-*/_count' \
 		| python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])' 2>/dev/null \
 		|| echo 0); \
@@ -419,21 +420,26 @@ test-smoke:
 		&& echo "\033[32m  PASS — $$count documents\033[0m" \
 		|| (echo "\033[31m  FAIL — agora-logs-* holds no documents\033[0m" && exit 1)
 
-	@echo "\n\033[33m[8/10] Plaintext redirect...\033[0m"
+	@echo "\n\033[33m[8/11] Plaintext redirect...\033[0m"
 	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:81/)" = "301 $(NGINX_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port 81 does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
 
-	@echo "\n\033[33m[9/10] Vault unsealed...\033[0m"
+	@echo "\n\033[33m[9/11] Vault unsealed...\033[0m"
 	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[10/10] SQL injection blocked...\033[0m"
+	@echo "\n\033[33m[10/11] SQL injection blocked...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' "$(NGINX_URL)/?id=1%27%20OR%20%271%27%3D%271"); \
 		[ "$$code" = "403" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
+
+	@echo "\n\033[33m[11/11] Credentials pass the WAF...\033[0m"
+	@infra/nginx/waf-smoke.sh passwords $(NGINX_URL) $(SMOKE_RUN) \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
 	@echo "\033[32m\n ----- All smoke tests passed! -----\033[0m"
 
