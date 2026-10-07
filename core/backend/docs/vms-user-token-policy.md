@@ -99,7 +99,20 @@ calls the real cast/withdraw functions with a simulated delayed lock boundary an
 asserts their existing post-lock guards reject after close while status stays OPEN.
 That is not a live SQL-lock integration test; the VMS suite's
 `test_expired_token_on_withdraw_returns_401` and `test_expired_token_returns_401`
-in `tests/test_ballot.py` provide the existing actual lock-wait acceptance.
+in `tests/test_ballot.py` prove the expiry recheck after a real lock wait, but
+patch the post-lock leeway to zero. They do not establish acceptance or rejection
+within the production 30-second window.
+
+[VMS issue #161](https://github.com/mike-k-git/agora/issues/161) tracks provider-CI
+coverage of final-window tokens with `exp < iat`, valid tokens within expiry
+leeway, and expiry rejection after lock acquisition using the unchanged
+30-second leeway. Its tests must detect changes to either 29 or 31 seconds.
+#161 must merge before Core registers this signer in runtime.
+
+The optional probe supplies cross-library compatibility evidence for Core's
+`jose` signatures, but imports VMS internals and patches its clock. A provider
+refactor can break that probe without a CI signal; #161 supplies the VMS-owned
+time-logic coverage in provider CI.
 
 Initial verification used Core-generated vectors against the actual VMS source
 at main `63c6313`, built with its existing production Dockerfile: **10 verifier
