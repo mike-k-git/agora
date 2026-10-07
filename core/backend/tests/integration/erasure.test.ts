@@ -161,15 +161,15 @@ test("live Core/VMS erasure preserves frozen artifacts across exact replay and a
     const seal = await request(`/motions/${sealedId}/seal`, await token("service"), "POST");
     assert.equal(seal.status, 200);
     await seal.json();
-    const artifacts = async () => {
-      const tally = await request(`/motions/${sealedId}/tally`, await token("service"));
-      const receipt = await request(`/motions/${sealedId}/receipt/${unitIds[0]}`, await token("service"));
+    const artifacts = async (motionId: string) => {
+      const tally = await request(`/motions/${motionId}/tally`, await token("service"));
+      const receipt = await request(`/motions/${motionId}/receipt/${unitIds[0]}`, await token("service"));
       assert.equal(tally.status, 200); assert.equal(receipt.status, 200);
-      const proof = await observer.query<{ proof: unknown }>("SELECT row_to_json(r) AS proof FROM roster_commitment r WHERE motion_id = $1", [sealedId]);
+      const proof = await observer.query<{ proof: unknown }>("SELECT row_to_json(r) AS proof FROM roster_commitment r WHERE motion_id = $1", [motionId]);
       assert.equal(proof.rowCount, 1);
       return { tally: await tally.json(), receipt: await receipt.json(), proof: proof.rows[0]!.proof };
     };
-    const before = await artifacts();
+    const before = await artifacts(sealedId);
     const frozenPayloads = await Promise.all(commandIds.map(async (commandId, index) => {
       const snapshot = await delivery.getSnapshot({ commandId, motionId: motionIds[index]!, type: "OPEN", attemptCount: 0, leaseToken: randomUUID(), leaseExpiresAt: new Date() });
       assert.ok(snapshot !== null);
@@ -227,12 +227,26 @@ test("live Core/VMS erasure preserves frozen artifacts across exact replay and a
     const forbidden = await request(`/motions/${motionIds[0]}/ballots`, userBearer, "POST", { unit_id: unitIds[0], choice: "no" });
     assert.equal(forbidden.status, 403);
     assert.deepEqual(await forbidden.json(), { detail: "voter is not authorized" });
-    assert.deepEqual(await artifacts(), before, "erasure/replay must preserve roots, proofs, receipts, tally and decision");
+    // The pre-erasure YES must still count when sealing happens after erasure;
+    // the rejected replacement must not change the hash-anchored ballot.
+    const sealedAfterErasureId = motionIds[0]!;
+    const sealAfterErasure = await request(`/motions/${sealedAfterErasureId}/seal`, await token("service"), "POST");
+    assert.equal(sealAfterErasure.status, 200);
+    await sealAfterErasure.json();
+    const afterErasure = await artifacts(sealedAfterErasureId);
+    for (const result of [afterErasure.tally, afterErasure.receipt]) {
+      assert.partialDeepStrictEqual(result, {
+        motion_id: sealedAfterErasureId, outcome: "passed",
+        tally_yes: "1.0000", tally_no: "0.0000", quorum_met: true,
+      });
+    }
+    assert.partialDeepStrictEqual(afterErasure.receipt, { unit_id: unitIds[0], choice: "yes", weight: "1.0000" });
+    assert.deepEqual(await artifacts(sealedId), before, "erasure/replay must preserve roots, proofs, receipts, tally and decision");
     const current = await app.inject({ method: "GET", url: "/auth/me", headers: { authorization: `Bearer ${session.accessToken}` } });
     assert.equal(current.statusCode, 401);
     const refresh = await app.inject({ method: "POST", url: "/auth/refresh", payload: { refreshToken: session.refreshToken } });
     assert.equal(refresh.statusCode, 401);
-    t.diagnostic(`Verified open/sealed/delayed motions ${motionIds.join(", ")} and exact erasure event ${event.id}`);
+    t.diagnostic(`Verified sealed-after-erasure/sealed-before-erasure/delayed motions ${motionIds.join(", ")} and exact erasure event ${event.id}`);
   } finally {
     releaseOpen.resolve();
     await delayedPass?.catch(() => {});

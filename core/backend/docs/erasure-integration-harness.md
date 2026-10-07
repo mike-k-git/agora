@@ -16,7 +16,7 @@ code; infrastructure setup and VMS internals remain with their owners.
   the running image revision or actual mounted checkout as agreed on #151/#152;
   a successful harness does not itself certify deployment provenance.
 - An isolated funded test chain and deployed anchor contract. The test casts
-  ballots and seals one motion, so anchoring must work. Do not point it at a real
+  ballots and seals two motions, so anchoring must work. Do not point it at a real
   governance deployment or a production chain.
 - Three test-only P-256 private keys matching the provider public-key files.
   The user key is used solely by the test to mint provider voter credentials.
@@ -67,9 +67,14 @@ infrastructure. Typecheck is included in `pnpm typecheck` through the existing
 6. Resume the old OPEN and replay all three OPEN payloads. Assert every copied
    subject link is null, all frozen units/weights and Core snapshots remain
    unchanged, and original provider receipts still agree.
-7. Assert the erased subject receives generic provider `403` when casting, Core
-   rejects its old auth/refresh session, and the sealed roots/proofs/receipts/
-   tally/decision remain unchanged.
+7. Assert the erased subject receives generic provider `403` when attempting to
+   replace its pre-erasure YES with NO. Then seal that motion after erasure and
+   assert its tally and unit receipt return `200`, outcome `passed`, YES `1.0000`,
+   NO `0.0000` and quorum met; the receipt retains the original unit, YES choice
+   and weight `1.0000`.
+8. Assert Core rejects the old auth/refresh session and the artifacts of the motion
+   sealed before erasure remain unchanged. Both sealing-before-erasure and
+   sealing-after-erasure preserve the counted ballot.
 
 This harness does not pause VMS **inside** its tombstone-read/roster-write
 transaction. Those deterministic provider orderings and lock-contention/deadlock
@@ -104,3 +109,27 @@ checkout. This is local test evidence, not evidence about another deployment.
 The temporary test orchestration and credentials are outside the repository and
 are removed after verification. The harness itself retains no environment values
 or credentials in source.
+
+## Post-erasure sealing review verification (2026-10-07)
+
+The expanded harness passed against unchanged VMS source inherited from main
+`63c6313`, built with the production Dockerfile, separate fresh PostgreSQL 18
+test databases and a fresh Anvil/Anchors deployment. The three provider
+implementation hashes checked above matched the running container. Synthetic
+user/service/erasure signing keys were generated and retained only in the
+temporary orchestration process memory.
+
+- Live acceptance: **1 passed**, including sealing after erasure and rejected NO
+  replacement: tally and receipt returned `200`, `passed`, YES `1.0000`, NO
+  `0.0000`, quorum met, and the original unit's YES receipt with weight `1.0000`.
+- The existing sealed-before-erasure artifact comparison also passed.
+- Retained-data negative control rejected the second run at the fresh Core
+  database guard.
+- Production/test TypeScript checks, Core migration deployment and schema drift
+  check passed.
+- Standard unit/database suites and full-stack smoke were not rerun for this
+  focused harness-only follow-up; the expanded live acceptance uses real
+  databases, provider HTTP and anchoring.
+
+The isolated containers, database volumes and network were removed after the
+run. This evidence does not authorize activation of another deployment.
