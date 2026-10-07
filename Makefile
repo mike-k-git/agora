@@ -382,37 +382,37 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/11] Core backend readiness...\033[0m"
+	@echo "\n\033[33m[1/12] Core backend readiness...\033[0m"
 	@$(CURL_TLS) -sf $(NGINX_URL)/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/11] VMS health...\033[0m"
+	@echo "\n\033[33m[2/12] VMS health...\033[0m"
 	@$(CURL_TLS) -sf $(NGINX_URL)/api/vms/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/11] Elasticsearch cluster health...\033[0m"
+	@echo "\n\033[33m[3/12] Elasticsearch cluster health...\033[0m"
 	@curl -sf http://localhost:9200/_cluster/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — elasticsearch unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/11] Kibana status...\033[0m"
+	@echo "\n\033[33m[4/12] Kibana status...\033[0m"
 	@curl -sf http://localhost:5601/api/status > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — kibana unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/11] Core DB connection...\033[0m"
+	@echo "\n\033[33m[5/12] Core DB connection...\033[0m"
 	@docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[6/11] VMS DB connection...\033[0m"
+	@echo "\n\033[33m[6/12] VMS DB connection...\033[0m"
 	@docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[7/11] Shipped logs in Elasticsearch...\033[0m"
+	@echo "\n\033[33m[7/12] Shipped logs in Elasticsearch...\033[0m"
 	@count=$$(curl -sf 'http://localhost:9200/agora-logs-*/_count' \
 		| python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])' 2>/dev/null \
 		|| echo 0); \
@@ -420,24 +420,29 @@ test-smoke:
 		&& echo "\033[32m  PASS — $$count documents\033[0m" \
 		|| (echo "\033[31m  FAIL — agora-logs-* holds no documents\033[0m" && exit 1)
 
-	@echo "\n\033[33m[8/11] Plaintext redirect...\033[0m"
+	@echo "\n\033[33m[8/12] Plaintext redirect...\033[0m"
 	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:81/)" = "301 $(NGINX_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port 81 does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
 
-	@echo "\n\033[33m[9/11] Vault unsealed...\033[0m"
+	@echo "\n\033[33m[9/12] Vault unsealed...\033[0m"
 	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[10/11] SQL injection blocked...\033[0m"
+	@echo "\n\033[33m[10/12] SQL injection blocked...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' "$(NGINX_URL)/?id=1%27%20OR%20%271%27%3D%271"); \
 		[ "$$code" = "403" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
-	@echo "\n\033[33m[11/11] Credentials pass the WAF...\033[0m"
+	@echo "\n\033[33m[11/12] Credentials pass the WAF...\033[0m"
 	@infra/nginx/waf-smoke.sh passwords $(NGINX_URL) $(SMOKE_RUN) \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
+
+	@echo "\n\033[33m[12/12] Credentials do not leak...\033[0m"
+	@infra/nginx/waf-smoke.sh leaks $(NGINX_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
@@ -446,46 +451,51 @@ test-smoke:
 test-smoke-prod:
 	@echo "\033[33m\n-- RUNNING PROD SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/7] Frontend over HTTPS...\033[0m"
+	@echo "\n\033[33m[1/8] Frontend over HTTPS...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/); \
 		[ "$$code" = 200 ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/7] Plaintext redirect...\033[0m"
+	@echo "\n\033[33m[2/8] Plaintext redirect...\033[0m"
 	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" = "301 $(PROD_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port 80 does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/7] Closed API routes...\033[0m"
+	@echo "\n\033[33m[3/8] Closed API routes...\033[0m"
 	@core=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/core/health); \
 		vms=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/vms/health); \
 		[ "$$core" = 404 ] && [ "$$vms" = 404 ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return codes $$core and $$vms\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/7] HSTS header...\033[0m"
+	@echo "\n\033[33m[4/8] HSTS header...\033[0m"
 	@$(CURL_TLS) -sI $(PROD_URL)/ | grep -qi '^strict-transport-security:' \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — no HSTS header\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/7] Unknown host rejected...\033[0m"
+	@echo "\n\033[33m[5/8] Unknown host rejected...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' $(PROD_URL)/); \
 		case "$$code" in \
 			000|421) echo "\033[32m  PASS\033[0m" ;; \
 			*) echo "\033[31m  FAIL — return code $$code\033[0m"; exit 1 ;; \
 		esac
 
-	@echo "\n\033[33m[6/7] Vault unsealed...\033[0m"
+	@echo "\n\033[33m[6/8] Vault unsealed...\033[0m"
 	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[7/7] SQL injection blocked...\033[0m"
+	@echo "\n\033[33m[7/8] SQL injection blocked...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' "$(PROD_URL)/?id=1%27%20OR%20%271%27%3D%271"); \
 		[ "$$code" = "403" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
+
+	@echo "\n\033[33m[8/8] Credentials do not leak...\033[0m"
+	@infra/nginx/waf-smoke.sh leaks $(PROD_URL) $(SMOKE_RUN) \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
 	@echo "\033[32m\n ----- All prod smoke tests passed! -----\033[0m"
 
