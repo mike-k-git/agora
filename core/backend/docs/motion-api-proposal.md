@@ -115,9 +115,17 @@ contention remains `503`. These HTTP classifications are proposals, not wired ye
    offer unsupported `ABSTAIN` or silently translate the mock's participating
    abstention into withdrawal. #158 later adds genuine abstention and configurable
    actions through a jointly accepted profile contract. It does not block the
-   legacy journey. Current VMS actions are OPEN-lifecycle gated, not independently
-   committed UTC cutoffs; do not claim that deferred capability. Attendance remains
-   independent of ballot participation.
+   legacy journey. Current VMS actions are OPEN-lifecycle gated and recheck user-token
+   expiry after acquiring the motion lock. Under the overall-close policy accepted
+   on [#158](https://github.com/mike-k-git/agora/issues/158#issuecomment-6040303538),
+   the later Core signer bounds `exp` at or before `closesAt - 30 seconds` and refuses
+   issuance or fresh-token retries at/after the conservatively rounded effective
+   deadline. VMS then rejects cast/withdraw checked after `closesAt`, even if sealing
+   is delayed or fails. This is an authorization-recheck boundary, not a guarantee
+   that database commit finishes before close. This draft/read slice issues no
+   capabilities and activates no ballot path. Independently committed UTC cutoffs
+   and separate action cutoffs remain deferred. Attendance remains independent of
+   ballot participation.
 4. **Selected unit.** Browser/BFF may keep active unit selection in its session, but
    BFF-to-Core ballot requests must name the unit explicitly. Core verifies the
    authenticated account's frozen authorization. It never derives a first unit,
