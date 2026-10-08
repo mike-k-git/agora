@@ -251,6 +251,17 @@ Add a narrow exclusion for a legitimate request to
 `infra/nginx/modsec/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`.
 The Server Action rule in that file is the example.
 
+A valid password, token or session cookie can match a CRS rule. ModSecurity
+3.0.14 cannot redact a matched value. The audit record on stdout would then
+hold the credential. Rules 1000 to 1003 in that file remove the credential
+fields and the raw body from the CRS rules on their routes. Rule 1004 removes
+the `session` cookie and the whole `Cookie` header on every route.
+
+A new credential field in Core or in a Server Action needs an exclusion there
+before it merges. `infra/nginx/waf-smoke.sh` proves the exclusions.
+`make test-smoke` runs it as checks 11 and 12. `make test-smoke-prod` runs its
+leak check as check 8.
+
 **Core migration reports that the database is not empty (`P3005`)**
 
 This can occur only with a disposable Core volume initialized by the earlier
