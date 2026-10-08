@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+          fetch-depth: 0
 
       - name: Synthesize gitignored dev prerequisites
         run: |
@@ -36,6 +37,9 @@ jobs:
 
       - name: Start the vms subgraph
         run: make dev-vms
+
+      - name: Run the revision check
+        run: vms/scripts/revision.sh check
 
       - name: Run the vms suite
         run: make test-vms
