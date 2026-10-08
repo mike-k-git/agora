@@ -18,15 +18,24 @@ fail() {
   exit 1
 }
 
+forms() {
+  local path="$1"
+
+  echo "$path"
+  echo "${path%/*}//${path##*/}"
+  echo "${path%/*}/./${path##*/}"
+  echo "${path%/*}/%2F${path##*/}"
+}
+
 post() {
   local path="$1" body="$2" token="${3:-}"
   if [ -n "$token" ]; then
-    curl --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
+    curl --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
       -H 'Content-Type: application/json' \
       -H "Authorization: Bearer $token" \
       -d "$body" "$base_url$path" || true
   else
-    curl --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
+    curl --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
       -H 'Content-Type: application/json' \
       -d "$body" "$base_url$path" || true
   fi
@@ -39,6 +48,15 @@ cleanup() {
   rm -f "$tmp_body"
 }
 
+post_forms() {
+  local path="$1" body="$2" status="$3" form code
+
+  for form in $(forms "$path"); do
+    code=$(post "$form" "$body")
+    [ "$code" = "$status" ] || fail "form $form" "$code" "body"
+  done
+}
+
 passwords() {
   local values=("x' OR 1=1 --" "_CONF[path]=http://x" "<script>alert(1)</script>" "../../../etc/passwd" ";cat /etc/passwd" "<?php system('id'); ?>" "GET /x HTTP/1.1")
   for v in "${values[@]}"; do
@@ -46,17 +64,15 @@ passwords() {
     [ "$code" = 401 ] || fail "login $v" "$code" "body"
   done
 
-  local token
-  printf -v token '7--%039dA' 0
+  post_forms "/api/core/auth/login" "$(jq -nc --arg e "nobody@example.com" --arg p "$password" '{email: $e, password: $p}')" 401
 
-  code=$(post "/api/core/auth/account-erasure" "$(jq -nc --arg p "$token" '{password: $p}')")
-  [ "$code" = 401 ] || fail "account-erasure $token" "$code" "body"
+  post_forms "/api/core/auth/account-erasure" "$(jq -nc --arg p "$token" '{password: $p}')" 401
 
-  code=$(post "/api/core/auth/refresh" "$(jq -nc --arg r "$token" '{refreshToken: $r}')")
-  [ "$code" = 401 ] || fail "refresh $token" "$code" "body"
+  post_forms "/api/core/auth/logout" "$(jq -nc --arg r "$token" '{refreshToken: $r}')" 204
 
-  code=$(post "/api/core/invites/claim" "$(jq -nc --arg t "$token" '{token: $t}')")
-  [ "$code" = 401 ] || fail "claim $token" "$code" "body"
+  post_forms "/api/core/auth/refresh" "$(jq -nc --arg r "$token" '{refreshToken: $r}')" 401
+
+  post_forms "/api/core/invites/claim" "$(jq -nc --arg t "$token" '{token: $t}')" 401
 
   code=$(post "/api/core/auth/register" "$(jq -nc --arg e "$email" --arg p "$password" '{email: $e, password: $p}')")
   [ "$code" = 201 ] || fail "register" "$code" "body"
@@ -74,13 +90,13 @@ passwords() {
 probe() {
   local path="$1" content_type="$2" body="$3" next_action="${4:-}"
   if [ -n "$next_action" ]; then
-    curl --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
+    curl --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
       -b "$cookies" \
       -H "Content-Type: $content_type" \
       -H "Next-Action: $next_action" \
       -d "$body" "$base_url$path" || true
   else
-    curl --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
+    curl --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
       -b "$cookies" \
       -H "Content-Type: $content_type" \
       -d "$body" "$base_url$path" || true
@@ -88,18 +104,42 @@ probe() {
 }
 
 leaks() {
-  code=$(probe "/api/core/auth/login?probe=A${run_id}&q=1%27%20OR%20%271%27%3D%271" "application/json" \
-    "$(jq -nc --arg e "$email" --arg p "$password" '{email: $e, password: $p}')")
+  local login_body sqli="1%27%20OR%20%271%27%3D%271" markers="A${run_id} B${run_id}"
+  login_body=$(jq -nc --arg e "$email" --arg p "$password" '{email: $e, password: $p}')
+
+  code=$(probe "/api/core/auth/login?probe=A${run_id}&q=${sqli}" "application/json" "$login_body")
   [ "$code" = 403 ] || fail "probe A" "$code" "body"
 
   local array_body
   array_body="$(jq -nc --arg e "$email" --arg p "$password" '[{email: $e, password: $p, passwordConfirmation: $p, inviteCode: $p}]')"
 
-  code=$(probe "/?probe=B${run_id}&q=1%27%20OR%20%271%27%3D%271" "text/plain;charset=UTF-8" "$array_body" "abc123")
+  code=$(probe "/?probe=B${run_id}&q=${sqli}" "text/plain;charset=UTF-8" "$array_body" "abc123")
   [ "$code" = 403 ] || fail "probe B" "$code" "body"
 
+  local n=0 form marker
+  for form in $(forms "/api/core/auth/login"); do
+    if [ "$form" = "/api/core/auth/login" ]; then continue; fi
+    n=$((n + 1))
+    marker="F${n}${run_id}"
+    code=$(probe "${form}?probe=${marker}&q=${sqli}" "application/json" "$login_body")
+    [ "$code" = 403 ] || fail "probe ${marker} ${form}" "$code" "body"
+    markers="${markers} ${marker}"
+  done
+
+  code=$(probe "/api/core/auth//refresh?probe=R${run_id}&q=${sqli}" "application/json" "$(jq -nc --arg r "$token" '{refreshToken: $r}')")
+  [ "$code" = 403 ] || fail "probe R${run_id}" "$code" "body"
+  markers="${markers} R${run_id}"
+
+  code=$(probe "/api/core/auth/x/../login?probe=T${run_id}&q=${sqli}" "application/json" "$login_body")
+  [ "$code" = 403 ] || fail "probe T${run_id}" "$code" "body"
+  markers="${markers} T${run_id}"
+
+  code=$(probe "//api/vms/x?probe=D${run_id}" "text/plain;charset=UTF-8" "_CONF[path]=http://x" "abc123")
+  [ "$code" = 403 ] || fail "probe D${run_id}" "$code" "body"
+  markers="${markers} D${run_id}"
+
   local since=$((run_id - 60))
-  for marker in "A${run_id}" "B${run_id}"; do
+  for marker in $markers; do
     local i=0
     until docker logs --since "$since" "$container" 2>&1 | jq -enR --arg m "$marker" '[inputs | fromjson? | select(.transaction.request.uri | contains($m))] | length > 0' >/dev/null; do
       i=$((i + 1))
@@ -128,6 +168,8 @@ cookies="session=${sentinel}; back=/a/../b"
 tmp_body=$(mktemp)
 email="smoke-${run_id}@example.com"
 password="${sentinel}x' OR 1=1 --"
+token=""
+printf -v token '7--%s%027dA' "$sentinel" 0
 access_token=""
 logged_in=""
 erased=""
