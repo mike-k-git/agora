@@ -25,34 +25,66 @@ git clone --recurse-submodules <repo-url> agora
 cd agora
 cp .env.example .env.dev
 # Open .env.dev and fill in the required values
-openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/user_priv.pem
-openssl ec -in infra/keys/user_priv.pem -pubout -out infra/keys/user_pub.pem
-openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem
-openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.pem
-openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/erasure_priv.pem
-openssl ec -in infra/keys/erasure_priv.pem -pubout -out infra/keys/erasure_pub.pem
-make certs
-make vault-init
+make init
 make dev-detach
 ```
+
+`make init` generates the three signing keypairs (`user`, `service`, `erasure`)
+under `infra/keys/`, base64-encodes each private key into the matching
+`VMS_*_PRIVATE_KEY_BASE64` line in `.env.dev`, generates the TLS certificate
+(`make certs`), and initializes the dev Vault (`make vault-init`). It skips
+generating a keypair that already exists, and it is always safe to run again —
+for example on a machine that already has some of this set up, or after
+deleting one key by hand to rotate it.
+
+VMS verifies each token against its own `*_pub.pem` (already referenced by
+`.env.example`'s `*_TOKEN__PUBLIC_KEY_FILE` entries); Core signs each token with
+the matching `*_priv.pem`. `VMS_USER_PRIVATE_KEY_BASE64` has no caller yet (see
+`core/backend/src/modules/motions/vms-user-token.ts`) — `make init` sets it
+anyway, so the key is already in place once a ballot bridge starts using it.
+
+To do this by hand instead — or to regenerate one key after deleting it —
+generate each pair and re-encode it into `.env.dev`:
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/user_priv.pem
+openssl ec -in infra/keys/user_priv.pem -pubout -out infra/keys/user_pub.pem
+base64 -w0 infra/keys/user_priv.pem   # -> VMS_USER_PRIVATE_KEY_BASE64 in .env.dev
+```
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem
+openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.pem
+base64 -w0 infra/keys/service_priv.pem   # -> VMS_SERVICE_PRIVATE_KEY_BASE64 in .env.dev
+```
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/erasure_priv.pem
+openssl ec -in infra/keys/erasure_priv.pem -pubout -out infra/keys/erasure_pub.pem
+base64 -w0 infra/keys/erasure_priv.pem   # -> VMS_ERASURE_PRIVATE_KEY_BASE64 in .env.dev
+```
+
+The key file on disk is always the source of truth: `make init` skips
+generating a `*_priv.pem` that already exists, but always re-encodes whatever
+is currently on disk into the matching `VMS_*_PRIVATE_KEY_BASE64` line,
+overwriting it — so the variable can never drift from the file. To rotate one
+key without touching the others, delete just that `*_priv.pem` (and its
+`*_pub.pem`) and run `make init` again: it generates a fresh pair and updates
+only that variable.
 
 The certificate is self-signed, so the browser shows a warning on the first visit to
 `https://localhost:8443`. Accept the warning to continue.
 
-By default, `make certs` covers `localhost` and `127.0.0.1` only. Give more names through
-`CERT_SAN`, for example `make certs CERT_SAN=DNS:localhost,IP:127.0.0.1,IP:10.0.0.5`.
-For a certificate from a CA, place it as `infra/certs/cert.pem` and its key as
-`infra/certs/key.pem`.
+By default, `make certs` (and so `make init`) covers `localhost` and `127.0.0.1`
+only. Give more names through `CERT_SAN`, for example
+`make certs CERT_SAN=DNS:localhost,IP:127.0.0.1,IP:10.0.0.5`. For a certificate
+from a CA, place it as `infra/certs/cert.pem` and its key as `infra/certs/key.pem`.
 
 A new name also needs its own entry in `server_name` in `infra/nginx/nginx.conf` and
 `infra/nginx/nginx.prod.conf`.
 
-`make vault-init` starts Vault, initializes it and writes its unseal key. The "Vault"
-section below describes the key.
-
-Regenerate both private and public keys if only `*_pub.pem` are left from the previous
-setup. The erasure token is signed with `erasure_priv.pem`. VMS verifies it
-against `erasure_pub.pem`.
+`make vault-init` (part of `make init`) starts Vault, initializes it and writes
+its unseal key. The "Vault" section below describes the key.
 
 Compose loads tracked development defaults from `.env.example`, then applies
 overrides from `.env.dev`. Explicit shell variables retain their normal highest

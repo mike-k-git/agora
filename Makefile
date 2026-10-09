@@ -80,6 +80,24 @@ check_jq = \
 		exit 1; \
 	fi
 
+generate_dev_key = \
+	if [ -s "infra/keys/$(1)_priv.pem" ]; then \
+		echo "\033[34m >> infra/keys/$(1)_priv.pem already exists, leaving it alone\033[0m"; \
+	else \
+		openssl ecparam -name prime256v1 -genkey -noout -out "infra/keys/$(1)_priv.pem"; \
+		openssl ec -in "infra/keys/$(1)_priv.pem" -pubout -out "infra/keys/$(1)_pub.pem"; \
+		echo "\033[32m >> generated infra/keys/$(1)_priv.pem and $(1)_pub.pem\033[0m"; \
+	fi
+
+fill_dev_key_base64 = \
+	if ! grep -q "^$(2)=" "$(ENV_DEV)" 2>/dev/null; then \
+		echo "\033[31m >> $(2) has no line in $(ENV_DEV); add it from .env.example first\033[0m"; \
+		exit 1; \
+	fi; \
+	value=$$(base64 -w0 "infra/keys/$(1)_priv.pem"); \
+	sed -i "s|^$(2)=.*|$(2)=$$value|" "$(ENV_DEV)"; \
+	echo "\033[32m >> $(2) in $(ENV_DEV) now matches infra/keys/$(1)_priv.pem\033[0m"
+
 remove_dev_vault = \
 	set -e; \
 	command -v jq >/dev/null || { echo "\033[31m >> jq is required to init or reset Vault\033[0m"; exit 1; }; \
@@ -95,6 +113,24 @@ remove_dev_vault = \
 ############## HELPER FUNCTIONS ##############
 
 ############## SETUP TARGETS ##############
+init:
+	$(call check_env,$(ENV_DEV))
+	@if ! command -v openssl >/dev/null 2>&1; then \
+		echo "\033[31m >> OpenSSL is required to generate development keys\033[0m"; \
+		exit 1; \
+	fi
+	@echo "\033[33m\n-- GENERATING DEVELOPMENT KEYS --\033[0m"
+	@$(call generate_dev_key,user)
+	@$(call generate_dev_key,service)
+	@$(call generate_dev_key,erasure)
+	@echo "\033[33m\n-- FILLING SIGNING KEYS INTO $(ENV_DEV) --\033[0m"
+	@$(call fill_dev_key_base64,service,VMS_SERVICE_PRIVATE_KEY_BASE64)
+	@$(call fill_dev_key_base64,erasure,VMS_ERASURE_PRIVATE_KEY_BASE64)
+	@$(call fill_dev_key_base64,user,VMS_USER_PRIVATE_KEY_BASE64)
+	@$(MAKE) --no-print-directory certs
+	@$(MAKE) --no-print-directory vault-init
+	@echo "\033[32m\n ----- Dev environment initialized! Review $(ENV_DEV), then run 'make dev-detach' -----\033[0m"
+
 certs:
 	@echo "\033[33m\n-- GENERATING CERTIFICATE --\033[0m"
 	@openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
@@ -559,6 +595,7 @@ help:
 	@echo "\033[1mAgora — Available targets\033[0m"
 	@echo ""
 	@echo "\033[33mSetup:\033[0m"
+	@echo "  \033[32minit\033[0m              First-time setup: dev keys, cert, Vault (skips what already exists)"
 	@echo "  \033[32mcerts\033[0m             Generate certificate (CERT_SAN=... adds names)"
 	@echo "  \033[32mvault-init\033[0m        Initialize the dev Vault and write its unseal key"
 	@echo "  \033[32mvault-init-prod\033[0m   Initialize the prod Vault and print its unseal key once"
@@ -672,7 +709,7 @@ hooks:
 
 ############## HOOK TARGETS ##############
 
-.PHONY: certs dev dev-detach dev-vms prod prod-vms \
+.PHONY: init certs dev dev-detach dev-vms prod prod-vms \
 				stop clean clean-volumes fclean prune-all \
 				re re-hard \
 				migrate migrate-core migrate-vms migrate-check-vms \
