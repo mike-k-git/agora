@@ -23,6 +23,12 @@ jobs:
           openssl ec -in /tmp/s.pem -pubout -out infra/keys/service_pub.pem
           openssl ecparam -name prime256v1 -genkey -noout -out /tmp/e.pem
           openssl ec -in /tmp/e.pem -pubout -out infra/keys/erasure_pub.pem
+          # Core needs the private half of each signing key too, the same as a
+          # real .env.dev (see `make init`), so its startup validation and
+          # erasure-delivery config checks run against a complete environment.
+          sed -i "s|^VMS_USER_PRIVATE_KEY_BASE64=.*|VMS_USER_PRIVATE_KEY_BASE64=$(base64 -w0 /tmp/u.pem)|" .env.dev
+          sed -i "s|^VMS_SERVICE_PRIVATE_KEY_BASE64=.*|VMS_SERVICE_PRIVATE_KEY_BASE64=$(base64 -w0 /tmp/s.pem)|" .env.dev
+          sed -i "s|^VMS_ERASURE_PRIVATE_KEY_BASE64=.*|VMS_ERASURE_PRIVATE_KEY_BASE64=$(base64 -w0 /tmp/e.pem)|" .env.dev
           make certs
 
       - name: Free disk space for Elasticsearch
