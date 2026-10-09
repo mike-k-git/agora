@@ -28,15 +28,15 @@ forms() {
 }
 
 post() {
-  local path="$1" body="$2" token="${3:-}"
+  local path="$1" body="$2" token="${3:-}" content_type="${4:-application/json}"
   if [ -n "$token" ]; then
     curl --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
-      -H 'Content-Type: application/json' \
+      -H "Content-Type: ${content_type}" \
       -H "Authorization: Bearer $token" \
       -d "$body" "$base_url$path" || true
   else
     curl --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
-      -H 'Content-Type: application/json' \
+      -H "Content-Type: ${content_type}" \
       -d "$body" "$base_url$path" || true
   fi
 }
@@ -49,11 +49,16 @@ cleanup() {
 }
 
 post_forms() {
-  local path="$1" body="$2" status="$3" form code
+  local path="$1" body="$2" status="$3" form code type
 
   for form in $(forms "$path"); do
     code=$(post "$form" "$body")
     [ "$code" = "$status" ] || fail "form $form" "$code" "body"
+  done
+
+  for type in "${types[@]}"; do
+    code=$(post "$path" "$body" "" "$type")
+    [ "$code" = "$status" ] || fail "type $type $path" "$code" "body"
   done
 }
 
@@ -74,7 +79,7 @@ passwords() {
 
   post_forms "/api/core/invites/claim" "$(jq -nc --arg t "$token" '{token: $t}')" 401
 
-  code=$(post "/api/core/auth/register" "$(jq -nc --arg e "$email" --arg p "$password" '{email: $e, password: $p}')")
+  code=$(post "/api/core/auth/register" "$(jq -nc --arg e "$email" --arg p "$password" '{email: $e, password: $p}')" "" "${types[1]}")
   [ "$code" = 201 ] || fail "register" "$code" "body"
 
   code=$(post "/api/core/auth/login" "$(jq -nc --arg e "$email" --arg p "$password" '{email: $e, password: $p}')")
@@ -116,7 +121,7 @@ leaks() {
   code=$(probe "/?probe=B${run_id}&q=${sqli}" "text/plain;charset=UTF-8" "$array_body" "abc123")
   [ "$code" = 403 ] || fail "probe B" "$code" "body"
 
-  local n=0 form marker
+  local n=0 form marker type
   for form in $(forms "/api/core/auth/login"); do
     if [ "$form" = "/api/core/auth/login" ]; then continue; fi
     n=$((n + 1))
@@ -137,6 +142,15 @@ leaks() {
   code=$(probe "//api/vms/x?probe=D${run_id}" "text/plain;charset=UTF-8" "_CONF[path]=http://x" "abc123")
   [ "$code" = 403 ] || fail "probe D${run_id}" "$code" "body"
   markers="${markers} D${run_id}"
+
+  n=0
+  for type in "${types[@]}"; do
+    n=$((n + 1))
+    marker="H${n}${run_id}"
+    code=$(probe "/api/core/auth/login?probe=${marker}&q=${sqli}" "$type" "$login_body")
+    [ "$code" = 403 ] || fail "probe ${marker} ${type}" "$code" "body"
+    markers="${markers} ${marker}"
+  done
 
   local since=$((run_id - 60))
   for marker in $markers; do
@@ -170,6 +184,7 @@ email="smoke-${run_id}@example.com"
 password="${sentinel}x' OR 1=1 --"
 token=""
 printf -v token '7--%s%027dA' "$sentinel" 0
+types=($'application/json\t;charset=utf-8' "application/json ; charset=utf-8")
 access_token=""
 logged_in=""
 erased=""
