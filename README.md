@@ -252,10 +252,15 @@ Add a narrow exclusion for a legitimate request to
 The Server Action rule in that file is the example.
 
 A valid password, token or session cookie can match a CRS rule. ModSecurity
-3.0.14 cannot redact a matched value. The audit record on stdout would then
-hold the credential. Rules 1000 to 1003 in that file remove the credential
-fields and the raw body from the CRS rules on their routes. Rule 1004 removes
-the `session` cookie and the whole `Cookie` header on every route.
+3.0.14 cannot redact a matched value. Without an exclusion, the audit record
+on stdout holds the credential. Rules 1000 to 1003 in that file remove the
+credential fields and the raw body from the CRS rules on their routes. Rule
+1004 removes the `session` cookie and the whole `Cookie` header on every
+route.
+
+Rules 1000 to 1003 normalize the path as nginx does, so they match the path
+that Core receives. Rules 1001 to 1003 also accept a space or a tab before the
+`;` of `application/json`, as Core does.
 
 A new credential field in Core or in a Server Action needs an exclusion there
 before it merges. `infra/nginx/waf-smoke.sh` proves the exclusions.
