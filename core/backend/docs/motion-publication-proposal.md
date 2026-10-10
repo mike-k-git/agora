@@ -22,6 +22,9 @@ changes retain their respective owners and require explicit agreement.
 - `src/modules/motions/repository.ts`, `delivery-repository.ts` and
   `src/modules/memberships/coordination.ts`: existing freeze/delivery lock order.
 - `core/backend/docs/vms-delivery-design.md`: durable handoff and ambiguity rules.
+- `core/backend/docs/motion-publication-analysis.md`: preparation analysis of lock
+  paths, legacy/fixture hazards and the future acceptance mapping; not approval
+  of the proposed implementation.
 - [#155](https://github.com/mike-k-git/agora/issues/155): later OPEN activation
   prerequisite. #158 profiles and #161 signer registration are separate work.
 
