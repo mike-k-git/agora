@@ -6,7 +6,7 @@ ENV_DEFAULTS    = .env.example
 ENV_DEV         = .env.dev
 ENV_PROD        = .env.prod
 DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file $(ENV_DEFAULTS) --env-file $(ENV_DEV)
-DC_PROD         = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
+DC_PROD         = BUILDX_GIT_LABELS=0 VMS_REVISION=$$(vms/scripts/revision.sh describe vms) docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
 EXEC_FLAGS      ?=
 NGINX_URL       = https://localhost:8443
 CURL_TLS        = curl --cacert infra/certs/cert.pem

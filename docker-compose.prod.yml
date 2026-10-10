@@ -50,6 +50,8 @@ services:
   vms:
     build:
       dockerfile: Dockerfile.prod
+      args:
+        - REVISION=${VMS_REVISION:-unknown}
     restart: unless-stopped
     # One worker per anchor wallet: app.state.nonce_lock is an asyncio.Lock and
     # does not span processes, so two workers sharing ANCHOR_WALLET_PRIVATE_KEY
@@ -62,6 +64,8 @@ services:
   vms-migrate:
     build:
       dockerfile: Dockerfile.prod
+      args:
+        - REVISION=${VMS_REVISION:-unknown}
 
   elasticsearch:
     environment:
