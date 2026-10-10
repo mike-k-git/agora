@@ -1,0 +1,105 @@
+import { z } from "zod";
+
+export const RECOVERY_REASON_CODES = [
+  "configuration_repaired", "provider_recovered", "provider_restore", "legacy_erasure_repair",
+] as const;
+
+export interface RecoveryActor { uid: number; gid: number }
+export interface RecoveryTarget { kind: "open" | "erasure"; jobId: string }
+export interface RecoveryRequest extends RecoveryTarget {
+  action: "requeue" | "replay-erasure";
+  requestId: string;
+  expectedStatus: "blocked" | "delivered" | "duplicate";
+  expectedAttemptCount: number;
+  reasonCode: typeof RECOVERY_REASON_CODES[number];
+}
+export interface RecoveryInspection extends RecoveryTarget {
+  status: "pending" | "blocked" | "delivered" | "duplicate";
+  attemptCount: number;
+  lastErrorCode: string | null;
+  leaseActive: boolean;
+  leasePresent: boolean;
+  leaseExpiresAt: Date | null;
+  nextAttemptAt: Date;
+  providerReceiptRecorded: boolean;
+  dispatchingAttemptCount: number;
+  unresolvedAttemptCount: number;
+  legacyAttemptCount: number;
+}
+export interface RecoveryResult extends RecoveryTarget {
+  requestId: string;
+  action: RecoveryRequest["action"];
+  requeuedAt: Date;
+  alreadyApplied: boolean;
+}
+export interface RecoveryRepository {
+  inspect(target: RecoveryTarget): Promise<RecoveryInspection>;
+  recover(request: RecoveryRequest, actor: RecoveryActor): Promise<RecoveryResult>;
+}
+
+export class InvalidRecoveryInputError extends Error {
+  constructor() { super("Invalid delivery recovery input"); this.name = "InvalidRecoveryInputError"; }
+}
+export class RecoveryRefusedError extends Error {
+  constructor(readonly code: "not_found" | "unsupported_job" | "state_changed" | "request_conflict" | "lease_present") {
+    super("Delivery recovery was refused"); this.name = "RecoveryRefusedError";
+  }
+}
+
+const deliveryErrorCodes = new Set([
+  "transport_failure", "response_transport_failure", "delivery_failure", "lock_unavailable",
+  "invalid_erasure_response", "invalid_erasure_event", "erasure_signing_failure",
+  "invalid_open_response", "invalid_open_claim", "invalid_open_motion_state",
+  "missing_open_snapshot", "open_delivery_failure", "open_receipt_conflict", "open_lifecycle_conflict",
+  "different_parameters", "different_roster", "motion_cancelled", "cancelled_during_anchoring",
+  "chain_commitment_mismatch", "proof_commitment_mismatch", "anchoring_incomplete", "anchor_insufficient_funds",
+]);
+
+export function sanitizeRecoveryErrorCode(code: string | null): string | null {
+  // Identifier-shaped legacy text can still contain an account name. Only
+  // recognized consumer codes and HTTP status identifiers reach the terminal.
+  return code !== null && (deliveryErrorCodes.has(code) || /^http_[1-5][0-9]{2}$/u.test(code)) ? code : null;
+}
+
+const count = z.number().int().min(0).max(2_147_483_647);
+const targetSchema = z.strictObject({ kind: z.enum(["open", "erasure"]), jobId: z.uuid().transform((id) => id.toLowerCase()) });
+const requestSchema = targetSchema.extend({
+  action: z.enum(["requeue", "replay-erasure"]),
+  requestId: z.uuid().transform((id) => id.toLowerCase()),
+  expectedStatus: z.enum(["blocked", "delivered", "duplicate"]),
+  expectedAttemptCount: count,
+  reasonCode: z.enum(RECOVERY_REASON_CODES),
+}).refine((value) => value.action === "requeue"
+  ? value.expectedStatus === "blocked" && ["configuration_repaired", "provider_recovered"].includes(value.reasonCode)
+  : value.kind === "erasure" && ["delivered", "duplicate"].includes(value.expectedStatus)
+    && ["provider_restore", "legacy_erasure_repair"].includes(value.reasonCode));
+const actorSchema = z.strictObject({ uid: count, gid: count });
+
+export function parseRecoveryTarget(input: unknown): RecoveryTarget {
+  const parsed = targetSchema.safeParse(input);
+  if (!parsed.success) throw new InvalidRecoveryInputError();
+  return parsed.data;
+}
+
+export function parseRecoveryRequest(input: unknown): RecoveryRequest {
+  const parsed = requestSchema.safeParse(input);
+  if (!parsed.success) throw new InvalidRecoveryInputError();
+  return parsed.data;
+}
+
+export function parseRecoveryActor(input: unknown): RecoveryActor {
+  const parsed = actorSchema.safeParse(input);
+  if (!parsed.success) throw new InvalidRecoveryInputError();
+  return parsed.data;
+}
+
+export function createRecoveryService(repository: RecoveryRepository) {
+  return {
+    inspect(input: unknown): Promise<RecoveryInspection> {
+      return repository.inspect(parseRecoveryTarget(input));
+    },
+    recover(input: unknown, executionContext: unknown): Promise<RecoveryResult> {
+      return repository.recover(parseRecoveryRequest(input), parseRecoveryActor(executionContext));
+    },
+  };
+}

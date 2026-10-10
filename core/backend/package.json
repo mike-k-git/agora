@@ -16,6 +16,7 @@
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "start": "node dist/index.js",
+    "recovery": "node dist/commands/outbox-recovery.js",
     "test": "tsx --test --test-concurrency=1 tests/api/*.test.ts",
     "test:db": "prisma generate && tsx --test --test-concurrency=1 tests/database/*.test.ts",
     "test:erasure-integration": "prisma generate && tsx --test --test-concurrency=1 tests/integration/erasure.test.ts",

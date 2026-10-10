@@ -174,6 +174,7 @@ model AccountErasureDelivery {
   leaseExpiresAt DateTime?                    @map("lease_expires_at") @db.Timestamptz(6)
   event          AccountErasureEvent          @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "account_erasure_deliveries_event_id_fkey")
   attempts       DeliveryAttempt[]
+  recoveryRequests DeliveryRecoveryRequest[]
 
   @@index([status, nextAttemptAt, eventId], map: "account_erasure_deliveries_status_next_attempt_event_id_idx")
   @@map("account_erasure_deliveries")
@@ -415,6 +416,7 @@ model MotionCommand {
   leaseExpiresAt DateTime?          @map("lease_expires_at") @db.Timestamptz(6)
   motion        Motion              @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_commands_motion_id_fkey")
   attempts      DeliveryAttempt[]
+  recoveryRequests DeliveryRecoveryRequest[]
 
   @@unique([motionId, type], map: "motion_commands_motion_id_type_key")
   @@index([status, nextAttemptAt, id], map: "motion_commands_status_next_attempt_id_idx")
@@ -439,6 +441,25 @@ model DeliveryAttempt {
   @@index([motionCommandId, createdAt], map: "delivery_attempts_motion_created_idx")
   @@index([erasureEventId, createdAt], map: "delivery_attempts_erasure_created_idx")
   @@map("delivery_attempts")
+}
+
+model DeliveryRecoveryRequest {
+  id                   String                 @id @db.Uuid
+  motionCommandId      String?                @map("motion_command_id") @db.Uuid
+  erasureEventId       String?                @map("erasure_event_id") @db.Uuid
+  action               String                 @db.VarChar(32)
+  reasonCode           String                 @map("reason_code") @db.VarChar(64)
+  actorUid             Int                    @map("actor_uid")
+  actorGid             Int                    @map("actor_gid")
+  previousStatus       String                 @map("previous_status") @db.VarChar(16)
+  previousAttemptCount Int                    @map("previous_attempt_count")
+  createdAt            DateTime               @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  motionCommand        MotionCommand?         @relation(fields: [motionCommandId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "delivery_recovery_requests_motion_command_id_fkey")
+  erasureDelivery      AccountErasureDelivery? @relation(fields: [erasureEventId], references: [eventId], onDelete: NoAction, onUpdate: NoAction, map: "delivery_recovery_requests_erasure_event_id_fkey")
+
+  @@index([motionCommandId, createdAt], map: "delivery_recovery_requests_motion_created_idx")
+  @@index([erasureEventId, createdAt], map: "delivery_recovery_requests_erasure_created_idx")
+  @@map("delivery_recovery_requests")
 }
 
 model Clause {
