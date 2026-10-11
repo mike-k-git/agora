@@ -1,9 +1,11 @@
 # Legacy Core motion publication proposal — #168 / #132
 
 **Status: proposal for interface/lifecycle review, not an accepted contract or
-implementation.** Core accepts the direction below. Oleksandr's consumer
-agreement and the RFC-owner decisions remain outstanding. This document alone
-authorizes no migration, handler registration or worker activation.
+implementation.** Core accepts the direction below. Mikhail confirmed D1's
+synchronous preparation, this slice's I1 scope and the opening boundary. The
+broader I1 exceptions on #170, journal integration and Oleksandr's consumer
+agreement remain outstanding. This document alone authorizes no migration,
+handler registration or worker activation.
 
 ## Purpose, ownership and references
 
@@ -13,6 +15,11 @@ scope is `core/backend/**`. Frontend/BFF, VMS, infrastructure and shared contrac
 changes retain their respective owners and require explicit agreement.
 
 - [#168](https://github.com/mike-k-git/agora/issues/168): this focused slice.
+- [#170](https://github.com/mike-k-git/agora/issues/170): motion lifecycle journal;
+  [Core's response](https://github.com/mike-k-git/agora/issues/170#issuecomment-6112046305)
+  selects its publication transition as canonical evidence.
+- [Mikhail's #169 review](https://github.com/mike-k-git/agora/pull/169#pullrequestreview-5482833974):
+  synchronous preparation, I1 scope and legacy-compatible opening confirmation.
 - [#132](https://github.com/mike-k-git/agora/issues/132): legacy voting integration.
 - [#157](https://github.com/mike-k-git/agora/issues/157) and
   [#159](https://github.com/mike-k-git/agora/pull/159): draft/read API candidate;
@@ -31,6 +38,9 @@ changes retain their respective owners and require explicit agreement.
 Publication selects no roster, issues no voting capability and contacts no VMS.
 The later opening boundary still freezes actual eligibility and enqueues OPEN;
 verified, fenced provider success may then promote Core to OPEN.
+Keep freeze's existing PUBLISHED check unchanged. A legacy PUBLISHED motion
+without publication evidence must remain eligible for that existing freeze path;
+publication-history availability is not an additional opening prerequisite.
 
 ## Core-approved direction
 
@@ -39,8 +49,10 @@ verified, fenced provider success may then promote Core to OPEN.
    following D1/D14 rather than claiming a notification that has not been stored.
 3. At the post-lock database-clock validation boundary require
    `publishedAt < opensAt < closesAt`. There is no fixed minimum reading interval.
-4. Record one immutable publication event per motion; its timestamp is the source
-   of `publishedAt`. Never infer it from mutable `updatedAt` or draft creation.
+4. Use the append-only lifecycle journal's DRAFT → PUBLISHED row as the one
+   canonical publication record per motion, replacing the separate publication
+   event/table proposed originally. Its timestamp is the source of `publishedAt`;
+   never infer it from mutable `updatedAt` or draft creation.
 5. Notify eligible, active memberships, including co-owners. This is narrower
    than the mock's organization-wide broadcast and needs frontend acceptance.
 
@@ -83,7 +95,7 @@ indistinguishable from missing ones. A storage failure never returns success.
 
 ### Replay and lifecycle advancement
 
-- An authorized retry while PUBLISHED, with an existing publication event,
+- An authorized retry while PUBLISHED, with an existing publication journal row,
   returns `200` without changing any row or generating more notices. Reauthorize
   the current actor; prior success is not a reusable authorization grant.
 - A replay does not revalidate the original publication against today's clock.
@@ -93,8 +105,8 @@ indistinguishable from missing ones. A storage failure never returns success.
   `409`, never a transition back to PUBLISHED. Following an ambiguous response,
   the caller reads current motion metadata and its stored publication time.
   This reconciles earlier publication without permitting republication.
-- Legacy PUBLISHED records without an event are not republished or assigned an
-  invented timestamp. Candidate handling is `409`; authorized reads represent
+- Legacy PUBLISHED records without publication evidence are not republished or
+  assigned an invented timestamp. Candidate handling is `409`; authorized reads represent
   unknown publication time truthfully. Confirm this compatibility behavior.
 
 This operation is repeat-safe by stable motion identity. Draft creation remains
@@ -112,7 +124,7 @@ trimming/repairing existing stored content during publication.
 
 Sample the database clock after candidate account selection, lock waits and
 authority checks. Select final eligible recipients at that sampling boundary,
-validate the future window and use that same timestamp for the publication event.
+validate the future window and use that same timestamp for its journal record.
 The implementation must prove its candidate account lock set is complete for
 that time.
 
@@ -124,14 +136,23 @@ reading period would need a separately agreed policy.
 
 ## Proposed persistence and compatibility
 
-Add a Core-owned append-only `motion_publications` record keyed uniquely by motion
-ID, with publishing actor UUID and database timestamp. Preserve the pseudonymous
-actor link through normal D11 erasure like existing governance attribution; do
-not copy account names or credentials. Read `publishedAt` from this evidence.
+Use #170's Core-owned append-only lifecycle journal rather than adding a separate
+`motion_publications` table. The DRAFT → PUBLISHED row contains motion identity,
+old/new status, authenticated publishing actor UUID and database timestamp.
+Preserve the pseudonymous actor link through normal D11 erasure like existing
+governance attribution; do not copy account names or credentials. Project
+`publishedAt` from that row. Worker-driven journal rows have an empty actor.
 
-Link newly generated publication notices to that event and enforce uniqueness
-per **publication + recipient membership** at the database boundary. The exact
-table/column names and migration are to be finalized before implementation.
+Enforce one publication transition per motion. Link newly generated notices to
+that specific transition and enforce uniqueness per **publication journal row +
+recipient membership**. References must identify the same motion's publication
+transition, not an arbitrary OPEN/cancellation or another motion's journal row.
+The exact schema, constraints and insertion mechanism require integration review.
+
+The status change, its one journal row and fanout commit atomically. A failed
+journal/notice insert rolls the publication back. Replays and updates with no
+actual status change append no transition row. Later lifecycle records do not
+replace the original publication time or regenerate publication notices.
 
 Enforce I3 on stored motion organization, content, vote type, passing/quorum
 policy, schedule and clause/attachment references. Prevent a return to an editable
@@ -140,24 +161,32 @@ and existing delivery operations must remain usable; publication evidence itself
 cannot be edited or deleted through ordinary writes.
 
 Migration acceptance must cover existing nullable/legacy motion and notification
-rows without fabricating events, timestamps or actors. Protect already-published
+rows without fabricating transitions, timestamps or actors. Protect already-published
 content as it stands; do not silently fill historical nulls or overwrite user
 data. New publication writes must establish complete evidence and fanout. Existing
 tests/seed helpers that insert PUBLISHED motions directly need an explicit
 compatibility treatment rather than a bypass in production protections.
 
-### RFC interpretation to confirm
+### Confirmed interpretation and remaining I1 gate
 
-The recommended operation performs preparation synchronously inside one bounded
-transaction, with no separately committed preparation job or IN_PROGRESS period.
-Confirm how this maps to D1's DRAFT → IN_PROGRESS → PUBLISHED sequence before
-choosing the SQL transitions or registering the operation.
+Mikhail confirmed that the transaction itself is D1's IN_PROGRESS preparation
+step. This slice can use one DRAFT → PUBLISHED update, with no separately
+committed IN_PROGRESS period. Retain the enum for later asynchronous preparation;
+no D1 RFC amendment is required for this synchronous interpretation.
 
-Also confirm the relationship to I1: existing Core updates lifecycle fields in
-place; this slice adds append-only publication evidence and frozen content, not
-a complete journal of every earlier draft edit and every future lifecycle change.
-It must not claim that broader audit work is already implemented or silently
-amend the shared RFC.
+He also confirmed that this slice adds publication evidence and frozen content,
+not full historical coverage. The preexisting mutable-lifecycle I1 gap is tracked
+by #170 and does not block the publication slice on its own. #170 proposes a
+general status journal plus explicit draft/lifecycle-field exceptions to I1;
+Eduardo's agreement on those exceptions/RFC wording remains required.
+
+Core selects one canonical journal-backed publication record. Prefer landing the
+journal foundation first so #168 does not create a second evidence source. This
+is a sequencing preference, not a claim that the slices cannot be reviewed or
+progress independently. Agree the schema/merge-order integration before writing
+either implementation; migration must not invent missing history. If publication
+lands first, reconcile its genuine evidence/notice references explicitly without
+discarding it or synthesizing unknown legacy transitions.
 
 ## Notification audience and read-model review
 
@@ -197,11 +226,12 @@ Candidate sequence:
    actual admin relation under its shared row lock; determine final recipients
    from the locked state and final temporal sampling boundary.
 5. Revalidate stored content/window and applicable publication/replay state.
-6. Commit publication state, event and duplicate-safe notification fanout together.
+6. Commit the single DRAFT → PUBLISHED update, its journal row and duplicate-safe
+   notification fanout together.
 
 Keep all waits bounded by existing Core transaction/server timeout policy. No
 transaction or account lock spans network/chain work. Failure to create any
-required event/notice rolls the entire publication back.
+required journal/notice rolls the entire publication back.
 
 Review the complete graph against freeze, membership mutation, queued erasure,
 admin revocation and delivery completion. Freeze already takes organization →
@@ -216,14 +246,17 @@ that wait graph, not just uncontended lock order.
 | --- | --- |
 | Resident, foreign admin, missing/invalid authority | Uniform refusal; no content/existence disclosure |
 | Actor erased/admin revoked before or during wait | Fresh authority check; no stale publication |
-| Concurrent publication | One event and notice set; truthful no-op replay |
+| Concurrent publication | One publication journal row and notice set; truthful no-op replay |
 | Replay after dates become historical | Preserve original evidence/notices; no new window or recipients |
 | OPEN/terminal or legacy unknown publication | Explicit agreed conflict/read-back behavior; no reopening or invented time |
 | Missing/invalid stored content/policy/window | No partial publication or silent repair |
 | Co-owners, tenant fallback, temporal/erased memberships | Correct reviewed recipient set and duplicate-safe rows |
 | Membership starts/end changes while locks wait | Complete sorted account lock set and final-time eligibility |
 | Empty audience at publication | No fabricated eligibility; later freeze still validates roster |
-| Event/notification/storage failure | Complete transaction rollback; no success/announcement |
+| Journal/notification/storage failure | Complete transaction rollback; no success/announcement |
+| No actual status change or publication replay | No extra journal row or notification |
+| Legacy PUBLISHED without publication evidence | Existing freeze remains available; no fabricated history or extra opening gate |
+| Publication notice link | Same motion's publication journal row; no arbitrary transition reference |
 | Published-field edit or return-to-draft attempt | Rejected by service and database protections |
 | Freeze/queued erasure/admin revocation/completion races | Bounded waits and correct serial outcome without deadlock |
 | Legacy records, migration and seed fixtures | Preserved history; no forged metadata or production bypass |
@@ -234,10 +267,11 @@ that wait graph, not just uncontended lock order.
 1. Record decisions on #168 or the docs-only proposal PR.
 2. Oleksandr accepts endpoint/DTO/error/replay behavior and notification
    audience, multi-membership/read-state presentation and consumer path.
-3. Mikhail/RFC owners confirm synchronous preparation/I1 interpretation and the
-   unchanged opening-time freeze/provider boundary. Any shared amendment requires
-   its own authorized review; this Core-owned note is not such an amendment.
-4. Finalize the additive Core migration and legacy/fixture rollout plan, then
+3. Record Mikhail's confirmed D1/I1-scope/opening answers. Resolve #170's I1
+   exceptions with Eduardo and finalize journal/publication integration. Any shared
+   amendment requires its own authorized review; this note does not amend the RFC.
+4. Prefer the focused journal foundation first, then finalize the additive Core
+   publication/fanout migration and legacy/fixture rollout plan. Next,
    implement transaction/service/database protections on a focused Core branch.
    Reuse #159's accepted foundation after merge or through a reviewed stack.
 5. Run focused domain/concurrency/schema checks, then `make test-core`,
