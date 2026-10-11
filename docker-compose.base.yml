@@ -176,6 +176,7 @@ services:
       context: ./vms
     environment:
       - DATABASE_URL=${VMS_MIGRATE_DATABASE_URL}
+      - APP_DB_USER=${VMS_APP_DB_USER}
     depends_on:
       vms-db:
         condition: service_healthy
