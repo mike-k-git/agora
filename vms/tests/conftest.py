@@ -1,5 +1,7 @@
 import asyncio
 import os
+import subprocess
+import sys
 import uuid
 from collections.abc import AsyncIterator
 from decimal import Decimal
@@ -9,6 +11,7 @@ from typing import Protocol
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import URL, make_url, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -38,22 +41,53 @@ from tests.auth_helpers import (
 from tests.payloads import DEFAULT_QUORUM_THRESHOLD, DEFAULT_THRESHOLD
 
 TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
+VMS_ROOT = Path(__file__).parent.parent
+
+
+@pytest.fixture(scope="session")
+def runtime_url() -> URL:
+    test_url = make_url(TEST_DATABASE_URL)
+    assert test_url.database
+    if not test_url.database.endswith("_test"):
+        raise RuntimeError(
+            "refusing to run destructive schema setup against a non-test database"
+        )
+    runtime = make_url(str(settings.database_dsn)).set(database=test_url.database)
+    env = os.environ.copy()
+    env["DATABASE_URL"] = TEST_DATABASE_URL
+    assert runtime.username
+    env["APP_DB_USER"] = runtime.username
+    for cmd, target in (("downgrade", "base"), ("upgrade", "head")):
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", cmd, target],
+            cwd=VMS_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, (
+            f"failed to run alembic {cmd} {target}. Error: "
+            f"{(result.stderr.splitlines() or [''])[-1]}.\n{result.stderr}"
+        )
+    return runtime
 
 
 @pytest_asyncio.fixture
-async def db_engine() -> AsyncIterator[AsyncEngine]:
-    assert (
-        "_test" in TEST_DATABASE_URL and str(settings.database_dsn) != TEST_DATABASE_URL
-    ), "refusing to run destructive schema setup against a non-test database"
+async def db_engine(runtime_url: URL) -> AsyncIterator[AsyncEngine]:
+    _ = runtime_url
 
     engine = create_async_engine(TEST_DATABASE_URL, **ENGINE_ARGS)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
     try:
         yield engine
     finally:
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.drop_all)
+            names = ", ".join(
+                [
+                    conn.dialect.identifier_preparer.format_table(table)
+                    for table in Base.metadata.sorted_tables
+                ]
+            )
+            _ = await conn.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
         await engine.dispose()
 
 
@@ -72,8 +106,12 @@ async def sessionmaker_factory(
 
 
 @pytest_asyncio.fixture
-async def client(db_engine: AsyncEngine) -> AsyncIterator[AsyncClient]:
-    maker = async_sessionmaker(db_engine, expire_on_commit=False)
+async def client(
+    db_engine: AsyncEngine, runtime_url: URL
+) -> AsyncIterator[AsyncClient]:
+    _ = db_engine
+    runtime_engine = create_async_engine(runtime_url, **ENGINE_ARGS)
+    maker = async_sessionmaker(runtime_engine, expire_on_commit=False)
 
     async def override_get_session():
         async with maker() as session:
@@ -92,6 +130,7 @@ async def client(db_engine: AsyncEngine) -> AsyncIterator[AsyncClient]:
         app.state.user_key = ""
         app.state.service_key = ""
         app.state.erasure_key = ""
+        await runtime_engine.dispose()
 
 
 @pytest_asyncio.fixture
