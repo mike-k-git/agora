@@ -221,6 +221,10 @@ services:
     depends_on:
       elasticsearch:
         condition: service_healthy
+      # Logstash creates the index of the day with its first document. The
+      # setup must have applied the index template before that.
+      elasticsearch-setup:
+        condition: service_completed_successfully
     healthcheck:
       # The port that Filebeat ships to is open only while the pipeline of
       # logstash.conf runs. Not the API on 9600: it can answer nothing.
