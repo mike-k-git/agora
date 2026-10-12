@@ -10,6 +10,29 @@ Two containers of the project are left out on purpose: Logstash and Filebeat. A 
 
 Blank lines are dropped.
 
+## Tests
+
+`make test-logs` checks the pipeline with real services. It needs Docker and `jq`, and takes about two minutes. `make test` and `make test-ci` run it too.
+
+1. **The filter.** Each line of `infra/elk/tests/cases.jsonl` goes through the filter of `logstash.conf` in a real Logstash. It must come out with the level that the case names, with a message, and with the tag or the message of the case when it names one. A case marked `dropped` must not come out at all.
+2. **The storage and the search.** The result goes into a real Elasticsearch with the index template of the repo. Elasticsearch must store every document, because a rejected document is a lost log line. The query of the "Error Logs" saved search must then return the `ERROR` and `FATAL` cases, and nothing else.
+
+The test takes the Logstash and Elasticsearch images from `docker-compose.base.yml`, so it runs the versions that the stack runs. `sh infra/elk/tests/run.sh --filter-only` runs the first part alone, in about 40 seconds.
+
+When you change `logstash.conf`, add a case for the new behaviour. A case is one JSON object on one line:
+
+| Key | Content |
+| --- | --- |
+| `name` | What the case shows. It must be unique. |
+| `container` | The name of the container that writes the line, for example `agora-vms-1`. |
+| `message` | The line, as the container prints it. Use made-up values only: no real address, name or token. |
+| `level` | The `log.level` that the line must get. |
+| `log_message` | Optional: the `log.message` that it must get. |
+| `tag` | Optional: a tag that it must get, for example `_vms_parse_failed`. |
+| `dropped` | Optional: `true` when the filter must drop the line. |
+
+The charts of the dashboard are not tested. They use the same levels as the search.
+
 ## Changing the filter
 
 Logstash checks `logstash.conf` every three seconds and reloads it when it has changed, without a restart. If the new filter has an error, Logstash keeps running the last good one and writes the error to its own log (`docker logs agora-logstash-1`).

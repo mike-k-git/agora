@@ -522,6 +522,11 @@ test-core-db:
 		$(DC_DEV) --profile test rm -sf core-test-db >/dev/null; \
 		exit $$status
 
+test-logs:
+	@echo "\033[33m\n-- RUNNING LOG PIPELINE TESTS --\033[0m"
+	@sh infra/elk/tests/run.sh
+	@echo "\033[32m\n ----- Log pipeline tests complete! -----\033[0m"
+
 test-vms:
 	@echo "\033[33m\n-- RUNNING VMS TESTS --\033[0m"
 	@$(DC_DEV) exec vms pytest
@@ -543,9 +548,10 @@ test-ci:
 	@$(MAKE) --no-print-directory test-contracts
 	@$(MAKE) --no-print-directory abi-check
 	@$(MAKE) --no-print-directory test-vms
+	@$(MAKE) --no-print-directory test-logs
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check test-vms
+test: test-smoke test-core test-contracts abi-check test-vms test-logs
 
 ############## TEST TARGETS ##############
 
@@ -622,6 +628,7 @@ help:
 	@echo "  \033[32mtest-smoke-prod\033[0m   Smoke-test the running prod edge"
 	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
 	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
+	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search)"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
@@ -675,7 +682,7 @@ hooks:
 				logs-vms-db logs-nginx logs-elk logs-blockchain \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
-				test test-ci test-core test-core-db test-vms lint-vms typecheck-vms \
+				test test-ci test-core test-core-db test-vms test-logs lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod \
 				abi abi-check test-contracts \
 				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset
