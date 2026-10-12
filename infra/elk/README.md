@@ -10,6 +10,12 @@ Two containers of the project are left out on purpose: Logstash and Filebeat. A 
 
 Blank lines are dropped.
 
+## Changing the filter
+
+Logstash checks `logstash.conf` every three seconds and reloads it when it has changed, without a restart. If the new filter has an error, Logstash keeps running the last good one and writes the error to its own log (`docker logs agora-logstash-1`).
+
+This works for an edit that changes the file in place, as most editors do. A tool that replaces the file with a new one, such as `git pull`, `git checkout` or `sed -i`, is not seen: the container keeps the old file, because only that one file is mounted into it. After such a change, restart Logstash: `docker restart agora-logstash-1`.
+
 ## The contract is the stored fields
 
 The standard is what lands in Elasticsearch, not what each service prints. Each service keeps its own logger and format, and Logstash maps it to these common fields:

@@ -216,7 +216,8 @@ services:
     volumes:
       - ./infra/elk/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
     environment:
-      - LOGSTASH_PIPELINE_RELOAD_AUTOMATIC=true
+      # config.reload.automatic: reload logstash.conf when it changes
+      - CONFIG_RELOAD_AUTOMATIC=true
     depends_on:
       elasticsearch:
         condition: service_healthy
