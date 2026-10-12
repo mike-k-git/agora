@@ -58,7 +58,7 @@ A service may add more keys. One event is one line: a traceback goes inside `err
 
 **Third-party services** (nginx, Postgres) keep their native format, and Logstash parses it.
 
-A line that cannot be parsed is not dropped. It is stored with its raw text in `log.message`, the level `UNKNOWN` and a `_…_failed` tag, so that a search for `log.level: UNKNOWN` finds every such line.
+A line that cannot be parsed is not dropped. It is stored with its raw text in `log.message`, the level `UNKNOWN` and a `_…_failed` tag, so that a search for `log.level: UNKNOWN` finds every such line. A container that has no parser in `logstash.conf` gets the same level and the tag `_no_parser`: every stored line has a level and a message.
 
 ## What a line may contain
 
