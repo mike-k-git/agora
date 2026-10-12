@@ -10,7 +10,7 @@
 {"name": "core level as a name", "container": "agora-core-backend-1", "message": "{\"level\": \"info\", \"msg\": \"level written as a name\"}", "level": "INFO", "tag": "_malformed"}
 {"name": "core start-up text", "container": "agora-core-backend-1", "message": "> tsx watch src/index.ts", "level": "UNKNOWN", "tag": "_core_parse_failed"}
 {"name": "vms json info", "container": "agora-vms-1", "message": "{\"level\": \"INFO\", \"msg\": \"motion 42 opened\", \"logger\": \"app.lifecycle\"}", "level": "INFO", "log_message": "motion 42 opened"}
-{"name": "vms json warning", "container": "agora-vms-1", "message": "{\"level\": \"WARNING\", \"msg\": \"chain read failed for motion 42\", \"logger\": \"app.routers.motion\"}", "level": "WARN"}
+{"name": "vms json warning", "container": "agora-vms-1", "message": "{\"level\": \"WARNING\", \"msg\": \"chain read failed for motion 42\", \"logger\": \"app.routers.motion\"}", "level": "WARN", "not_tag": "_malformed"}
 {"name": "vms json error with traceback", "container": "agora-vms-1", "message": "{\"level\": \"ERROR\", \"msg\": \"anchoring failed for motion 42\", \"logger\": \"app.lifecycle\", \"err\": \"Traceback (most recent call last):\\n  File \\\"/app/app/lifecycle.py\\\", line 90, in anchor\\n    raise ValueError(\\\"boom\\\")\\nValueError: boom\"}", "level": "ERROR"}
 {"name": "vms json critical", "container": "agora-vms-1", "message": "{\"level\": \"CRITICAL\", \"msg\": \"anchor wallet has insufficient funds\", \"logger\": \"app.lifecycle\"}", "level": "FATAL"}
 {"name": "vms json uvicorn access", "container": "agora-vms-1", "message": "{\"level\": \"INFO\", \"msg\": \"172.18.0.5:51234 - \\\"GET /health HTTP/1.1\\\" 200\", \"logger\": \"uvicorn.access\"}", "level": "INFO"}
@@ -27,14 +27,14 @@
 {"name": "nginx error modsecurity denied", "container": "agora-nginx-1", "message": "2026/01/15 10:00:00 [error] 29#29: *167 [client 203.0.113.7] ModSecurity: Access denied with code 403 (phase 2). Matched \"Operator `Ge' with parameter `5' against variable `TX:BLOCKING_INBOUND_ANOMALY_SCORE' (Value: `20' ) [id \"949110\"] [msg \"Inbound Anomaly Score Exceeded (Total Score: 20)\"]", "level": "ERROR"}
 {"name": "nginx notice", "container": "agora-nginx-1", "message": "2026/01/15 10:00:00 [notice] 1#1: ModSecurity-nginx v1.0.4 (rules loaded inline/local/remote: 0/852/0)", "level": "INFO"}
 {"name": "nginx warn", "container": "agora-nginx-1", "message": "2026/01/15 10:00:00 [warn] 29#29: *12 an upstream response is buffered to a temporary file", "level": "WARN"}
-{"name": "nginx crit", "container": "agora-nginx-1", "message": "2026/01/15 10:00:00 [crit] 29#29: *3 SSL_do_handshake() failed", "level": "ERROR"}
+{"name": "nginx crit", "container": "agora-nginx-1", "message": "2026/01/15 10:00:00 [crit] 29#29: *3 SSL_do_handshake() failed", "level": "ERROR", "not_tag": "_malformed"}
 {"name": "nginx emerg", "container": "agora-nginx-1", "message": "2026/01/15 10:00:00 [emerg] 1#1: host not found in upstream \"vms\" in /etc/nginx/nginx.conf:40", "level": "FATAL"}
 {"name": "nginx modsecurity audit record", "container": "agora-nginx-1", "message": "{\"transaction\": {\"client_ip\": \"203.0.113.7\", \"request\": {\"method\": \"GET\", \"uri\": \"/?q=x\"}, \"messages\": [{\"details\": {\"ruleId\": \"941100\"}}]}}", "level": "UNKNOWN", "tag": "_nginx_parse_failed"}
 {"name": "nginx start-up text", "container": "agora-nginx-1", "message": "/docker-entrypoint.sh: Configuration complete; ready for start up", "level": "UNKNOWN", "tag": "_nginx_parse_failed"}
 {"name": "postgres log", "container": "agora-core-db-1", "message": "2026-01-15 10:00:00.123 UTC [77] LOG:  database system is ready to accept connections", "level": "INFO", "log_message": "database system is ready to accept connections"}
 {"name": "postgres warning", "container": "agora-core-db-1", "message": "2026-01-15 10:00:00.123 UTC [77] WARNING:  no usable system locales were found", "level": "WARN"}
 {"name": "postgres error", "container": "agora-vms-db-1", "message": "2026-01-15 10:00:00.123 UTC [77] ERROR:  duplicate key value violates unique constraint \"uq_example\"", "level": "ERROR"}
-{"name": "postgres fatal ends one session", "container": "agora-core-db-1", "message": "2026-01-15 10:00:00.123 UTC [77] FATAL:  role \"nobody\" does not exist", "level": "ERROR"}
+{"name": "postgres fatal ends one session", "container": "agora-core-db-1", "message": "2026-01-15 10:00:00.123 UTC [77] FATAL:  role \"nobody\" does not exist", "level": "ERROR", "not_tag": "_malformed"}
 {"name": "postgres panic", "container": "agora-core-db-1", "message": "2026-01-15 10:00:00.123 UTC [77] PANIC:  could not write to file", "level": "FATAL"}
 {"name": "postgres notice", "container": "agora-core-db-1", "message": "2026-01-15 10:00:00.123 UTC [77] NOTICE:  relation already exists, skipping", "level": "INFO"}
 {"name": "postgres debug1", "container": "agora-core-db-1", "message": "2026-01-15 10:00:00.123 UTC [77] DEBUG1:  checkpoint starting", "level": "DEBUG"}
@@ -49,7 +49,7 @@
 {"name": "vault info", "container": "agora-vault-1", "message": "2026-01-15T10:00:00.000Z [INFO]  core: post-unseal setup complete", "level": "INFO", "log_message": "core: post-unseal setup complete"}
 {"name": "vault warn", "container": "agora-vault-1", "message": "2026-01-15T10:00:00.000Z [WARN]  storage.raft: heartbeat timeout reached, starting election", "level": "WARN"}
 {"name": "vault error", "container": "agora-vault-1", "message": "2026-01-15T10:00:00.000Z [ERROR] core: failed to read seal configuration: error=\"context canceled\"", "level": "ERROR"}
-{"name": "vault trace", "container": "agora-vault-1", "message": "2026-01-15T10:00:00.000Z [TRACE] core: trace detail", "level": "DEBUG"}
+{"name": "vault trace", "container": "agora-vault-1", "message": "2026-01-15T10:00:00.000Z [TRACE] core: trace detail", "level": "DEBUG", "not_tag": "_malformed"}
 {"name": "vault audit record", "container": "agora-vault-1", "message": "{\"auth\": {\"accessor\": \"hmac-sha256:0000\", \"policies\": [\"root\"]}, \"request\": {\"id\": \"00000000-0000-0000-0000-000000000000\", \"operation\": \"create\", \"path\": \"auth/approle/role/core-backend\"}, \"time\": \"2026-01-15T10:00:00Z\", \"type\": \"request\"}", "level": "INFO", "log_message": "audit request: create auth/approle/role/core-backend"}
 {"name": "vault banner", "container": "agora-vault-1", "message": "==> Vault server configuration:", "level": "UNKNOWN", "tag": "_vault_parse_failed"}
 {"name": "elasticsearch info", "container": "agora-elasticsearch-1", "message": "{\"@timestamp\": \"2026-01-15T10:00:00.000Z\", \"log.level\": \"INFO\", \"message\": \"started\", \"log.logger\": \"org.elasticsearch.node.Node\"}", "level": "INFO", "log_message": "started"}
@@ -81,6 +81,9 @@
 {"name": "vms err as an object", "container": "agora-vms-1", "message": "{\"level\": \"ERROR\", \"msg\": \"err written as an object\", \"logger\": \"app\", \"err\": {\"type\": \"ValueError\", \"text\": \"boom\"}}", "level": "ERROR", "tag": "_malformed"}
 {"name": "frontend msg as a list", "container": "agora-core-frontend-1", "message": "{\"level\": \"warn\", \"msg\": [\"a\", \"list\"], \"logger\": \"auth\"}", "level": "WARN", "tag": "_malformed"}
 {"name": "vms long message, well formed", "container": "agora-vms-1", "message": "{\"level\": \"INFO\", \"msg\": \"long xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"logger\": \"app\"}", "level": "INFO", "not_tag": "_malformed"}
+{"name": "vms level that is no level", "container": "agora-vms-1", "message": "{\"level\": \"XWARNING\", \"msg\": \"a level that does not exist\", \"logger\": \"app\"}", "level": "XWARNING", "tag": "_malformed"}
+{"name": "frontend level misspelt", "container": "agora-core-frontend-1", "message": "{\"level\": \"eror\", \"msg\": \"a typo in the level\", \"logger\": \"auth\"}", "level": "EROR", "tag": "_malformed"}
+{"name": "postgres word that is no level", "container": "agora-core-db-1", "message": "2026-01-15 10:00:00.123 UTC [77] SOMETHING:  a word that is not a level", "level": "SOMETHING", "tag": "_malformed"}
 {"name": "blank line", "container": "agora-vms-1", "message": "", "dropped": true}
 {"name": "spaces only", "container": "agora-core-db-1", "message": "   ", "dropped": true}
 {"name": "container without a parser", "container": "agora-core-migrate-1", "message": "1 migration found in prisma/migrations", "level": "UNKNOWN", "tag": "_no_parser"}

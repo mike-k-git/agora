@@ -67,7 +67,7 @@ For the keys of the standard, Logstash catches a wrong type itself (see `_malfor
 | `FATAL` | 60 and above | CRITICAL | PANIC | Needs a human. The service cannot do its job. |
 | `UNKNOWN` | | | | The line could not be parsed, so its level is not known. |
 
-Which event gets which level is the decision of the service's owner. pino levels are numbers, and a number between two names takes the name below it: a custom level 35 is `INFO`. A level that is not in the table is stored as the service wrote it.
+Which event gets which level is the decision of the service's owner. pino levels are numbers, and a number between two names takes the name below it: a custom level 35 is `INFO`. A level that is not in the table, such as a misspelt one, is stored as the service wrote it, in upper case. It matches no search and no panel, so the line also gets the tag `_malformed` (see Format).
 
 Two Postgres names need a note. Postgres calls an error `FATAL` when it ends one session, such as a failed login, so it is stored as `ERROR`; only `PANIC` stops the server. After an error, Postgres writes follow-up lines that start with `STATEMENT:`, `DETAIL:`, `HINT:` or `CONTEXT:`. They are stored as `DEBUG`: they are detail for the line before them. So are the further lines of a multi-line SQL statement, which Postgres starts with a tab.
 
@@ -88,7 +88,7 @@ nginx access lines and the request lines of Next.js carry no level, so Logstash 
 
 A service may add more keys. One event is one line: a traceback goes inside `err`, not on lines of its own.
 
-`level`, `msg` and `logger` are text, and so is `err` for VMS and the frontend. Core is the exception that pino brings: its `level` is a number and its `err` is an object. A JSON line that gives one of these keys another type gets the tag `_malformed`. The line is stored, with its level when Logstash could still read one, so a search for `tags: _malformed` lists the lines that break the format, and `container.name` shows which service to fix.
+`level`, `msg` and `logger` are text, and so is `err` for VMS and the frontend. Core is the exception that pino brings: its `level` is a number and its `err` is an object. A JSON line that gives one of these keys another type gets the tag `_malformed`. So does any line, from any service, whose level is not one of the names in the table above. The line is stored, with its level when Logstash could still read one, so a search for `tags: _malformed` lists the lines that break the format, and `container.name` shows which service to fix.
 
 **Third-party services** (nginx, Postgres, Vault, Elasticsearch, Kibana, anvil) keep their native format, and Logstash parses it.
 
