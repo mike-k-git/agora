@@ -1,0 +1,59 @@
+# Logs: the standard and the ELK pipeline
+
+Every container's output is collected by Filebeat, parsed by Logstash (`logstash.conf`) and stored in Elasticsearch, where Kibana (http://localhost:5601) searches it. This page defines what a log line must look like so that all services can be searched the same way.
+
+## The contract is the stored fields
+
+The standard is what lands in Elasticsearch, not what each service prints. Each service keeps its own logger and format, and Logstash maps it to these common fields:
+
+| Field | Meaning |
+| --- | --- |
+| `log.level` | Severity, from the vocabulary below. |
+| `log.message` | The human-readable message. |
+| `container.name` | Which service wrote the line. Filebeat adds it. |
+
+Searches and dashboards use only the common fields. Fields that are specific to one service are kept under that service's own key, never a shared one: two services that write the same key with different types (a number and a string, for example) make Elasticsearch reject the second document.
+
+## Levels
+
+`log.level` holds one of five names. Logstash translates each service's own names into them.
+
+| `log.level` | Core (pino) | VMS (Python) | Postgres | Meaning |
+| --- | --- | --- | --- | --- |
+| `DEBUG` | 10, 20 | DEBUG | | Developer detail. Off by default. |
+| `INFO` | 30 | INFO | LOG, NOTICE | Normal operation. |
+| `WARN` | 40 | WARNING | WARNING | Unexpected, but handled. |
+| `ERROR` | 50 | ERROR | ERROR | An operation failed. |
+| `FATAL` | 60 | CRITICAL | FATAL, PANIC | Needs a human. The service cannot do its job. |
+
+Which event gets which level is the decision of the service's owner. A level that is not in the table is stored as the service wrote it.
+
+nginx access lines carry no level, so Logstash derives one from the response status: 5xx is `ERROR`, 4xx is `WARN`, anything else is `INFO`.
+
+## Format
+
+**Services we write** (Core backend, VMS, and later the frontend) write one JSON object per line, with these keys:
+
+| Key | Content |
+| --- | --- |
+| `level` | The level, as the service's logger names it. Logstash translates it. |
+| `msg` | The message. |
+| `logger` | The name of the logger or module. |
+| `err` | Only for an exception: the error with its traceback. |
+
+A service may add more keys. One event is one line: a traceback goes inside `err`, not on lines of its own.
+
+**Third-party services** (nginx, Postgres) keep their native format, and Logstash parses it.
+
+A line that cannot be parsed is not dropped. It is stored with its raw text and a `_…_failed` tag, without a `log.level`.
+
+## What a line may contain
+
+- No secrets, tokens, passwords or key material.
+- No personal data, such as names, emails or addresses.
+- Identifiers such as a motion id, an event id or a request id are welcome.
+
+## Not in the standard yet
+
+- One request id shared by nginx, Core and VMS, to follow a request across services.
+- Identifiers as separate keys instead of text inside the message.
