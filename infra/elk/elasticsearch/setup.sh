@@ -1,5 +1,5 @@
-#!/bin/bash
-set -e
+#!/bin/sh
+set -eu
 
 echo "Waiting for Elasticsearch..."
 until curl -sf http://elasticsearch:9200/_cluster/health > /dev/null; do
@@ -9,30 +9,25 @@ done
 echo "Applying index template..."
 curl -sf -X PUT http://elasticsearch:9200/_index_template/agora-logs \
   -H 'Content-Type: application/json' \
-  -d @/setup/templates/agora-logs.json
+  -d @/setup/templates/agora-logs.json > /dev/null \
+  || { echo "error: Elasticsearch rejected the index template /setup/templates/agora-logs.json" >&2; exit 1; }
 
 echo "Waiting for Kibana..."
 until curl -sf http://kibana:5601/api/status > /dev/null; do
   sleep 3
 done
 
-echo "Creating Kibana data view..."
-curl -sf -X POST http://kibana:5601/api/data_views/data_view \
-  -H 'Content-Type: application/json' \
-  -H 'kbn-xsrf: true' \
-  -d '{
-    "data_view": {
-      "title": "agora-logs-*",
-      "name": "Agora Logs",
-      "timeFieldName": "@timestamp"
-    }
-  }' > /dev/null
-
+# The import creates the "Agora Logs" data view, with the id that the
+# saved search and the dashboard refer to.
 echo "Importing Kibana saved objects..."
-curl -sf -X POST "http://kibana:5601/api/saved_objects/_import?overwrite=true" \
+result=$(curl -sf -X POST "http://kibana:5601/api/saved_objects/_import?overwrite=true" \
   -H 'kbn-xsrf: true' \
-  -F file=@/kibana/saved-objects.ndjson > /dev/null
+  -F file=@/kibana/saved-objects.ndjson) \
+  || { echo "error: Kibana refused the import of /kibana/saved-objects.ndjson" >&2; exit 1; }
+# Kibana answers 200 even when it could not import an object
+case "$result" in
+  *'"success":true'*) ;;
+  *) echo "error: Kibana did not import every saved object: $result" >&2; exit 1 ;;
+esac
 
 echo "Setup complete."
-
-# http://localhost:5601/app/discover#/?_g=(filters:!(),refreshInterval:(pause:!t,value:60000),time:(from:now-1m,to:now))&_a=(columns:!(),filters:!(),index:'0980f915-8607-4cb9-bc2e-2c5d444409db',interval:auto,query:(language:kuery,query:''),sort:!(!('@timestamp',desc)))
