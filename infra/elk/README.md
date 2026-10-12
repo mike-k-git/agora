@@ -2,6 +2,14 @@
 
 Every container's output is collected by Filebeat, parsed by Logstash (`logstash.conf`) and stored in Elasticsearch, where Kibana (http://localhost:5601) searches it. This page defines what a log line must look like so that all services can be searched the same way.
 
+## What is collected
+
+Filebeat reads the output of every container on the host, so `filebeat.yml` limits it to the containers of this Compose project: those whose name starts with the project name (`agora-` by default). A container that someone starts by hand, or another project on the same machine, is not collected.
+
+Two containers of the project are left out on purpose: Logstash and Filebeat. A line about an event that failed would be shipped and could fail again, in a loop. They report their state through their healthcheck instead: `docker ps` shows them as `healthy` or `unhealthy`.
+
+Blank lines are dropped.
+
 ## The contract is the stored fields
 
 The standard is what lands in Elasticsearch, not what each service prints. Each service keeps its own logger and format, and Logstash maps it to these common fields:
