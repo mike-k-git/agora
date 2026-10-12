@@ -31,6 +31,8 @@ Which event gets which level is the decision of the service's owner. pino levels
 
 Two Postgres names need a note. Postgres calls an error `FATAL` when it ends one session, such as a failed login, so it is stored as `ERROR`; only `PANIC` stops the server. After an error, Postgres writes follow-up lines that start with `STATEMENT:`, `DETAIL:`, `HINT:` or `CONTEXT:`. They are stored as `DEBUG`: they are detail for the line before them. So are the further lines of a multi-line SQL statement, which Postgres starts with a tab.
 
+anvil, the chain of the dev stack, writes no level. Its lines are stored as `DEBUG`, except the block-number polling of its healthcheck, which is dropped as noise.
+
 nginx access lines carry no level, so Logstash derives one from the response status: 5xx is `ERROR`, 4xx is `WARN`, anything else is `INFO`.
 
 ## Format
