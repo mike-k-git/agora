@@ -41,7 +41,7 @@ Two Postgres names need a note. Postgres calls an error `FATAL` when it ends one
 
 anvil, the chain of the dev stack, writes no level. Its lines are stored as `DEBUG`, except the block-number polling of its healthcheck, which is dropped as noise.
 
-nginx access lines carry no level, so Logstash derives one from the response status: 5xx is `ERROR`, 4xx is `WARN`, anything else is `INFO`. Lines of the nginx error log keep their own level: `notice` and `info` are `INFO`, `warn` is `WARN`, `error` and `crit` are `ERROR`, `alert` and `emerg` are `FATAL`.
+nginx access lines and the request lines of Next.js carry no level, so Logstash derives one from the response status: 5xx is `ERROR`, 4xx is `WARN`, anything else is `INFO`. Lines of the nginx error log keep their own level: `notice` and `info` are `INFO`, `warn` is `WARN`, `error` and `crit` are `ERROR`, `alert` and `emerg` are `FATAL`.
 
 ## Format
 
@@ -56,15 +56,21 @@ nginx access lines carry no level, so Logstash derives one from the response sta
 
 A service may add more keys. One event is one line: a traceback goes inside `err`, not on lines of its own.
 
-**Third-party services** (nginx, Postgres) keep their native format, and Logstash parses it.
+**Third-party services** (nginx, Postgres, Vault, Elasticsearch, Kibana, anvil) keep their native format, and Logstash parses it.
+
+The frontend is both: the app's own lines are ours to write as JSON, but Next.js prints its request lines and its start-up text itself. Logstash reads those as text.
 
 A line that cannot be parsed is not dropped. It is stored with its raw text in `log.message`, the level `UNKNOWN` and a `_…_failed` tag, so that a search for `log.level: UNKNOWN` finds every such line. A container that has no parser in `logstash.conf` gets the same level and the tag `_no_parser`: every stored line has a level and a message.
 
 ## What a line may contain
 
-- No secrets, tokens, passwords or key material.
-- No personal data, such as names, emails or addresses.
-- Identifiers such as a motion id, an event id or a request id are welcome.
+The rule is in [`DATA_RETENTION.md`](../../DATA_RETENTION.md), section "Logs and Elasticsearch". It binds every service that writes a log line, and the service that writes the line is responsible for it. In short:
+
+- No passwords, credentials, tokens, token hashes, signing keys or connection strings.
+- No personal data: no email addresses, no account names, no subject UUIDs.
+- The identifier of a motion, of an event or of a request is fine, as long as the line does not tie it to the identity of an account.
+
+The same policy allows these indices for synthetic development data only. Log ingestion is not approved for an environment with real personal data.
 
 ## Not in the standard yet
 
