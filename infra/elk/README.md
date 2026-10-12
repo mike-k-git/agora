@@ -28,6 +28,8 @@ The standard is what lands in Elasticsearch, not what each service prints. Each 
 
 Searches and dashboards use only the common fields. Fields that are specific to one service are kept under that service's own key, never a shared one: two services that write the same key with different types (a number and a string, for example) make Elasticsearch reject the second document.
 
+The index template sets `ignore_malformed`. When a field arrives with the wrong type, such as a name where a number is expected, Elasticsearch then stores the document without that one field instead of rejecting the whole line. It cannot do that when an object arrives where a single value is expected: that document is rejected, and Logstash reports it in its own log.
+
 ## Levels
 
 `log.level` holds one of the names below. Logstash translates each service's own names into them.

@@ -1,6 +1,9 @@
 {
   "index_patterns": ["agora-logs-*"],
   "template": {
+    "settings": {
+      "index.mapping.ignore_malformed": true
+    },
     "mappings": {
       "dynamic_templates": [
         {
