@@ -8,6 +8,9 @@
 #      the "Error Logs" saved search must return the ERROR and FATAL cases
 #      and nothing else.
 #
+# One worker (-w 1) keeps the events in the order of the cases, so that
+# a case can depend on the type that an earlier case gave a field.
+#
 # Usage: run.sh [--filter-only]
 set -eu
 
@@ -63,7 +66,7 @@ jq -c '{case: .name, container: {name: .container}, message: .message}' "$cases"
 echo "Running $total cases through the filter in $logstash_image..."
 docker run --rm -i --name "$ls_name" -e XPACK_MONITORING_ENABLED=false \
   -v "$work/pipeline.conf:/tmp/pipeline.conf:ro" \
-  "$logstash_image" logstash -f /tmp/pipeline.conf --log.level=error \
+  "$logstash_image" logstash -f /tmp/pipeline.conf -w 1 --log.level=error \
   < "$work/events.jsonl" > "$work/logstash.out" 2> "$work/logstash.err" \
   || { tail -n 20 "$work/logstash.err" >&2; fail "Logstash stopped with an error; is the filter valid?"; }
 grep '^{' "$work/logstash.out" > "$work/got.jsonl" || true
@@ -86,7 +89,9 @@ jq -rn --slurpfile exp "$cases" --slurpfile got "$work/got.jsonl" '
       (if $e.log_message and $g["log.message"] != $e.log_message
          then "\($e.name): message is \($g["log.message"] | tojson), expected \($e.log_message | tojson)" else empty end),
       (if $e.tag and ((($g.tags // []) | index($e.tag)) == null)
-         then "\($e.name): tag \($e.tag) is missing, tags are \($g.tags // [] | tojson)" else empty end)
+         then "\($e.name): tag \($e.tag) is missing, tags are \($g.tags // [] | tojson)" else empty end),
+      (if $e.not_tag and ((($g.tags // []) | index($e.not_tag)) != null)
+         then "\($e.name): must not have the tag \($e.not_tag)" else empty end)
     end
 ' > "$work/failures.txt"
 

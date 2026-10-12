@@ -29,6 +29,7 @@ When you change `logstash.conf`, add a case for the new behaviour. A case is one
 | `level` | The `log.level` that the line must get. |
 | `log_message` | Optional: the `log.message` that it must get. |
 | `tag` | Optional: a tag that it must get, for example `_vms_parse_failed`. |
+| `not_tag` | Optional: a tag that it must not get. |
 | `dropped` | Optional: `true` when the filter must drop the line. |
 
 The charts of the dashboard are not tested. They use the same levels as the search.
@@ -51,7 +52,7 @@ The standard is what lands in Elasticsearch, not what each service prints. Each 
 
 Searches and dashboards use only the common fields. Fields that are specific to one service are kept under that service's own key, never a shared one: two services that write the same key with different types (a number and a string, for example) make Elasticsearch reject the second document.
 
-The index template sets `ignore_malformed`. When a field arrives with the wrong type, such as a name where a number is expected, Elasticsearch then stores the document without that one field instead of rejecting the whole line. It cannot do that when an object arrives where a single value is expected: that document is rejected, and Logstash reports it in its own log.
+For the keys of the standard, Logstash catches a wrong type itself (see `_malformed` under Format). For any other key, the index template sets `ignore_malformed`. When a field arrives with the wrong type, such as a name where a number is expected, Elasticsearch then stores the document without that one field instead of rejecting the whole line. It cannot do that when an object arrives where a single value is expected: that document is rejected, and Logstash reports it in its own log.
 
 ## Levels
 
@@ -86,6 +87,8 @@ nginx access lines and the request lines of Next.js carry no level, so Logstash 
 | `err` | Only for an exception: the error with its traceback. |
 
 A service may add more keys. One event is one line: a traceback goes inside `err`, not on lines of its own.
+
+`level`, `msg` and `logger` are text, and so is `err` for VMS and the frontend. Core is the exception that pino brings: its `level` is a number and its `err` is an object. A JSON line that gives one of these keys another type gets the tag `_malformed`. The line is stored, with its level when Logstash could still read one, so a search for `tags: _malformed` lists the lines that break the format, and `container.name` shows which service to fix.
 
 **Third-party services** (nginx, Postgres, Vault, Elasticsearch, Kibana, anvil) keep their native format, and Logstash parses it.
 

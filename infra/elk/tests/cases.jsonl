@@ -1,4 +1,4 @@
-{"name": "core info", "container": "agora-core-backend-1", "message": "{\"level\": 30, \"time\": 1768471200000, \"reqId\": \"req-1\", \"msg\": \"request completed\"}", "level": "INFO", "log_message": "request completed"}
+{"name": "core info", "container": "agora-core-backend-1", "message": "{\"level\": 30, \"time\": 1768471200000, \"reqId\": \"req-1\", \"msg\": \"request completed\"}", "level": "INFO", "log_message": "request completed", "not_tag": "_malformed"}
 {"name": "core warn", "container": "agora-core-backend-1", "message": "{\"level\": 40, \"time\": 1768471200000, \"msg\": \"refresh reuse detected\"}", "level": "WARN"}
 {"name": "core error", "container": "agora-core-backend-1", "message": "{\"level\": 50, \"time\": 1768471200000, \"errorType\": \"Error\", \"msg\": \"Request failed\"}", "level": "ERROR", "log_message": "Request failed"}
 {"name": "core fatal", "container": "agora-core-backend-1", "message": "{\"level\": 60, \"time\": 1768471200000, \"msg\": \"Core backend startup failed\"}", "level": "FATAL"}
@@ -7,7 +7,7 @@
 {"name": "core decimal level 35.5", "container": "agora-core-backend-1", "message": "{\"level\": 35.5, \"time\": 1768471200000, \"msg\": \"decimal level\"}", "level": "INFO"}
 {"name": "core level above fatal", "container": "agora-core-backend-1", "message": "{\"level\": 70, \"time\": 1768471200000, \"msg\": \"above fatal\"}", "level": "FATAL"}
 {"name": "core no msg", "container": "agora-core-backend-1", "message": "{\"level\": 30, \"time\": 1768471200000, \"signal\": \"SIGTERM\"}", "level": "INFO"}
-{"name": "core level as a name", "container": "agora-core-backend-1", "message": "{\"level\": \"info\", \"msg\": \"level written as a name\"}", "level": "INFO"}
+{"name": "core level as a name", "container": "agora-core-backend-1", "message": "{\"level\": \"info\", \"msg\": \"level written as a name\"}", "level": "INFO", "tag": "_malformed"}
 {"name": "core start-up text", "container": "agora-core-backend-1", "message": "> tsx watch src/index.ts", "level": "UNKNOWN", "tag": "_core_parse_failed"}
 {"name": "vms json info", "container": "agora-vms-1", "message": "{\"level\": \"INFO\", \"msg\": \"motion 42 opened\", \"logger\": \"app.lifecycle\"}", "level": "INFO", "log_message": "motion 42 opened"}
 {"name": "vms json warning", "container": "agora-vms-1", "message": "{\"level\": \"WARNING\", \"msg\": \"chain read failed for motion 42\", \"logger\": \"app.routers.motion\"}", "level": "WARN"}
@@ -74,6 +74,13 @@
 {"name": "frontend next ready mark", "container": "agora-core-frontend-1", "message": " ✓ Ready in 1200ms", "level": "INFO"}
 {"name": "frontend colour codes only", "container": "agora-core-frontend-1", "message": "\u001b[?25h", "dropped": true}
 {"name": "frontend start-up text", "container": "agora-core-frontend-1", "message": "> next dev", "level": "UNKNOWN", "tag": "_frontend_parse_failed"}
+{"name": "core extra key, a number", "container": "agora-core-backend-1", "message": "{\"level\": 30, \"time\": 1768471200000, \"msg\": \"first use of the key\", \"attempt\": 1}", "level": "INFO", "not_tag": "_malformed"}
+{"name": "core extra key, now a word", "container": "agora-core-backend-1", "message": "{\"level\": 30, \"time\": 1768471200000, \"msg\": \"same key, other type\", \"attempt\": \"second\"}", "level": "INFO", "not_tag": "_malformed"}
+{"name": "core msg as an object", "container": "agora-core-backend-1", "message": "{\"level\": 50, \"time\": 1768471200000, \"msg\": {\"text\": \"an object, not a text\"}}", "level": "ERROR", "tag": "_malformed"}
+{"name": "vms level as a number", "container": "agora-vms-1", "message": "{\"level\": 40, \"msg\": \"level written as a number\", \"logger\": \"app\"}", "level": "40", "tag": "_malformed"}
+{"name": "vms err as an object", "container": "agora-vms-1", "message": "{\"level\": \"ERROR\", \"msg\": \"err written as an object\", \"logger\": \"app\", \"err\": {\"type\": \"ValueError\", \"text\": \"boom\"}}", "level": "ERROR", "tag": "_malformed"}
+{"name": "frontend msg as a list", "container": "agora-core-frontend-1", "message": "{\"level\": \"warn\", \"msg\": [\"a\", \"list\"], \"logger\": \"auth\"}", "level": "WARN", "tag": "_malformed"}
+{"name": "vms long message, well formed", "container": "agora-vms-1", "message": "{\"level\": \"INFO\", \"msg\": \"long xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"logger\": \"app\"}", "level": "INFO", "not_tag": "_malformed"}
 {"name": "blank line", "container": "agora-vms-1", "message": "", "dropped": true}
 {"name": "spaces only", "container": "agora-core-db-1", "message": "   ", "dropped": true}
 {"name": "container without a parser", "container": "agora-core-migrate-1", "message": "1 migration found in prisma/migrations", "level": "UNKNOWN", "tag": "_no_parser"}
