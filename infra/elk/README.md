@@ -16,17 +16,18 @@ Searches and dashboards use only the common fields. Fields that are specific to 
 
 ## Levels
 
-`log.level` holds one of five names. Logstash translates each service's own names into them.
+`log.level` holds one of the names below. Logstash translates each service's own names into them.
 
 | `log.level` | Core (pino) | VMS (Python) | Postgres | Meaning |
 | --- | --- | --- | --- | --- |
-| `DEBUG` | 10, 20 | DEBUG | | Developer detail. Off by default. |
-| `INFO` | 30 | INFO | LOG, NOTICE | Normal operation. |
-| `WARN` | 40 | WARNING | WARNING | Unexpected, but handled. |
-| `ERROR` | 50 | ERROR | ERROR | An operation failed. |
-| `FATAL` | 60 | CRITICAL | FATAL, PANIC | Needs a human. The service cannot do its job. |
+| `DEBUG` | below 30 | DEBUG | | Developer detail. Off by default. |
+| `INFO` | 30–39 | INFO | LOG, NOTICE | Normal operation. |
+| `WARN` | 40–49 | WARNING | WARNING | Unexpected, but handled. |
+| `ERROR` | 50–59 | ERROR | ERROR | An operation failed. |
+| `FATAL` | 60 and above | CRITICAL | FATAL, PANIC | Needs a human. The service cannot do its job. |
+| `UNKNOWN` | | | | The line could not be parsed, so its level is not known. |
 
-Which event gets which level is the decision of the service's owner. A level that is not in the table is stored as the service wrote it.
+Which event gets which level is the decision of the service's owner. pino levels are numbers, and a number between two names takes the name below it: a custom level 35 is `INFO`. A level that is not in the table is stored as the service wrote it.
 
 nginx access lines carry no level, so Logstash derives one from the response status: 5xx is `ERROR`, 4xx is `WARN`, anything else is `INFO`.
 
@@ -45,7 +46,7 @@ A service may add more keys. One event is one line: a traceback goes inside `err
 
 **Third-party services** (nginx, Postgres) keep their native format, and Logstash parses it.
 
-A line that cannot be parsed is not dropped. It is stored with its raw text and a `_…_failed` tag, without a `log.level`.
+A line that cannot be parsed is not dropped. It is stored with its raw text in `log.message`, the level `UNKNOWN` and a `_…_failed` tag, so that a search for `log.level: UNKNOWN` finds every such line.
 
 ## What a line may contain
 
