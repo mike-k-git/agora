@@ -258,6 +258,13 @@ services:
     depends_on:
       logstash:
         condition: service_healthy
+    healthcheck:
+      # fails when Filebeat cannot reach Logstash
+      test: ["CMD", "filebeat", "test", "output", "--strict.perms=false"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
 
   vault:
     image: hashicorp/vault:2.1.1
