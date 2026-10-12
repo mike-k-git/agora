@@ -41,7 +41,7 @@ Two Postgres names need a note. Postgres calls an error `FATAL` when it ends one
 
 anvil, the chain of the dev stack, writes no level. Its lines are stored as `DEBUG`, except the block-number polling of its healthcheck, which is dropped as noise.
 
-nginx access lines carry no level, so Logstash derives one from the response status: 5xx is `ERROR`, 4xx is `WARN`, anything else is `INFO`.
+nginx access lines carry no level, so Logstash derives one from the response status: 5xx is `ERROR`, 4xx is `WARN`, anything else is `INFO`. Lines of the nginx error log keep their own level: `notice` and `info` are `INFO`, `warn` is `WARN`, `error` and `crit` are `ERROR`, `alert` and `emerg` are `FATAL`.
 
 ## Format
 
