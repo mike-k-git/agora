@@ -20,14 +20,16 @@ Searches and dashboards use only the common fields. Fields that are specific to 
 
 | `log.level` | Core (pino) | VMS (Python) | Postgres | Meaning |
 | --- | --- | --- | --- | --- |
-| `DEBUG` | below 30 | DEBUG | | Developer detail. Off by default. |
-| `INFO` | 30–39 | INFO | LOG, NOTICE | Normal operation. |
+| `DEBUG` | below 30 | DEBUG | DEBUG1–5, detail lines | Developer detail. Off by default. |
+| `INFO` | 30–39 | INFO | LOG, NOTICE, INFO | Normal operation. |
 | `WARN` | 40–49 | WARNING | WARNING | Unexpected, but handled. |
-| `ERROR` | 50–59 | ERROR | ERROR | An operation failed. |
-| `FATAL` | 60 and above | CRITICAL | FATAL, PANIC | Needs a human. The service cannot do its job. |
+| `ERROR` | 50–59 | ERROR | ERROR, FATAL | An operation failed. |
+| `FATAL` | 60 and above | CRITICAL | PANIC | Needs a human. The service cannot do its job. |
 | `UNKNOWN` | | | | The line could not be parsed, so its level is not known. |
 
 Which event gets which level is the decision of the service's owner. pino levels are numbers, and a number between two names takes the name below it: a custom level 35 is `INFO`. A level that is not in the table is stored as the service wrote it.
+
+Two Postgres names need a note. Postgres calls an error `FATAL` when it ends one session, such as a failed login, so it is stored as `ERROR`; only `PANIC` stops the server. After an error, Postgres writes follow-up lines that start with `STATEMENT:`, `DETAIL:`, `HINT:` or `CONTEXT:`. They are stored as `DEBUG`: they are detail for the line before them.
 
 nginx access lines carry no level, so Logstash derives one from the response status: 5xx is `ERROR`, 4xx is `WARN`, anything else is `INFO`.
 
