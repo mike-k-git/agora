@@ -4,9 +4,10 @@
 #   1. Each line of cases.jsonl goes through the filter of logstash.conf in
 #      a real Logstash and must come out with the level that the case names.
 #   2. The result goes into a real Elasticsearch with the index template of
-#      the repo. Elasticsearch must store every document, and the query of
-#      the "Error Logs" saved search must return the ERROR and FATAL cases
-#      and nothing else.
+#      the repo. Elasticsearch must store every document. The query of the
+#      "Error Logs" saved search must return the ERROR and FATAL cases, and
+#      the query of "Malformed lines" the cases tagged "_malformed", and
+#      nothing else.
 #
 # One worker (-w 1) keeps the events in the order of the cases, so that
 # a case can depend on the type that an earlier case gave a field.
@@ -138,31 +139,38 @@ if [ -n "$rejected" ]; then
 fi
 echo "ok: Elasticsearch stored all $stored documents"
 
-search=$(jq -c 'select(.type == "search" and .attributes.title == "Error Logs")
-  | .attributes.kibanaSavedObjectMeta.searchSourceJSON | fromjson' "$elk/kibana/saved-objects.ndjson")
-[ -n "$search" ] || fail "no saved search \"Error Logs\" in $elk/kibana/saved-objects.ndjson"
-echo "$search" | jq '{
-    size: 1000,
-    _source: ["case"],
-    query: {bool: {
-      must: [{query_string: {query: .query.query}}],
-      filter: ([.filter[]?.meta.params[]?.query] | if length > 0
-        then [{bool: {should: ., minimum_should_match: 1}}] else [] end)
-    }}
-  }' > "$work/query.json"
+# check_search <title of the saved search> <jq filter that selects the cases it must return>
+check_search() {
+  search=$(jq -c --arg title "$1" 'select(.type == "search" and .attributes.title == $title)
+    | .attributes.kibanaSavedObjectMeta.searchSourceJSON | fromjson' "$elk/kibana/saved-objects.ndjson")
+  [ -n "$search" ] || fail "no saved search \"$1\" in $elk/kibana/saved-objects.ndjson"
+  echo "$search" | jq '{
+      size: 1000,
+      _source: ["case"],
+      query: {bool: {
+        must: [{query_string: {query: .query.query}}],
+        filter: ([.filter[]?.meta.params[]?.query] | if length > 0
+          then [{bool: {should: ., minimum_should_match: 1}}] else [] end)
+      }}
+    }' > "$work/query.json"
 
-es -X POST http://localhost:9200/agora-logs-test/_search \
-  -H 'Content-Type: application/json' --data-binary @- \
-  < "$work/query.json" > "$work/search.out"
-jq -e 'has("hits")' "$work/search.out" >/dev/null 2>&1 \
-  || { head -c 400 "$work/search.out" >&2; echo >&2; fail "Elasticsearch refused the Error Logs query"; }
+  es -X POST http://localhost:9200/agora-logs-test/_search \
+    -H 'Content-Type: application/json' --data-binary @- \
+    < "$work/query.json" > "$work/search.out"
+  jq -e 'has("hits")' "$work/search.out" >/dev/null 2>&1 \
+    || { head -c 400 "$work/search.out" >&2; echo >&2; fail "Elasticsearch refused the query of \"$1\""; }
 
-jq -r '.hits.hits[]._source.case' "$work/search.out" | sort > "$work/found.txt"
-jq -r 'select((.dropped | not) and (.level == "ERROR" or .level == "FATAL")) | .name' "$cases" | sort > "$work/wanted.txt"
-if ! cmp -s "$work/wanted.txt" "$work/found.txt"; then
-  echo "Error Logs must return the ERROR and FATAL cases, and only them:" >&2
-  comm -23 "$work/wanted.txt" "$work/found.txt" | sed 's/^/  missing: /' >&2
-  comm -13 "$work/wanted.txt" "$work/found.txt" | sed 's/^/  not expected: /' >&2
-  fail "the Error Logs search does not match the cases"
-fi
-echo "ok: the Error Logs search returns the $(wc -l < "$work/wanted.txt" | tr -d ' ') ERROR and FATAL cases, and only them"
+  jq -r '.hits.hits[]._source.case' "$work/search.out" | sort > "$work/found.txt"
+  jq -r "select((.dropped | not) and ($2)) | .name" "$cases" | sort > "$work/wanted.txt"
+  [ -s "$work/wanted.txt" ] || fail "no case for the search \"$1\"; add one to $cases"
+  if ! cmp -s "$work/wanted.txt" "$work/found.txt"; then
+    echo "\"$1\" must return exactly the cases where $2:" >&2
+    comm -23 "$work/wanted.txt" "$work/found.txt" | sed 's/^/  missing: /' >&2
+    comm -13 "$work/wanted.txt" "$work/found.txt" | sed 's/^/  not expected: /' >&2
+    fail "the search \"$1\" does not match the cases"
+  fi
+  echo "ok: \"$1\" returns its $(wc -l < "$work/wanted.txt" | tr -d ' ') cases, and only them"
+}
+
+check_search "Error Logs" '.level == "ERROR" or .level == "FATAL"'
+check_search "Malformed lines" '.tag == "_malformed"'
