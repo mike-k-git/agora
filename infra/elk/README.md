@@ -55,6 +55,13 @@ Searches and dashboards use only the common fields. Fields that are specific to 
 
 For the keys of the standard, Logstash catches a wrong type itself (see `_malformed` under Format). For any other key, the index template sets `ignore_malformed`. When a field arrives with the wrong type, such as a name where a number is expected, Elasticsearch then stores the document without that one field instead of rejecting the whole line. It cannot do that when an object arrives where a single value is expected: that document is rejected, and Logstash reports it in its own log.
 
+Two shapes of a line are known to be rejected in that way, so the line is lost and not tagged:
+
+- A Core line whose `logger` or `err` has another type than usual, such as `err` as text or `logger` as an object. The `_malformed` check covers only `level` and `msg` for Core.
+- A line from Core, VMS or the frontend that is valid JSON but not an object, such as a quoted text or a list on a line of its own.
+
+No service writes such lines today.
+
 ## Levels
 
 `log.level` holds one of the names below. Logstash translates each service's own names into them.
@@ -96,6 +103,8 @@ A service may add more keys. One event is one line: a traceback goes inside `err
 The frontend is both: the app's own lines are ours to write as JSON, but Next.js prints its request lines and its start-up text itself. Logstash reads those as text.
 
 A line that cannot be parsed is not dropped. It is stored with its raw text in `log.message`, the level `UNKNOWN` and a `_…_failed` tag, so that a search for `log.level: UNKNOWN` finds every such line. A container that has no parser in `logstash.conf` gets the same level and the tag `_no_parser`: every stored line has a level and a message.
+
+Logstash picks the parser by the name of the container, and `logstash.conf` holds the names that the default project gives: `agora-vms-1`, `agora-nginx-1` and so on. With another project name (`COMPOSE_PROJECT_NAME`), or a second instance of a service, the lines are still stored, but as `UNKNOWN` with the tag `_no_parser`, so an error in them does not show in "Error Logs".
 
 ## What a line may contain
 
