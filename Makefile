@@ -413,12 +413,9 @@ test-smoke:
 		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
 
 	@echo "\n\033[33m[7/12] Shipped logs in Elasticsearch...\033[0m"
-	@count=$$(curl -sf 'http://localhost:9200/agora-logs-*/_count' \
-		| python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])' 2>/dev/null \
-		|| echo 0); \
-		[ "$$count" -gt 0 ] \
-		&& echo "\033[32m  PASS — $$count documents\033[0m" \
-		|| (echo "\033[31m  FAIL — agora-logs-* holds no documents\033[0m" && exit 1)
+	@result=$$(sh infra/elk/tests/shipped.sh) \
+		&& echo "\033[32m  PASS — $$result\033[0m" \
+		|| (echo "\033[31m  FAIL — not every container reaches Elasticsearch\033[0m" && exit 1)
 
 	@echo "\n\033[33m[8/12] Plaintext redirect...\033[0m"
 	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:81/)" = "301 $(NGINX_URL)/" ] \
