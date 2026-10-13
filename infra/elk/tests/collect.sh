@@ -1,18 +1,22 @@
 #!/bin/sh
 # Test of what Filebeat collects. See infra/elk/README.md, section "Tests".
 #
-# A real Filebeat runs with the filebeat.yml of the repo, next to four
-# containers that each print one line. Only the line of the container
-# that belongs to the Compose project must come out:
+# A real Filebeat runs with the filebeat.yml of the repo, next to five
+# containers that each print one line:
 #
-#   own       labelled with the project                       collected
-#   other     labelled with a project whose name starts with
-#             the name of ours, and named like one of ours     not collected
-#   manual    no Compose label, named like one of ours         not collected
-#   logstash  labelled with the project, but left out by name  not collected
+#   project-own       started by Compose in the project         collected
+#   byhand            started by hand with the project label    collected
+#   project-logstash  in the project, but left out by name      not collected
+#   other-own         started by Compose in a project whose
+#                     name starts with the name of ours         not collected
+#   manual            no Compose label, named like one of ours  not collected
 #
-# The containers only carry the labels that Compose would give them, so
-# the test needs no running stack and does not touch one.
+# Compose starts its containers itself (collect.compose.yml): Filebeat
+# reads the label of a container that Compose made in another place than
+# the label of a container that carries it alone, so a container made by
+# hand does not stand for one of a real stack.
+#
+# The test needs no running stack and does not touch one.
 #
 # Usage: collect.sh
 set -eu
@@ -24,7 +28,9 @@ root=$(cd "$elk/../.." && pwd)
 fail() { echo "error: $*" >&2; exit 1; }
 
 command -v docker >/dev/null 2>&1 || fail "docker is required for the log tests"
+docker compose version >/dev/null 2>&1 || fail "docker compose is required for the log tests"
 [ -s "$elk/filebeat.yml" ] || fail "$elk/filebeat.yml is missing or empty"
+[ -s "$here/collect.compose.yml" ] || fail "$here/collect.compose.yml is missing or empty"
 
 # The image that the Compose file gives Filebeat, so that the test uses
 # the version that the stack runs.
@@ -33,14 +39,24 @@ image=$(awk '$0 == "  filebeat:" { f = 1; next } f && /^  [a-z]/ { f = 0 } f && 
 
 # Not the project of a real stack: its Filebeat does not collect these.
 project="elk-collect-test"
+other="$project-other"
 fb_name="elk-test-collect-shipper"
-own="$project-own-1"
-other="$project-other-1"
+byhand="$project-byhand-1"
 manual="$project-manual-1"
-excluded="$project-logstash-1"
+
+# compose <project> <role> <compose arguments>
+compose() {
+  compose_project=$1
+  compose_role=$2
+  shift 2
+  COLLECT_IMAGE="$image" COLLECT_ROLE="$compose_role" \
+    docker compose -p "$compose_project" -f "$here/collect.compose.yml" "$@"
+}
 
 cleanup() {
-  docker rm -f "$fb_name" "$own" "$other" "$manual" "$excluded" >/dev/null 2>&1 || true
+  docker rm -f "$fb_name" "$byhand" "$manual" >/dev/null 2>&1 || true
+  compose "$project" project down --remove-orphans >/dev/null 2>&1 || true
+  compose "$other" other down --remove-orphans >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -51,16 +67,18 @@ start_printer() {
   printer_name=$1
   printer_line=$2
   shift 2
-  docker run -d --name "$printer_name" "$@" --entrypoint sh "$image" \
+  docker run -d --name "$printer_name" --log-driver json-file "$@" --entrypoint sh "$image" \
     -c "echo $printer_line; sleep 600" >/dev/null \
     || fail "could not start the container $printer_name"
 }
 
-echo "Starting four containers and $image..."
-start_printer "$other" collect-test-other --label "com.docker.compose.project=$project-other"
+echo "Starting five containers and $image..."
+compose "$other" other up -d own >/dev/null 2>&1 \
+  || fail "could not start the Compose project $other"
 start_printer "$manual" collect-test-manual
-start_printer "$excluded" collect-test-excluded --label "com.docker.compose.project=$project"
-start_printer "$own" collect-test-own --label "com.docker.compose.project=$project"
+compose "$project" project up -d >/dev/null 2>&1 \
+  || fail "could not start the Compose project $project"
+start_printer "$byhand" collect-test-byhand --label "com.docker.compose.project=$project"
 
 # The events go to the standard output of the Filebeat container instead
 # of Logstash; everything else is the configuration of the stack.
@@ -75,8 +93,17 @@ docker run -d --name "$fb_name" --user root \
 
 collected() { docker logs "$fb_name" 2>/dev/null | grep -c "\"message\":\"$1\"" || true; }
 
+wanted="collect-test-project-own collect-test-byhand"
+unwanted="collect-test-project-logstash collect-test-other-own collect-test-manual"
+
+all_wanted() {
+  for line in $wanted; do
+    [ "$(collected "$line")" -ge 1 ] || return 1
+  done
+}
+
 tries=0
-until [ "$(collected collect-test-own)" -ge 1 ]; do
+until all_wanted; do
   tries=$((tries + 1))
   if [ "$(docker inspect -f '{{.State.Running}}' "$fb_name" 2>/dev/null)" != "true" ]; then
     docker logs --tail 20 "$fb_name" >&2 || true
@@ -84,21 +111,24 @@ until [ "$(collected collect-test-own)" -ge 1 ]; do
   fi
   if [ "$tries" -gt 30 ]; then
     docker logs --tail 20 "$fb_name" >&2 || true
-    fail "Filebeat did not collect the container of its own project after 60 seconds"
+    for line in $wanted; do
+      [ "$(collected "$line")" -ge 1 ] || echo "Filebeat did not collect \"$line\"" >&2
+    done
+    fail "Filebeat did not collect every container of its own project after 60 seconds"
   fi
   sleep 2
 done
 
-# The other containers started before the collected one. Give Filebeat
-# time to ship a line that it should not have picked up.
+# The other containers started before the last collected one. Give
+# Filebeat time to ship a line that it should not have picked up.
 sleep 10
 
 failed=0
-for line in collect-test-other collect-test-manual collect-test-excluded; do
+for line in $unwanted; do
   if [ "$(collected "$line")" -ne 0 ]; then
     echo "Filebeat collected \"$line\", which it must leave out" >&2
     failed=1
   fi
 done
 [ "$failed" -eq 0 ] || fail "Filebeat collects containers outside its Compose project, or Logstash or Filebeat"
-echo "ok: Filebeat collects the container of its project, and none of the three others"
+echo "ok: Filebeat collects the two containers of its project, and none of the three others"

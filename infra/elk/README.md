@@ -4,7 +4,7 @@ Every container's output is collected by Filebeat, parsed by Logstash (`logstash
 
 ## What is collected
 
-Filebeat reads the output of every container on the host, so `filebeat.yml` limits it to the containers of this Compose project: those that carry the label `com.docker.compose.project` with exactly the project name (`agora` by default). Compose sets that label on every container that it starts. A container that someone starts by hand, or another project on the same machine, is not collected, even when its name starts with `agora-`.
+Filebeat reads the output of every container on the host, so `filebeat.yml` limits it to the containers of this Compose project: those that carry the label `com.docker.compose.project` with exactly the project name (`agora` by default). Compose sets that label on every container that it starts. A container that someone starts by hand without that label, or another project on the same machine, is not collected, even when its name starts with `agora-`.
 
 Two containers of the project are left out on purpose: Logstash and Filebeat. A line about an event that failed would be shipped and could fail again, in a loop. They report their state through their healthcheck instead: `docker ps` shows them as `healthy` or `unhealthy`.
 
@@ -16,7 +16,7 @@ Blank lines are dropped.
 
 1. **The filter.** Each line of `infra/elk/tests/cases.jsonl` goes through the filter of `logstash.conf` in a real Logstash. It must come out with the level that the case names, with a message, and with the tag or the message of the case when it names one. A case marked `dropped` must not come out at all.
 2. **The storage and the search.** The result goes into a real Elasticsearch with the index template of the repo. Elasticsearch must store every document, because a rejected document is a lost log line. The query of the "Error Logs" saved search must then return the `ERROR` and `FATAL` cases, and nothing else.
-3. **The selection.** A real Filebeat runs with the `filebeat.yml` of the repo next to four containers that each print one line: one of the project, one of a project whose name starts with the same text, one started by hand with a similar name, and one of the project that is named like Logstash. Only the line of the first one must come out. `sh infra/elk/tests/collect.sh` runs this part alone, in about 30 seconds.
+3. **The selection.** A real Filebeat runs with the `filebeat.yml` of the repo next to five containers that each print one line. Two must be collected: one that Compose starts in the project, and one started by hand with the label of the project. Three must not: one of the project that is named like Logstash, one that Compose starts in a project whose name starts with the same text, and one started by hand with a similar name and no label. Compose starts its containers itself (`collect.compose.yml`), because Filebeat reads the label of a container that Compose made differently from a label that stands alone, and a container made by hand does not show that. `sh infra/elk/tests/collect.sh` runs this part alone, in about 30 seconds.
 
 The test takes the Logstash, Elasticsearch and Filebeat images from `docker-compose.base.yml`, so it runs the versions that the stack runs. `sh infra/elk/tests/run.sh --filter-only` runs the first part alone, in about 40 seconds.
 
