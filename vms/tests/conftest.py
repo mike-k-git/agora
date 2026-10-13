@@ -1,7 +1,5 @@
 import asyncio
 import os
-import subprocess
-import sys
 import uuid
 from collections.abc import AsyncIterator
 from decimal import Decimal
@@ -39,35 +37,21 @@ from tests.auth_helpers import (
     public_key,
 )
 from tests.payloads import DEFAULT_QUORUM_THRESHOLD, DEFAULT_THRESHOLD
+from tests.shell import run_alembic
 
 TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
-VMS_ROOT = Path(__file__).parent.parent
 
 
 @pytest.fixture(scope="session")
 def runtime_url() -> URL:
     test_url = make_url(TEST_DATABASE_URL)
-    assert test_url.database
-    if not test_url.database.endswith("_test"):
-        raise RuntimeError(
-            "refusing to run destructive schema setup against a non-test database"
-        )
     runtime = make_url(str(settings.database_dsn)).set(database=test_url.database)
-    env = os.environ.copy()
-    env["DATABASE_URL"] = TEST_DATABASE_URL
     assert runtime.username
-    env["APP_DB_USER"] = runtime.username
     for cmd, target in (("downgrade", "base"), ("upgrade", "head")):
-        result = subprocess.run(
-            [sys.executable, "-m", "alembic", cmd, target],
-            cwd=VMS_ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, (
-            f"failed to run alembic {cmd} {target}. Error: "
-            f"{(result.stderr.splitlines() or [''])[-1]}.\n{result.stderr}"
+        run_alembic(
+            cmd,
+            target,
+            app_db_user=runtime.username,
         )
     return runtime
 
