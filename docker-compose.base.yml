@@ -1,7 +1,15 @@
 # docker-compose.base.yml
 
+# Filebeat reads the log files that Docker writes with the json-file
+# driver. The default of a machine can be another driver (Docker Desktop
+# can default to "local"), and then no log is collected. Every service
+# sets the driver, also in the dev and prod files.
+x-logging: &json-file-logging
+  driver: json-file
+
 services:
   nginx:
+    logging: *json-file-logging
     build:
       context: ./infra/nginx
       target: runtime
@@ -14,6 +22,7 @@ services:
         condition: service_healthy
 
   core-backend:
+    logging: *json-file-logging
     build:
       context: .
     environment:
@@ -50,6 +59,7 @@ services:
       start_period: 15s
 
   core-migrate:
+    logging: *json-file-logging
     build:
       context: .
       dockerfile: core/backend/Dockerfile.tools
@@ -61,6 +71,7 @@ services:
     restart: "no"
 
   core-test-db:
+    logging: *json-file-logging
     image: postgres:18-alpine
     environment:
       - POSTGRES_DB=agora_core_test
@@ -77,6 +88,7 @@ services:
       - test
 
   core-db-test:
+    logging: *json-file-logging
     build:
       context: .
       dockerfile: core/backend/Dockerfile.tools
@@ -91,6 +103,7 @@ services:
       - test
 
   core-frontend:
+    logging: *json-file-logging
     build:
       context: ./core/frontend
     environment:
@@ -100,6 +113,7 @@ services:
       - core-backend
 
   core-db:
+    logging: *json-file-logging
     image: postgres:18-alpine
     environment:
       - POSTGRES_DB=${CORE_DB_NAME}
@@ -114,6 +128,7 @@ services:
       retries: 5
 
   vms:
+    logging: *json-file-logging
     build:
       context: ./vms
     environment:
@@ -155,6 +170,7 @@ services:
         condition: service_completed_successfully
 
   vms-db:
+    logging: *json-file-logging
     image: postgres:18-alpine
     environment:
       - POSTGRES_DB=${VMS_DB_NAME}
@@ -172,6 +188,7 @@ services:
       retries: 5
 
   vms-migrate:
+    logging: *json-file-logging
     build:
       context: ./vms
     environment:
@@ -183,6 +200,7 @@ services:
     command: ["alembic", "upgrade", "head"]
 
   elasticsearch:
+    logging: *json-file-logging
     image: elasticsearch:8.12.0
     environment:
       - discovery.type=single-node
@@ -197,6 +215,7 @@ services:
       retries: 10
 
   elasticsearch-setup:
+    logging: *json-file-logging
     image: curlimages/curl:latest
     volumes:
       - ./infra/elk/elasticsearch:/setup:ro
@@ -212,6 +231,7 @@ services:
     restart: "no"
 
   logstash:
+    logging: *json-file-logging
     image: logstash:8.12.0
     volumes:
       - ./infra/elk/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
@@ -235,6 +255,7 @@ services:
       start_period: 60s
 
   kibana:
+    logging: *json-file-logging
     image: kibana:8.12.0
     environment:
       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
@@ -250,6 +271,7 @@ services:
 
 
   filebeat:
+    logging: *json-file-logging
     image: docker.elastic.co/beats/filebeat:8.12.0
     user: root
     # -e sends Filebeat's own log to the container output, where
@@ -274,6 +296,7 @@ services:
       start_period: 30s
 
   vault:
+    logging: *json-file-logging
     image: hashicorp/vault:2.1.1
     environment:
       - VAULT_ADDR=http://127.0.0.1:8200

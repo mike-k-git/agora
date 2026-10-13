@@ -59,6 +59,9 @@ services:
       - ./vms:/app
 
   anvil:
+    # Filebeat reads the files of this driver (see docker-compose.base.yml)
+    logging:
+      driver: json-file
     build:
       context: ./infra/anvil
       dockerfile: Dockerfile
@@ -72,6 +75,9 @@ services:
       retries: 15
 
   anvil-deployer:
+    # Filebeat reads the files of this driver (see docker-compose.base.yml)
+    logging:
+      driver: json-file
     build:
       context: ./infra/anvil
       dockerfile: Dockerfile.deploy
@@ -91,6 +97,9 @@ services:
     restart: no
 
   anvil-test:
+    # Filebeat reads the files of this driver (see docker-compose.base.yml)
+    logging:
+      driver: json-file
     build:
         context: ./infra/anvil
         dockerfile: Dockerfile.test
@@ -114,6 +123,9 @@ services:
       - "127.0.0.1:5601:5601"      # Kibana UI direct access in dev
 
   vault-unseal:
+    # Filebeat reads the files of this driver (see docker-compose.base.yml)
+    logging:
+      driver: json-file
     image: hashicorp/vault:2.1.1
     depends_on:
       vault:
