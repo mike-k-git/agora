@@ -525,6 +525,7 @@ test-core-db:
 test-logs:
 	@echo "\033[33m\n-- RUNNING LOG PIPELINE TESTS --\033[0m"
 	@sh infra/elk/tests/run.sh
+	@sh infra/elk/tests/collect.sh
 	@echo "\033[32m\n ----- Log pipeline tests complete! -----\033[0m"
 
 test-vms:
@@ -628,7 +629,7 @@ help:
 	@echo "  \033[32mtest-smoke-prod\033[0m   Smoke-test the running prod edge"
 	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
 	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
-	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search)"
+	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"

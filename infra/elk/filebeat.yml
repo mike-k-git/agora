@@ -3,13 +3,16 @@ filebeat.autodiscover:
     - type: docker
       templates:
         # Only the containers of this Compose project: Filebeat sees every
-        # container on the host, and Compose starts each container name
-        # with the project name. Logstash and Filebeat stay out, because a
-        # line about a failed event would be shipped and could fail again.
+        # container on the host, and Compose labels each container that it
+        # starts with the project name. The name of a container is not
+        # enough: another project, or a container started by hand, can
+        # begin with the same text. Logstash and Filebeat stay out, because
+        # a line about a failed event would be shipped and could fail
+        # again.
         - condition:
             and:
-              - regexp:
-                  docker.container.name: "^${COMPOSE_PROJECT_NAME}-"
+              - equals:
+                  docker.container.labels.com.docker.compose.project: "${COMPOSE_PROJECT_NAME}"
               - not:
                   or:
                     - contains:
