@@ -217,9 +217,18 @@ test("D11 migration normalizes every legacy email-null account", async () => {
       ],
     );
 
-    const beforeMigration = Date.now();
+    // The migration's fallback uses PostgreSQL's clock at millisecond
+    // precision. Bracket it with that same clock, not the host's Date.now():
+    // Docker's database clock can differ from the host even by just 1 ms.
+    const sampleDatabaseClock = async (): Promise<number> => {
+      const result = await pool.query<{ sampledAt: Date }>(
+        `SELECT date_trunc('milliseconds', clock_timestamp()) AS "sampledAt"`,
+      );
+      return result.rows[0]!.sampledAt.getTime();
+    };
+    const beforeMigration = await sampleDatabaseClock();
     await pool.query(migration);
-    const afterMigration = Date.now();
+    const afterMigration = await sampleDatabaseClock();
 
     const users = await pool.query<{
       anonymizedAt: Date | null;
