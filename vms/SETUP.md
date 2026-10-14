@@ -104,3 +104,40 @@ the schema with `create_all`.
 database client on 5433, and `cast` against 8545. The test suite does not use this file. The file
 is gitignored. Copy `.env.host.example` and fill it in when you want it. For psql, use `make psql-vms`
 instead. That target is simpler, and it runs inside the container.
+
+To load the file, run this command from `vms/`. Then run the tool in the same shell:
+
+```bash
+set -a; . ./.env.host; set +a
+cast block-number --rpc-url "$RPC_URL"
+```
+
+`set -a` exports each variable that the file sets, so the tool sees it. The variables stay set
+until the shell closes. The shell reads the file as shell code, so a value with `$`, `&`, `;` or
+a space needs single quotes:
+
+```bash
+DATABASE_URL='postgresql://vms:<password>@localhost:5433/vms?connect_timeout=5&sslmode=disable'
+```
+
+Without the quotes, bash loses or changes the value, and zsh stops reading the file at that line.
+
+## 5. Dependencies
+
+`pyproject.toml` gives one exact version (`==`) to each direct dependency, the `[dev]` extras
+included. `constraints.txt` gives one exact version to every installed package, and both
+Dockerfiles install with it. To change a version or to add a package:
+
+1. Change the pin in `pyproject.toml`.
+2. Run `make constraints-vms` from the root of the repository. It installs `.[dev]` in a throwaway
+    `python:3.14-slim` container and writes the result of `pip freeze` to `constraints.txt`. It
+    needs network access.
+3. Run `make dev-vms`. It rebuilds the image with the new versions.
+4. Run the three checks of section 2.
+5. Commit `pyproject.toml` and `constraints.txt` together.
+
+`make constraints-vms` installs without the old constraints. Packages that you did not change can
+therefore move too. The checks of step 4 decide whether the new set works.
+
+After a pull that changes `constraints.txt`, run `make dev-vms`. A running container keeps the
+versions of its own build, and `tests/test_constraints.py` fails until you rebuild.
