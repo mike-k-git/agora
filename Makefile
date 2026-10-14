@@ -547,6 +547,19 @@ schemas-vms:
 		$(DC_DEV) exec -T vms rm -r $$tmp
 	@echo "\033[32m\n ----- VMS schemas are written! -----\033[0m"
 
+constraints-vms:
+	@echo "\033[33m\n-- CREATING VMS CONSTRAINTS --\033[0m"
+	@docker run --rm -v "$(CURDIR)/vms/":/src:ro python:3.14-slim sh -c 'set -e; \
+		mkdir /build; \
+		cp /src/pyproject.toml /build; \
+		cp -r /src/app/ /build; \
+		pip install -q "/build[dev]" >&2; \
+		pip freeze --exclude vms \
+	' > .tmp.constraints.txt \
+		&& mv .tmp.constraints.txt vms/constraints.txt \
+		|| (rm -f .tmp.constraints.txt; exit 1)
+	@echo "\033[32m\n ----- VMS constraints are created! -----\033[0m"
+
 test-ci:
 	@echo "\033[33m\n-- RUNNING ALL TESTS (CI MODE) --\033[0m"
 	@$(MAKE) --no-print-directory test-smoke
@@ -645,6 +658,7 @@ help:
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
 	@echo "  \033[32mtypecheck-vms\033[0m     Run VMS type-checking"
 	@echo "  \033[32mschemas-vms\033[0m       Write the VMS contract schemas"
+	@echo "  \033[32mconstraints-vms\033[0m   Generate VMS constraints"
 	@echo ""
 	@echo "\033[33mHooks:\033[0m"
 	@echo "  \033[32mhooks\033[0m             Install pre-push hooks at .githooks"
@@ -695,6 +709,6 @@ hooks:
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
 				test test-ci test-core test-core-db test-vms test-logs test-init lint-vms typecheck-vms \
-				test-smoke test-smoke-verbose test-smoke-prod schemas-vms \
+				test-smoke test-smoke-verbose test-smoke-prod schemas-vms constraints-vms \
 				abi abi-check test-contracts \
 				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset
