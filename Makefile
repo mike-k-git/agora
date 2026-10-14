@@ -178,7 +178,7 @@ dev:
 	$(check_certs)
 	$(check_vault_key)
 	@echo "\033[33m\n-- BUILDING AND STARTING DEV ENVIRONMENT --\033[0m"
-	@$(DC_DEV) up --build
+	@$(DC_DEV) up --build --force-recreate
 	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
 
 dev-detach:
@@ -413,12 +413,9 @@ test-smoke:
 		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
 
 	@echo "\n\033[33m[7/12] Shipped logs in Elasticsearch...\033[0m"
-	@count=$$(curl -sf 'http://localhost:9200/agora-logs-*/_count' \
-		| python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])' 2>/dev/null \
-		|| echo 0); \
-		[ "$$count" -gt 0 ] \
-		&& echo "\033[32m  PASS — $$count documents\033[0m" \
-		|| (echo "\033[31m  FAIL — agora-logs-* holds no documents\033[0m" && exit 1)
+	@result=$$(sh infra/elk/tests/shipped.sh) \
+		&& echo "\033[32m  PASS — $$result\033[0m" \
+		|| (echo "\033[31m  FAIL — not every container reaches Elasticsearch\033[0m" && exit 1)
 
 	@echo "\n\033[33m[8/12] Plaintext redirect...\033[0m"
 	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:81/)" = "301 $(NGINX_URL)/" ] \
@@ -522,6 +519,12 @@ test-core-db:
 		$(DC_DEV) --profile test rm -sf core-test-db >/dev/null; \
 		exit $$status
 
+test-logs:
+	@echo "\033[33m\n-- RUNNING LOG PIPELINE TESTS --\033[0m"
+	@sh infra/elk/tests/run.sh
+	@sh infra/elk/tests/collect.sh
+	@echo "\033[32m\n ----- Log pipeline tests complete! -----\033[0m"
+
 test-vms:
 	@echo "\033[33m\n-- RUNNING VMS TESTS --\033[0m"
 	@$(DC_DEV) exec vms pytest
@@ -543,9 +546,10 @@ test-ci:
 	@$(MAKE) --no-print-directory test-contracts
 	@$(MAKE) --no-print-directory abi-check
 	@$(MAKE) --no-print-directory test-vms
+	@$(MAKE) --no-print-directory test-logs
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check test-vms
+test: test-smoke test-core test-contracts abi-check test-vms test-logs
 
 ############## TEST TARGETS ##############
 
@@ -622,6 +626,7 @@ help:
 	@echo "  \033[32mtest-smoke-prod\033[0m   Smoke-test the running prod edge"
 	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
 	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
+	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
@@ -675,7 +680,7 @@ hooks:
 				logs-vms-db logs-nginx logs-elk logs-blockchain \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
-				test test-ci test-core test-core-db test-vms lint-vms typecheck-vms \
+				test test-ci test-core test-core-db test-vms test-logs lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod \
 				abi abi-check test-contracts \
 				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset

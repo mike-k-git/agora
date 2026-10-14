@@ -1,0 +1,17 @@
+# Containers for collect.sh. Compose creates them, so that they carry the
+# labels that Compose really sets. collect.sh starts this file under two
+# project names.
+services:
+  own:
+    image: ${COLLECT_IMAGE}
+    entrypoint: ["sh", "-c", "echo collect-test-${COLLECT_ROLE}-own; sleep 600"]
+    # Filebeat reads the files of this driver; a host can default to another
+    logging:
+      driver: json-file
+
+  # named like the service that filebeat.yml leaves out
+  logstash:
+    image: ${COLLECT_IMAGE}
+    entrypoint: ["sh", "-c", "echo collect-test-${COLLECT_ROLE}-logstash; sleep 600"]
+    logging:
+      driver: json-file

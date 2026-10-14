@@ -27,6 +27,9 @@ services:
     restart: unless-stopped
 
   vms-preflight:
+    # Filebeat reads the files of this driver (see docker-compose.base.yml)
+    logging:
+      driver: json-file
     image: python:3.14-slim
     restart: "no"
     environment:

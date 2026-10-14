@@ -151,7 +151,7 @@ step.
 | VMS (direct) | http://localhost:8001 | Same engine, bypasses NGINX for curl (dev only) |
 | Frontend | http://localhost:3000 | React/TypeScript |
 | NGINX | https://localhost:8443 | Entry point, WAF (ModSecurity, OWASP CRS), routes to services. Port 81 redirects to 8443 |
-| Kibana | http://localhost:5601 | Log search and dashboards |
+| Kibana | http://localhost:5601 | Log search and dashboards ([log standard](infra/elk/README.md)) |
 | Elasticsearch | http://localhost:9200 | Log storage (also used by Kibana) |
 | Core DB | localhost:5434 | PostgreSQL (Core) |
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
