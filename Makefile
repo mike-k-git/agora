@@ -537,6 +537,16 @@ typecheck-vms:
 	@echo "\033[33m\n-- TYPE-CHECKING VMS --\033[0m"
 	@$(DC_DEV) exec $(EXEC_FLAGS) vms basedpyright
 
+schemas-vms:
+	@echo "\033[33m\n-- WRITING VMS SCHEMAS --\033[0m"
+	@set -e; \
+		version=$$($(DC_DEV) exec -T vms python -c "from app.main import app;print(app.version)"); \
+		tmp=$$($(DC_DEV) exec -T vms mktemp -d); \
+		$(DC_DEV) exec -T vms python -m tests.contract.models $$tmp; \
+		$(DC_DEV) cp vms:$$tmp/. contracts/vms/$$version/; \
+		$(DC_DEV) exec -T vms rm -r $$tmp
+	@echo "\033[32m\n ----- VMS schemas are written! -----\033[0m"
+
 test-ci:
 	@echo "\033[33m\n-- RUNNING ALL TESTS (CI MODE) --\033[0m"
 	@$(MAKE) --no-print-directory test-smoke
@@ -634,6 +644,7 @@ help:
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
 	@echo "  \033[32mtypecheck-vms\033[0m     Run VMS type-checking"
+	@echo "  \033[32mschemas-vms\033[0m       Write the VMS contract schemas"
 	@echo ""
 	@echo "\033[33mHooks:\033[0m"
 	@echo "  \033[32mhooks\033[0m             Install pre-push hooks at .githooks"
@@ -684,6 +695,6 @@ hooks:
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
 				test test-ci test-core test-core-db test-vms test-logs test-init lint-vms typecheck-vms \
-				test-smoke test-smoke-verbose test-smoke-prod \
+				test-smoke test-smoke-verbose test-smoke-prod schemas-vms \
 				abi abi-check test-contracts \
 				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset

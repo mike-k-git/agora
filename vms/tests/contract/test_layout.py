@@ -33,6 +33,5 @@ def test_schema_matches_the_model(name: str, model: type[BaseModel]):
         (FIXTURES / f"{name}.schema.json").read_bytes()
     )
     assert committed == model.model_json_schema(), (
-        f"run `uv run python -m tests.contract.models ../contracts/vms/{FIXTURES.name}`"
-        + " from vms/"
+        "run `make schemas-vms` from the root of the repository"
     )
