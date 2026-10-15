@@ -86,6 +86,9 @@ const expectedColumnSpecs: Record<string, string> = {
     "motion_id:uuid organization_id:uuid passing_threshold:numeric " +
     "quorum_basis:quorum_basis quorum_threshold:numeric frozen_at:timestamptz",
   motion_roster_units: "id:uuid motion_id:uuid unit_id:uuid weight:numeric",
+  motion_status_transitions:
+    "id:int8 motion_id:uuid previous_status:motion_status new_status:motion_status " +
+    "actor_user_id:uuid changed_at:timestamptz",
   motions:
     "id:uuid organization_id:uuid title:varchar description:text " +
     "status:motion_status vote_type:vote_type quorum_threshold:numeric " +
@@ -188,6 +191,8 @@ const requiredColumns = new Set([
   "motion_roster_units.motion_id",
   "motion_roster_units.unit_id",
   "motion_roster_units.weight",
+  "motion_status_transitions.motion_id",
+  "motion_status_transitions.changed_at",
   "organization_requests.requester_user_id",
   "organization_requests.organization_name",
   "organization_requests.status",
@@ -206,6 +211,7 @@ const expectedColumnDefaults: Record<string, string> = {
   "motion_commands.status": "'pending'::motion_command_status",
   "motion_commands.next_attempt_at": "CURRENT_TIMESTAMP",
   "motion_commands.attempt_count": "0",
+  "motion_status_transitions.id": "nextval('motion_status_transitions_id_seq'::regclass)",
   "organization_requests.status": "'PENDING'::organization_request_status",
 };
 
@@ -439,6 +445,10 @@ test("migration defines the approved foreign-key relationships", async () => {
         "FOREIGN KEY (motion_id) REFERENCES motion_roster_snapshots(motion_id)",
       motion_roster_units_unit_id_fkey:
         "FOREIGN KEY (unit_id) REFERENCES units(id)",
+      motion_status_transitions_motion_id_fkey:
+        "FOREIGN KEY (motion_id) REFERENCES motions(id)",
+      motion_status_transitions_actor_user_id_fkey:
+        "FOREIGN KEY (actor_user_id) REFERENCES users(id)",
       motions_attachment_id_fkey:
         "FOREIGN KEY (attachment_id) REFERENCES attachments(id)",
       motions_clause_id_fkey:
@@ -494,6 +504,7 @@ test("migration defines the authentication lookup indexes", async () => {
     "motion_roster_authorizations_roster_unit_id_user_id_key",
     "motion_roster_authorizations_user_id_idx",
     "motion_roster_units_motion_id_unit_id_key",
+    "motion_status_transitions_motion_id_id_idx",
     "organization_admins_user_id_idx",
     "organization_requests_pending_requester_key",
     "organization_requests_requester_user_id_status_idx",
@@ -560,6 +571,11 @@ test("migration defines the authentication lookup indexes", async () => {
         columns: ["motion_command_id", "created_at"],
         isUnique: false,
         tableName: "delivery_attempts",
+      },
+      motion_status_transitions_motion_id_id_idx: {
+        columns: ["motion_id", "id"],
+        isUnique: false,
+        tableName: "motion_status_transitions",
       },
       delivery_attempts_erasure_created_idx: {
         columns: ["erasure_event_id", "created_at"],

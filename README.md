@@ -64,7 +64,7 @@ When all containers are up, verify the stack:
 make test-smoke
 ```
 
-All 9 checks should pass. If anything fails, see Troubleshooting below.
+All 12 checks should pass. If anything fails, see Troubleshooting below.
 
 ---
 
@@ -150,8 +150,8 @@ step.
 | VMS | via NGINX at `/api/vms/` | Python/FastAPI voting engine |
 | VMS (direct) | http://localhost:8001 | Same engine, bypasses NGINX for curl (dev only) |
 | Frontend | http://localhost:3000 | React/TypeScript |
-| NGINX | https://localhost:8443 | Entry point, routes to services (port 81 redirects to 8443) |
-| Kibana | http://localhost:5601 | Log search and dashboards |
+| NGINX | https://localhost:8443 | Entry point, WAF (ModSecurity, OWASP CRS), routes to services. Port 81 redirects to 8443 |
+| Kibana | http://localhost:5601 | Log search and dashboards ([log standard](infra/elk/README.md)) |
 | Elasticsearch | http://localhost:9200 | Log storage (also used by Kibana) |
 | Core DB | localhost:5434 | PostgreSQL (Core) |
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
@@ -235,6 +235,38 @@ make logs-vms       # check VMS logs
 make logs-nginx     # check routing logs
 ```
 
+**A plain nginx 403 or 400 page**
+A request that returns the nginx `403 Forbidden` page instead of a JSON error
+met a ModSecurity rule. A plain `400 Bad Request` page comes from the same
+module. Rules 200002, 200003 and 200007 of the upstream `modsecurity.conf`
+reject a request body that does not parse or that holds too many arguments.
+The audit record names the rule:
+
+```bash
+docker logs agora-nginx-1 | grep ruleId
+```
+
+`make logs-nginx` follows the log and does not exit, so do not pipe it into `grep`.
+Add a narrow exclusion for a legitimate request to
+`infra/nginx/modsec/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`.
+The Server Action rule in that file is the example.
+
+A valid password, token or session cookie can match a CRS rule. ModSecurity
+3.0.14 cannot redact a matched value. Without an exclusion, the audit record
+on stdout holds the credential. Rules 1000 to 1003 in that file remove the
+credential fields and the raw body from the CRS rules on their routes. Rule
+1004 removes the `session` cookie and the whole `Cookie` header on every
+route.
+
+Rules 1000 to 1003 normalize the path as nginx does, so they match the path
+that Core receives. Rules 1001 to 1003 also accept a space or a tab before the
+`;` of `application/json`, as Core does.
+
+A new credential field in Core or in a Server Action needs an exclusion there
+before it merges. `infra/nginx/waf-smoke.sh` proves the exclusions.
+`make test-smoke` runs it as checks 11 and 12. `make test-smoke-prod` runs its
+leak check as check 8.
+
 **Core migration reports that the database is not empty (`P3005`)**
 
 This can occur only with a disposable Core volume initialized by the earlier
@@ -287,6 +319,7 @@ make vault-unseal-prod
 Check what's using a port:
 ```bash
 sudo lsof -i :81
+sudo lsof -i :8443
 sudo lsof -i :5432
 ```
 Then update the conflicting port in `docker-compose.dev.yml`.
