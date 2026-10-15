@@ -7,7 +7,7 @@ on:
 
 jobs:
   smoke:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
@@ -89,7 +89,7 @@ jobs:
         run: make clean
 
   smoke-prod:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       DC_PROD: docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod
