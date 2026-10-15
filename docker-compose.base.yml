@@ -7,6 +7,11 @@
 x-logging: &json-file-logging
   driver: json-file
 
+# Database images, one line per owner. core-test-db uses Core's version, so
+# Core's tests run on the same PostgreSQL as Core.
+x-core-db-image: &core-db-image postgres:18.6-alpine3.24
+x-vms-db-image: &vms-db-image postgres:18.6-alpine3.24
+
 services:
   nginx:
     logging: *json-file-logging
@@ -72,7 +77,7 @@ services:
 
   core-test-db:
     logging: *json-file-logging
-    image: postgres:18-alpine
+    image: *core-db-image
     environment:
       - POSTGRES_DB=agora_core_test
       - POSTGRES_USER=agora
@@ -114,7 +119,7 @@ services:
 
   core-db:
     logging: *json-file-logging
-    image: postgres:18-alpine
+    image: *core-db-image
     environment:
       - POSTGRES_DB=${CORE_DB_NAME}
       - POSTGRES_USER=${CORE_DB_USER}
@@ -171,7 +176,7 @@ services:
 
   vms-db:
     logging: *json-file-logging
-    image: postgres:18-alpine
+    image: *vms-db-image
     environment:
       - POSTGRES_DB=${VMS_DB_NAME}
       - POSTGRES_USER=${VMS_DB_USER}
@@ -216,7 +221,7 @@ services:
 
   elasticsearch-setup:
     logging: *json-file-logging
-    image: curlimages/curl:latest
+    image: curlimages/curl:8.23.0
     volumes:
       - ./infra/elk/elasticsearch:/setup:ro
       - ./infra/elk/kibana:/kibana:ro
