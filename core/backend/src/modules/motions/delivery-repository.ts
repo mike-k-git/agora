@@ -3,6 +3,7 @@ import { createFencedOutbox, type DeliveryLease } from "../delivery/outbox";
 import type { OutboxOutcome } from "../delivery/outbox";
 import type { FrozenMotionOpenSnapshot } from "./open-payload";
 import type { MotionOpenResult } from "./vms-open-client";
+import { withMotionStatusActor } from "./status-actor";
 
 export interface MotionDeliveryClaim extends DeliveryLease {
   commandId: string;
@@ -103,7 +104,7 @@ export function createMotionDeliveryRepository(prisma: PrismaClient) {
 
         const applied = await outbox.finishInTransaction(
           tx, claim.commandId, claim.leaseToken, outcome, retrySeconds,
-          async () => {
+          () => withMotionStatusActor(tx, null, async () => {
             if (kind === "delivered" && result.kind === "success") {
               await tx.motionCommand.update({ where: { id: claim.commandId }, data: { providerTxHash: result.txHash } });
               // A durable CANCEL command is the intent marker, even before its
@@ -122,7 +123,7 @@ export function createMotionDeliveryRepository(prisma: PrismaClient) {
                 WHERE id = ${claim.motionId}::uuid AND status IN ('PUBLISHED', 'OPEN')
               `;
             }
-          },
+          }),
         );
         return { applied, kind, ...(errorCode === undefined ? {} : { errorCode }) };
       });

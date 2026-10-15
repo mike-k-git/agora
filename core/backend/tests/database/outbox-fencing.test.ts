@@ -132,6 +132,7 @@ async function withFixture(callback: (fixture: Fixture) => Promise<void>, count 
   } finally {
     // Test-only history removal is atomic, so a failed cleanup restores triggers.
     const protectedTables = [
+      "motion_status_transitions", "motions",
       "delivery_attempts", "motion_commands", "account_erasure_deliveries",
       "account_erasure_events", "motion_roster_authorizations", "motion_roster_units",
       "motion_roster_snapshots",
@@ -140,6 +141,7 @@ async function withFixture(callback: (fixture: Fixture) => Promise<void>, count 
     const eventIds = items.map((item) => item.eventId);
     await database.prisma.$transaction(async (tx) => {
       for (const table of protectedTables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${table}_immutable`);
+      await tx.motionStatusTransition.deleteMany({ where: { motionId: { in: motionIds } } });
       await tx.deliveryAttempt.deleteMany({ where: { OR: [{ motionCommand: { motionId: { in: motionIds } } }, { erasureEventId: { in: eventIds } }] } });
       await tx.motionCommand.deleteMany({ where: { motionId: { in: motionIds } } });
       await tx.accountErasureDelivery.deleteMany({ where: { eventId: { in: eventIds } } });
