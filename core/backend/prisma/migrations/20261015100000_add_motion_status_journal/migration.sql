@@ -102,10 +102,13 @@ BEGIN
         OR NEW.cancelled_by_user_id IS DISTINCT FROM OLD.cancelled_by_user_id THEN
         IF OLD.status IS NULL OR OLD.status NOT IN ('PUBLISHED', 'OPEN')
             OR NEW.status IS NULL OR NEW.status NOT IN ('PUBLISHED', 'OPEN')
-            OR (OLD.cancel_reason IS NOT NULL AND NEW.cancel_reason IS DISTINCT FROM OLD.cancel_reason)
-            OR (OLD.cancelled_at IS NOT NULL AND NEW.cancelled_at IS DISTINCT FROM OLD.cancelled_at)
-            OR (OLD.cancelled_by_user_id IS NOT NULL AND NEW.cancelled_by_user_id IS DISTINCT FROM OLD.cancelled_by_user_id) THEN
-            RAISE EXCEPTION 'cancellation metadata is write-once at the cancellation request'
+            OR OLD.cancel_reason IS NOT NULL OR OLD.cancelled_at IS NOT NULL
+            OR OLD.cancelled_by_user_id IS NOT NULL
+            OR NEW.cancel_reason IS NULL OR NEW.cancelled_at IS NULL
+            OR NEW.cancelled_by_user_id IS NULL THEN
+            -- One request owns the complete triple. Legacy partial metadata
+            -- remains immutable; filling its gaps would invent request history.
+            RAISE EXCEPTION 'cancellation metadata is one complete write-once request'
                 USING ERRCODE = '55000';
         END IF;
     END IF;

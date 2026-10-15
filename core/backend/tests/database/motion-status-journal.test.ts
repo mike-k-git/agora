@@ -11,7 +11,7 @@ import { getPostgresErrorCode } from "../../src/database/errors";
 import { createDatabaseClient, type DatabaseClient } from "../../src/database/prisma";
 import { createAuthRepository } from "../../src/modules/auth/repository";
 import { createMotionDeliveryRepository } from "../../src/modules/motions/delivery-repository";
-import { createMotionsRepository } from "../../src/modules/motions/repository";
+import { createMotionsRepository, InvalidFrozenRosterError } from "../../src/modules/motions/repository";
 import { withMotionStatusActor } from "../../src/modules/motions/status-actor";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -448,7 +448,7 @@ test("legacy invalid draft history is preserved and still restricts deletion and
   }, false);
 });
 
-test("cancellation fields are independently write-once during PUBLISHED/OPEN, separate from status history", async () => {
+test("a complete cancellation request is write-once during PUBLISHED/OPEN, separate from status history", async () => {
   await withDatabase(async ({ pool }) => {
     const { motionId, userId } = await seed(pool, "PUBLISHED");
     const requestBefore = (await pool.query("SELECT clock_timestamp()::text AS time")).rows[0].time as string;
@@ -472,18 +472,26 @@ test("cancellation fields are independently write-once during PUBLISHED/OPEN, se
   });
 });
 
-test("each cancellation field may first be supplied in OPEN, but never outside PUBLISHED/OPEN", async () => {
+test("new cancellation requests require all three fields in one update while PUBLISHED/OPEN", async () => {
   await withDatabase(async ({ pool }) => {
     const { motionId, userId } = await seed(pool, "OPEN");
-    await pool.query("UPDATE motions SET cancel_reason = 'Reason first' WHERE id = $1", [motionId]);
-    await pool.query("UPDATE motions SET cancelled_at = clock_timestamp() WHERE id = $1", [motionId]);
-    await pool.query("UPDATE motions SET cancelled_by_user_id = $2 WHERE id = $1", [motionId, userId]);
+    for (let mask = 1; mask < 7; mask++) {
+      await assert.rejects(pool.query(`UPDATE motions SET
+        cancel_reason = CASE WHEN ($2::integer & 1) <> 0 THEN 'Partial' END,
+        cancelled_at = CASE WHEN ($2::integer & 2) <> 0 THEN clock_timestamp() END,
+        cancelled_by_user_id = CASE WHEN ($2::integer & 4) <> 0 THEN $3::uuid END
+        WHERE id = $1`, [motionId, mask, userId]), code("55000"));
+      const row = (await pool.query("SELECT cancel_reason, cancelled_at, cancelled_by_user_id FROM motions WHERE id = $1", [motionId])).rows[0];
+      assert.deepEqual(row, { cancel_reason: null, cancelled_at: null, cancelled_by_user_id: null });
+    }
+    await pool.query("UPDATE motions SET cancel_reason = 'Complete request', cancelled_at = clock_timestamp(), cancelled_by_user_id = $2 WHERE id = $1", [motionId, userId]);
     assert.deepEqual(await events(pool, motionId), []);
     for (const status of ["DRAFT", "IN_PROGRESS", "CLOSED_YES", "CLOSED_NO", "SEAL_IN_PROGRESS", "SEAL_FAILED", "CANCELLED_NO_QUORUM", "CANCELLED_BY_ADMIN", null]) {
       const item = await seed(pool, status);
       for (const field of ["cancel_reason = 'Invalid'", "cancelled_at = clock_timestamp()", `cancelled_by_user_id = '${item.userId}'::uuid`]) {
         await assert.rejects(pool.query(`UPDATE motions SET ${field} WHERE id = $1`, [item.motionId]), code("55000"));
       }
+      await assert.rejects(pool.query("UPDATE motions SET cancel_reason = 'Complete but wrong state', cancelled_at = clock_timestamp(), cancelled_by_user_id = $2 WHERE id = $1", [item.motionId, item.userId]), code("55000"));
     }
     await assert.rejects(pool.query("INSERT INTO motions (id, status, cancel_reason) VALUES ($1, 'PUBLISHED', 'Not a request')", [randomUUID()]), code("23514"));
     await assert.rejects(pool.query("INSERT INTO motions (id, status, cancelled_at) VALUES ($1, 'OPEN', clock_timestamp())", [randomUUID()]), code("23514"));
@@ -493,15 +501,69 @@ test("each cancellation field may first be supplied in OPEN, but never outside P
 
 test("competing cancellation request writes keep one immutable request", async () => {
   await withDatabase(async ({ pool }) => {
-    const { motionId } = await seed(pool, "PUBLISHED");
+    const { motionId, userId } = await seed(pool, "PUBLISHED");
+    const otherUserId = randomUUID();
+    await pool.query("INSERT INTO users (id, email) VALUES ($1, $2)", [otherUserId, `${otherUserId}@example.test`]);
     const results = await Promise.allSettled([
-      pool.query("UPDATE motions SET cancel_reason = 'First' WHERE id = $1", [motionId]),
-      pool.query("UPDATE motions SET cancel_reason = 'Second' WHERE id = $1", [motionId]),
+      pool.query("UPDATE motions SET cancel_reason = 'First', cancelled_at = clock_timestamp(), cancelled_by_user_id = $2 WHERE id = $1", [motionId, userId]),
+      pool.query("UPDATE motions SET cancel_reason = 'Second', cancelled_at = clock_timestamp(), cancelled_by_user_id = $2 WHERE id = $1", [motionId, otherUserId]),
     ]);
     assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
     const rejected = results.find((result) => result.status === "rejected");
     assert.ok(rejected?.status === "rejected" && code("55000")(rejected.reason));
+    const row = (await pool.query("SELECT cancel_reason, cancelled_at, cancelled_by_user_id FROM motions WHERE id = $1", [motionId])).rows[0];
+    assert.ok(row.cancelled_at !== null);
+    assert.ok(row.cancel_reason === "First" || row.cancel_reason === "Second");
+    assert.equal(row.cancelled_by_user_id, row.cancel_reason === "First" ? userId : otherUserId);
     assert.deepEqual(await events(pool, motionId), []);
+  });
+});
+
+test("legacy partial cancellation records stay unchanged and cannot be completed by another request", async () => {
+  await withDatabase(async ({ pool }) => {
+    const items: Array<{ motionId: string; userId: string; before: unknown }> = [];
+    for (let mask = 1; mask < 7; mask++) {
+      const item = await seed(pool, mask % 2 === 0 ? "OPEN" : "PUBLISHED");
+      await pool.query(`UPDATE motions SET
+        cancel_reason = CASE WHEN ($2::integer & 1) <> 0 THEN 'Legacy request' END,
+        cancelled_at = CASE WHEN ($2::integer & 2) <> 0 THEN clock_timestamp() END,
+        cancelled_by_user_id = CASE WHEN ($2::integer & 4) <> 0 THEN $3::uuid END
+        WHERE id = $1`, [item.motionId, mask, item.userId]);
+      const before = (await pool.query("SELECT cancel_reason, cancelled_at::text, cancelled_by_user_id FROM motions WHERE id = $1", [item.motionId])).rows[0];
+      items.push({ ...item, before });
+    }
+    await pool.query(await readFile(journalPath, "utf8"));
+    for (const item of items) {
+      await assert.rejects(pool.query(`UPDATE motions SET
+        cancel_reason = coalesce(cancel_reason, 'Another request'),
+        cancelled_at = coalesce(cancelled_at, clock_timestamp()),
+        cancelled_by_user_id = coalesce(cancelled_by_user_id, $2::uuid)
+        WHERE id = $1`, [item.motionId, item.userId]), code("55000"));
+      await pool.query("UPDATE motions SET cancel_reason = cancel_reason, cancelled_at = cancelled_at, cancelled_by_user_id = cancelled_by_user_id WHERE id = $1", [item.motionId]);
+      await pool.query("UPDATE motions SET status = 'CANCELLED_BY_ADMIN' WHERE id = $1", [item.motionId]);
+      const after = (await pool.query("SELECT cancel_reason, cancelled_at::text, cancelled_by_user_id FROM motions WHERE id = $1", [item.motionId])).rows[0];
+      assert.deepEqual(after, item.before);
+      assert.equal((await events(pool, item.motionId)).length, 1);
+    }
+  }, false);
+});
+
+test("a never-frozen motion can cancel locally with one admin-attributed transaction and cannot later freeze", async () => {
+  await withDatabase(async ({ pool, database }) => {
+    const { motionId, userId } = await seed(pool, "PUBLISHED");
+    // Persistence acceptance for the future authorized request path, not a
+    // claim that an HTTP cancellation handler/dispatcher is registered.
+    await database.prisma.$transaction((tx) => withMotionStatusActor(tx, userId, async () => {
+      await tx.$queryRaw`SELECT id FROM motions WHERE id = ${motionId}::uuid FOR UPDATE`;
+      assert.equal(await tx.motionRosterSnapshot.count({ where: { motionId } }), 0);
+      assert.equal(await tx.motionCommand.count({ where: { motionId, type: "OPEN" } }), 0);
+      await tx.$executeRaw`UPDATE motions SET cancel_reason = 'Unfrozen cancellation', cancelled_at = clock_timestamp(), cancelled_by_user_id = ${userId}::uuid WHERE id = ${motionId}::uuid`;
+      await tx.$executeRaw`UPDATE motions SET status = 'CANCELLED_BY_ADMIN' WHERE id = ${motionId}::uuid`;
+    }));
+    assert.deepEqual((await events(pool, motionId)).map((row) => [row.previous_status, row.new_status, row.actor_user_id]), [["PUBLISHED", "CANCELLED_BY_ADMIN", userId]]);
+    await assert.rejects(createMotionsRepository(database.prisma).freezeRosterAndEnqueueOpen({ motionId, frozenAt: new Date() }), InvalidFrozenRosterError);
+    assert.equal(await database.prisma.motionRosterSnapshot.count({ where: { motionId } }), 0);
+    assert.equal(await database.prisma.motionCommand.count({ where: { motionId } }), 0);
   });
 });
 

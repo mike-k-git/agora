@@ -64,8 +64,10 @@ are created only after `DRAFT` and keep restrictive foreign keys.
 The fields `status`, `updated_at`, `cancel_reason`, `cancelled_at` and
 `cancelled_by_user_id` of a motion change in place; the append-only
 `motion_status_transitions` journal holds one row for each status change.
-The three cancel fields are written once, when cancellation is requested,
-and never change afterwards. `cancelled_at` is the request time, distinct
+The three cancel fields of a new request are written together in one update,
+once, when cancellation is requested, and never change afterwards. Existing
+partial legacy metadata is preserved without filling unknown fields.
+`cancelled_at` is the request time, distinct
 from the journal time of the eventual cancellation status change. A
 worker-driven status change has an empty journal actor. If VMS reports a
 cancellation without a Core admin request, unknown cancel fields remain
@@ -75,6 +77,8 @@ Any other field that changes in place needs a change to this invariant.
 These motion exceptions were agreed on
 [#170](https://github.com/mike-k-git/agora/issues/170#issuecomment-6172070911)
 and [confirmed by the VMS owner](https://github.com/mike-k-git/agora/issues/170#issuecomment-6172469890).
+The atomic cancellation request rule was clarified in
+[#177](https://github.com/mike-k-git/agora/pull/177#issuecomment-6190640172).
 Legacy motions retain unknown earlier history; the journal migration does
 not synthesize status changes or publication evidence.
 

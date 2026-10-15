@@ -8,6 +8,7 @@ amendment records the agreement on #170:
 - [Core publication direction](https://github.com/mike-k-git/agora/issues/170#issuecomment-6112046305).
 - [Eduardo's revised cancellation/deletion rules](https://github.com/mike-k-git/agora/issues/170#issuecomment-6172070911).
 - [Mikhail's agreement and provider clarification](https://github.com/mike-k-git/agora/issues/170#issuecomment-6172469890).
+- [Atomic cancellation request clarification on #177](https://github.com/mike-k-git/agora/pull/177#issuecomment-6190640172).
 
 The earlier executable candidate has been promoted into the actual migration
 `20261015100000_add_motion_status_journal`. There is no second candidate SQL
@@ -67,13 +68,19 @@ intent suppressing late promotion create no entry unless status actually changes
 Missing actor context also means NULL for compatibility with old worker-only
 writers during rollout; future human writers must use explicit attribution.
 
+Every future human-driven path must have acceptance comparing its journal actor
+with the actual authenticated user, plus a refused/erased-actor case that writes
+no transition. The helper's database test alone is not HTTP attribution acceptance.
+
 ## Cancellation request versus completion
 
 The October 14 agreement supersedes the earlier same-status-transaction condition.
-Each of `cancel_reason`, `cancelled_at`, `cancelled_by_user_id` may independently
-change from NULL to a value once while the motion remains PUBLISHED or OPEN.
-Once non-NULL it cannot be replaced or cleared. Unchanged values remain allowed.
-New motion INSERTs cannot pre-populate cancellation metadata.
+The October 15 review tightens new requests to one complete triple: `cancel_reason`,
+`cancelled_at` and `cancelled_by_user_id` change from all-NULL to all-non-NULL in
+one UPDATE while the motion remains PUBLISHED or OPEN. No later change or clearing
+is permitted. Unchanged values remain allowed. Existing partial legacy metadata
+is preserved and frozen, including its unknown fields; it cannot be completed by
+another request. New motion INSERTs cannot pre-populate cancellation metadata.
 
 The eventual worker transition to CANCELLED_BY_ADMIN is journaled separately
 with a NULL actor and preserves request metadata. If no Core request is known,
@@ -87,6 +94,25 @@ fixtures now write it using `clock_timestamp()` alongside reason/actor and the
 durable CANCEL intent. There is not yet a production Core cancellation-request
 handler/dispatcher: the future cancellation slice must write request time in its
 bounded authorized transaction. This journal does not introduce one.
+
+The future SEAL/CANCEL slices must preserve these ordering rules:
+
+1. Under the motion lock, SEAL enqueue checks for a durable CANCEL command and
+   must not pass it. Moving to SEAL_IN_PROGRESS in that enqueue transaction makes
+   the existing guard reject later cancellation requests before HTTP/chain I/O.
+   VMS rejects cancellation once sealing has started (`409 motion is sealing or
+   sealed`); discovering that only after writing immutable request metadata is too
+   late. Enqueue/dispatch acceptance must cover both sides of this race.
+2. The future CANCEL dispatcher finalizes CANCELLED_BY_ADMIN only after VMS
+   returns 204, under the current delivery fence. Failures do not establish final
+   cancellation. This is distinct from the existing accepted cancelled-OPEN
+   reconciliation, which already observes a provider cancellation.
+3. In the normal Core-owned path, a motion with no frozen snapshot or OPEN command
+   is not yet known to VMS. Cancel it locally under the motion lock in the admin
+   request transaction: write the complete request triple, then change status,
+   journaled with the admin actor. Freeze then rejects it and no OPEN is enqueued.
+   Do not send a needless CANCEL that would get 404. A 404 or an ambiguous OPEN
+   response is not a substitute for proving that this never-frozen path applies.
 
 ## Draft deletion and history
 
@@ -126,6 +152,13 @@ The future publisher uses its authenticated DRAFT -> PUBLISHED row as canonical
 evidence for publishedAt and notice links. #168 will add publication uniqueness,
 same-motion notice constraints, post-lock future-window validation, atomic fanout,
 replay behavior and public metadata. There is no separate publication table.
+
+#168 must also enforce that new application motions start in DRAFT, closing the
+current direct PUBLISHED-INSERT bypass without imposing publication evidence on
+legacy rows. Its migration/fixtures must distinguish genuine pre-migration legacy
+data from new writes; this slice keeps existing direct-insert fixtures compatible.
+Future human publication acceptance must compare the journal actor to the
+authenticated publisher, not just assert that a journal row exists.
 
 ## Rollout and compatibility
 
@@ -178,6 +211,11 @@ Verified locally for this implementation:
   an active application deployment. No tracked Compose/Makefile change was needed.
 - Prisma validation, migration deployment/drift, production/test typecheck and
   production build passed. A second deployment reported no pending migration.
+- The October 15 atomic-request follow-up passed 27 focused journal cases and
+  all 134 database cases using local package scripts with isolated PostgreSQL 18,
+  plus typecheck and fresh migration deployment/drift. It tests all six partial
+  request combinations, coherent competing-admin triples, frozen legacy partial
+  metadata and local never-frozen cancellation followed by refused freeze.
 - Full-stack smoke, VMS suites and live erasure acceptance were not rerun for
   this Core persistence-only slice. Existing shared-fixture consumer cases are
   included in the passing Core API suite; provider wire behavior is unchanged.
