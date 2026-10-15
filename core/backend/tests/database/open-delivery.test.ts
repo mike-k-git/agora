@@ -32,10 +32,11 @@ async function withFixture(callback: (fixture: Fixture) => Promise<void>): Promi
     const commandId = (await database.prisma.motionCommand.findFirstOrThrow({ where: { motionId, type: "OPEN" } })).id;
     await callback({ database, motionId, commandId, userId, organizationId, unitId });
   } finally {
-    const tables = ["delivery_attempts", "motion_commands", "motion_roster_authorizations", "motion_roster_units", "motion_roster_snapshots"];
+    const tables = ["motion_status_transitions", "motions", "delivery_attempts", "motion_commands", "motion_roster_authorizations", "motion_roster_units", "motion_roster_snapshots"];
     try {
       await database.prisma.$transaction(async (tx) => {
         for (const table of tables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${table}_immutable`);
+        await tx.motionStatusTransition.deleteMany({ where: { motionId } });
         await tx.deliveryAttempt.deleteMany({ where: { motionCommand: { motionId } } });
         await tx.motionCommand.deleteMany({ where: { motionId } });
         await tx.motionRosterAuthorization.deleteMany({ where: { rosterUnit: { motionId } } });
@@ -124,7 +125,11 @@ test("durable cancellation intent arriving during OPEN I/O suppresses late promo
     await started.promise;
     await database.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM motions WHERE id = ${motionId}::uuid FOR UPDATE`;
-      await tx.motion.update({ where: { id: motionId }, data: { cancelReason: "Cancellation requested", cancelledByUserId: userId } });
+      await tx.$executeRaw`
+        UPDATE motions SET cancel_reason = 'Cancellation requested',
+          cancelled_by_user_id = ${userId}::uuid, cancelled_at = clock_timestamp()
+        WHERE id = ${motionId}::uuid
+      `;
       await tx.motionCommand.create({ data: { id: randomUUID(), motionId, type: "CANCEL", createdAt: new Date() } });
     });
     release.resolve(); assert.equal((await pass).delivered, 1);
@@ -133,6 +138,7 @@ test("durable cancellation intent arriving during OPEN I/O suppresses late promo
     const motion = await database.prisma.motion.findUniqueOrThrow({ where: { id: motionId } });
     assert.equal(motion.status, "PUBLISHED"); assert.equal(motion.cancelReason, "Cancellation requested");
     assert.equal(motion.cancelledByUserId, userId);
+    assert.ok(motion.cancelledAt !== null);
     const cancellation = await database.prisma.motionCommand.findFirstOrThrow({ where: { motionId, type: "CANCEL" } });
     assert.equal(cancellation.status, "PENDING"); assert.equal(cancellation.attemptCount, 0);
   });

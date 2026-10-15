@@ -16,14 +16,15 @@ import { withMotionStatusActor } from "../../src/modules/motions/status-actor";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !decodeURIComponent(new URL(url).pathname.slice(1)).endsWith("_test")) {
-  throw new Error("Journal candidate tests require TEST_DATABASE_URL ending in _test");
+  throw new Error("Journal tests require TEST_DATABASE_URL ending in _test");
 }
 const testUrl = new URL(url);
 const adminUrl = new URL(testUrl);
 adminUrl.pathname = "/postgres";
 const adminPool = new Pool({ connectionString: adminUrl.toString() });
 const migrationsRoot = resolve(__dirname, "../../prisma/migrations");
-const candidatePath = resolve(__dirname, "../helpers/motion-status-journal-candidate.sql");
+const journalMigration = "20261015100000_add_motion_status_journal";
+const journalPath = resolve(migrationsRoot, journalMigration, "migration.sql");
 const txHash = "ab".repeat(32);
 
 after(async () => { await adminPool.end(); });
@@ -44,9 +45,9 @@ async function withDatabase(
   try {
     const entries = await readdir(migrationsRoot, { withFileTypes: true });
     for (const entry of entries.filter((entry) => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!install && entry.name >= journalMigration) continue;
       await pool.query(await readFile(resolve(migrationsRoot, entry.name, "migration.sql"), "utf8"));
     }
-    if (install) await pool.query(await readFile(candidatePath, "utf8"));
     await callback({ pool, database });
   } finally {
     await database.disconnect();
@@ -59,8 +60,8 @@ async function withDatabase(
 
 async function seed(pool: Pool, status: string | null = "DRAFT") {
   const userId = randomUUID(), organizationId = randomUUID(), motionId = randomUUID();
-  await pool.query("INSERT INTO users (id, email, password_hash) VALUES ($1, $2, 'candidate-hash')", [userId, `${userId}@example.test`]);
-  await pool.query("INSERT INTO organizations (id, name) VALUES ($1, 'Journal candidate')", [organizationId]);
+  await pool.query("INSERT INTO users (id, email, password_hash) VALUES ($1, $2, 'journal-hash')", [userId, `${userId}@example.test`]);
+  await pool.query("INSERT INTO organizations (id, name) VALUES ($1, 'Journal acceptance')", [organizationId]);
   await pool.query("INSERT INTO motions (id, organization_id, status) VALUES ($1, $2, $3)", [motionId, organizationId, status]);
   return { userId, organizationId, motionId };
 }
@@ -88,7 +89,7 @@ async function openFixture(fixture: Fixture, existing?: Awaited<ReturnType<typeo
 
 const code = (expected: string) => (error: unknown) => getPostgresErrorCode(error) === expected;
 
-test("candidate records actual changes, NULL history and one database timestamp without creation/no-op rows", async () => {
+test("journal records actual changes, NULL history and one database timestamp without creation/no-op rows", async () => {
   await withDatabase(async ({ pool }) => {
     const { motionId } = await seed(pool, null);
     assert.deepEqual(await events(pool, motionId), []);
@@ -96,11 +97,11 @@ test("candidate records actual changes, NULL history and one database timestamp 
     await pool.query("UPDATE motions SET title = 'Editable draft' WHERE id = $1", [motionId]);
     await pool.query("UPDATE motions SET status = 'OPEN' WHERE id = $1", [randomUUID()]);
     assert.deepEqual(await events(pool, motionId), []);
-    await pool.query("UPDATE motions SET status = 'DRAFT' WHERE id = $1", [motionId]);
-    await pool.query("UPDATE motions SET status = 'DRAFT' WHERE id = $1", [motionId]);
+    await pool.query("UPDATE motions SET status = 'IN_PROGRESS' WHERE id = $1", [motionId]);
+    await pool.query("UPDATE motions SET status = 'IN_PROGRESS' WHERE id = $1", [motionId]);
     const [entry] = await events(pool, motionId);
     assert.ok(entry);
-    assert.equal(entry.previous_status, null); assert.equal(entry.new_status, "DRAFT");
+    assert.equal(entry.previous_status, null); assert.equal(entry.new_status, "IN_PROGRESS");
     assert.equal(entry.actor_user_id, null);
     assert.equal((await events(pool, motionId)).length, 1);
     assert.equal((await pool.query("SELECT updated_at = (SELECT changed_at FROM motion_status_transitions WHERE motion_id = $1) AS same FROM motions WHERE id = $1", [motionId])).rows[0].same, true);
@@ -109,7 +110,7 @@ test("candidate records actual changes, NULL history and one database timestamp 
   });
 });
 
-test("candidate journal is immutable and has restrictive actor/motion FKs", async () => {
+test("journal is immutable and preserves referenced actor/motion identities", async () => {
   await withDatabase(async ({ pool, database }) => {
     const { motionId, userId } = await seed(pool);
     await database.prisma.$transaction((tx) => withMotionStatusActor(tx, userId, () => tx.$executeRaw`UPDATE motions SET status = 'PUBLISHED' WHERE id = ${motionId}::uuid`));
@@ -118,13 +119,13 @@ test("candidate journal is immutable and has restrictive actor/motion FKs", asyn
     await assert.rejects(pool.query("UPDATE motion_status_transitions SET actor_user_id = NULL WHERE id = $1", [entry.id]), code("55000"));
     await assert.rejects(pool.query("UPDATE motion_status_transitions SET new_status = new_status WHERE id = $1", [entry.id]), code("55000"));
     await assert.rejects(pool.query("DELETE FROM motion_status_transitions WHERE id = $1", [entry.id]), code("55000"));
-    await assert.rejects(pool.query("DELETE FROM motions WHERE id = $1", [motionId]), code("23503"));
+    await assert.rejects(pool.query("DELETE FROM motions WHERE id = $1", [motionId]), code("55000"));
     await assert.rejects(pool.query("DELETE FROM users WHERE id = $1", [userId]), code("23503"));
     assert.deepEqual(await events(pool, motionId), [entry]);
   });
 });
 
-test("candidate actor context restores nested workers, JS failures and subsequent transactions", async () => {
+test("journal actor context restores nested workers, JS failures and subsequent transactions", async () => {
   await withDatabase(async ({ pool, database }) => {
     const { motionId, userId } = await seed(pool);
     let firstBackend: number | undefined;
@@ -151,7 +152,7 @@ test("candidate actor context restores nested workers, JS failures and subsequen
   });
 });
 
-test("candidate invalid actor FK preserves the SQL error and rolls back status/context", async () => {
+test("journal invalid actor FK preserves the SQL error and rolls back status/context", async () => {
   await withDatabase(async ({ pool, database }) => {
     const { motionId } = await seed(pool);
     await assert.rejects(database.prisma.$transaction((tx) => withMotionStatusActor(tx, randomUUID(), () => tx.$executeRaw`UPDATE motions SET status = 'PUBLISHED' WHERE id = ${motionId}::uuid`)), code("23503"));
@@ -162,19 +163,19 @@ test("candidate invalid actor FK preserves the SQL error and rolls back status/c
   });
 });
 
-test("candidate journal attribution survives actual Core account erasure", async () => {
+test("journal attribution survives actual Core account erasure", async () => {
   await withDatabase(async ({ pool, database }) => {
     const { motionId, userId } = await seed(pool);
     await database.prisma.$transaction((tx) => withMotionStatusActor(tx, userId, () => tx.$executeRaw`UPDATE motions SET status = 'PUBLISHED' WHERE id = ${motionId}::uuid`));
     const before = await events(pool, motionId);
-    assert.equal(await createAuthRepository(database.prisma).eraseAccount({ userId, eventId: randomUUID(), passwordHash: "candidate-hash" }), "erased");
+    assert.equal(await createAuthRepository(database.prisma).eraseAccount({ userId, eventId: randomUUID(), passwordHash: "journal-hash" }), "erased");
     const user = await database.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     assert.equal(user.email, null); assert.equal(user.passwordHash, null); assert.ok(user.anonymizedAt !== null);
     assert.deepEqual(await events(pool, motionId), before);
   });
 });
 
-test("candidate OPEN completion journals once through the unchanged fence; exact replay adds nothing", async () => {
+test("OPEN completion journals once through the existing fence; exact replay adds nothing", async () => {
   await withDatabase(async (fixture) => {
     const { motionId, delivery, claim } = await openFixture(fixture);
     assert.equal((await delivery.applyResult(claim, { kind: "success", txHash }, 1)).applied, true);
@@ -188,7 +189,7 @@ test("candidate OPEN completion journals once through the unchanged fence; exact
   });
 });
 
-test("candidate competing completions produce one journal row", async () => {
+test("competing completions produce one journal row", async () => {
   await withDatabase(async (fixture) => {
     const { motionId, delivery, claim } = await openFixture(fixture);
     const results = await Promise.all([
@@ -200,7 +201,7 @@ test("candidate competing completions produce one journal row", async () => {
   });
 });
 
-test("candidate retry/operator/conflict outcomes do not journal a motion transition", async () => {
+test("retry/operator/conflict outcomes do not journal a motion transition", async () => {
   for (const kind of ["retry", "operator", "conflict"] as const) {
     await withDatabase(async (fixture) => {
       const { motionId, delivery, claim } = await openFixture(fixture);
@@ -211,7 +212,7 @@ test("candidate retry/operator/conflict outcomes do not journal a motion transit
   }
 });
 
-test("candidate successful replay preserves a newer closed state and its journal", async () => {
+test("successful replay preserves a newer closed state and its journal", async () => {
   await withDatabase(async (fixture) => {
     const { motionId, delivery, claim } = await openFixture(fixture);
     await delivery.applyResult(claim, { kind: "success", txHash }, 1);
@@ -226,10 +227,10 @@ test("candidate successful replay preserves a newer closed state and its journal
   });
 });
 
-test("candidate journal INSERT failure rolls back receipt, completion, observation and motion", async () => {
+test("journal INSERT failure rolls back receipt, completion, observation and motion", async () => {
   await withDatabase(async (fixture) => {
     const { motionId, delivery, claim } = await openFixture(fixture);
-    await fixture.pool.query("ALTER TABLE motion_status_transitions ADD CONSTRAINT reject_candidate_entry CHECK (false)");
+    await fixture.pool.query("ALTER TABLE motion_status_transitions ADD CONSTRAINT reject_journal_entry CHECK (false)");
     await assert.rejects(delivery.applyResult(claim, { kind: "success", txHash }, 1), code("23514"));
     const command = await fixture.database.prisma.motionCommand.findUniqueOrThrow({ where: { id: claim.commandId } });
     assert.equal(command.status, "PENDING"); assert.equal(command.providerTxHash, null);
@@ -238,13 +239,13 @@ test("candidate journal INSERT failure rolls back receipt, completion, observati
     assert.equal(attempt.state, "DISPATCHING"); assert.equal(attempt.observedAt, null);
     assert.equal((await fixture.database.prisma.motion.findUniqueOrThrow({ where: { id: motionId } })).status, "PUBLISHED");
     assert.deepEqual(await events(fixture.pool, motionId), []);
-    await fixture.pool.query("ALTER TABLE motion_status_transitions DROP CONSTRAINT reject_candidate_entry");
+    await fixture.pool.query("ALTER TABLE motion_status_transitions DROP CONSTRAINT reject_journal_entry");
     assert.equal((await delivery.applyResult(claim, { kind: "success", txHash }, 1)).applied, true);
     assert.equal((await events(fixture.pool, motionId)).length, 1);
   });
 });
 
-test("candidate durable cancel intent suppresses promotion without a journal entry", async () => {
+test("durable cancel intent suppresses promotion without a journal entry", async () => {
   await withDatabase(async (fixture) => {
     const { motionId, delivery, claim } = await openFixture(fixture);
     await fixture.database.prisma.motionCommand.create({ data: { id: randomUUID(), motionId, type: "CANCEL", createdAt: new Date() } });
@@ -254,7 +255,7 @@ test("candidate durable cancel intent suppresses promotion without a journal ent
   });
 });
 
-test("candidate records existing cancelled OPEN reconciliation without inventing metadata", async () => {
+test("cancelled OPEN reconciliation records a worker transition without inventing metadata", async () => {
   await withDatabase(async (fixture) => {
     const { motionId, delivery, claim } = await openFixture(fixture);
     assert.equal((await delivery.applyResult(claim, { kind: "cancelled", errorCode: "motion_cancelled" }, 1)).applied, true);
@@ -262,12 +263,12 @@ test("candidate records existing cancelled OPEN reconciliation without inventing
     assert.equal(motion.status, "CANCELLED_BY_ADMIN");
     assert.equal(motion.cancelReason, null); assert.equal(motion.cancelledAt, null); assert.equal(motion.cancelledByUserId, null);
     assert.deepEqual((await events(fixture.pool, motionId)).map((entry) => [entry.previous_status, entry.new_status, entry.actor_user_id]), [["PUBLISHED", "CANCELLED_BY_ADMIN", null]]);
-    // Compatibility with the existing path is proven here; final NULL/write-once
-    // cancellation enforcement remains an owner decision, not this fixture.
+    await assert.rejects(fixture.pool.query("UPDATE motions SET cancel_reason = 'Backfill' WHERE id = $1", [motionId]), code("55000"));
+    await assert.rejects(fixture.pool.query("UPDATE motions SET status = 'OPEN' WHERE id = $1", [motionId]), code("55000"));
   });
 });
 
-test("candidate expiry after waiting for the motion lock prevents journaling", async () => {
+test("expiry after waiting for the motion lock prevents journaling", async () => {
   await withDatabase(async (fixture) => {
     const { motionId, delivery, claim } = await openFixture(fixture);
     const blocker = await fixture.pool.connect();
@@ -291,7 +292,7 @@ test("candidate expiry after waiting for the motion lock prevents journaling", a
   });
 });
 
-test("candidate historical reads use recorded evidence and database precision", async () => {
+test("historical reads use recorded evidence and database precision", async () => {
   await withDatabase(async ({ pool }) => {
     const { motionId } = await seed(pool, "PUBLISHED");
     await pool.query("UPDATE motions SET status = 'OPEN' WHERE id = $1", [motionId]);
@@ -308,7 +309,7 @@ test("candidate historical reads use recorded evidence and database precision", 
   });
 });
 
-test("candidate installation preserves legacy rows and creates no synthetic transitions", async () => {
+test("journal migration preserves legacy rows and creates no synthetic transitions", async () => {
   await withDatabase(async ({ pool, database }) => {
     const legacy = await seed(pool, "PUBLISHED");
     const { motionId, userId } = legacy;
@@ -318,7 +319,7 @@ test("candidate installation preserves legacy rows and creates no synthetic tran
     const before = (await pool.query("SELECT row_to_json(motions) AS row FROM motions WHERE id = $1", [motionId])).rows[0].row;
     const commandBefore = await database.prisma.motionCommand.findUniqueOrThrow({ where: { id: opened.claim.commandId } });
     const snapshotBefore = await database.prisma.motionRosterSnapshot.findUniqueOrThrow({ where: { motionId } });
-    await pool.query(await readFile(candidatePath, "utf8"));
+    await pool.query(await readFile(journalPath, "utf8"));
     assert.deepEqual((await pool.query("SELECT row_to_json(motions) AS row FROM motions WHERE id = $1", [motionId])).rows[0].row, before);
     assert.deepEqual(await database.prisma.motionCommand.findUniqueOrThrow({ where: { id: opened.claim.commandId } }), commandBefore);
     assert.deepEqual(await database.prisma.motionRosterSnapshot.findUniqueOrThrow({ where: { motionId } }), snapshotBefore);
@@ -333,7 +334,7 @@ test("candidate installation preserves legacy rows and creates no synthetic tran
   }, false);
 });
 
-test("candidate samples transition time after a real row-lock wait", async () => {
+test("journal samples transition time after a real row-lock wait", async () => {
   await withDatabase(async ({ pool }) => {
     const { motionId } = await seed(pool);
     const blocker = await pool.connect();
@@ -361,13 +362,13 @@ test("candidate samples transition time after a real row-lock wait", async () =>
   });
 });
 
-test("candidate bounded DDL lock failure leaves no partial schema and is retryable", async () => {
+test("bounded journal migration lock failure leaves no partial schema and is retryable", async () => {
   await withDatabase(async ({ pool }) => {
     const blocker = await pool.connect(), installer = await pool.connect();
     try {
       await blocker.query("BEGIN");
       await blocker.query("LOCK TABLE users IN ACCESS EXCLUSIVE MODE");
-      const sql = await readFile(candidatePath, "utf8");
+      const sql = await readFile(journalPath, "utf8");
       const bounded = sql.replace("interval '5 seconds'", "interval '0.1 seconds'");
       assert.notEqual(bounded, sql);
       await assert.rejects(installer.query(bounded), code("55P03"));
@@ -383,15 +384,154 @@ test("candidate bounded DDL lock failure leaves no partial schema and is retryab
   }, false);
 });
 
-test("candidate DDL failure rolls back its table and triggers", async () => {
+test("journal DDL failure rolls back its table and triggers", async () => {
   await withDatabase(async ({ pool }) => {
     const client = await pool.connect();
     try {
-      const sql = (await readFile(candidatePath, "utf8")).replace("COMMIT;", "SELECT * FROM nonexistent_journal_candidate_table; COMMIT;");
+      const sql = (await readFile(journalPath, "utf8")).replace("COMMIT;", "SELECT * FROM nonexistent_journal_test_table; COMMIT;");
       await assert.rejects(client.query(sql), code("42P01"));
       await client.query("ROLLBACK");
       assert.equal((await client.query("SELECT to_regclass('motion_status_transitions') AS name")).rows[0].name, null);
       assert.equal((await client.query("SELECT count(*)::integer AS count FROM pg_trigger WHERE tgname IN ('motions_stamp_status_transition', 'motions_record_status_transition')")).rows[0].count, 0);
     } finally { await client.query("ROLLBACK"); client.release(); }
   }, false);
+});
+
+test("only drafts can be deleted, including legacy motions without journal rows", async () => {
+  await withDatabase(async ({ pool }) => {
+    const statuses = (await pool.query<{ status: string }>("SELECT unnest(enum_range(NULL::motion_status))::text AS status")).rows.map((row) => row.status);
+    for (const status of [...statuses, null]) {
+      const { motionId } = await seed(pool, status);
+      if (status === "DRAFT") {
+        await pool.query("UPDATE motions SET title = 'Still editable' WHERE id = $1", [motionId]);
+        await pool.query("DELETE FROM motions WHERE id = $1", [motionId]);
+        assert.equal((await pool.query("SELECT count(*)::integer AS count FROM motions WHERE id = $1", [motionId])).rows[0].count, 0);
+      } else {
+        await assert.rejects(pool.query("DELETE FROM motions WHERE id = $1", [motionId]), code("55000"));
+        await assert.rejects(pool.query("UPDATE motions SET status = 'DRAFT' WHERE id = $1", [motionId]), code("55000"));
+      }
+      assert.deepEqual(await events(pool, motionId), []);
+    }
+  });
+});
+
+test("new history cannot reference a draft and failed writes leave it deletable", async () => {
+  await withDatabase(async ({ pool }) => {
+    const { motionId, organizationId } = await seed(pool);
+    await assert.rejects(pool.query("INSERT INTO motion_commands (id, motion_id, type, created_at) VALUES ($1, $2, 'seal', clock_timestamp())", [randomUUID(), motionId]), code("23514"));
+    await assert.rejects(pool.query("INSERT INTO motion_roster_snapshots (motion_id, organization_id, passing_threshold, quorum_basis, quorum_threshold, frozen_at) VALUES ($1, $2, 0.5, 'headcount', 0.5, clock_timestamp())", [motionId, organizationId]), code("23514"));
+    await assert.rejects(pool.query("INSERT INTO motion_status_transitions (motion_id, previous_status, new_status, changed_at) VALUES ($1, 'PUBLISHED', 'OPEN', clock_timestamp())", [motionId]), code("23514"));
+    await assert.rejects(pool.query("INSERT INTO clauses (id, created_by_motion_id) VALUES ($1, $2)", [randomUUID(), motionId]), code("23514"));
+    const clauseId = randomUUID();
+    await pool.query("INSERT INTO clauses (id) VALUES ($1)", [clauseId]);
+    await assert.rejects(pool.query("UPDATE clauses SET created_by_motion_id = $2 WHERE id = $1", [clauseId, motionId]), code("23514"));
+    assert.deepEqual(await events(pool, motionId), []);
+    await pool.query("DELETE FROM motions WHERE id = $1", [motionId]);
+  });
+});
+
+test("legacy invalid draft history is preserved and still restricts deletion and extension", async () => {
+  await withDatabase(async (fixture) => {
+    const { motionId, userId, organizationId } = await openFixture(fixture);
+    // Before #170 this invalid legacy state was possible. Keep it as evidence,
+    // rather than silently deleting history or rewriting its status on upgrade.
+    await fixture.pool.query("UPDATE motions SET status = 'DRAFT' WHERE id = $1", [motionId]);
+    const rosterUnit = await fixture.database.prisma.motionRosterUnit.findFirstOrThrow({ where: { motionId } });
+    await fixture.pool.query(await readFile(journalPath, "utf8"));
+    await assert.rejects(fixture.pool.query("DELETE FROM motions WHERE id = $1", [motionId]), code("23503"));
+    await assert.rejects(fixture.pool.query("INSERT INTO motion_roster_authorizations (id, roster_unit_id, user_id) VALUES ($1, $2, $3)", [randomUUID(), rosterUnit.id, userId]), code("23514"));
+    const unitId = randomUUID();
+    await fixture.pool.query("INSERT INTO units (id, organization_id, number) VALUES ($1, $2, 'Legacy-extra')", [unitId, organizationId]);
+    await assert.rejects(fixture.pool.query("INSERT INTO motion_roster_units (id, motion_id, unit_id, weight) VALUES ($1, $2, $3, 1)", [randomUUID(), motionId, unitId]), code("23514"));
+    assert.equal((await fixture.pool.query("SELECT status FROM motions WHERE id = $1", [motionId])).rows[0].status, "DRAFT");
+    assert.deepEqual(await events(fixture.pool, motionId), []);
+  }, false);
+});
+
+test("cancellation fields are independently write-once during PUBLISHED/OPEN, separate from status history", async () => {
+  await withDatabase(async ({ pool }) => {
+    const { motionId, userId } = await seed(pool, "PUBLISHED");
+    const requestBefore = (await pool.query("SELECT clock_timestamp()::text AS time")).rows[0].time as string;
+    await pool.query("UPDATE motions SET cancel_reason = 'Admin request', cancelled_at = clock_timestamp(), cancelled_by_user_id = $2 WHERE id = $1", [motionId, userId]);
+    const requestAfter = (await pool.query("SELECT clock_timestamp()::text AS time")).rows[0].time as string;
+    const metadata = async () => (await pool.query("SELECT cancel_reason, cancelled_at::text, cancelled_by_user_id FROM motions WHERE id = $1", [motionId])).rows[0];
+    const original = await metadata();
+    assert.equal((await pool.query("SELECT cancelled_at BETWEEN $2::timestamptz AND $3::timestamptz AS valid FROM motions WHERE id = $1", [motionId, requestBefore, requestAfter])).rows[0].valid, true);
+    assert.deepEqual(await events(pool, motionId), []);
+    for (const change of ["cancel_reason = 'Other'", "cancel_reason = NULL", "cancelled_at = cancelled_at + interval '1 second'", "cancelled_at = NULL", "cancelled_by_user_id = NULL"]) {
+      await assert.rejects(pool.query(`UPDATE motions SET ${change} WHERE id = $1`, [motionId]), code("55000"));
+    }
+    await assert.rejects(pool.query("UPDATE motions SET cancelled_by_user_id = $2 WHERE id = $1", [motionId, randomUUID()]), code("55000"));
+    await pool.query("UPDATE motions SET cancel_reason = cancel_reason, cancelled_at = cancelled_at, cancelled_by_user_id = cancelled_by_user_id WHERE id = $1", [motionId]);
+    await pool.query("UPDATE motions SET status = 'OPEN' WHERE id = $1", [motionId]);
+    await pool.query("SELECT pg_sleep(0.01)");
+    await pool.query("UPDATE motions SET status = 'CANCELLED_BY_ADMIN' WHERE id = $1", [motionId]);
+    assert.deepEqual(await metadata(), original);
+    assert.deepEqual((await events(pool, motionId)).map((row) => [row.previous_status, row.new_status, row.actor_user_id]), [["PUBLISHED", "OPEN", null], ["OPEN", "CANCELLED_BY_ADMIN", null]]);
+    assert.equal((await pool.query("SELECT max(changed_at) > (SELECT cancelled_at FROM motions WHERE id = $1) AS later FROM motion_status_transitions WHERE motion_id = $1", [motionId])).rows[0].later, true);
+  });
+});
+
+test("each cancellation field may first be supplied in OPEN, but never outside PUBLISHED/OPEN", async () => {
+  await withDatabase(async ({ pool }) => {
+    const { motionId, userId } = await seed(pool, "OPEN");
+    await pool.query("UPDATE motions SET cancel_reason = 'Reason first' WHERE id = $1", [motionId]);
+    await pool.query("UPDATE motions SET cancelled_at = clock_timestamp() WHERE id = $1", [motionId]);
+    await pool.query("UPDATE motions SET cancelled_by_user_id = $2 WHERE id = $1", [motionId, userId]);
+    assert.deepEqual(await events(pool, motionId), []);
+    for (const status of ["DRAFT", "IN_PROGRESS", "CLOSED_YES", "CLOSED_NO", "SEAL_IN_PROGRESS", "SEAL_FAILED", "CANCELLED_NO_QUORUM", "CANCELLED_BY_ADMIN", null]) {
+      const item = await seed(pool, status);
+      for (const field of ["cancel_reason = 'Invalid'", "cancelled_at = clock_timestamp()", `cancelled_by_user_id = '${item.userId}'::uuid`]) {
+        await assert.rejects(pool.query(`UPDATE motions SET ${field} WHERE id = $1`, [item.motionId]), code("55000"));
+      }
+    }
+    await assert.rejects(pool.query("INSERT INTO motions (id, status, cancel_reason) VALUES ($1, 'PUBLISHED', 'Not a request')", [randomUUID()]), code("23514"));
+    await assert.rejects(pool.query("INSERT INTO motions (id, status, cancelled_at) VALUES ($1, 'OPEN', clock_timestamp())", [randomUUID()]), code("23514"));
+    await assert.rejects(pool.query("INSERT INTO motions (id, status, cancelled_by_user_id) VALUES ($1, 'OPEN', $2)", [randomUUID(), userId]), code("23514"));
+  });
+});
+
+test("competing cancellation request writes keep one immutable request", async () => {
+  await withDatabase(async ({ pool }) => {
+    const { motionId } = await seed(pool, "PUBLISHED");
+    const results = await Promise.allSettled([
+      pool.query("UPDATE motions SET cancel_reason = 'First' WHERE id = $1", [motionId]),
+      pool.query("UPDATE motions SET cancel_reason = 'Second' WHERE id = $1", [motionId]),
+    ]);
+    assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+    const rejected = results.find((result) => result.status === "rejected");
+    assert.ok(rejected?.status === "rejected" && code("55000")(rejected.reason));
+    assert.deepEqual(await events(pool, motionId), []);
+  });
+});
+
+test("history cannot attach to a draft substituted during a parent-key lock wait", async () => {
+  await withDatabase(async ({ pool }) => {
+    const { motionId, organizationId } = await seed(pool, "PUBLISHED");
+    const blocker = await pool.connect();
+    let inserting: Promise<unknown> | undefined;
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT id FROM motions WHERE id = $1 FOR UPDATE", [motionId]);
+      const pid = (await blocker.query("SELECT pg_backend_pid() AS pid")).rows[0].pid as number;
+      inserting = pool.query("INSERT INTO motion_commands (id, motion_id, type, created_at) VALUES ($1, $2, 'seal', clock_timestamp())", [randomUUID(), motionId]).then(() => null, (error: unknown) => error);
+      let waiting = false;
+      for (let i = 0; i < 100; i++) {
+        const result = await pool.query("SELECT count(*)::integer AS count FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid]);
+        if (result.rows[0].count > 0) { waiting = true; break; }
+        await delay(10);
+      }
+      assert.ok(waiting);
+      await blocker.query("UPDATE motions SET id = $2 WHERE id = $1", [motionId, randomUUID()]);
+      await blocker.query("INSERT INTO motions (id, organization_id, status) VALUES ($1, $2, 'DRAFT')", [motionId, organizationId]);
+      await blocker.query("COMMIT");
+      const outcome = await inserting;
+      assert.ok(code("23503")(outcome) || code("23514")(outcome));
+      assert.equal((await pool.query("SELECT count(*)::integer AS count FROM motion_commands WHERE motion_id = $1", [motionId])).rows[0].count, 0);
+      await pool.query("DELETE FROM motions WHERE id = $1", [motionId]);
+    } finally {
+      await blocker.query("ROLLBACK"); blocker.release();
+      await inserting?.catch(() => {});
+    }
+  });
 });

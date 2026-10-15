@@ -6,11 +6,11 @@ const actorSetting = "agora.motion_status_actor";
 const actorIdSchema = z.string().uuid();
 
 /**
- * Supplies attribution to the #170 journal candidate inside an existing
+ * Supplies attribution to the #170 lifecycle journal inside an existing
  * transaction. This does not authorize an actor or acquire lifecycle locks.
  * Callers must serialize operations on the transaction and propagate SQL
  * failures so the outer transaction rolls back. Workers explicitly pass null.
- * Nothing in the production runtime uses this helper until journal rollout.
+ * This setting is not an authentication or authorization boundary.
  */
 export async function withMotionStatusActor<T>(
   transaction: Prisma.TransactionClient,

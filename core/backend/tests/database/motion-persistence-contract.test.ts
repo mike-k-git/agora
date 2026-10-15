@@ -88,6 +88,7 @@ interface MotionFixture {
 
 async function createFixture(
   voteType: "OWNER_VOTING" | "TENANT_VOTING" = "OWNER_VOTING",
+  status: "DRAFT" | "PUBLISHED" = "PUBLISHED",
 ): Promise<MotionFixture> {
   const database = createDatabaseClient(testDatabaseUrl);
   const organizationId = randomUUID();
@@ -120,7 +121,7 @@ async function createFixture(
       id: motionId,
       organizationId,
       title: "Persistence contract",
-      status: "PUBLISHED",
+      status,
       voteType,
       passingThreshold: "0.5000",
       quorumThreshold: "0.5000",
@@ -193,50 +194,24 @@ async function readRoster(fixture: MotionFixture) {
 async function deleteFixture(fixture: MotionFixture): Promise<void> {
   const { database, motionId, organizationId, otherOrganizationId, userIds } = fixture;
   try {
-    await database.prisma.$executeRawUnsafe(
-      'ALTER TABLE motion_commands DISABLE TRIGGER motion_commands_immutable',
-    );
-    await database.prisma.$executeRawUnsafe(
-      "ALTER TABLE motion_roster_authorizations DISABLE TRIGGER motion_roster_authorizations_immutable",
-    );
-    await database.prisma.$executeRawUnsafe(
-      "ALTER TABLE motion_roster_units DISABLE TRIGGER motion_roster_units_immutable",
-    );
-    await database.prisma.$executeRawUnsafe(
-      "ALTER TABLE motion_roster_snapshots DISABLE TRIGGER motion_roster_snapshots_immutable",
-    );
-    await database.prisma.motionCommand.deleteMany({ where: { motionId } });
-    await database.prisma.motionRosterAuthorization.deleteMany({
-      where: { rosterUnit: { motionId } },
+    // Only this disposable test fixture removes history. Transactional DDL
+    // restores every protection even if a cleanup statement fails.
+    await database.prisma.$transaction(async (tx) => {
+      const tables = ["motion_status_transitions", "motions", "motion_commands", "motion_roster_authorizations", "motion_roster_units", "motion_roster_snapshots"];
+      for (const table of tables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${table}_immutable`);
+      await tx.motionStatusTransition.deleteMany({ where: { motionId } });
+      await tx.motionCommand.deleteMany({ where: { motionId } });
+      await tx.motionRosterAuthorization.deleteMany({ where: { rosterUnit: { motionId } } });
+      await tx.motionRosterUnit.deleteMany({ where: { motionId } });
+      await tx.motionRosterSnapshot.deleteMany({ where: { motionId } });
+      await tx.membership.deleteMany({ where: { organizationId: { in: [organizationId, otherOrganizationId] } } });
+      await tx.motion.deleteMany({ where: { id: motionId } });
+      await tx.unit.deleteMany({ where: { organizationId: { in: [organizationId, otherOrganizationId] } } });
+      await tx.organization.deleteMany({ where: { id: { in: [organizationId, otherOrganizationId] } } });
+      await tx.user.deleteMany({ where: { id: { in: userIds } } });
+      for (const table of tables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} ENABLE TRIGGER ${table}_immutable`);
     });
-    await database.prisma.motionRosterUnit.deleteMany({ where: { motionId } });
-    await database.prisma.motionRosterSnapshot.deleteMany({ where: { motionId } });
-  } finally {
-    await database.prisma.$executeRawUnsafe(
-      'ALTER TABLE motion_commands ENABLE TRIGGER motion_commands_immutable',
-    );
-    await database.prisma.$executeRawUnsafe(
-      "ALTER TABLE motion_roster_authorizations ENABLE TRIGGER motion_roster_authorizations_immutable",
-    );
-    await database.prisma.$executeRawUnsafe(
-      "ALTER TABLE motion_roster_units ENABLE TRIGGER motion_roster_units_immutable",
-    );
-    await database.prisma.$executeRawUnsafe(
-      "ALTER TABLE motion_roster_snapshots ENABLE TRIGGER motion_roster_snapshots_immutable",
-    );
-  }
-  await database.prisma.membership.deleteMany({
-    where: { organizationId: { in: [organizationId, otherOrganizationId] } },
-  });
-  await database.prisma.motion.deleteMany({ where: { id: motionId } });
-  await database.prisma.unit.deleteMany({
-    where: { organizationId: { in: [organizationId, otherOrganizationId] } },
-  });
-  await database.prisma.organization.deleteMany({
-    where: { id: { in: [organizationId, otherOrganizationId] } },
-  });
-  await database.prisma.user.deleteMany({ where: { id: { in: userIds } } });
-  await database.disconnect();
+  } finally { await database.disconnect(); }
 }
 
 test("owner voting freezes active owners once per active unit", async () => {
@@ -430,7 +405,7 @@ test("invalid or empty published motions leave no partial open state", async () 
 });
 
 test("non-published motions cannot freeze a roster or enqueue open", async () => {
-  const fixture = await createFixture();
+  const fixture = await createFixture("OWNER_VOTING", "DRAFT");
   const repository = createMotionsRepository(fixture.database.prisma);
 
   try {
@@ -439,11 +414,6 @@ test("non-published motions cannot freeze a roster or enqueue open", async () =>
       unitId: fixture.unitIds[0]!,
       userId: fixture.userIds[0]!,
     });
-    await fixture.database.prisma.motion.update({
-      where: { id: fixture.motionId },
-      data: { status: "DRAFT" },
-    });
-
     await assert.rejects(
       repository.freezeRosterAndEnqueueOpen({
         motionId: fixture.motionId,
