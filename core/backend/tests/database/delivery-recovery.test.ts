@@ -23,9 +23,10 @@ const actor = { uid: 1000, gid: 1000 };
 const initialTime = new Date("2026-08-01T12:00:00.000Z");
 type Kind = "open" | "erasure";
 interface Fixture { database: DatabaseClient; motionId: string; commandId: string; eventId: string }
-async function fixture(callback: (input: Fixture) => Promise<void>) {
+async function fixture(callback: (input: Fixture) => Promise<void>, sameIds = false) {
   const database = createDatabaseClient(databaseUrl);
-  const userId = randomUUID(), organizationId = randomUUID(), unitId = randomUUID(), motionId = randomUUID(), eventId = randomUUID();
+  const userId = randomUUID(), organizationId = randomUUID(), unitId = randomUUID(), motionId = randomUUID();
+  let eventId: string = randomUUID();
   try {
     await database.prisma.user.create({ data: { id: userId, email: `${userId}@example.test` } });
     await database.prisma.organization.create({ data: { id: organizationId, name: "Recovery fixture" } });
@@ -34,6 +35,7 @@ async function fixture(callback: (input: Fixture) => Promise<void>) {
     await database.prisma.motion.create({ data: { id: motionId, organizationId, status: "PUBLISHED", voteType: "OWNER_VOTING", passingThreshold: "0.5000", quorumThreshold: "0.5000" } });
     await createMotionsRepository(database.prisma).freezeRosterAndEnqueueOpen({ motionId, frozenAt: initialTime });
     const command = await database.prisma.motionCommand.findFirstOrThrow({ where: { motionId, type: "OPEN" } });
+    if (sameIds) eventId = command.id;
     await database.prisma.accountErasureEvent.create({ data: { id: eventId, type: "core.account-erased.v1", schemaVersion: 1, subjectId: userId, erasedAt: initialTime, delivery: { create: { status: "PENDING", nextAttemptAt: initialTime } } } });
     await callback({ database, motionId, commandId: command.id, eventId });
   } finally {
@@ -305,6 +307,114 @@ test("recovery rechecks state after waiting for the job lock and has bounded wai
       await blocker.query("SELECT id FROM motion_commands WHERE id = $1 FOR UPDATE", [input.commandId]);
       await assert.rejects(service.recover(request(input, "open", { expectedAttemptCount: 2 }), actor), UserLifecycleTimeoutError);
       assert.equal(await input.database.prisma.deliveryRecoveryRequest.count({ where: { motionCommandId: input.commandId } }), 0);
+    } finally { await blocker.query("ROLLBACK"); blocker.release(); await pool.end(); }
+  });
+});
+
+test("discovery lists only supported blocked jobs, sanitizes errors and preserves all state/history", async () => {
+  await fixture(async (input) => {
+    await finish(input, "open"); await finish(input, "erasure");
+    for (const type of ["SEAL", "CANCEL"] as const) {
+      await input.database.prisma.motionCommand.create({ data: { id: randomUUID(), motionId: input.motionId, type, status: "BLOCKED", createdAt: initialTime, completedAt: initialTime } });
+    }
+    const secret = "postgresql://user:password@db/private secret@example.test";
+    await input.database.prisma.accountErasureDelivery.update({ where: { eventId: input.eventId }, data: { lastErrorCode: secret } });
+    const beforeCommands = await input.database.prisma.motionCommand.findMany({ where: { motionId: input.motionId }, orderBy: { id: "asc" } });
+    const beforeAttempts = await input.database.prisma.deliveryAttempt.findMany({ orderBy: { id: "asc" } });
+    const beforeEvent = await input.database.prisma.accountErasureEvent.findUniqueOrThrow({ where: { id: input.eventId } });
+    const service = createRecoveryService(createRecoveryRepository(input.database.prisma));
+    const page = await service.list({});
+    assert.deepEqual(page.items.map((row) => [row.kind, row.jobId, row.status, row.attemptCount, row.lastErrorCode]), [
+      ["erasure", input.eventId, "blocked", 1, null], ["open", input.commandId, "blocked", 1, "http_500"],
+    ]);
+    assert.equal(page.nextCursor, null);
+    for (const row of page.items) {
+      assert.deepEqual(Object.keys(row).sort(), ["attemptCount", "jobId", "kind", "lastErrorCode", "status"]);
+      const inspected = await service.inspect({ kind: row.kind, jobId: row.jobId });
+      assert.equal(row.lastErrorCode, inspected.lastErrorCode);
+      assert.equal(row.attemptCount, inspected.attemptCount);
+    }
+    assert.ok(!JSON.stringify(page).includes(secret));
+    assert.ok(!JSON.stringify(page).includes(beforeEvent.subjectId));
+    assert.deepEqual(await input.database.prisma.motionCommand.findMany({ where: { motionId: input.motionId }, orderBy: { id: "asc" } }), beforeCommands);
+    assert.deepEqual(await input.database.prisma.deliveryAttempt.findMany({ orderBy: { id: "asc" } }), beforeAttempts);
+    assert.deepEqual(await input.database.prisma.accountErasureEvent.findUniqueOrThrow({ where: { id: input.eventId } }), beforeEvent);
+    assert.equal(await input.database.prisma.deliveryRecoveryRequest.count(), 0);
+  });
+});
+
+test("discovery keyset pagination handles equal UUIDs across kinds and explicit kind filters", async () => {
+  await fixture(async (input) => {
+    await finish(input, "open"); await finish(input, "erasure");
+    assert.equal(input.commandId, input.eventId);
+    const service = createRecoveryService(createRecoveryRepository(input.database.prisma));
+    const first = await service.list({ limit: 1 });
+    assert.equal(first.items.length, 1); assert.equal(first.items[0]!.kind, "erasure");
+    assert.deepEqual(first.nextCursor, { kind: "erasure", jobId: input.eventId });
+    const second = await service.list({ limit: 1, after: first.nextCursor });
+    assert.equal(second.items.length, 1); assert.equal(second.items[0]!.kind, "open");
+    assert.equal(second.nextCursor, null);
+    assert.deepEqual(await service.list({ after: { kind: "open", jobId: input.commandId } }), { items: [], nextCursor: null });
+    assert.deepEqual((await service.list({ kind: "open" })).items.map((row) => row.kind), ["open"]);
+    assert.deepEqual((await service.list({ kind: "erasure" })).items.map((row) => row.kind), ["erasure"]);
+  }, true);
+});
+
+test("discovery continues by UUID within a kind and across a full-page kind boundary", async () => {
+  await fixture(async (first) => {
+    await finish(first, "open"); await finish(first, "erasure");
+    await fixture(async (second) => {
+      await finish(second, "open"); await finish(second, "erasure");
+      const service = createRecoveryService(createRecoveryRepository(first.database.prisma));
+      const erasureIds = [first.eventId, second.eventId].sort();
+      const openIds = [first.commandId, second.commandId].sort();
+      const one = await service.list({ kind: "erasure", limit: 1 });
+      assert.equal(one.items[0]!.jobId, erasureIds[0]);
+      const two = await service.list({ kind: "erasure", limit: 1, after: one.nextCursor });
+      assert.equal(two.items[0]!.jobId, erasureIds[1]); assert.equal(two.nextCursor, null);
+      const firstPage = await service.list({ limit: 2 });
+      assert.deepEqual(firstPage.items.map((row) => row.jobId), erasureIds);
+      assert.deepEqual(firstPage.nextCursor, { kind: "erasure", jobId: erasureIds[1] });
+      const lastPage = await service.list({ limit: 2, after: firstPage.nextCursor });
+      assert.deepEqual(lastPage.items.map((row) => row.jobId), openIds);
+      assert.equal(lastPage.nextCursor, null);
+    });
+  });
+});
+
+test("discovery explicitly lists replay-eligible erasures while excluding delivered OPENs and pending jobs", async () => {
+  for (const status of ["delivered", "duplicate"] as const) {
+    await fixture(async (input) => {
+      const service = createRecoveryService(createRecoveryRepository(input.database.prisma));
+      assert.deepEqual(await service.list({}), { items: [], nextCursor: null });
+      await finish(input, "open", "delivered"); await finish(input, "erasure", status);
+      assert.deepEqual(await service.list({}), { items: [], nextCursor: null });
+      const page = await service.list({ kind: "erasure", status });
+      assert.deepEqual(page.items.map((row) => [row.kind, row.jobId, row.status]), [["erasure", input.eventId, status]]);
+      assert.equal(page.nextCursor, null);
+      assert.equal(await input.database.prisma.deliveryRecoveryRequest.count(), 0);
+    });
+  }
+});
+
+test("discovery reads committed state without waiting for a held job lock and the real CLI returns only metadata", async () => {
+  await fixture(async (input) => {
+    await finish(input, "erasure");
+    const pool = new Pool({ connectionString: databaseUrl, max: 1 }), blocker = await pool.connect();
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query("UPDATE account_erasure_deliveries SET status = 'pending' WHERE event_id = $1", [input.eventId]);
+      const stdout: string[] = [], stderr: string[] = [];
+      const result = await runRecoveryCli(["list", "--kind", "erasure", "--limit", "1"], {
+        connect: () => ({ repository: createRecoveryRepository(input.database.prisma), disconnect: async () => {} }),
+        executionContext: () => { throw new Error("listing must not request identity"); },
+        stdout: (value) => stdout.push(value), stderr: (value) => stderr.push(value),
+      });
+      assert.equal(result, 0); assert.equal(stderr.length, 0);
+      const page = JSON.parse(stdout[0]!).result;
+      assert.equal(page.items[0].status, "blocked"); assert.equal(page.items[0].jobId, input.eventId);
+      assert.ok(!/payload|subject|leaseToken|actor|uid|gid/.test(stdout.join("")));
+      assert.equal(await input.database.prisma.deliveryRecoveryRequest.count(), 0);
     } finally { await blocker.query("ROLLBACK"); blocker.release(); await pool.end(); }
   });
 });

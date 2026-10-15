@@ -3,6 +3,7 @@ import { createFencedOutbox } from "./outbox";
 import {
   RecoveryRefusedError, sanitizeRecoveryErrorCode,
   type RecoveryInspection, type RecoveryRepository,
+  type RecoveryListItem,
   type RecoveryRequest, type RecoveryResult, type RecoveryTarget,
 } from "./recovery";
 
@@ -42,6 +43,41 @@ export function createRecoveryRepository(prisma: PrismaClient): RecoveryReposito
   }
 
   return {
+    list: (query) => transactions.withTransaction(async (tx) => {
+      const sources: Prisma.Sql[] = [];
+      if (query.kind !== "open") {
+        sources.push(Prisma.sql`
+          SELECT 'erasure'::text AS kind, event_id AS "jobId", status::text AS status,
+            attempt_count AS "attemptCount", last_error_code AS "lastErrorCode"
+          FROM account_erasure_deliveries
+          WHERE status = ${query.status}::account_erasure_delivery_status
+        `);
+      }
+      if (query.kind !== "erasure" && query.status === "blocked") {
+        sources.push(Prisma.sql`
+          SELECT 'open'::text AS kind, id AS "jobId", status::text AS status,
+            attempt_count AS "attemptCount", last_error_code AS "lastErrorCode"
+          FROM motion_commands WHERE type = 'open' AND status = 'blocked'
+        `);
+      }
+      // One bounded read snapshot, no job/domain row locks or payload joins.
+      // C collation and UUID ordering also define the keyset cursor comparison.
+      const rows = await tx.$queryRaw<RecoveryListItem[]>`
+        WITH jobs AS (${Prisma.join(sources, " UNION ALL ")})
+        SELECT kind, "jobId", status, "attemptCount", "lastErrorCode" FROM jobs
+        ${query.after === undefined ? Prisma.empty : Prisma.sql`
+          WHERE (kind COLLATE "C", "jobId") > (${query.after.kind}::text COLLATE "C", ${query.after.jobId}::uuid)
+        `}
+        ORDER BY kind COLLATE "C", "jobId" LIMIT ${query.limit + 1}
+      `;
+      const items = rows.slice(0, query.limit).map((row) => ({
+        kind: row.kind, jobId: row.jobId, status: row.status,
+        attemptCount: row.attemptCount, lastErrorCode: sanitizeRecoveryErrorCode(row.lastErrorCode),
+      }));
+      const last = items.at(-1);
+      return { items, nextCursor: rows.length > query.limit && last !== undefined
+        ? { kind: last.kind, jobId: last.jobId } : null };
+    }),
     inspect: (target) => transactions.withTransaction(async (tx) => {
       const { type: _type, ...row } = await load(tx, target);
       return { ...row, lastErrorCode: sanitizeRecoveryErrorCode(row.lastErrorCode) };

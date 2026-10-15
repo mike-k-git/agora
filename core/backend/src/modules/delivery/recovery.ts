@@ -6,6 +6,23 @@ export const RECOVERY_REASON_CODES = [
 
 export interface RecoveryActor { uid: number; gid: number }
 export interface RecoveryTarget { kind: "open" | "erasure"; jobId: string }
+export const DEFAULT_RECOVERY_LIST_LIMIT = 50;
+export const MAX_RECOVERY_LIST_LIMIT = 100;
+export interface RecoveryListQuery {
+  kind?: RecoveryTarget["kind"];
+  status: "blocked" | "delivered" | "duplicate";
+  limit: number;
+  after?: RecoveryTarget;
+}
+export interface RecoveryListItem extends RecoveryTarget {
+  status: RecoveryListQuery["status"];
+  attemptCount: number;
+  lastErrorCode: string | null;
+}
+export interface RecoveryListPage {
+  items: RecoveryListItem[];
+  nextCursor: RecoveryTarget | null;
+}
 export interface RecoveryRequest extends RecoveryTarget {
   action: "requeue" | "replay-erasure";
   requestId: string;
@@ -33,6 +50,7 @@ export interface RecoveryResult extends RecoveryTarget {
   alreadyApplied: boolean;
 }
 export interface RecoveryRepository {
+  list(query: RecoveryListQuery): Promise<RecoveryListPage>;
   inspect(target: RecoveryTarget): Promise<RecoveryInspection>;
   recover(request: RecoveryRequest, actor: RecoveryActor): Promise<RecoveryResult>;
 }
@@ -63,6 +81,13 @@ export function sanitizeRecoveryErrorCode(code: string | null): string | null {
 
 const count = z.number().int().min(0).max(2_147_483_647);
 const targetSchema = z.strictObject({ kind: z.enum(["open", "erasure"]), jobId: z.uuid().transform((id) => id.toLowerCase()) });
+const listSchema = z.strictObject({
+  kind: z.enum(["open", "erasure"]).optional(),
+  status: z.enum(["blocked", "delivered", "duplicate"]).default("blocked"),
+  limit: z.number().int().min(1).max(MAX_RECOVERY_LIST_LIMIT).default(DEFAULT_RECOVERY_LIST_LIMIT),
+  after: targetSchema.optional(),
+}).refine((value) => (value.status === "blocked" || value.kind === "erasure")
+  && (value.after === undefined || value.kind === undefined || value.after.kind === value.kind));
 const requestSchema = targetSchema.extend({
   action: z.enum(["requeue", "replay-erasure"]),
   requestId: z.uuid().transform((id) => id.toLowerCase()),
@@ -81,6 +106,13 @@ export function parseRecoveryTarget(input: unknown): RecoveryTarget {
   return parsed.data;
 }
 
+export function parseRecoveryListQuery(input: unknown): RecoveryListQuery {
+  const parsed = listSchema.safeParse(input);
+  if (!parsed.success) throw new InvalidRecoveryInputError();
+  const { kind, status, limit, after } = parsed.data;
+  return { status, limit, ...(kind === undefined ? {} : { kind }), ...(after === undefined ? {} : { after }) };
+}
+
 export function parseRecoveryRequest(input: unknown): RecoveryRequest {
   const parsed = requestSchema.safeParse(input);
   if (!parsed.success) throw new InvalidRecoveryInputError();
@@ -95,6 +127,9 @@ export function parseRecoveryActor(input: unknown): RecoveryActor {
 
 export function createRecoveryService(repository: RecoveryRepository) {
   return {
+    list(input: unknown): Promise<RecoveryListPage> {
+      return repository.list(parseRecoveryListQuery(input));
+    },
     inspect(input: unknown): Promise<RecoveryInspection> {
       return repository.inspect(parseRecoveryTarget(input));
     },

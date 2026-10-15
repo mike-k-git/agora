@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { runRecoveryCli } from "../../src/modules/delivery/recovery-cli";
 import {
   createRecoveryService, InvalidRecoveryInputError, RecoveryRefusedError, sanitizeRecoveryErrorCode,
+  parseRecoveryListQuery,
   type RecoveryActor, type RecoveryRepository, type RecoveryRequest,
 } from "../../src/modules/delivery/recovery";
 
@@ -18,6 +19,7 @@ test("inspection error codes use an allowlist rather than permitting identifier-
 });
 function repository(overrides: Partial<RecoveryRepository> = {}): RecoveryRepository {
   return {
+    list: async () => ({ items: [], nextCursor: null }),
     inspect: async (target) => ({ ...target, status: "blocked", attemptCount: 3, lastErrorCode: "http_500", leasePresent: false, leaseActive: false, leaseExpiresAt: null, nextAttemptAt: time, providerReceiptRecorded: false, dispatchingAttemptCount: 0, unresolvedAttemptCount: 2, legacyAttemptCount: 1 }),
     recover: async (input) => ({ kind: input.kind, jobId: input.jobId, requestId: input.requestId, action: input.action, requeuedAt: time, alreadyApplied: false }),
     ...overrides,
@@ -104,6 +106,62 @@ test("CLI sanitizes refusal, connection, persistence and cleanup failures", asyn
   for (const result of [await cli(args(), repository(), { connectError: secret }),
     await cli(args(), repository({ recover: async () => { throw secret; } })),
     await cli(args(), repository(), { disconnectError: secret })]) {
+    assert.equal(result.exit, 1); assert.equal(result.stdout, "");
+    assert.equal(result.stderr, '{"ok":false,"error":"recovery_failed"}\n');
+  }
+});
+
+test("discovery defaults, bounds, supported replay filters and cursor validation precede repository access", async () => {
+  assert.deepEqual(parseRecoveryListQuery({}), { status: "blocked", limit: 50 });
+  let calls = 0;
+  const service = createRecoveryService(repository({ list: async () => { calls++; return { items: [], nextCursor: null }; } }));
+  for (const input of [
+    { kind: "seal" }, { status: "pending" }, { status: "delivered" }, { kind: "open", status: "duplicate" },
+    { limit: 0 }, { limit: 101 }, { limit: -1 }, { limit: 1.5 }, { limit: "10" }, { limit: Infinity },
+    { after: { kind: "open" } }, { after: { kind: "open", jobId: "not-a-uuid" } },
+    { kind: "erasure", after: { kind: "open", jobId: request.jobId } }, { actor: "secret@example.test" },
+  ]) assert.throws(() => service.list(input), InvalidRecoveryInputError);
+  assert.equal(calls, 0);
+  await service.list({});
+  await service.list({ kind: "open", limit: 100 });
+  await service.list({ kind: "erasure", status: "delivered", limit: 1 });
+  await service.list({ kind: "erasure", status: "duplicate", after: { kind: "erasure", jobId: request.jobId.toUpperCase() } });
+  assert.equal(calls, 4);
+  assert.equal(parseRecoveryListQuery({ after: { kind: "open", jobId: request.jobId.toUpperCase() } }).after?.jobId, request.jobId);
+});
+
+test("CLI list forwards normalized discovery without execution identity or mutations", async () => {
+  let received: unknown;
+  const page = { items: [{ kind: "open" as const, jobId: request.jobId, status: "blocked" as const, attemptCount: 3, lastErrorCode: "http_500" }], nextCursor: { kind: "open" as const, jobId: request.jobId } };
+  const repo = repository({ list: async (query) => { received = query; return page; }, recover: async () => { throw new Error("discovery must not mutate"); } });
+  const result = await cli(["list"], repo);
+  assert.equal(result.exit, 0); assert.equal(result.contexts, 0); assert.equal(result.disconnects, 1);
+  assert.deepEqual(received, { status: "blocked", limit: 50 });
+  assert.deepEqual(JSON.parse(result.stdout), { ok: true, result: page });
+  await cli(["list", "--kind", "erasure", "--status", "duplicate", "--limit", "1", "--after-kind", "erasure", "--after-id", request.jobId.toUpperCase()], repo);
+  assert.deepEqual(received, { kind: "erasure", status: "duplicate", limit: 1, after: { kind: "erasure", jobId: request.jobId } });
+  assert.ok(!/payload|subject|leaseToken|actor|uid|gid/.test(result.stdout));
+});
+
+test("CLI discovery rejects malformed and cross-action flags before connecting and sanitizes failures", async () => {
+  for (const invalid of [
+    ["list", "--id", request.jobId], ["list", "--status", "delivered"], ["list", "--kind", "open", "--status", "duplicate"],
+    ["list", "--limit", "0"], ["list", "--limit", "101"], ["list", "--limit", "01"], ["list", "--limit", "1e2"],
+    ["list", "--limit", "1", "--limit", "2"], ["list", "--after-kind", "open"], ["list", "--after-id", request.jobId],
+    ["list", "--kind", "erasure", "--after-kind", "open", "--after-id", request.jobId],
+    ["list", "--kind", "secret@example.test"], ["list", "--request-id", request.requestId],
+    ["inspect", "--kind", "open", "--id", request.jobId, "--limit", "1"], [...args(), "--status", "blocked"],
+  ]) {
+    const result = await cli(invalid);
+    assert.equal(result.exit, 2); assert.equal(result.connects, 0); assert.equal(result.contexts, 0);
+    assert.equal(result.stdout, ""); assert.equal(result.stderr, '{"ok":false,"error":"invalid_arguments"}\n');
+  }
+  const secret = new Error("postgresql://user:password@db/private secret@example.test");
+  for (const result of [
+    await cli(["list"], repository(), { connectError: secret }),
+    await cli(["list"], repository({ list: async () => { throw secret; } })),
+    await cli(["list"], repository(), { disconnectError: secret }),
+  ]) {
     assert.equal(result.exit, 1); assert.equal(result.stdout, "");
     assert.equal(result.stderr, '{"ok":false,"error":"recovery_failed"}\n');
   }
