@@ -49,6 +49,8 @@ openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.p
 openssl base64 -A -in infra/keys/service_priv.pem   # -> VMS_SERVICE_PRIVATE_KEY_BASE64 in .env.dev
 ```
 
+Either way, then run `make re`: Core reads its private keys and VMS its public keys only when they start, so both must restart to use the new pair.
+
 The certificate is self-signed, so the browser shows a warning on the first visit to
 `https://localhost:8443`. Accept the warning to continue.
 
