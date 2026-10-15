@@ -29,48 +29,25 @@ make init
 make dev-detach
 ```
 
-`make init` generates the three signing keypairs (`user`, `service`, `erasure`)
-under `infra/keys/`, base64-encodes each private key into the matching
-`VMS_*_PRIVATE_KEY_BASE64` line in `.env.dev`, generates the TLS certificate
-(`make certs`), and initializes the dev Vault (`make vault-init`). It skips
-generating a keypair that already exists, and it is always safe to run again —
-for example on a machine that already has some of this set up, or after
-deleting one key by hand to rotate it.
+`make init` runs three steps, each of which also exists on its own:
 
-VMS verifies each token against its own `*_pub.pem` (already referenced by
-`.env.example`'s `*_TOKEN__PUBLIC_KEY_FILE` entries); Core signs each token with
-the matching `*_priv.pem`. `VMS_USER_PRIVATE_KEY_BASE64` has no caller yet (see
-`core/backend/src/modules/motions/vms-user-token.ts`) — `make init` sets it
-anyway, so the key is already in place once a ballot bridge starts using it.
+- `make init-keys` creates the three signing key pairs (`user`, `service`, `erasure`) under `infra/keys/` that do not exist yet, and writes each private key, base64-encoded, into its `VMS_*_PRIVATE_KEY_BASE64` line in `.env.dev`.
+- `make init-certs` creates the TLS certificate only when `infra/certs/cert.pem` and `key.pem` are both missing (`make certs` always replaces them).
+- `make vault-init` initializes the dev Vault.
 
-To do this by hand instead — or to regenerate one key after deleting it —
-generate each pair and re-encode it into `.env.dev`:
+It is safe to run again: a second run changes nothing. It never repairs a key or a certificate. A pair with one half missing, two halves that do not belong together, a key that is not P-256 or a certificate made for another key stops it with an error, and nothing is changed: something touched files that nothing should touch, and a new key would hide that.
 
-```bash
-openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/user_priv.pem
-openssl ec -in infra/keys/user_priv.pem -pubout -out infra/keys/user_pub.pem
-base64 -w0 infra/keys/user_priv.pem   # -> VMS_USER_PRIVATE_KEY_BASE64 in .env.dev
-```
+`make dev`, `make dev-detach` and `make dev-vms` run the same checks before every start: each pair matches, `.env.dev` holds exactly those private keys, and the certificate matches its key. `make test-init` tests all of this.
+
+VMS verifies each token against its own `*_pub.pem` (already referenced by `.env.example`'s `*_TOKEN__PUBLIC_KEY_FILE` entries); Core signs each token with the matching `*_priv.pem`. `VMS_USER_PRIVATE_KEY_BASE64` has no caller yet (see `core/backend/src/modules/motions/vms-user-token.ts`); `make init` sets it anyway, so the key is already in place once a ballot bridge starts using it.
+
+To rotate one key, delete both of its files (`*_priv.pem` and `*_pub.pem`) and run `make init-keys`: it creates a new pair and updates only that line. To do it by hand instead, for example for `service` (the same for `user` and `erasure`):
 
 ```bash
 openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem
 openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.pem
-base64 -w0 infra/keys/service_priv.pem   # -> VMS_SERVICE_PRIVATE_KEY_BASE64 in .env.dev
+openssl base64 -A -in infra/keys/service_priv.pem   # -> VMS_SERVICE_PRIVATE_KEY_BASE64 in .env.dev
 ```
-
-```bash
-openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/erasure_priv.pem
-openssl ec -in infra/keys/erasure_priv.pem -pubout -out infra/keys/erasure_pub.pem
-base64 -w0 infra/keys/erasure_priv.pem   # -> VMS_ERASURE_PRIVATE_KEY_BASE64 in .env.dev
-```
-
-The key file on disk is always the source of truth: `make init` skips
-generating a `*_priv.pem` that already exists, but always re-encodes whatever
-is currently on disk into the matching `VMS_*_PRIVATE_KEY_BASE64` line,
-overwriting it — so the variable can never drift from the file. To rotate one
-key without touching the others, delete just that `*_priv.pem` (and its
-`*_pub.pem`) and run `make init` again: it generates a fresh pair and updates
-only that variable.
 
 The certificate is self-signed, so the browser shows a warning on the first visit to
 `https://localhost:8443`. Accept the warning to continue.
