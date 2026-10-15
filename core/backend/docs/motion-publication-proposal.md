@@ -2,9 +2,11 @@
 
 **Status: proposal for interface/lifecycle review, not an accepted contract or
 implementation.** Core accepts the direction below. Mikhail confirmed D1's
-synchronous preparation, this slice's I1 scope and the opening boundary. The
-broader I1 exceptions on #170, journal integration and Oleksandr's consumer
-agreement remain outstanding. This document alone authorizes no migration,
+synchronous preparation, this slice's I1 scope and the opening boundary. Eduardo
+and Mikhail agreed the broader I1 exceptions on October 14; their approved journal
+implementation is #177, still awaiting merge at this update. Integration with
+that foundation and Oleksandr's consumer agreement remain outstanding. This
+document alone authorizes no publication migration,
 handler registration or worker activation.
 
 ## Purpose, ownership and references
@@ -18,6 +20,9 @@ changes retain their respective owners and require explicit agreement.
 - [#170](https://github.com/mike-k-git/agora/issues/170): motion lifecycle journal;
   [Core's response](https://github.com/mike-k-git/agora/issues/170#issuecomment-6112046305)
   selects its publication transition as canonical evidence.
+- [#177](https://github.com/mike-k-git/agora/pull/177): approved journal foundation
+  awaiting merge; [Eduardo's #169 review](https://github.com/mike-k-git/agora/pull/169#pullrequestreview-5532438202)
+  identifies the trigger-time boundary and agrees the membership notice direction.
 - [Mikhail's #169 review](https://github.com/mike-k-git/agora/pull/169#pullrequestreview-5482833974):
   synchronous preparation, I1 scope and legacy-compatible opening confirmation.
 - [#132](https://github.com/mike-k-git/agora/issues/132): legacy voting integration.
@@ -47,8 +52,9 @@ publication-history availability is not an additional opening prerequisite.
 1. Publish an existing ordinary DRAFT; create-and-publish is a later operation.
 2. Include in-app notification persistence in the publication transaction,
    following D1/D14 rather than claiming a notification that has not been stored.
-3. At the post-lock database-clock validation boundary require
-   `publishedAt < opensAt < closesAt`. There is no fixed minimum reading interval.
+3. Against the actual journal trigger's post-lock database timestamp require
+   `publishedAt < opensAt < closesAt` before commit. There is no fixed minimum
+   reading interval and an earlier clock check is not authoritative.
 4. Use the append-only lifecycle journal's DRAFT → PUBLISHED row as the one
    canonical publication record per motion, replacing the separate publication
    event/table proposed originally. Its timestamp is the source of `publishedAt`;
@@ -122,17 +128,31 @@ proposed-wording and attachment data for this initial ordinary slice. Use #159's
 accepted validation/serializer foundation without rounding ratios or silently
 trimming/repairing existing stored content during publication.
 
-Sample the database clock after candidate account selection, lock waits and
-authority checks. Select final eligible recipients at that sampling boundary,
-validate the future window and use that same timestamp for its journal record.
-The implementation must prove its candidate account lock set is complete for
-that time.
+After candidate account locks and authority checks, execute the status transition
+with the authenticated actor context. #177's trigger samples its own database
+clock and inserts the publication journal row. Read that row in the same
+transaction and validate `changed_at < opens_at < closes_at` against the stored
+values. Select the final eligible recipients at that actual journal timestamp,
+then insert the notices referring to this publication. A failed time/audience/
+notice validation rolls back status and journal as well as fanout.
+
+An earlier clock reading may only be a preliminary check; it cannot supply
+publishedAt or override the later trigger timestamp. Keep timing/eligibility
+comparisons in SQL using the persisted timestamp at full precision, rather than
+round-tripping through JavaScript Date. The conservative account lock set must
+already include everyone who could qualify at that actual timestamp.
 
 Reject publication when opening is already due or closing is invalid; do not
 shift the schedule automatically. The comparison is a database validation
 boundary, not a promise that physical commit finishes before a wall-clock instant
 or that readers receive a minimum visible reading duration. A required minimum
 reading period would need a separately agreed policy.
+
+Eduardo suggested a one-minute minimum as a product option. It is not an accepted
+requirement here. A fixed gap does not replace validation against the actual
+journal time or guarantee reading duration after physical commit. Test an opening
+boundary crossed between preliminary validation and the trigger, and prove full
+rollback with no notices. No minimum is invented to hide that timing race.
 
 ## Proposed persistence and compatibility
 
@@ -167,7 +187,15 @@ data. New publication writes must establish complete evidence and fanout. Existi
 tests/seed helpers that insert PUBLISHED motions directly need an explicit
 compatibility treatment rather than a bypass in production protections.
 
-### Confirmed interpretation and remaining I1 gate
+#168 must enforce a database new-write rule: a newly inserted motion starts in
+DRAFT, and direct PUBLISHED/OPEN/other non-DRAFT INSERTs cannot bypass publication.
+This applies to new rows, not a rewritten classification of genuine pre-migration
+legacy rows. Seed legacy upgrade cases before the migration; use the accepted
+draft/publication path for new-write cases. No production legacy flag or disabled
+trigger is a fixture compatibility mechanism. Require acceptance that new
+non-DRAFT INSERTs fail while preserved legacy PUBLISHED rows still freeze.
+
+### Confirmed lifecycle and journal agreement
 
 Mikhail confirmed that the transaction itself is D1's IN_PROGRESS preparation
 step. This slice can use one DRAFT → PUBLISHED update, with no separately
@@ -176,15 +204,16 @@ no D1 RFC amendment is required for this synchronous interpretation.
 
 He also confirmed that this slice adds publication evidence and frozen content,
 not full historical coverage. The preexisting mutable-lifecycle I1 gap is tracked
-by #170 and does not block the publication slice on its own. #170 proposes a
-general status journal plus explicit draft/lifecycle-field exceptions to I1;
-Eduardo's agreement on those exceptions/RFC wording remains required.
+by #170 and does not block the publication slice on its own. Eduardo agreed the
+draft/lifecycle-field exceptions on October 14 and Mikhail confirmed them.
+#177 implements the journal and RFC amendment and has both approvals; merge and
+publication integration, rather than owner agreement on I1, remain outstanding.
 
 Core selects one canonical journal-backed publication record. Prefer landing the
 journal foundation first so #168 does not create a second evidence source. This
 is a sequencing preference, not a claim that the slices cannot be reviewed or
 progress independently. Agree the schema/merge-order integration before writing
-either implementation; migration must not invent missing history. If publication
+publication implementation; migration must not invent missing history. If publication
 lands first, reconcile its genuine evidence/notice references explicitly without
 discarding it or synthesizing unknown legacy transitions.
 
@@ -206,6 +235,12 @@ do not silently choose a first unit or pretend the mock's broadcast model is
 the accepted real model. This fanout records notice delivery only and grants no
 ballot authority. Preserve legacy notification rows under the agreed migration.
 
+Eduardo also agrees the membership audience, including co-owners and one stored
+notice per eligible unit membership for a multi-unit account. When #168 lands,
+include the corresponding reviewed RFC D1 wording update from "eligible units"
+to eligible memberships. This is a follow-up for that slice, not an RFC edit by
+this docs-only proposal. Frontend presentation/read-state acceptance remains open.
+
 Atomic persistence means durable in-app notice records, not proof that a browser
 has displayed/read them. Publication/notification consumer acceptance must define
 how these records reach the live UI. Any notification list/read HTTP adaptation
@@ -223,11 +258,16 @@ Candidate sequence:
    including the actor. Account for future starts/end boundaries changing during
    waits; a set containing only initially eligible users may be incomplete later.
 4. Acquire shared lifecycle locks in UUID order. Recheck actor active state and
-   actual admin relation under its shared row lock; determine final recipients
-   from the locked state and final temporal sampling boundary.
-5. Revalidate stored content/window and applicable publication/replay state.
-6. Commit the single DRAFT → PUBLISHED update, its journal row and duplicate-safe
-   notification fanout together.
+   actual admin relation under its shared row lock.
+5. Revalidate stored content, static schedule ordering and publication/replay state.
+   An authorized historical replay preserves its original evidence and notices.
+6. For a first publication, set authenticated actor context and execute the single
+   DRAFT → PUBLISHED update. Read its trigger-created journal row in the same
+   transaction; retain its persisted timestamp as the sole publishedAt source.
+7. Validate the future window and determine final eligible recipients against
+   that timestamp in SQL. If validation fails, roll back status and journal.
+8. Insert duplicate-safe notices with same-motion publication references and
+   commit status, journal and fanout together.
 
 Keep all waits bounded by existing Core transaction/server timeout policy. No
 transaction or account lock spans network/chain work. Failure to create any
@@ -250,6 +290,8 @@ that wait graph, not just uncontended lock order.
 | Replay after dates become historical | Preserve original evidence/notices; no new window or recipients |
 | OPEN/terminal or legacy unknown publication | Explicit agreed conflict/read-back behavior; no reopening or invented time |
 | Missing/invalid stored content/policy/window | No partial publication or silent repair |
+| Preliminary clock passes, trigger timestamp reaches/passes opensAt | Refuse and roll back status, journal and all notices; do not backdate evidence |
+| Authenticated publication actor | Journal actor equals the real publisher; request-body actor spoofing is rejected |
 | Co-owners, tenant fallback, temporal/erased memberships | Correct reviewed recipient set and duplicate-safe rows |
 | Membership starts/end changes while locks wait | Complete sorted account lock set and final-time eligibility |
 | Empty audience at publication | No fabricated eligibility; later freeze still validates roster |
@@ -260,6 +302,7 @@ that wait graph, not just uncontended lock order.
 | Published-field edit or return-to-draft attempt | Rejected by service and database protections |
 | Freeze/queued erasure/admin revocation/completion races | Bounded waits and correct serial outcome without deadlock |
 | Legacy records, migration and seed fixtures | Preserved history; no forged metadata or production bypass |
+| Direct new non-DRAFT INSERT | Database rejects it; only genuine existing legacy rows retain unknown publication history |
 | Public DTO/log output | Actor/recipients excluded; existing retention/redaction rules preserved |
 
 ## Review and implementation sequence
@@ -267,8 +310,9 @@ that wait graph, not just uncontended lock order.
 1. Record decisions on #168 or the docs-only proposal PR.
 2. Oleksandr accepts endpoint/DTO/error/replay behavior and notification
    audience, multi-membership/read-state presentation and consumer path.
-3. Record Mikhail's confirmed D1/I1-scope/opening answers. Resolve #170's I1
-   exceptions with Eduardo and finalize journal/publication integration. Any shared
+3. Retain Mikhail's confirmed D1/I1-scope/opening answers and the October 14 I1
+   agreement. Integrate the actual #177 journal after merge, including its trigger
+   timestamp and actor helper. Any further shared
    amendment requires its own authorized review; this note does not amend the RFC.
 4. Prefer the focused journal foundation first, then finalize the additive Core
    publication/fanout migration and legacy/fixture rollout plan. Next,

@@ -3,8 +3,10 @@
 **Status: implementation preparation, not contract acceptance.** This note
 supports `motion-publication-proposal.md`. It records source/fixture findings and
 maps future acceptance work. It implements no publication service or migration.
-Mikhail's D1/I1-scope/opening answers are recorded in the proposal. The remaining
-frontend, #170 I1-exception and journal integration decisions are still gates.
+Mikhail's D1/I1-scope/opening answers and the October 14 I1-exception agreement
+are recorded in the proposal. #177 is approved by Eduardo and Mikhail and awaits
+merge at this update. Frontend acceptance and actual journal/publication
+integration remain gates; owner agreement on the I1 exceptions is resolved.
 
 ## Baseline and limits
 
@@ -14,6 +16,9 @@ at `0ebf8a3`. Candidate #159/#167 paths are not assumed to be merged or register
 The journal-backed direction below records Core's
 [#170 response](https://github.com/mike-k-git/agora/issues/170#issuecomment-6112046305)
 after Mikhail's #169 review; it is not a claim that a journal exists in this baseline.
+The October 15 follow-up accounts for #177's implemented trigger timestamp and
+review feedback. That newer journal is not assumed merged or deployed by this
+historical baseline assessment.
 
 This is a schema/source/fixture assessment, not an inventory of a deployed
 database. No application database or real personal data was queried. Existing
@@ -51,10 +56,11 @@ Foreign-key checks matter alongside explicit locks:
   are actor-first and outside O, so O alone does not stabilize every unit field.
   Supported unit updates change name/number, not organization/identity. New units
   have no eligible membership until an O(exclusive) membership writer commits.
-- The publication journal row will reference the existing motion and publishing
-  actor. New notice links/uniqueness and the journal insertion mechanism introduce
-  additional FK/index interactions which cannot be proved until specified.
-  Review any journal trigger/helper for hidden late domain/account acquisitions.
+- #177 specifies journal motion/user FKs, a parent key-share guard and a scoped
+  actor helper. The publisher already holds its motion and sorted account locks;
+  journal FK checks must not introduce an out-of-order late account acquisition.
+  New notice links/uniqueness and the composed publisher graph still require
+  actual repository concurrency acceptance, not only journal unit acceptance.
 - There is no general registered admin-revocation API in this reviewed tree.
   #159 tests revoke an admin row directly. A future production revocation writer
   must have an explicit compatible account/admin lock order; a direct-SQL fixture
@@ -105,6 +111,23 @@ membership associations, then applying dates/active-account rules at the final
 database timestamp. Do not copy freeze's current `frozenAt`-filtered candidate
 query into a publication operation whose timestamp is sampled later.
 
+### Actual journal time, not a preliminary clock sample
+
+#177's BEFORE trigger samples its own clock when status changes. A successful
+earlier future-window check does not prove `journal.changed_at < opens_at`.
+The first-publication transaction must execute the attributed transition, then
+validate the future window and select final temporal recipients using that
+persisted journal timestamp, before notice inserts and commit. Keep the timestamp
+in SQL at full precision. Failure rolls back status and journal as well as notices.
+
+The conservative account lock set is built before this transition, from stable
+membership associations rather than initial eligibility, and must cover the
+actual trigger timestamp even after waits. A suggested one-minute product gap
+is not accepted policy and would not remove the need for this final validation.
+Acceptance must force the opening boundary between preliminary check and trigger
+and assert that no publication/evidence/fanout survives. No backdated journal row
+or fixed minimum interval is an implementation shortcut.
+
 ## 3. Legacy persistence and migration hazards
 
 Observed schema:
@@ -147,9 +170,11 @@ lifecycle advancement, while legacy post-publication states need their own
 explicit protection rule.
 
 Do not globally make old nullable columns NOT NULL before classifying existing
-data. Decide the new-write/legacy boundary before writing a trigger: allowing
-arbitrary post-migration PUBLISHED inserts without evidence could evade the new
-publication requirement. Conversely, enforcing evidence for every preexisting
+data. #168 must reject new non-DRAFT motion INSERTs at the database boundary:
+otherwise a PUBLISHED insert without evidence evades publication. The existing
+fixtures do not justify a production bypass. Seed genuine legacy compatibility
+cases before the migration and use draft/publication for valid new-write cases.
+Conversely, enforcing evidence for every preexisting
 row would invent history or reject legitimate legacy operations. Mikhail explicitly
 confirmed that freeze's existing PUBLISHED check must not acquire a new publication
 evidence requirement. A later recorded OPEN transition does not establish the
@@ -162,7 +187,10 @@ Core selects #170's DRAFT → PUBLISHED row as the publication evidence, replaci
 the proposed separate publication table. Add acceptance for:
 
 - Exactly one publication transition per motion, with the authenticated publisher
-  and the stable database timestamp used by `publishedAt`.
+  and the actual trigger timestamp used by `publishedAt`; compare actor to the
+  authenticated user rather than merely checking that evidence exists.
+- Full rollback when the trigger timestamp fails the future window even though
+  an earlier clock check passed; final recipients use that same stored time.
 - Atomic state/journal/fanout and rollback on either required insert failure.
 - No journal row for a no-op status update, replay or fenced stale completion.
 - Notice links identifying that same motion's publication transition; duplicate
@@ -175,8 +203,9 @@ Prefer journal foundation first; then the publication migration consumes the
 agreed journal schema/mechanism. If the slices land in another order, specify how
 genuine already-written evidence and notice references survive integration. Do
 not drop evidence, keep two competing sources for new publication time or invent
-historical rows to smooth the rollout. Eduardo's I1-exception decision remains
-separate from Mikhail's confirmation of this slice's limited audit scope.
+historical rows to smooth the rollout. Eduardo's I1-exception decision is recorded
+and confirmed by Mikhail; #177 implements it. This resolves that policy gate,
+while merge/integration and frontend consumer acceptance remain outstanding.
 
 Before rollout, a separately authorized deployment preflight should report
 aggregate counts by lifecycle/completeness/evidence class, without dumping motion
@@ -225,6 +254,8 @@ Paths listed as future files below are proposed, not created or implemented.
 | I3 and allowed lifecycle writes | Existing snapshot/command immutability and receipt tests | Every protected motion field, no editable-state return, permitted completion/cancellation still work |
 | Legacy/migration safety | Existing per-schema migration tests and strict schema inventory | Pre-migration legacy seed → migration → unchanged data/proof; bounded contention and rollback on failure |
 | Journal/publication integration | #170 status-change acceptance plus existing completion fences | Same-motion publication links, one canonical record, empty worker actor, no no-op/stale rows; legacy freeze without evidence still works |
+| Trigger-time future window | #177 database timestamp and actor context | Actual persisted time and final audience validated before commit; crossing opensAt after a preliminary check rolls back all writes |
+| New-write/legacy boundary | Pre-migration seed and real upgrade fixtures | New non-DRAFT INSERT rejected by database; legacy rows preserved without invented publication evidence |
 | DTO/privacy/notification consumer | #159 candidate HTTP composition; frontend mock audience inspected for #169 | Stored nullable publication-time projection, no actor/recipient leakage, agreed grouping/read-state/live notices |
 
 Candidate future test files:
@@ -239,8 +270,9 @@ Candidate future test files:
 
 After recorded agreement on #168/#169:
 
-1. Finalize #170 journal integration, fanout schema and legacy/new-write boundary;
-   resolve Eduardo's I1 exceptions and prefer the journal foundation first.
+1. Integrate the approved #177 journal after merge, with its actual trigger clock
+   and actor helper. I1 exceptions are agreed. Finalize fanout schema and the
+   database DRAFT-only new-write boundary with explicit legacy fixture treatment.
 2. Add the publication/fanout migration against that agreed journal, with strict
    inventory/rollback/protection and merge-order compatibility tests.
 3. Implement stored validation plus the bounded publication repository/service,
@@ -254,6 +286,8 @@ After recorded agreement on #168/#169:
 
 D1 synchronous preparation and the opening boundary are confirmed; this slice's
 limited audit scope is confirmed while the broader journal gap is tracked in #170.
-Open decisions remain the I1 exceptions/RFC wording, journal schema/integration,
-legacy replay behavior, exact wire/errors and multi-membership notification
-presentation/read-state. This analysis does not remove those agreement gates.
+I1 agreement is recorded and implemented in the approved #177 awaiting merge.
+Remaining work is integration, legacy replay behavior, exact wire/errors and
+multi-membership notification presentation/read-state. Eduardo agrees the eligible
+membership audience; #168 must carry the matching RFC D1 wording update when it
+lands. Frontend acceptance remains required. This analysis does not claim it.
