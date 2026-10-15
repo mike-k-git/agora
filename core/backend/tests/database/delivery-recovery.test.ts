@@ -25,6 +25,9 @@ type Kind = "open" | "erasure";
 interface Fixture { database: DatabaseClient; motionId: string; commandId: string; eventId: string }
 async function fixture(callback: (input: Fixture) => Promise<void>, sameIds = false) {
   const database = createDatabaseClient(databaseUrl);
+  const journalInstalled = (await database.prisma.$queryRaw<Array<{ journalInstalled: boolean }>>`
+    SELECT to_regclass('motion_status_transitions') IS NOT NULL AS "journalInstalled"
+  `)[0]?.journalInstalled === true;
   const userId = randomUUID(), organizationId = randomUUID(), unitId = randomUUID(), motionId = randomUUID();
   let eventId: string = randomUUID();
   try {
@@ -41,24 +44,29 @@ async function fixture(callback: (input: Fixture) => Promise<void>, sameIds = fa
   } finally {
     // Only the isolated test fixture removes immutable history, atomically.
     const protectedTables = ["delivery_recovery_requests", "delivery_attempts", "motion_commands", "account_erasure_deliveries", "account_erasure_events", "motion_roster_authorizations", "motion_roster_units", "motion_roster_snapshots"];
-    await database.prisma.$transaction(async (tx) => {
-      for (const table of protectedTables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${table}_immutable`);
-      await tx.deliveryRecoveryRequest.deleteMany({ where: { OR: [{ motionCommand: { motionId } }, { erasureEventId: eventId }] } });
-      await tx.deliveryAttempt.deleteMany({ where: { OR: [{ motionCommand: { motionId } }, { erasureEventId: eventId }] } });
-      await tx.motionCommand.deleteMany({ where: { motionId } });
-      await tx.accountErasureDelivery.deleteMany({ where: { eventId } });
-      await tx.accountErasureEvent.deleteMany({ where: { id: eventId } });
-      await tx.motionRosterAuthorization.deleteMany({ where: { rosterUnit: { motionId } } });
-      await tx.motionRosterUnit.deleteMany({ where: { motionId } });
-      await tx.motionRosterSnapshot.deleteMany({ where: { motionId } });
-      await tx.motion.deleteMany({ where: { id: motionId } });
-      await tx.membership.deleteMany({ where: { organizationId } });
-      await tx.unit.deleteMany({ where: { organizationId } });
-      await tx.organization.deleteMany({ where: { id: organizationId } });
-      await tx.user.deleteMany({ where: { id: userId } });
-      for (const table of protectedTables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} ENABLE TRIGGER ${table}_immutable`);
-    });
-    await database.disconnect();
+    // #177 can land before this branch. Keep standalone and combined acceptance
+    // compatible without weakening the journal or non-draft deletion guards.
+    if (journalInstalled) protectedTables.push("motion_status_transitions", "motions");
+    try {
+      await database.prisma.$transaction(async (tx) => {
+        for (const table of protectedTables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${table}_immutable`);
+        if (journalInstalled) await tx.$executeRaw`DELETE FROM motion_status_transitions WHERE motion_id = ${motionId}::uuid`;
+        await tx.deliveryRecoveryRequest.deleteMany({ where: { OR: [{ motionCommand: { motionId } }, { erasureEventId: eventId }] } });
+        await tx.deliveryAttempt.deleteMany({ where: { OR: [{ motionCommand: { motionId } }, { erasureEventId: eventId }] } });
+        await tx.motionCommand.deleteMany({ where: { motionId } });
+        await tx.accountErasureDelivery.deleteMany({ where: { eventId } });
+        await tx.accountErasureEvent.deleteMany({ where: { id: eventId } });
+        await tx.motionRosterAuthorization.deleteMany({ where: { rosterUnit: { motionId } } });
+        await tx.motionRosterUnit.deleteMany({ where: { motionId } });
+        await tx.motionRosterSnapshot.deleteMany({ where: { motionId } });
+        await tx.motion.deleteMany({ where: { id: motionId } });
+        await tx.membership.deleteMany({ where: { organizationId } });
+        await tx.unit.deleteMany({ where: { organizationId } });
+        await tx.organization.deleteMany({ where: { id: organizationId } });
+        await tx.user.deleteMany({ where: { id: userId } });
+        for (const table of protectedTables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} ENABLE TRIGGER ${table}_immutable`);
+      });
+    } finally { await database.disconnect(); }
   }
 }
 function outbox(input: Fixture, kind: Kind) { return createFencedOutbox(input.database.prisma, kind === "open" ? "motion" : "erasure"); }
