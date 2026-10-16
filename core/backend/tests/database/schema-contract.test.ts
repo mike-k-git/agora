@@ -64,6 +64,9 @@ const expectedColumnSpecs: Record<string, string> = {
     "id:uuid motion_command_id:uuid erasure_event_id:uuid state:delivery_attempt_state " +
     "created_at:timestamptz initial_lease_expires_at:timestamptz dispatch_started_at:timestamptz " +
     "observed_at:timestamptz outcome:varchar error_code:varchar legacy:bool",
+  delivery_recovery_requests:
+    "id:uuid motion_command_id:uuid erasure_event_id:uuid action:varchar reason_code:varchar " +
+    "actor_uid:int4 actor_gid:int4 previous_status:varchar previous_attempt_count:int4 created_at:timestamptz",
   invites:
     "id:uuid email:varchar organization_id:uuid unit_id:uuid " +
     "role:membership_type token_hash:varchar status:invite_status " +
@@ -157,6 +160,13 @@ const requiredColumns = new Set([
   "delivery_attempts.state",
   "delivery_attempts.created_at",
   "delivery_attempts.legacy",
+  "delivery_recovery_requests.action",
+  "delivery_recovery_requests.reason_code",
+  "delivery_recovery_requests.actor_uid",
+  "delivery_recovery_requests.actor_gid",
+  "delivery_recovery_requests.previous_status",
+  "delivery_recovery_requests.previous_attempt_count",
+  "delivery_recovery_requests.created_at",
   "invites.email",
   "invites.organization_id",
   "invites.unit_id",
@@ -196,6 +206,7 @@ const expectedColumnDefaults: Record<string, string> = {
   "delivery_attempts.state": "'claimed'::delivery_attempt_state",
   "delivery_attempts.created_at": "CURRENT_TIMESTAMP",
   "delivery_attempts.legacy": "false",
+  "delivery_recovery_requests.created_at": "clock_timestamp()",
   "invites.status": "'PENDING'::invite_status",
   "motion_commands.status": "'pending'::motion_command_status",
   "motion_commands.next_attempt_at": "CURRENT_TIMESTAMP",
@@ -256,7 +267,12 @@ test("migration matches the approved tables, columns, keys, and types", async ()
     );
 
     if (column.typeName === "varchar") {
-      assert.equal(column.characterMaximumLength, 255);
+      const recoveryLengths: Record<string, number> = {
+        "delivery_recovery_requests.action": 32,
+        "delivery_recovery_requests.reason_code": 64,
+        "delivery_recovery_requests.previous_status": 16,
+      };
+      assert.equal(column.characterMaximumLength, recoveryLengths[columnKey] ?? 255);
     }
     if (column.typeName === "timestamptz") {
       assert.equal(
@@ -397,6 +413,10 @@ test("migration defines the approved foreign-key relationships", async () => {
       delivery_attempts_motion_command_id_fkey:
         "FOREIGN KEY (motion_command_id) REFERENCES motion_commands(id)",
       delivery_attempts_erasure_event_id_fkey:
+        "FOREIGN KEY (erasure_event_id) REFERENCES account_erasure_deliveries(event_id)",
+      delivery_recovery_requests_motion_command_id_fkey:
+        "FOREIGN KEY (motion_command_id) REFERENCES motion_commands(id)",
+      delivery_recovery_requests_erasure_event_id_fkey:
         "FOREIGN KEY (erasure_event_id) REFERENCES account_erasure_deliveries(event_id)",
       invites_claimed_by_user_id_fkey:
         "FOREIGN KEY (claimed_by_user_id) REFERENCES users(id)",
