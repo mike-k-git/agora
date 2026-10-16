@@ -1,6 +1,7 @@
-ARG NODE_VERSION=24.18.0-alpine
+ARG NODE_VERSION="24.18.0"
+ARG NODE_ALPINE="3.24"
 
-FROM node:${NODE_VERSION} AS builder
+FROM node:${NODE_VERSION}-alpine${NODE_ALPINE} AS builder
 
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
@@ -23,7 +24,7 @@ RUN DATABASE_URL=postgresql://build:build@localhost:5432/build pnpm build
 WORKDIR /workspace
 RUN pnpm deploy --filter=@agora/core-backend --prod --legacy /prod
 
-FROM node:${NODE_VERSION} AS runtime
+FROM node:${NODE_VERSION}-alpine${NODE_ALPINE} AS runtime
 
 ENV NODE_ENV=production
 

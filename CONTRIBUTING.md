@@ -10,8 +10,7 @@ git clone --recurse-submodules <repo-url> agora
 cd agora
 cp .env.example .env.dev    # fill in any required values
 make hooks
-make certs
-make vault-init
+make init                   # keys, certificate and Vault; safe to run again
 make dev-detach
 ```
 

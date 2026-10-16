@@ -1,4 +1,6 @@
-FROM ghcr.io/foundry-rs/foundry
+ARG FOUNDRY_VERSION="v1.8.1"
+
+FROM ghcr.io/foundry-rs/foundry:${FOUNDRY_VERSION}
 WORKDIR /anvil
 COPY foundry.toml .
 COPY src/ src/

@@ -26,17 +26,7 @@ check_env = \
 	echo "\033[32m ----- Env file found: $(1) -----\033[0m"
 
 check_dev_keys = \
-	@if ! command -v openssl >/dev/null 2>&1; then \
-		echo "\033[31m >> OpenSSL is required to validate development verification keys\033[0m"; \
-		exit 1; \
-	fi; \
-	for key in infra/keys/user_pub.pem infra/keys/service_pub.pem infra/keys/erasure_pub.pem; do \
-		if [ ! -s "$$key" ] || ! openssl ec -pubin -in "$$key" -noout -check >/dev/null 2>&1; then \
-			echo "\033[31m >> Missing or invalid development verification key: $$key\033[0m"; \
-			echo "\033[31m >> Generate it using the commands in README.md\033[0m"; \
-			exit 1; \
-		fi; \
-	done
+	@ENV_FILE=$(ENV_DEV) sh infra/keys/dev-keys.sh check
 
 check_vault_key = \
 	@[ -f infra/vault/unseal.key ] && [ -s infra/vault/unseal.key ] \
@@ -54,20 +44,7 @@ wait_vault_status = \
 		done;'
 
 check_certs = \
-	@if ! command -v openssl >/dev/null 2>&1; then \
-		echo "\033[31m >> OpenSSL is required to validate certificate and private key\033[0m"; \
-		exit 1; \
-	fi; \
-	if [ ! -s "infra/certs/cert.pem" ] || ! openssl x509 -noout -in "infra/certs/cert.pem" >/dev/null 2>&1; then \
-		echo "\033[31m >> Missing or invalid certificate: infra/certs/cert.pem\033[0m"; \
-		echo "\033[31m >> Generate it using make certs\033[0m"; \
-		exit 1; \
-	fi; \
-	if [ ! -s "infra/certs/key.pem" ] || ! openssl pkey -noout -in "infra/certs/key.pem" >/dev/null 2>&1; then \
-		echo "\033[31m >> Missing or invalid private key: infra/certs/key.pem\033[0m"; \
-		echo "\033[31m >> Generate it using make certs\033[0m"; \
-		exit 1; \
-	fi
+	@sh infra/certs/check-certs.sh
 
 unseal_prompt = \
 	until $(1) exec -T vault vault status >/dev/null 2>&1; do \
@@ -95,6 +72,22 @@ remove_dev_vault = \
 ############## HELPER FUNCTIONS ##############
 
 ############## SETUP TARGETS ##############
+init: init-keys init-certs vault-init
+	@echo "\033[32m\n ----- Dev environment initialized! Review $(ENV_DEV), then run 'make dev-detach' -----\033[0m"
+
+init-keys:
+	$(call check_env,$(ENV_DEV))
+	@echo "\033[33m\n-- DEVELOPMENT SIGNING KEYS --\033[0m"
+	@ENV_FILE=$(ENV_DEV) sh infra/keys/dev-keys.sh init
+
+init-certs:
+	@if [ ! -e infra/certs/cert.pem ] && [ ! -e infra/certs/key.pem ]; then \
+		$(MAKE) --no-print-directory certs; \
+	else \
+		echo "\033[34m >> infra/certs/cert.pem and key.pem exist, leaving them alone ('make certs' replaces them)\033[0m"; \
+	fi
+	@sh infra/certs/check-certs.sh
+
 certs:
 	@echo "\033[33m\n-- GENERATING CERTIFICATE --\033[0m"
 	@openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
@@ -519,6 +512,11 @@ test-core-db:
 		$(DC_DEV) --profile test rm -sf core-test-db >/dev/null; \
 		exit $$status
 
+test-init:
+	@echo "\033[33m\n-- RUNNING SETUP AND START-CHECK TESTS --\033[0m"
+	@sh infra/keys/tests/run.sh
+	@echo "\033[32m\n ----- Setup tests complete! -----\033[0m"
+
 test-logs:
 	@echo "\033[33m\n-- RUNNING LOG PIPELINE TESTS --\033[0m"
 	@sh infra/elk/tests/run.sh
@@ -547,9 +545,10 @@ test-ci:
 	@$(MAKE) --no-print-directory abi-check
 	@$(MAKE) --no-print-directory test-vms
 	@$(MAKE) --no-print-directory test-logs
+	@$(MAKE) --no-print-directory test-init
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check test-vms test-logs
+test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init
 
 ############## TEST TARGETS ##############
 
@@ -559,6 +558,9 @@ help:
 	@echo "\033[1mAgora — Available targets\033[0m"
 	@echo ""
 	@echo "\033[33mSetup:\033[0m"
+	@echo "  \033[32minit\033[0m              First-time setup: dev keys, cert, Vault (skips what already exists)"
+	@echo "  \033[32minit-keys\033[0m         Create missing dev signing keys and write them into .env.dev"
+	@echo "  \033[32minit-certs\033[0m        Create the certificate only if it is missing, then check it"
 	@echo "  \033[32mcerts\033[0m             Generate certificate (CERT_SAN=... adds names)"
 	@echo "  \033[32mvault-init\033[0m        Initialize the dev Vault and write its unseal key"
 	@echo "  \033[32mvault-init-prod\033[0m   Initialize the prod Vault and print its unseal key once"
@@ -627,6 +629,7 @@ help:
 	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
 	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
 	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
+	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate)"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
@@ -672,7 +675,7 @@ hooks:
 
 ############## HOOK TARGETS ##############
 
-.PHONY: certs dev dev-detach dev-vms prod prod-vms \
+.PHONY: init init-keys init-certs certs dev dev-detach dev-vms prod prod-vms \
 				stop clean clean-volumes fclean prune-all \
 				re re-hard \
 				migrate migrate-core migrate-vms migrate-check-vms \
@@ -680,7 +683,7 @@ hooks:
 				logs-vms-db logs-nginx logs-elk logs-blockchain \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
-				test test-ci test-core test-core-db test-vms test-logs lint-vms typecheck-vms \
+				test test-ci test-core test-core-db test-vms test-logs test-init lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod \
 				abi abi-check test-contracts \
 				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset
