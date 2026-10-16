@@ -36,7 +36,7 @@ from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 from web3.types import EventData, TxReceipt
 
-from app.config import RECEIPT_TIMEOUT_SECONDS
+from app.config import ANCHOR_READ_TIMEOUT_SECONDS, RECEIPT_TIMEOUT_SECONDS
 
 
 class Kind(enum.IntEnum):
@@ -189,7 +189,15 @@ async def commit(
 def connect(
     rpc_url: str, contract_address: ChecksumAddress, abi_path: Path
 ) -> tuple[AsyncWeb3[AsyncHTTPProvider], AsyncContract]:
-    w3 = AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(rpc_url))
+    w3 = AsyncWeb3(
+        AsyncWeb3.AsyncHTTPProvider(
+            rpc_url,
+            exception_retry_configuration=None,
+            request_kwargs={
+                "timeout": aiohttp.ClientTimeout(total=ANCHOR_READ_TIMEOUT_SECONDS)
+            },
+        )
+    )
     abi = cast(ABI, json.loads(abi_path.read_text())["abi"])
     contract = w3.eth.contract(address=contract_address, abi=abi)
     return w3, contract
