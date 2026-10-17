@@ -58,6 +58,7 @@ export function ClaimInviteForm() {
 
   return (
     <form
+      method="post"
       noValidate
       onSubmit={handleSubmit(onSubmit)}
       className="flex flex-col items-start gap-3"

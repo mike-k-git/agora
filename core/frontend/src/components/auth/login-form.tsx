@@ -67,7 +67,7 @@ export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) 
 
   return (
     <div className="flex flex-col gap-6">
-      <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
+      <form method="post" onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
         <FormInput
           label={t.auth.email}
           type="email"

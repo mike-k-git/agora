@@ -36,10 +36,16 @@ Last checked against `origin/main` (`db14dbd`) on 2026-08-29.
 | Blocking | nothing in auth. Superuser status is still unreported, which blocks §5 alone |
 | Governance endpoints | none — motions, proposals, bylaws, aggregates and chat all answer `501` |
 
+| Memberships | `GET`/`POST /organizations/{id}/memberships`, `PATCH /memberships/{id}` |
+
 The frontend authenticates against the real backend and takes the identity
 exactly as Core gives it. That is now the account, its name, and every building
 it may act in, so a real login reaches the app: the panels are decided, the
 switcher has entries, and §2.1's fan-out has buildings to fan out over.
+
+Membership responses include `accountActive`, derived from the linked user's
+`anonymizedAt`. The frontend uses it to derive `UnitSummary.status`; it does
+not use `userEmail` as an account-lifecycle signal.
 
 An earlier version filled the gap from the demo store, matched by email. It is
 gone: `POST /auth/register` is public and unverified, so guessing a seeded

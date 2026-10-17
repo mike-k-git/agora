@@ -21,25 +21,7 @@ import { fill, t } from "@/lib/i18n";
 import { ApiError } from "@/lib/mock/store";
 
 /**
- * Assembles the resident directory of one building out of what Core actually
- * serves.
- *
- * Core has no single "residents" endpoint and no `UnitSummary` shape. It has
- * two administrative reads that together cover the screen:
- *
- * - `GET /organizations/{id}` — the building and every unit in it, including
- *   the empty ones. This is the spine: a directory that only listed occupied
- *   units would hide exactly the rows an administrator opens it to fill.
- * - `GET /organizations/{id}/memberships` — who occupies those units, as
- *   `{unitId, userEmail, type}` rows with a validity window.
- *
- * Both are refused to anyone who is not an administrator of that organization,
- * which is the access rule the directory needs; the caller still filters the
- * buildings it asks about, so a refusal here means the two sides disagree.
- *
- * Three fields of `UnitSummary` have no source in Core today. They are filled
- * in the least dishonest way available and each one is written down in
- * `docs/BACKEND-CONTRACT.md` §2.1 — see `toUnitSummary` below.
+ * Builds the admin unit directory from Core organization and membership data.
  */
 
 const unitSchema = z
@@ -64,9 +46,7 @@ const membershipSchema = z
     id: z.string(),
     unitId: z.string().nullable(),
     userEmail: z.string().nullable(),
-    // Optional rather than required: a Core that has not yet been updated to
-    // serve it must keep working, and the one path that needs it falls back to
-    // an invitation when it is absent.
+    accountActive: z.boolean(),
     userId: z.string().nullish(),
     type: z.enum(["OWNER", "TENANT"]).nullable(),
     validFrom: z.string().nullable(),
@@ -76,13 +56,7 @@ const membershipSchema = z
 
 type CoreMembership = z.infer<typeof membershipSchema>;
 
-/**
- * Parses an upstream body, failing with a sentence rather than letting
- * `undefined` reach a component.
- *
- * `502` and not `500`: the deployment is fine, the answer it got was not, and
- * whoever reads the log has to know which of the two services to look at.
- */
+/** Parses and validates a Core response. */
 function parse<T>(schema: z.ZodType<T>, body: unknown, route: string): T {
   const result = schema.safeParse(body);
   if (!result.success) {
@@ -94,14 +68,7 @@ function parse<T>(schema: z.ZodType<T>, body: unknown, route: string): T {
   return result.data;
 }
 
-/**
- * Whether a membership is in force right now.
- *
- * Core keeps ended memberships as rows with a `validTo` in the past — the
- * record of who lived where is part of the governance history and is not
- * deleted. The directory shows the present, so it reads the window rather than
- * the row's existence.
- */
+/** Returns whether a membership is active at the given time. */
 function inForce(membership: CoreMembership, now: number): boolean {
   const from = membership.validFrom ? Date.parse(membership.validFrom) : null;
   const to = membership.validTo ? Date.parse(membership.validTo) : null;
@@ -112,23 +79,8 @@ function inForce(membership: CoreMembership, now: number): boolean {
 }
 
 /**
- * One unit, as the residents screen wants it.
- *
- * The three fields Core cannot answer yet, and why they are filled this way:
- *
- * - `ownerName` / `tenantName` carry the **email**. `users.first_name` and
- *   `last_name` are stored, but the membership serializer upstream selects
- *   only `userEmail`, so an email is the only thing here that identifies a
- *   person; it renders under the "Owner"/"Tenant" label and an administrator
- *   recognises it. Swapping it for a name is a one-line change here once the
- *   field is served.
- * - `status` is always `"active"`. Core has no notion of a decommissioned unit.
- *   Deriving it from "has no members" would be wrong — a vacant unit is one an
- *   administrator still has to fill, not one that left the building.
- * - `votingWeight` is `null`, meaning *unknown*, and the screen prints "—"
- *   rather than a share. There is no weight column anywhere in
- *   `schema.prisma`, and any placeholder — 1, 0, an equal split — would render
- *   as a governance fact that nothing stored actually says.
+ * Builds the unit summary used by the admin unit directory.
+ * Units without a current owner are inactive and cannot vote.
  */
 function toUnitSummary(
   unit: z.infer<typeof unitSchema>,
@@ -138,33 +90,23 @@ function toUnitSummary(
   const seat = (role: "OWNER" | "TENANT") =>
     occupants.find((m) => m.type === role)?.userEmail ?? null;
 
+  const hasCurrentOwner = occupants.some(
+    (membership) =>
+      membership.type === "OWNER" && membership.accountActive,
+  );
+
   return {
     id: unit.id,
     org,
-    // `number` is nullable upstream and is what the screen keys on visually.
-    // `name` is the fallback an administrator would have typed instead; a unit
-    // with neither predates the create endpoint, which requires a number.
     unitNumber: unit.number ?? unit.name ?? t.common.notAvailable,
     ownerName: seat("OWNER"),
     tenantName: seat("TENANT"),
-    status: "active",
+    status: hasCurrentOwner ? "active" : "inactive",
     votingWeight: null,
   };
 }
 
-/**
- * The buildings this request may read the directory of.
- *
- * Rights are held per building — an administrator of one is an ordinary
- * resident in every other — so the capability is resolved against each
- * membership rather than against `viewer.role`. In the all-buildings scope
- * `viewer.role` is the panel's coarse role (`roleOf` sees no membership and
- * answers "admin"), which would wave through buildings where this account
- * administers nothing.
- *
- * Nothing readable anywhere is a refusal, not an empty directory: an empty list
- * would tell a resident their building has no units in it.
- */
+/** Returns buildings where the viewer can read the unit directory. */
 export function readableBuildings(viewer: ScopedViewer): OrgMembership[] {
   const managed = viewer.memberships.filter((membership) =>
     can(roleOf(viewer.panel, membership), "resident:view"),
@@ -655,7 +597,15 @@ export async function endUnitMembership(
   membershipId: string,
   auth: { accessToken?: string },
 ): Promise<void> {
-  await findUnitBuilding(memberships, unitId, auth);
+  const { membership } = await findUnitBuilding(memberships, unitId, auth);
+  const rows = await fetchMemberships(membership.orgId, auth);
+  const target = rows.find(
+    (row) => row.id === membershipId && row.unitId === unitId,
+  );
+
+  if (!target) {
+    throw new ApiError(404, "Membership not found.");
+  }
 
   await proxyJson<unknown>(`/memberships/${encodeURIComponent(membershipId)}`, {
     ...auth,
@@ -678,8 +628,16 @@ export async function revokeUnitInvite(
   inviteId: string,
   auth: { accessToken?: string },
 ): Promise<void> {
-  await findUnitBuilding(memberships, unitId, auth);
+  const { membership } = await findUnitBuilding(memberships, unitId, auth);
+  const invites = await fetchInvites(membership.orgId, auth);
 
+  const target = invites.find(
+    (invite) => invite.id === inviteId && invite.unitId === unitId,
+  );
+
+  if (!target) {
+    throw new ApiError(404, "Invitation not found.");
+  }
   await proxyJson<unknown>(`/invites/${encodeURIComponent(inviteId)}`, {
     ...auth,
     method: "DELETE",
