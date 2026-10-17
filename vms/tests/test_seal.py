@@ -2706,3 +2706,53 @@ async def test_post_open_edit_to_motion_policy_is_rejected(
     r = await client.get(f"/motions/{motion}/roster", headers=bearer(service_token()))
     assert r.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert r.json()["detail"] == "rebuilt and provided root do not match"
+
+
+async def test_the_read_on_the_anchor_path_fails(
+    client: AsyncClient,
+    contract: AsyncContract,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    dead_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    motion = uuid.uuid4()
+
+    roster: list[RosterEntryPayload] = [
+        {
+            "user_id": str(COOWNER_A),
+            "unit_id": str(SHARED_UNIT),
+            "weight": "2.5",
+        }
+    ]
+
+    open_motion = await _open(client=client, motion_id=motion, roster=roster)
+    assert open_motion.status_code == status.HTTP_200_OK
+
+    roster_anchor = await real_chain.read_roster_anchor(contract, motion_id=motion)
+
+    async def read_roster_anchor_stub(*args: object, **kwargs: object) -> bytes:
+        _ = args
+        _ = kwargs
+        return roster_anchor
+
+    monkeypatch.setattr(real_chain, "read_roster_anchor", read_roster_anchor_stub)
+
+    monkeypatch.setattr(chain.provider, "endpoint_uri", dead_url)
+
+    r = await asyncio.wait_for(
+        client.post(f"/motions/{motion}/seal", headers=bearer(service_token())), 10
+    )
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "chain_unavailable"
+
+    async with sessionmaker_factory() as checker:
+        motion_status = await checker.scalar(
+            select(Motion.motion_status).where(Motion.id == motion)
+        )
+        assert motion_status == MotionStatus.sealing
+
+        decision = await checker.scalar(
+            select(Decision).where(Decision.motion_id == motion)
+        )
+        assert decision is None

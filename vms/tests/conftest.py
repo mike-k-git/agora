@@ -1,10 +1,11 @@
 import asyncio
 import os
+import socket
 import uuid
 from collections.abc import AsyncIterator
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, cast
 
 import pytest
 import pytest_asyncio
@@ -240,3 +241,11 @@ async def make_tombstone(db_session: AsyncSession) -> MakeTombstone:
 
 def commit_stub(f: Commit) -> Commit:
     return f
+
+
+@pytest.fixture
+def dead_url() -> str:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = cast(int, s.getsockname()[1])
+    return f"http://127.0.0.1:{port}"
