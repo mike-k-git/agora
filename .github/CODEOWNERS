@@ -1,7 +1,7 @@
 # The last matching pattern wins.
 * @mike-k-git @uschi909 @educhigon @olucens
-/vms/ @mike-k-git @uschi909
+/vms/ @mike-k-git @uschi909 @educhigon
 /core/backend/ @uschi909 @educhigon @mike-k-git
-/core/frontend/ @olucens @uschi909
+/core/frontend/ @olucens @uschi909 @mike-k-git @educhigon
 /infra/ @mike-k-git @educhigon @uschi909
-/contracts/ @mike-k-git @uschi909
+/contracts/ @mike-k-git @uschi909 @educhigon
