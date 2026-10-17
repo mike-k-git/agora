@@ -18,6 +18,7 @@ from web3.types import EventData, TxReceipt
 
 from app import chain as real_chain
 from app.chain import Commit, Kind, committed_logs
+from app.config import settings
 from app.deps import get_contract
 from app.main import app
 from app.models import Motion, MotionStatus, QuorumBasis, RosterCommitment, RosterEntry
@@ -1041,6 +1042,61 @@ async def test_an_address_without_contract_code(
         )
 
 
+@pytest.mark.usefixtures("chain")
+async def test_a_node_on_another_chain(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(settings, "chain_id", 1)
+    motion_id = uuid.uuid4()
+    payload = open_motion_payload(
+        motion_id,
+        users=(uuid.uuid4(), uuid.uuid4()),
+        units=(uuid.uuid4(), uuid.uuid4()),
+    )
+    with pytest.raises(real_chain.WrongChainError) as exc_info:
+        _ = await client.post(
+            "/motions/open", json=payload, headers=bearer(service_token())
+        )
+    assert str(exc_info.value) == "node is on chain 31337, CHAIN_ID is 1"
+    failed = [
+        rec
+        for rec in caplog.records
+        if rec.exc_info and rec.exc_info[0] is real_chain.WrongChainError
+    ]
+    assert len(failed) == 1
+    assert f"anchoring failed for motion {motion_id}" in failed[0].getMessage()
+
+
+@pytest.mark.usefixtures("chain")
+async def test_the_chain_id_read_fails_after_a_failed_broadcast(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "chain_id", 1)
+    calls: list[int] = []
+
+    async def failing_read_chain_id(w3: AsyncWeb3[AsyncHTTPProvider]) -> NoReturn:
+        _ = w3
+        calls.append(1)
+        raise TimeoutError
+
+    monkeypatch.setattr(real_chain, "read_chain_id", failing_read_chain_id)
+    motion_id = uuid.uuid4()
+    payload = open_motion_payload(
+        motion_id,
+        users=(uuid.uuid4(), uuid.uuid4()),
+        units=(uuid.uuid4(), uuid.uuid4()),
+    )
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert len(calls) == 1
+
+
 async def test_open_the_log_read_after_a_failed_broadcast_fails(
     client: AsyncClient,
     chain: AsyncWeb3[AsyncHTTPProvider],
@@ -1107,3 +1163,67 @@ async def test_open_the_log_read_after_a_failed_broadcast_fails(
         select(Motion.motion_status).where(Motion.id == motion_id)
     )
     assert motion_status == MotionStatus.anchoring
+
+
+async def test_open_an_rpc_failure_of_the_broadcast_skips_the_chain_id_read(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    db_session: AsyncSession,
+    dead_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_commit: real_chain.Commit = real_chain.commit
+
+    @commit_stub
+    async def cut_then_commit(
+        w3: AsyncWeb3[AsyncHTTPProvider],
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: real_chain.Kind,
+        value: bytes,
+        private_key: str,
+        chain_id: int,
+        *,
+        nonce_lock: asyncio.Lock,
+    ):
+        monkeypatch.setattr(chain.provider, "endpoint_uri", dead_url)
+        return await real_commit(
+            w3,
+            contract,
+            motion_id,
+            kind,
+            value,
+            private_key,
+            chain_id,
+            nonce_lock=nonce_lock,
+        )
+
+    monkeypatch.setattr(real_chain, "commit", cut_then_commit)
+
+    calls: list[int] = []
+
+    async def count_read_chain_id(w3: AsyncWeb3[AsyncHTTPProvider]) -> int:
+        _ = w3
+        calls.append(1)
+        return settings.chain_id
+
+    monkeypatch.setattr(real_chain, "read_chain_id", count_read_chain_id)
+
+    motion_id = uuid.uuid4()
+    payload = open_motion_payload(
+        motion_id,
+        users=(uuid.uuid4(), uuid.uuid4()),
+        units=(uuid.uuid4(), uuid.uuid4()),
+    )
+
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+
+    motion_status = await db_session.scalar(
+        select(Motion.motion_status).where(Motion.id == motion_id)
+    )
+    assert motion_status == MotionStatus.anchoring
+    assert len(calls) == 0

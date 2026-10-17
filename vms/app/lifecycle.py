@@ -96,6 +96,8 @@ async def anchor_and_record(
             logger.exception("anchoring failed for motion %s", motion_id)
             tx = await look_at_chain()
             if tx is None:
+                if isinstance(exc, chain.WrongChainError):
+                    raise
                 if isinstance(exc, chain.AnchorRevertedError):
                     logger.error(
                         "anchor transaction reverted for motion %s",

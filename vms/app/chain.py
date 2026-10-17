@@ -15,8 +15,10 @@ that error names two possible causes at once.
 
 This module classifies a failure and never retries it. `commit` raises
 `InsufficientFundsError` when the node reports insufficient funds. `commit`
-raises `AnchorRevertedError` on a status-0 receipt. The caller picks the status
-code. This module stores no attempt count, no backoff and no nonce.
+raises `AnchorRevertedError` on a status-0 receipt. `commit` raises
+`WrongChainError` when a broadcast fails on a node of another chain.
+The caller picks the status code. This module stores no attempt count,
+no backoff and no nonce.
 """
 
 import asyncio
@@ -56,6 +58,13 @@ class InsufficientFundsError(RuntimeError): ...
 
 
 class ChainUnavailableError(RuntimeError): ...
+
+
+class WrongChainError(RuntimeError): ...
+
+
+async def read_chain_id(w3: AsyncWeb3[AsyncHTTPProvider]) -> int:
+    return await w3.eth.chain_id
 
 
 def writer_address(private_key: str) -> ChecksumAddress:
@@ -168,6 +177,13 @@ async def commit(
         if "insufficient funds" in str(exc).lower():
             raise InsufficientFundsError(
                 "anchor wallet has insufficient funds"
+            ) from exc
+        if isinstance(exc, RPC_FAILURES):
+            raise
+        node_id = await read_chain_id(w3)
+        if node_id != chain_id:
+            raise WrongChainError(
+                f"node is on chain {node_id}, CHAIN_ID is {chain_id}"
             ) from exc
         raise
     receipt = await w3.eth.wait_for_transaction_receipt(
