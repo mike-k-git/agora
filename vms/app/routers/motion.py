@@ -185,7 +185,10 @@ async def open_motion(
 
         await session.commit()
 
-        # anchor_and_record always raises 409 on a cancelled motion
+        # anchor_and_record does not broadcast here. It raises 409 when the chain holds
+        # no anchor. It also raises 409 after it records the anchor that it finds.
+        # An RPC failure raises ChainUnavailableError. This route does not catch it,
+        # so the client gets a 500.
         return {
             "tx_hash": await anchor_and_record(
                 session=session,
@@ -305,8 +308,8 @@ async def open_motion(
     # release the read snapshot before the RPC
     await session.commit()
 
-    return {
-        "tx_hash": await anchor_and_record(
+    try:
+        tx = await anchor_and_record(
             session=session,
             w3=w3,
             contract=contract,
@@ -324,7 +327,19 @@ async def open_motion(
             load_proof=load_proof,
             nonce_lock=nonce_lock,
         )
-    }
+    except chain.ChainUnavailableError as exc:
+        logger.error(
+            "anchoring did not complete, motion %s is in '%s'",
+            motion.id,
+            motion.motion_status.value,
+        )
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="anchoring did not complete, motion is "
+            + f"in '{motion.motion_status.value}'",
+        ) from exc
+
+    return {"tx_hash": tx}
 
 
 # A user votes while a motion is open.
@@ -578,8 +593,8 @@ async def seal(
         )
         return (stored_decision_digest.hex(), proof.anchored_tx)
 
-    return {
-        "tx_hash": await anchor_and_record(
+    try:
+        tx = await anchor_and_record(
             session=session,
             w3=w3,
             contract=contract,
@@ -603,7 +618,17 @@ async def seal(
             load_proof=load_proof,
             nonce_lock=nonce_lock,
         )
-    }
+    except chain.ChainUnavailableError as exc:
+        logger.error(
+            "anchoring did not complete, motion %s is in '%s'",
+            motion_id,
+            motion.motion_status.value,
+        )
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail="chain_unavailable"
+        ) from exc
+
+    return {"tx_hash": tx}
 
 
 # The receipt of one voter. It carries choice, weight, salt and the path to the root.

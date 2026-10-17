@@ -38,6 +38,8 @@ from web3.types import EventData, TxReceipt
 
 from app.config import ANCHOR_READ_TIMEOUT_SECONDS, RECEIPT_TIMEOUT_SECONDS
 
+RPC_FAILURES = (aiohttp.ClientError, TimeoutError)
+
 
 class Kind(enum.IntEnum):
     ROSTER_ROOT = 0
@@ -211,7 +213,7 @@ async def read_roster_anchor(contract: AsyncContract, motion_id: uuid.UUID) -> b
                 to_subject_id(motion_id), Kind.ROSTER_ROOT
             ).call(),
         )
-    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+    except RPC_FAILURES as exc:
         raise ChainUnavailableError("roster anchor unreadable") from exc
 
 

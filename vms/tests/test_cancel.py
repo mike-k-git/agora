@@ -657,3 +657,19 @@ async def test_cancelled_retry_with_nothing_on_chain_does_not_broadcast(
     )
     assert roster_res.status_code == status.HTTP_409_CONFLICT
     assert roster_res.json()["detail"] == "motion was not opened"
+
+
+async def test_open_on_a_cancelled_motion_the_read_fails(
+    client: AsyncClient,
+    make_motion: MakeMotion,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    dead_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    motion_id = uuid.uuid4()
+    _ = await make_motion(id=motion_id, motion_status=MotionStatus.cancelled)
+
+    monkeypatch.setattr(chain.provider, "endpoint_uri", dead_url)
+
+    with pytest.raises(real_chain.ChainUnavailableError):
+        _ = await _open(client=client, motion_id=motion_id)
