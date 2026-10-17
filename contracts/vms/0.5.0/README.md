@@ -148,11 +148,12 @@ two. The VMS tests read only the directory of the served version.
 `vms/tests/contract/models.py`. Do not edit them by hand. A VMS test compares each file with its
 model.
 
-After a change to a model, regenerate both files. Run the command on the host, from `vms/`. The
-container mounts `contracts/` read-only.
+After a change to a model, regenerate both files. Run the command from the root of the repository,
+while the `vms` container of the dev stack runs (`make dev` or `make dev-vms`). The command runs
+the generator in that container, with the Pydantic version of `vms/constraints.txt`.
 
 ```bash
-uv run python -m tests.contract.models ../contracts/vms/0.5.0
+make schemas-vms
 ```
 
 The schemas have three limits:
