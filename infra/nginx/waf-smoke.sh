@@ -249,6 +249,9 @@ leaks() {
   code=$(get "/api/waf-probe?invite=${qtoken}&probe=G4${run_id}")
   [ "$code" = 403 ] || fail "get G4${run_id}" "$code" "body"
 
+  code=$(get "//api/waf-probe?invite=${qtoken}&probe=G5${run_id}")
+  [ "$code" = 403 ] || fail "get G5${run_id}" "$code" "body"
+
   code=$(probe "/?probe=C${run_id}" "text/plain;charset=UTF-8" "$array_body" "abc123")
   [ "$code" = 404 ] || fail "probe C" "$code" "body"
 }
