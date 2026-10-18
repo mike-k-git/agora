@@ -269,14 +269,19 @@ credential fields and the raw body from the CRS rules on their routes. Rule
 1004 removes the `session` cookie and the whole `Cookie` header on every
 route.
 
-Rules 1000 to 1003 normalize the path as nginx does, so they match the path
-that Core receives. Rules 1001 to 1003 also accept a space or a tab before the
-`;` of `application/json`, as Core does.
+Rules 1005 and 1006 apply on every path outside `/api/`. Rule 1005 removes the
+`invite` argument in the query of a claim link. Rule 1006 removes `password`,
+`passwordConfirmation`, `inviteCode`, `token` and the raw body of a
+form-urlencoded post that holds one of them.
 
-A new credential field in Core or in a Server Action needs an exclusion there
-before it merges. `infra/nginx/waf-smoke.sh` proves the exclusions.
-`make test-smoke` runs it as checks 11 and 12. `make test-smoke-prod` runs its
-leak check as check 8.
+Rules 1000 to 1003, 1005 and 1006 normalize the path as nginx does, so they
+match the path that Core receives. Rules 1001 to 1003 also accept a space or a
+tab before the `;` of `application/json`, as Core does.
+
+A new credential field in Core, in a Server Action or in a form post needs an
+exclusion there before it merges. `infra/nginx/waf-smoke.sh` proves the
+exclusions. `make test-smoke` runs it as checks 11 and 12. `make test-smoke-prod`
+runs its leak check as check 8.
 
 **Core migration reports that the database is not empty (`P3005`)**
 
