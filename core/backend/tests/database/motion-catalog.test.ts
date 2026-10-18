@@ -164,19 +164,27 @@ async function withFixture(callback: (fixture: Fixture) => Promise<void>): Promi
   } finally {
     try {
       await database.prisma.$transaction(async (tx) => {
-        // Test-only history removal is atomic, preserving the normal triggers.
-        for (const table of ["account_erasure_deliveries", "account_erasure_events"]) {
+        // Owner-only fixture cleanup: remove journal history before its parent
+        // motions and restore every guard in the same isolated transaction.
+        const protectedTables = [
+          "account_erasure_deliveries", "account_erasure_events",
+          "motion_status_transitions", "motions",
+        ];
+        for (const table of protectedTables) {
           await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${table}_immutable`);
         }
         await tx.accountErasureDelivery.deleteMany({ where: { event: { subjectId: { in: userIds } } } });
         await tx.accountErasureEvent.deleteMany({ where: { subjectId: { in: userIds } } });
+        await tx.motionStatusTransition.deleteMany({ where: {
+          motion: { organizationId: { in: [organizationId, foreignOrganizationId] } },
+        } });
         await tx.motion.deleteMany({ where: { organizationId: { in: [organizationId, foreignOrganizationId] } } });
         await tx.membership.deleteMany({ where: { organizationId } });
         await tx.organizationAdmin.deleteMany({ where: { organizationId: { in: [organizationId, foreignOrganizationId] } } });
         await tx.unit.deleteMany({ where: { organizationId } });
         await tx.organization.deleteMany({ where: { id: { in: [organizationId, foreignOrganizationId] } } });
         await tx.user.deleteMany({ where: { id: { in: userIds } } });
-        for (const table of ["account_erasure_deliveries", "account_erasure_events"]) {
+        for (const table of protectedTables) {
           await tx.$executeRawUnsafe(`ALTER TABLE ${table} ENABLE TRIGGER ${table}_immutable`);
         }
       });
