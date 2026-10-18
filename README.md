@@ -25,34 +25,45 @@ git clone --recurse-submodules <repo-url> agora
 cd agora
 cp .env.example .env.dev
 # Open .env.dev and fill in the required values
-openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/user_priv.pem
-openssl ec -in infra/keys/user_priv.pem -pubout -out infra/keys/user_pub.pem
-openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem
-openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.pem
-openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/erasure_priv.pem
-openssl ec -in infra/keys/erasure_priv.pem -pubout -out infra/keys/erasure_pub.pem
-make certs
-make vault-init
+make init
 make dev-detach
 ```
+
+`make init` runs three steps, each of which also exists on its own:
+
+- `make init-keys` creates the three signing key pairs (`user`, `service`, `erasure`) under `infra/keys/` that do not exist yet, and writes each private key, base64-encoded, into its `VMS_*_PRIVATE_KEY_BASE64` line in `.env.dev`.
+- `make init-certs` creates the TLS certificate only when `infra/certs/cert.pem` and `key.pem` are both missing (`make certs` always replaces them).
+- `make vault-init` initializes the dev Vault.
+
+It is safe to run again: a second run changes nothing. It never repairs a key or a certificate. A pair with one half missing, two halves that do not belong together, a key that is not P-256 or a certificate made for another key stops it with an error, and nothing is changed: something touched files that nothing should touch, and a new key would hide that.
+
+`make dev`, `make dev-detach` and `make dev-vms` run the same checks before every start: each pair matches, `.env.dev` holds exactly those private keys, and the certificate matches its key. `make test-init` tests all of this.
+
+VMS verifies each token against its own `*_pub.pem` (already referenced by `.env.example`'s `*_TOKEN__PUBLIC_KEY_FILE` entries); Core signs each token with the matching `*_priv.pem`. `VMS_USER_PRIVATE_KEY_BASE64` has no caller yet (see `core/backend/src/modules/motions/vms-user-token.ts`); `make init` sets it anyway, so the key is already in place once a ballot bridge starts using it.
+
+To rotate one key, delete both of its files (`*_priv.pem` and `*_pub.pem`) and run `make init-keys`: it creates a new pair and updates only that line. To do it by hand instead, for example for `service` (the same for `user` and `erasure`):
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem
+openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.pem
+openssl base64 -A -in infra/keys/service_priv.pem   # -> VMS_SERVICE_PRIVATE_KEY_BASE64 in .env.dev
+```
+
+Either way, then run `make re`: Core reads its private keys and VMS its public keys only when they start, so both must restart to use the new pair.
 
 The certificate is self-signed, so the browser shows a warning on the first visit to
 `https://localhost:8443`. Accept the warning to continue.
 
-By default, `make certs` covers `localhost` and `127.0.0.1` only. Give more names through
-`CERT_SAN`, for example `make certs CERT_SAN=DNS:localhost,IP:127.0.0.1,IP:10.0.0.5`.
-For a certificate from a CA, place it as `infra/certs/cert.pem` and its key as
-`infra/certs/key.pem`.
+By default, `make certs` (and so `make init`) covers `localhost` and `127.0.0.1`
+only. Give more names through `CERT_SAN`, for example
+`make certs CERT_SAN=DNS:localhost,IP:127.0.0.1,IP:10.0.0.5`. For a certificate
+from a CA, place it as `infra/certs/cert.pem` and its key as `infra/certs/key.pem`.
 
 A new name also needs its own entry in `server_name` in `infra/nginx/nginx.conf` and
 `infra/nginx/nginx.prod.conf`.
 
-`make vault-init` starts Vault, initializes it and writes its unseal key. The "Vault"
-section below describes the key.
-
-Regenerate both private and public keys if only `*_pub.pem` are left from the previous
-setup. The erasure token is signed with `erasure_priv.pem`. VMS verifies it
-against `erasure_pub.pem`.
+`make vault-init` (part of `make init`) starts Vault, initializes it and writes
+its unseal key. The "Vault" section below describes the key.
 
 Compose loads tracked development defaults from `.env.example`, then applies
 overrides from `.env.dev`. Explicit shell variables retain their normal highest
@@ -64,7 +75,7 @@ When all containers are up, verify the stack:
 make test-smoke
 ```
 
-All 9 checks should pass. If anything fails, see Troubleshooting below.
+All 12 checks should pass. If anything fails, see Troubleshooting below.
 
 ---
 
@@ -150,8 +161,8 @@ step.
 | VMS | via NGINX at `/api/vms/` | Python/FastAPI voting engine |
 | VMS (direct) | http://localhost:8001 | Same engine, bypasses NGINX for curl (dev only) |
 | Frontend | http://localhost:3000 | React/TypeScript |
-| NGINX | https://localhost:8443 | Entry point, routes to services (port 81 redirects to 8443) |
-| Kibana | http://localhost:5601 | Log search and dashboards |
+| NGINX | https://localhost:8443 | Entry point, WAF (ModSecurity, OWASP CRS), routes to services. Port 81 redirects to 8443 |
+| Kibana | http://localhost:5601 | Log search and dashboards ([log standard](infra/elk/README.md)) |
 | Elasticsearch | http://localhost:9200 | Log storage (also used by Kibana) |
 | Core DB | localhost:5434 | PostgreSQL (Core) |
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
@@ -235,6 +246,38 @@ make logs-vms       # check VMS logs
 make logs-nginx     # check routing logs
 ```
 
+**A plain nginx 403 or 400 page**
+A request that returns the nginx `403 Forbidden` page instead of a JSON error
+met a ModSecurity rule. A plain `400 Bad Request` page comes from the same
+module. Rules 200002, 200003 and 200007 of the upstream `modsecurity.conf`
+reject a request body that does not parse or that holds too many arguments.
+The audit record names the rule:
+
+```bash
+docker logs agora-nginx-1 | grep ruleId
+```
+
+`make logs-nginx` follows the log and does not exit, so do not pipe it into `grep`.
+Add a narrow exclusion for a legitimate request to
+`infra/nginx/modsec/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`.
+The Server Action rule in that file is the example.
+
+A valid password, token or session cookie can match a CRS rule. ModSecurity
+3.0.14 cannot redact a matched value. Without an exclusion, the audit record
+on stdout holds the credential. Rules 1000 to 1003 in that file remove the
+credential fields and the raw body from the CRS rules on their routes. Rule
+1004 removes the `session` cookie and the whole `Cookie` header on every
+route.
+
+Rules 1000 to 1003 normalize the path as nginx does, so they match the path
+that Core receives. Rules 1001 to 1003 also accept a space or a tab before the
+`;` of `application/json`, as Core does.
+
+A new credential field in Core or in a Server Action needs an exclusion there
+before it merges. `infra/nginx/waf-smoke.sh` proves the exclusions.
+`make test-smoke` runs it as checks 11 and 12. `make test-smoke-prod` runs its
+leak check as check 8.
+
 **Core migration reports that the database is not empty (`P3005`)**
 
 This can occur only with a disposable Core volume initialized by the earlier
@@ -287,6 +330,7 @@ make vault-unseal-prod
 Check what's using a port:
 ```bash
 sudo lsof -i :81
+sudo lsof -i :8443
 sudo lsof -i :5432
 ```
 Then update the conflicting port in `docker-compose.dev.yml`.

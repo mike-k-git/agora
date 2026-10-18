@@ -6,12 +6,13 @@ ENV_DEFAULTS    = .env.example
 ENV_DEV         = .env.dev
 ENV_PROD        = .env.prod
 DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file $(ENV_DEFAULTS) --env-file $(ENV_DEV)
-DC_PROD         = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
+DC_PROD         = BUILDX_GIT_LABELS=0 VMS_REVISION=$$(vms/scripts/revision.sh describe vms) docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
 EXEC_FLAGS      ?=
 NGINX_URL       = https://localhost:8443
 CURL_TLS        = curl --cacert infra/certs/cert.pem
 CERT_SAN        ?= DNS:localhost,IP:127.0.0.1
 PROD_URL        = https://localhost
+SMOKE_RUN       := $(shell date +%s)
 ############## DECLARATIONS ##############
 
 ############## HELPER FUNCTIONS ##############
@@ -25,17 +26,7 @@ check_env = \
 	echo "\033[32m ----- Env file found: $(1) -----\033[0m"
 
 check_dev_keys = \
-	@if ! command -v openssl >/dev/null 2>&1; then \
-		echo "\033[31m >> OpenSSL is required to validate development verification keys\033[0m"; \
-		exit 1; \
-	fi; \
-	for key in infra/keys/user_pub.pem infra/keys/service_pub.pem infra/keys/erasure_pub.pem; do \
-		if [ ! -s "$$key" ] || ! openssl ec -pubin -in "$$key" -noout -check >/dev/null 2>&1; then \
-			echo "\033[31m >> Missing or invalid development verification key: $$key\033[0m"; \
-			echo "\033[31m >> Generate it using the commands in README.md\033[0m"; \
-			exit 1; \
-		fi; \
-	done
+	@ENV_FILE=$(ENV_DEV) sh infra/keys/dev-keys.sh check
 
 check_vault_key = \
 	@[ -f infra/vault/unseal.key ] && [ -s infra/vault/unseal.key ] \
@@ -53,20 +44,7 @@ wait_vault_status = \
 		done;'
 
 check_certs = \
-	@if ! command -v openssl >/dev/null 2>&1; then \
-		echo "\033[31m >> OpenSSL is required to validate certificate and private key\033[0m"; \
-		exit 1; \
-	fi; \
-	if [ ! -s "infra/certs/cert.pem" ] || ! openssl x509 -noout -in "infra/certs/cert.pem" >/dev/null 2>&1; then \
-		echo "\033[31m >> Missing or invalid certificate: infra/certs/cert.pem\033[0m"; \
-		echo "\033[31m >> Generate it using make certs\033[0m"; \
-		exit 1; \
-	fi; \
-	if [ ! -s "infra/certs/key.pem" ] || ! openssl pkey -noout -in "infra/certs/key.pem" >/dev/null 2>&1; then \
-		echo "\033[31m >> Missing or invalid private key: infra/certs/key.pem\033[0m"; \
-		echo "\033[31m >> Generate it using make certs\033[0m"; \
-		exit 1; \
-	fi
+	@sh infra/certs/check-certs.sh
 
 unseal_prompt = \
 	until $(1) exec -T vault vault status >/dev/null 2>&1; do \
@@ -94,6 +72,22 @@ remove_dev_vault = \
 ############## HELPER FUNCTIONS ##############
 
 ############## SETUP TARGETS ##############
+init: init-keys init-certs vault-init
+	@echo "\033[32m\n ----- Dev environment initialized! Review $(ENV_DEV), then run 'make dev-detach' -----\033[0m"
+
+init-keys:
+	$(call check_env,$(ENV_DEV))
+	@echo "\033[33m\n-- DEVELOPMENT SIGNING KEYS --\033[0m"
+	@ENV_FILE=$(ENV_DEV) sh infra/keys/dev-keys.sh init
+
+init-certs:
+	@if [ ! -e infra/certs/cert.pem ] && [ ! -e infra/certs/key.pem ]; then \
+		$(MAKE) --no-print-directory certs; \
+	else \
+		echo "\033[34m >> infra/certs/cert.pem and key.pem exist, leaving them alone ('make certs' replaces them)\033[0m"; \
+	fi
+	@sh infra/certs/check-certs.sh
+
 certs:
 	@echo "\033[33m\n-- GENERATING CERTIFICATE --\033[0m"
 	@openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
@@ -177,7 +171,7 @@ dev:
 	$(check_certs)
 	$(check_vault_key)
 	@echo "\033[33m\n-- BUILDING AND STARTING DEV ENVIRONMENT --\033[0m"
-	@$(DC_DEV) up --build
+	@$(DC_DEV) up --build --force-recreate
 	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
 
 dev-detach:
@@ -381,93 +375,117 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/9] Core backend readiness...\033[0m"
+	@echo "\n\033[33m[1/12] Core backend readiness...\033[0m"
 	@$(CURL_TLS) -sf $(NGINX_URL)/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/9] VMS health...\033[0m"
+	@echo "\n\033[33m[2/12] VMS health...\033[0m"
 	@$(CURL_TLS) -sf $(NGINX_URL)/api/vms/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/9] Elasticsearch cluster health...\033[0m"
+	@echo "\n\033[33m[3/12] Elasticsearch cluster health...\033[0m"
 	@curl -sf http://localhost:9200/_cluster/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — elasticsearch unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/9] Kibana status...\033[0m"
+	@echo "\n\033[33m[4/12] Kibana status...\033[0m"
 	@curl -sf http://localhost:5601/api/status > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — kibana unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/9] Core DB connection...\033[0m"
+	@echo "\n\033[33m[5/12] Core DB connection...\033[0m"
 	@docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[6/9] VMS DB connection...\033[0m"
+	@echo "\n\033[33m[6/12] VMS DB connection...\033[0m"
 	@docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[7/9] Shipped logs in Elasticsearch...\033[0m"
-	@count=$$(curl -sf 'http://localhost:9200/agora-logs-*/_count' \
-		| python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])' 2>/dev/null \
-		|| echo 0); \
-		[ "$$count" -gt 0 ] \
-		&& echo "\033[32m  PASS — $$count documents\033[0m" \
-		|| (echo "\033[31m  FAIL — agora-logs-* holds no documents\033[0m" && exit 1)
+	@echo "\n\033[33m[7/12] Shipped logs in Elasticsearch...\033[0m"
+	@result=$$(sh infra/elk/tests/shipped.sh) \
+		&& echo "\033[32m  PASS — $$result\033[0m" \
+		|| (echo "\033[31m  FAIL — not every container reaches Elasticsearch\033[0m" && exit 1)
 
-	@echo "\n\033[33m[8/9] Plaintext redirect...\033[0m"
+	@echo "\n\033[33m[8/12] Plaintext redirect...\033[0m"
 	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:81/)" = "301 $(NGINX_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port 81 does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
 
-	@echo "\n\033[33m[9/9] Vault unsealed...\033[0m"
+	@echo "\n\033[33m[9/12] Vault unsealed...\033[0m"
 	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
+
+	@echo "\n\033[33m[10/12] SQL injection blocked...\033[0m"
+	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' "$(NGINX_URL)/?id=1%27%20OR%20%271%27%3D%271"); \
+		[ "$$code" = "403" ] \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
+
+	@echo "\n\033[33m[11/12] Credentials pass the WAF...\033[0m"
+	@infra/nginx/waf-smoke.sh passwords $(NGINX_URL) $(SMOKE_RUN) \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
+
+	@echo "\n\033[33m[12/12] Credentials do not leak...\033[0m"
+	@infra/nginx/waf-smoke.sh leaks $(NGINX_URL) $(SMOKE_RUN) \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
 	@echo "\033[32m\n ----- All smoke tests passed! -----\033[0m"
 
 test-smoke-prod:
 	@echo "\033[33m\n-- RUNNING PROD SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/6] Frontend over HTTPS...\033[0m"
+	@echo "\n\033[33m[1/8] Frontend over HTTPS...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/); \
 		[ "$$code" = 200 ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/6] Plaintext redirect...\033[0m"
+	@echo "\n\033[33m[2/8] Plaintext redirect...\033[0m"
 	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" = "301 $(PROD_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port 80 does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/6] Closed API routes...\033[0m"
+	@echo "\n\033[33m[3/8] Closed API routes...\033[0m"
 	@core=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/core/health); \
 		vms=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/vms/health); \
 		[ "$$core" = 404 ] && [ "$$vms" = 404 ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return codes $$core and $$vms\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/6] HSTS header...\033[0m"
+	@echo "\n\033[33m[4/8] HSTS header...\033[0m"
 	@$(CURL_TLS) -sI $(PROD_URL)/ | grep -qi '^strict-transport-security:' \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — no HSTS header\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/6] Unknown host rejected...\033[0m"
+	@echo "\n\033[33m[5/8] Unknown host rejected...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' $(PROD_URL)/); \
 		case "$$code" in \
 			000|421) echo "\033[32m  PASS\033[0m" ;; \
 			*) echo "\033[31m  FAIL — return code $$code\033[0m"; exit 1 ;; \
 		esac
 
-	@echo "\n\033[33m[6/6] Vault unsealed...\033[0m"
+	@echo "\n\033[33m[6/8] Vault unsealed...\033[0m"
 	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
+
+	@echo "\n\033[33m[7/8] SQL injection blocked...\033[0m"
+	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' "$(PROD_URL)/?id=1%27%20OR%20%271%27%3D%271"); \
+		[ "$$code" = "403" ] \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
+
+	@echo "\n\033[33m[8/8] Credentials do not leak...\033[0m"
+	@infra/nginx/waf-smoke.sh leaks $(PROD_URL) $(SMOKE_RUN) \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
 	@echo "\033[32m\n ----- All prod smoke tests passed! -----\033[0m"
 
@@ -494,6 +512,17 @@ test-core-db:
 		$(DC_DEV) --profile test rm -sf core-test-db >/dev/null; \
 		exit $$status
 
+test-init:
+	@echo "\033[33m\n-- RUNNING SETUP AND START-CHECK TESTS --\033[0m"
+	@sh infra/keys/tests/run.sh
+	@echo "\033[32m\n ----- Setup tests complete! -----\033[0m"
+
+test-logs:
+	@echo "\033[33m\n-- RUNNING LOG PIPELINE TESTS --\033[0m"
+	@sh infra/elk/tests/run.sh
+	@sh infra/elk/tests/collect.sh
+	@echo "\033[32m\n ----- Log pipeline tests complete! -----\033[0m"
+
 test-vms:
 	@echo "\033[33m\n-- RUNNING VMS TESTS --\033[0m"
 	@$(DC_DEV) exec vms pytest
@@ -508,6 +537,29 @@ typecheck-vms:
 	@echo "\033[33m\n-- TYPE-CHECKING VMS --\033[0m"
 	@$(DC_DEV) exec $(EXEC_FLAGS) vms basedpyright
 
+schemas-vms:
+	@echo "\033[33m\n-- WRITING VMS SCHEMAS --\033[0m"
+	@set -e; \
+		version=$$($(DC_DEV) exec -T vms python -c "from app.main import app;print(app.version)"); \
+		tmp=$$($(DC_DEV) exec -T vms mktemp -d); \
+		$(DC_DEV) exec -T vms python -m tests.contract.models $$tmp; \
+		$(DC_DEV) cp vms:$$tmp/. contracts/vms/$$version/; \
+		$(DC_DEV) exec -T vms rm -r $$tmp
+	@echo "\033[32m\n ----- VMS schemas are written! -----\033[0m"
+
+constraints-vms:
+	@echo "\033[33m\n-- CREATING VMS CONSTRAINTS --\033[0m"
+	@docker run --rm -v "$(CURDIR)/vms/":/src:ro python:3.14-slim sh -c 'set -e; \
+		mkdir /build; \
+		cp /src/pyproject.toml /build; \
+		cp -r /src/app/ /build; \
+		pip install -q "/build[dev]" >&2; \
+		pip freeze --exclude vms \
+	' > .tmp.constraints.txt \
+		&& mv .tmp.constraints.txt vms/constraints.txt \
+		|| (rm -f .tmp.constraints.txt; exit 1)
+	@echo "\033[32m\n ----- VMS constraints are created! -----\033[0m"
+
 test-ci:
 	@echo "\033[33m\n-- RUNNING ALL TESTS (CI MODE) --\033[0m"
 	@$(MAKE) --no-print-directory test-smoke
@@ -515,9 +567,11 @@ test-ci:
 	@$(MAKE) --no-print-directory test-contracts
 	@$(MAKE) --no-print-directory abi-check
 	@$(MAKE) --no-print-directory test-vms
+	@$(MAKE) --no-print-directory test-logs
+	@$(MAKE) --no-print-directory test-init
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check test-vms
+test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init
 
 ############## TEST TARGETS ##############
 
@@ -527,6 +581,9 @@ help:
 	@echo "\033[1mAgora — Available targets\033[0m"
 	@echo ""
 	@echo "\033[33mSetup:\033[0m"
+	@echo "  \033[32minit\033[0m              First-time setup: dev keys, cert, Vault (skips what already exists)"
+	@echo "  \033[32minit-keys\033[0m         Create missing dev signing keys and write them into .env.dev"
+	@echo "  \033[32minit-certs\033[0m        Create the certificate only if it is missing, then check it"
 	@echo "  \033[32mcerts\033[0m             Generate certificate (CERT_SAN=... adds names)"
 	@echo "  \033[32mvault-init\033[0m        Initialize the dev Vault and write its unseal key"
 	@echo "  \033[32mvault-init-prod\033[0m   Initialize the prod Vault and print its unseal key once"
@@ -594,10 +651,14 @@ help:
 	@echo "  \033[32mtest-smoke-prod\033[0m   Smoke-test the running prod edge"
 	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
 	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
+	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
+	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate)"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
 	@echo "  \033[32mtypecheck-vms\033[0m     Run VMS type-checking"
+	@echo "  \033[32mschemas-vms\033[0m       Write the VMS contract schemas"
+	@echo "  \033[32mconstraints-vms\033[0m   Generate VMS constraints"
 	@echo ""
 	@echo "\033[33mHooks:\033[0m"
 	@echo "  \033[32mhooks\033[0m             Install pre-push hooks at .githooks"
@@ -639,7 +700,7 @@ hooks:
 
 ############## HOOK TARGETS ##############
 
-.PHONY: certs dev dev-detach dev-vms prod prod-vms \
+.PHONY: init init-keys init-certs certs dev dev-detach dev-vms prod prod-vms \
 				stop clean clean-volumes fclean prune-all \
 				re re-hard \
 				migrate migrate-core migrate-vms migrate-check-vms \
@@ -647,7 +708,7 @@ hooks:
 				logs-vms-db logs-nginx logs-elk logs-blockchain \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
-				test test-ci test-core test-core-db test-vms lint-vms typecheck-vms \
-				test-smoke test-smoke-verbose test-smoke-prod \
+				test test-ci test-core test-core-db test-vms test-logs test-init lint-vms typecheck-vms \
+				test-smoke test-smoke-verbose test-smoke-prod schemas-vms constraints-vms \
 				abi abi-check test-contracts \
 				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset

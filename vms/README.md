@@ -101,6 +101,41 @@ The project keeps three version numbers, and keeps them independent by design.
 To run the stack, read the root README and run `make dev`.
 To run the test suite, read [SETUP.md](SETUP.md).
 
+## Revision of a running instance
+
+The prod `vms` image carries the commit of `vms/` in the label `org.opencontainers.image.revision`.
+Core enables erasure delivery only after every VMS instance that it can reach contains `e39bbfc`
+(#151). `revision.sh check` prints the commit of each running `vms` container and tests it.
+
+Run the command from the root of the checkout that built the images, after `git fetch`. The
+command reads the history of each commit from that checkout.
+
+```bash
+vms/scripts/revision.sh check
+```
+
+The command prints one line for each container, with its name and its commit. It exits 0 when every
+container passes, and 1 when any container fails.
+
+| Label | Meaning |
+| --- | --- |
+| `<hash>` | `vms/` matched the commit `<hash>` at the build |
+| `<hash>-dirty` | `vms/` held a changed or untracked file at the build |
+| `unknown` | the build ran outside `make prod` and `make prod-vms`, or outside a git checkout |
+| `dev` | the dev image. The command reads the checkout mounted at `/app` |
+
+The command fails for each of these:
+
+- no running `vms` container
+- a label that Buildx replaced, with an exported `BUILDX_GIT_LABELS=1` outside `make`
+- a label that is not a clean commit: `-dirty`, `unknown`, a dirty dev checkout or no label
+- a commit that does not contain `e39bbfc`
+
+The command reads only the containers of the local Docker engine. Run it on each host.
+
+The command does not check the second condition of #151: every instance uses the dedicated
+verification profile.
+
 ## Minting a token by hand
 
 Every token in the test suite comes from a pytest fixture. `scripts/mint_token.py` is the same

@@ -7,22 +7,19 @@ on:
 
 jobs:
   smoke:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
 
       - name: Synthesize gitignored dev prerequisites
         run: |
           cp .env.example .env.dev
-          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/u.pem
-          openssl ec -in /tmp/u.pem -pubout -out infra/keys/user_pub.pem
-          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/s.pem
-          openssl ec -in /tmp/s.pem -pubout -out infra/keys/service_pub.pem
-          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/e.pem
-          openssl ec -in /tmp/e.pem -pubout -out infra/keys/erasure_pub.pem
+          # The same step as `make init-keys`: the three pairs under infra/keys
+          # and their private halves in .env.dev, which `make dev` checks.
+          sh infra/keys/dev-keys.sh init
           make certs
 
       - name: Free disk space for Elasticsearch
@@ -79,7 +76,7 @@ jobs:
 
       - name: Upload logs
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: docker-logs
           path: docker-logs.txt
@@ -89,12 +86,12 @@ jobs:
         run: make clean
 
   smoke-prod:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       DC_PROD: docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
       - name: Synthesize gitignored prod prerequisites
         run: |
@@ -117,6 +114,22 @@ jobs:
 
       - name: Start nginx without vms dependency
         run: $DC_PROD up -d --no-deps nginx
+
+      - name: The prod vms image carries the checkout commit
+        run: |
+          VMS_REVISION=$(vms/scripts/revision.sh describe vms) BUILDX_GIT_LABELS=0 $DC_PROD build vms
+          label=$(docker image inspect agora-vms --format '{{index .Config.Labels "org.opencontainers.image.revision" }}')
+          rev=$(git rev-parse HEAD)
+          if [ "$label" != "$rev" ]; then echo "label: '$label', rev '$rev'"; exit 1; fi
+
+      - name: A change under vms/ gives -dirty
+        run: |
+          echo "" >> vms/README.md
+          VMS_REVISION=$(vms/scripts/revision.sh describe vms) BUILDX_GIT_LABELS=0 $DC_PROD build vms
+          label=$(docker image inspect agora-vms --format '{{index .Config.Labels "org.opencontainers.image.revision" }}')
+          git checkout -- vms/README.md
+          rev=$(git rev-parse HEAD)
+          if [ "$label" != "${rev}-dirty" ]; then echo "label: '$label', <HEAD>-dirty '$rev'"; exit 1; fi
 
       - name: Install expect
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends expect
@@ -198,7 +211,7 @@ jobs:
 
       - name: Upload logs
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: docker-logs-prod
           path: docker-logs-prod.txt

@@ -98,20 +98,28 @@ therefore return any error in the table below, in addition to the errors under i
 The status says whether a retry can succeed. 503 says that the caller can retry. 409 and 500 say
 that an operator must examine the motion.
 
+The engine sends each chain call to the node once, and each call ends after 3 s. The wait for
+the receipt of a write ends after 30 s. An RPC failure is a chain call that ends without an
+answer, gets no connection, or gets an HTTP error status.
+
 | Status | `detail` | Trigger |
 | --- | --- | --- |
 | 409 | `local commitment does not match on-chain commitment` | the chain already holds a different commitment for this motion and kind |
-| 409 | `motion already has a proof row with a different commitment` | the anchor landed, but a stored proof row disagrees with the commitment just computed |
+| 409 | `motion already has a proof row with a different commitment` | the anchor reached the chain, but a stored proof row disagrees with the commitment just computed |
 | 409 | `motion was cancelled during anchoring` | a cancel committed before the anchor completed, or the chain holds the roster root at a retry of `open` on a cancelled motion |
 | 500 | `local commitment matches on-chain commitment but no Committed log found` | the commitments agree but no `Committed` event exists to source a transaction hash |
 | 500 | `anchor transaction reverted` | the contract rejected the write |
 | 500 | `proof row conflict but no row found` | the proof insert conflicted and the engine could not read the conflicting row back |
+| 500 | none | the write failed on a node of another chain, and a re-read found no anchor |
 | 503 | `anchor wallet has insufficient funds, motion is in '<status>'` | the anchor wallet cannot pay for the write; the motion stays in the named status |
-| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed another reason and a re-read found no anchor |
+| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed for another reason, and a re-read found no anchor. On `open`, the engine also returns it when a chain read before or after the write fails with an RPC failure. `seal` returns `chain_unavailable` for that failure |
 
 The two 503 details include the status of the motion at the point of failure. An open reports
 `anchoring`. A seal reports `sealing`. The caller therefore learns the state in which the engine
 left the motion.
+
+A 500 without a `detail` has the plain-text body `Internal Server Error`, not JSON. The engine
+returns it for an error that it does not map to a status.
 
 `open` alone returns `motion was cancelled during anchoring`. A seal never meets it, because the
 engine refuses a cancel from `sealing`. The engine writes the proof row before it answers. The
@@ -119,7 +127,8 @@ chain holds the anchor and cannot undo it. `/roster` therefore serves that motio
 
 A retry of `open` on a cancelled motion with no proof row reads the chain. It never writes
 to the chain. When the chain holds the roster root, the engine writes the proof row and returns
-this detail. Otherwise the engine returns `motion is cancelled`.
+this detail. Otherwise the engine returns `motion is cancelled`. When that read fails with an
+RPC failure, the engine returns 500 with no `detail`.
 
 ---
 
@@ -299,7 +308,6 @@ route is idempotent.
 | 401 | `Unauthorized` | no `Authorization` header |
 | 401 | `invalid_token` | the service token fails verification |
 | 404 | `unknown motion` | no such `motion_id` |
-| 503 | `chain_unavailable` | the on-chain roster-anchor read times out at 3 s, or the chain is unreachable |
 | 409 | `motion is not open` | the status is not one of `sealed`, `open`, `sealing` |
 | 409 | `no_roster_commitment` | the on-chain roster anchor is zero, so nobody opened the motion on chain |
 | 409 | `roster_diverged_from_anchor` | the roster rebuilt from the database does not hash to the on-chain anchor. This includes a change to `threshold`, `quorum_basis` or `quorum_threshold` after `open`, because the anchored tree commits to them. |
@@ -309,6 +317,7 @@ route is idempotent.
 | 500 | `decision does not exist for sealed motion` | the status is `sealed` and no `Decision` row exists |
 | 500 * | `could not verify decision digest signature` | the engine signed the decision digest and could not recover its own writer address from the signature |
 | 503 | `lock is not available` | row lock timeout |
+| 503 | `chain_unavailable` | an RPC failure in the read of the roster anchor, or in a chain read before or after the write. When a read before or after the write fails, the motion stays in `sealing` |
 
 \* This error occurs before the anchor. The engine therefore leaves the motion unanchored, not
 half-committed.
@@ -874,6 +883,12 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Version history
 
+- **0.5.0** (amended by #155) – The engine sends each chain call once and ends it after 3 s.
+  After an RPC failure of a chain read before or after the write, `open` returns the 503
+  `anchoring did not complete`, and `seal` returns `chain_unavailable`. Before, both returned
+  500. After the same failure on a retry of `open` on a cancelled motion, `open` returns 500. After
+  a failed write on a node of another chain, `open` and `seal` return 500. The paths, the bodies
+  and the statuses do not change.
 - **0.5.0** (amended by #94) – `open` and the erasure route take one tombstone lock. After the 204
   of an erasure, the roster rows do not contain the subject id. A later `open` stores `NULL` for
   it. A wait for the tombstone lock can return `503 lock is not available`. A cast and an erasure

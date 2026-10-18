@@ -18,6 +18,9 @@ It does not authorize runtime delivery activation.
 - [Erasure fixtures, #145](https://github.com/mike-k-git/agora/issues/145) and
   [Core classification decisions](https://github.com/mike-k-git/agora/issues/145#issuecomment-5970906844).
 - `RFC.md` I4 and D11 define frozen eligibility and account-erasure ordering.
+- [Motion status journal](motion-status-journal.md) records #170's actual Core
+  lifecycle transitions inside fenced completion and the agreed request-time
+  cancellation metadata/deletion protections. It does not activate delivery.
 
 Core owns the outboxes, snapshots, dispatch scheduling, domain state and
 operator recovery. VMS owns request processing, its transaction ordering,

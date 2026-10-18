@@ -15,8 +15,10 @@ that error names two possible causes at once.
 
 This module classifies a failure and never retries it. `commit` raises
 `InsufficientFundsError` when the node reports insufficient funds. `commit`
-raises `AnchorRevertedError` on a status-0 receipt. The caller picks the status
-code. This module stores no attempt count, no backoff and no nonce.
+raises `AnchorRevertedError` on a status-0 receipt. `commit` raises
+`WrongChainError` when a broadcast fails on a node of another chain.
+The caller picks the status code. This module stores no attempt count,
+no backoff and no nonce.
 """
 
 import asyncio
@@ -36,7 +38,9 @@ from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 from web3.types import EventData, TxReceipt
 
-from app.config import RECEIPT_TIMEOUT_SECONDS
+from app.config import ANCHOR_READ_TIMEOUT_SECONDS, RECEIPT_TIMEOUT_SECONDS
+
+RPC_FAILURES = (aiohttp.ClientError, TimeoutError)
 
 
 class Kind(enum.IntEnum):
@@ -54,6 +58,13 @@ class InsufficientFundsError(RuntimeError): ...
 
 
 class ChainUnavailableError(RuntimeError): ...
+
+
+class WrongChainError(RuntimeError): ...
+
+
+async def read_chain_id(w3: AsyncWeb3[AsyncHTTPProvider]) -> int:
+    return await w3.eth.chain_id
 
 
 def writer_address(private_key: str) -> ChecksumAddress:
@@ -167,6 +178,13 @@ async def commit(
             raise InsufficientFundsError(
                 "anchor wallet has insufficient funds"
             ) from exc
+        if isinstance(exc, RPC_FAILURES):
+            raise
+        node_id = await read_chain_id(w3)
+        if node_id != chain_id:
+            raise WrongChainError(
+                f"node is on chain {node_id}, CHAIN_ID is {chain_id}"
+            ) from exc
         raise
     receipt = await w3.eth.wait_for_transaction_receipt(
         tx_hash, timeout=RECEIPT_TIMEOUT_SECONDS
@@ -189,7 +207,15 @@ async def commit(
 def connect(
     rpc_url: str, contract_address: ChecksumAddress, abi_path: Path
 ) -> tuple[AsyncWeb3[AsyncHTTPProvider], AsyncContract]:
-    w3 = AsyncWeb3(AsyncWeb3.AsyncHTTPProvider(rpc_url))
+    w3 = AsyncWeb3(
+        AsyncWeb3.AsyncHTTPProvider(
+            rpc_url,
+            exception_retry_configuration=None,
+            request_kwargs={
+                "timeout": aiohttp.ClientTimeout(total=ANCHOR_READ_TIMEOUT_SECONDS)
+            },
+        )
+    )
     abi = cast(ABI, json.loads(abi_path.read_text())["abi"])
     contract = w3.eth.contract(address=contract_address, abi=abi)
     return w3, contract
@@ -203,7 +229,7 @@ async def read_roster_anchor(contract: AsyncContract, motion_id: uuid.UUID) -> b
                 to_subject_id(motion_id), Kind.ROSTER_ROOT
             ).call(),
         )
-    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+    except RPC_FAILURES as exc:
         raise ChainUnavailableError("roster anchor unreadable") from exc
 
 

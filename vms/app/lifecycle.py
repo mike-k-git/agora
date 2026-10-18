@@ -37,26 +37,29 @@ async def anchor_and_record(
     motion_id = motion.id
 
     async def look_at_chain() -> str | None:
-        existing = cast(
-            bytes,
-            await contract.functions.commitments(
-                chain.to_subject_id(motion_id), kind
-            ).call(),
-        )
-        if existing == bytes(32):
-            return None
-        if existing != commitment:
-            logger.error(
-                "local commitment does not match on-chain commitment for motion %s",
-                motion_id,
+        try:
+            existing = cast(
+                bytes,
+                await contract.functions.commitments(
+                    chain.to_subject_id(motion_id), kind
+                ).call(),
             )
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                "local commitment does not match on-chain commitment",
+            if existing == bytes(32):
+                return None
+            if existing != commitment:
+                logger.error(
+                    "local commitment does not match on-chain commitment for motion %s",
+                    motion_id,
+                )
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "local commitment does not match on-chain commitment",
+                )
+            logs = await chain.committed_logs(
+                contract, motion_id, from_block=settings.anchor_deploy_block
             )
-        logs = await chain.committed_logs(
-            contract, motion_id, from_block=settings.anchor_deploy_block
-        )
+        except chain.RPC_FAILURES as exc:
+            raise chain.ChainUnavailableError("anchor read failed") from exc
 
         anchored = [log for log in logs if log["args"]["kind"] == kind]
         if not anchored:
@@ -93,6 +96,8 @@ async def anchor_and_record(
             logger.exception("anchoring failed for motion %s", motion_id)
             tx = await look_at_chain()
             if tx is None:
+                if isinstance(exc, chain.WrongChainError):
+                    raise
                 if isinstance(exc, chain.AnchorRevertedError):
                     logger.error(
                         "anchor transaction reverted for motion %s",

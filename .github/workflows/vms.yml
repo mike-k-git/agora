@@ -12,21 +12,19 @@ on:
 
 jobs:
   vms:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
+          fetch-depth: 0
 
       - name: Synthesize gitignored dev prerequisites
         run: |
           cp .env.example .env.dev
-          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/u.pem
-          openssl ec -in /tmp/u.pem -pubout -out infra/keys/user_pub.pem
-          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/s.pem
-          openssl ec -in /tmp/s.pem -pubout -out infra/keys/service_pub.pem
-          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/e.pem
-          openssl ec -in /tmp/e.pem -pubout -out infra/keys/erasure_pub.pem
+          # The same step as `make init-keys`: the three pairs under infra/keys
+          # and their private halves in .env.dev, which `make dev` checks.
+          sh infra/keys/dev-keys.sh init
 
       - name: Check the committed ABI
         run: make abi-check
@@ -36,6 +34,9 @@ jobs:
 
       - name: Start the vms subgraph
         run: make dev-vms
+
+      - name: Run the revision check
+        run: vms/scripts/revision.sh check
 
       - name: Run the vms suite
         run: make test-vms

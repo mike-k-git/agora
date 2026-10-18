@@ -1,0 +1,24 @@
+{
+  "index_patterns": ["agora-logs-*"],
+  "template": {
+    "settings": {
+      "index.mapping.ignore_malformed": true
+    },
+    "mappings": {
+      "dynamic_templates": [
+        {
+          "container_labels_as_keyword": {
+            "path_match": "container.labels.*",
+            "mapping": { "type": "keyword" }
+          }
+        },
+        {
+          "docker_container_labels_as_keyword": {
+            "path_match": "docker.container.labels.*",
+            "mapping": { "type": "keyword" }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -111,27 +111,28 @@ enum OrganizationRequestStatus {
 }
 
 model User {
-  id                   String                      @id @db.Uuid
-  email                String?                     @unique(map: "users_email_key") @db.VarChar(255)
-  firstName            String?                     @map("first_name") @db.VarChar(255)
-  lastName             String?                     @map("last_name") @db.VarChar(255)
-  passwordHash         String?                     @map("password_hash") @db.VarChar(255)
-  oauthProvider        String?                     @map("oauth_provider") @db.VarChar(255)
-  oauthSubject         String?                     @map("oauth_subject") @db.VarChar(255)
-  totpSecret           String?                     @map("totp_secret") @db.VarChar(255)
-  anonymizedAt         DateTime?                   @map("anonymized_at") @db.Timestamptz(6)
-  createdAt            DateTime?                   @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime?                   @map("updated_at") @db.Timestamptz(6)
-  refreshTokens        RefreshToken[]
-  accountErasureEvent  AccountErasureEvent?
-  organizationAdmins   OrganizationAdmin[]
-  memberships          Membership[]
-  claimedInvites       Invite[]                    @relation("InviteClaimedBy")
-  organizationRequests OrganizationRequest[]       @relation("OrganizationRequestRequester")
-  archivedProposals    Proposal[]                  @relation("ProposalArchivedBy")
-  createdMotions       Motion[]                    @relation("MotionCreatedBy")
-  cancelledMotions     Motion[]                    @relation("MotionCancelledBy")
-  rosterAuthorizations MotionRosterAuthorization[]
+  id                      String                      @id @db.Uuid
+  email                   String?                     @unique(map: "users_email_key") @db.VarChar(255)
+  firstName               String?                     @map("first_name") @db.VarChar(255)
+  lastName                String?                     @map("last_name") @db.VarChar(255)
+  passwordHash            String?                     @map("password_hash") @db.VarChar(255)
+  oauthProvider           String?                     @map("oauth_provider") @db.VarChar(255)
+  oauthSubject            String?                     @map("oauth_subject") @db.VarChar(255)
+  totpSecret              String?                     @map("totp_secret") @db.VarChar(255)
+  anonymizedAt            DateTime?                   @map("anonymized_at") @db.Timestamptz(6)
+  createdAt               DateTime?                   @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime?                   @map("updated_at") @db.Timestamptz(6)
+  refreshTokens           RefreshToken[]
+  accountErasureEvent     AccountErasureEvent?
+  organizationAdmins      OrganizationAdmin[]
+  memberships             Membership[]
+  claimedInvites          Invite[]                    @relation("InviteClaimedBy")
+  organizationRequests    OrganizationRequest[]       @relation("OrganizationRequestRequester")
+  archivedProposals       Proposal[]                  @relation("ProposalArchivedBy")
+  createdMotions          Motion[]                    @relation("MotionCreatedBy")
+  cancelledMotions        Motion[]                    @relation("MotionCancelledBy")
+  rosterAuthorizations    MotionRosterAuthorization[]
+  motionStatusTransitions MotionStatusTransition[]
 
   @@map("users")
 }
@@ -174,6 +175,7 @@ model AccountErasureDelivery {
   leaseExpiresAt DateTime?                    @map("lease_expires_at") @db.Timestamptz(6)
   event          AccountErasureEvent          @relation(fields: [eventId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "account_erasure_deliveries_event_id_fkey")
   attempts       DeliveryAttempt[]
+  recoveryRequests DeliveryRecoveryRequest[]
 
   @@index([status, nextAttemptAt, eventId], map: "account_erasure_deliveries_status_next_attempt_event_id_idx")
   @@map("account_erasure_deliveries")
@@ -330,35 +332,50 @@ model Attachment {
 }
 
 model Motion {
-  id                String                @id @db.Uuid
-  organizationId    String?               @map("organization_id") @db.Uuid
-  title             String?               @db.VarChar(255)
-  description       String?               @db.Text
+  id                String                   @id @db.Uuid
+  organizationId    String?                  @map("organization_id") @db.Uuid
+  title             String?                  @db.VarChar(255)
+  description       String?                  @db.Text
   status            MotionStatus?
-  voteType          VoteType?             @map("vote_type")
-  quorumThreshold   Decimal?              @map("quorum_threshold") @db.Decimal
-  passingThreshold  Decimal?              @map("passing_threshold") @db.Decimal
-  opensAt           DateTime?             @map("opens_at") @db.Timestamptz(6)
-  closesAt          DateTime?             @map("closes_at") @db.Timestamptz(6)
-  createdByUserId   String?               @map("created_by_user_id") @db.Uuid
-  clauseId          String?               @map("clause_id") @db.Uuid
-  proposedClause    String?               @map("proposed_clause") @db.Text
-  attachmentId      String?               @map("attachment_id") @db.Uuid
-  cancelReason      String?               @map("cancel_reason") @db.Text
-  cancelledAt       DateTime?             @map("cancelled_at") @db.Timestamptz(6)
-  cancelledByUserId String?               @map("cancelled_by_user_id") @db.Uuid
-  createdAt         DateTime?             @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime?             @map("updated_at") @db.Timestamptz(6)
-  organization      Organization?         @relation(fields: [organizationId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motions_organization_id_fkey")
-  createdByUser     User?                 @relation("MotionCreatedBy", fields: [createdByUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motions_created_by_user_id_fkey")
-  clause            Clause?               @relation("MotionClause", fields: [clauseId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motions_clause_id_fkey")
-  attachment        Attachment?           @relation(fields: [attachmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motions_attachment_id_fkey")
-  cancelledByUser   User?                 @relation("MotionCancelledBy", fields: [cancelledByUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motions_cancelled_by_user_id_fkey")
-  createdClauses    Clause[]              @relation("ClauseCreatedByMotion")
+  voteType          VoteType?                @map("vote_type")
+  quorumThreshold   Decimal?                 @map("quorum_threshold") @db.Decimal
+  passingThreshold  Decimal?                 @map("passing_threshold") @db.Decimal
+  opensAt           DateTime?                @map("opens_at") @db.Timestamptz(6)
+  closesAt          DateTime?                @map("closes_at") @db.Timestamptz(6)
+  createdByUserId   String?                  @map("created_by_user_id") @db.Uuid
+  clauseId          String?                  @map("clause_id") @db.Uuid
+  proposedClause    String?                  @map("proposed_clause") @db.Text
+  attachmentId      String?                  @map("attachment_id") @db.Uuid
+  cancelReason      String?                  @map("cancel_reason") @db.Text
+  cancelledAt       DateTime?                @map("cancelled_at") @db.Timestamptz(6)
+  cancelledByUserId String?                  @map("cancelled_by_user_id") @db.Uuid
+  createdAt         DateTime?                @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime?                @map("updated_at") @db.Timestamptz(6)
+  organization      Organization?            @relation(fields: [organizationId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motions_organization_id_fkey")
+  createdByUser     User?                    @relation("MotionCreatedBy", fields: [createdByUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motions_created_by_user_id_fkey")
+  clause            Clause?                  @relation("MotionClause", fields: [clauseId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motions_clause_id_fkey")
+  attachment        Attachment?              @relation(fields: [attachmentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motions_attachment_id_fkey")
+  cancelledByUser   User?                    @relation("MotionCancelledBy", fields: [cancelledByUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motions_cancelled_by_user_id_fkey")
+  createdClauses    Clause[]                 @relation("ClauseCreatedByMotion")
   rosterSnapshot    MotionRosterSnapshot?
   commands          MotionCommand[]
+  statusTransitions MotionStatusTransition[]
 
   @@map("motions")
+}
+
+model MotionStatusTransition {
+  id             BigInt        @id @default(autoincrement())
+  motionId       String        @map("motion_id") @db.Uuid
+  previousStatus MotionStatus? @map("previous_status")
+  newStatus      MotionStatus? @map("new_status")
+  actorUserId    String?       @map("actor_user_id") @db.Uuid
+  changedAt      DateTime      @map("changed_at") @db.Timestamptz(6)
+  motion         Motion        @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_status_transitions_motion_id_fkey")
+  actor          User?         @relation(fields: [actorUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_status_transitions_actor_user_id_fkey")
+
+  @@index([motionId, id], map: "motion_status_transitions_motion_id_id_idx")
+  @@map("motion_status_transitions")
 }
 
 model MotionRosterSnapshot {
@@ -415,6 +432,7 @@ model MotionCommand {
   leaseExpiresAt DateTime?          @map("lease_expires_at") @db.Timestamptz(6)
   motion        Motion              @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_commands_motion_id_fkey")
   attempts      DeliveryAttempt[]
+  recoveryRequests DeliveryRecoveryRequest[]
 
   @@unique([motionId, type], map: "motion_commands_motion_id_type_key")
   @@index([status, nextAttemptAt, id], map: "motion_commands_status_next_attempt_id_idx")
@@ -439,6 +457,25 @@ model DeliveryAttempt {
   @@index([motionCommandId, createdAt], map: "delivery_attempts_motion_created_idx")
   @@index([erasureEventId, createdAt], map: "delivery_attempts_erasure_created_idx")
   @@map("delivery_attempts")
+}
+
+model DeliveryRecoveryRequest {
+  id                   String                 @id @db.Uuid
+  motionCommandId      String?                @map("motion_command_id") @db.Uuid
+  erasureEventId       String?                @map("erasure_event_id") @db.Uuid
+  action               String                 @db.VarChar(32)
+  reasonCode           String                 @map("reason_code") @db.VarChar(64)
+  actorUid             Int                    @map("actor_uid")
+  actorGid             Int                    @map("actor_gid")
+  previousStatus       String                 @map("previous_status") @db.VarChar(16)
+  previousAttemptCount Int                    @map("previous_attempt_count")
+  createdAt            DateTime               @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  motionCommand        MotionCommand?         @relation(fields: [motionCommandId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "delivery_recovery_requests_motion_command_id_fkey")
+  erasureDelivery      AccountErasureDelivery? @relation(fields: [erasureEventId], references: [eventId], onDelete: NoAction, onUpdate: NoAction, map: "delivery_recovery_requests_erasure_event_id_fkey")
+
+  @@index([motionCommandId, createdAt], map: "delivery_recovery_requests_motion_created_idx")
+  @@index([erasureEventId, createdAt], map: "delivery_recovery_requests_erasure_created_idx")
+  @@map("delivery_recovery_requests")
 }
 
 model Clause {

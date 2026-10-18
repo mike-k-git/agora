@@ -48,8 +48,15 @@ No test is therefore skipped, and nothing is installed on the host. `TEST_DATABA
 the container from `.env.dev` through the dev overlay.
 
 `db-init/test-db.sql` creates the `agora_vms_test` database when the stack first comes up. `conftest.py`
-reads `TEST_DATABASE_URL` directly, and not through the settings of the application. It builds the
-schema with `create_all`. The tests therefore need no `alembic upgrade`.
+reads `TEST_DATABASE_URL` directly, and not through the settings of the application. At the start
+of each pytest session, it runs `alembic downgrade base` and `alembic upgrade head` on that database
+as the owner. The test schema therefore gets the same grants as the development database.
+`tests/test_grants.py` checks these grants.
+
+The test client sends its queries as the runtime role. It takes the user and the password from
+`DATABASE_URL`, and the database name from `TEST_DATABASE_URL`. The other fixtures connect as the
+owner. After each test, a `TRUNCATE` empties the six tables. The alembic helper refuses a database
+whose name does not end in `_test`.
 
 `make lint-vms` and `make typecheck-vms` also take `EXEC_FLAGS=-T`. The pre-push hook at
 `.githooks/pre-push` calls them that way. Use the same flag when you call them from a script.
@@ -94,9 +101,15 @@ make logs-vms-db    # follow the vms-db logs
 make migrate-vms    # alembic upgrade head, against the development database
 ```
 
-The `vms-migrate` compose service runs a database upgrade before `vms` starts. `make migrate-vms`
-upgrades the development database. The test suite does not need it, because `conftest.py` builds
-the schema with `create_all`.
+The `vms-migrate` compose service runs a database upgrade before `vms` starts. It connects as the
+owner of the schema. Compose sets `APP_DB_USER` in that service to `VMS_APP_DB_USER`, the name of
+the runtime role. The migration `138d8abe4251` grants that role its privileges. It stops when
+`APP_DB_USER` is empty or names the owner. `make migrate-vms` runs the same service against the
+development database.
+
+Do not run `alembic` in `make shell-vms`. The `vms` container connects as the runtime role, and
+that role cannot change the schema. The test suite does not need `make migrate-vms`, because it
+migrates its own database.
 
 ## 4. Host tooling (optional)
 
@@ -104,3 +117,40 @@ the schema with `create_all`.
 database client on 5433, and `cast` against 8545. The test suite does not use this file. The file
 is gitignored. Copy `.env.host.example` and fill it in when you want it. For psql, use `make psql-vms`
 instead. That target is simpler, and it runs inside the container.
+
+To load the file, run this command from `vms/`. Then run the tool in the same shell:
+
+```bash
+set -a; . ./.env.host; set +a
+cast block-number --rpc-url "$RPC_URL"
+```
+
+`set -a` exports each variable that the file sets, so the tool sees it. The variables stay set
+until the shell closes. The shell reads the file as shell code, so a value with `$`, `&`, `;` or
+a space needs single quotes:
+
+```bash
+DATABASE_URL='postgresql://vms:<password>@localhost:5433/vms?connect_timeout=5&sslmode=disable'
+```
+
+Without the quotes, bash loses or changes the value, and zsh stops reading the file at that line.
+
+## 5. Dependencies
+
+`pyproject.toml` gives one exact version (`==`) to each direct dependency, the `[dev]` extras
+included. `constraints.txt` gives one exact version to every installed package, and both
+Dockerfiles install with it. To change a version or to add a package:
+
+1. Change the pin in `pyproject.toml`.
+2. Run `make constraints-vms` from the root of the repository. It installs `.[dev]` in a throwaway
+    `python:3.14-slim` container and writes the result of `pip freeze` to `constraints.txt`. It
+    needs network access.
+3. Run `make dev-vms`. It rebuilds the image with the new versions.
+4. Run the three checks of section 2.
+5. Commit `pyproject.toml` and `constraints.txt` together.
+
+`make constraints-vms` installs without the old constraints. Packages that you did not change can
+therefore move too. The checks of step 4 decide whether the new set works.
+
+After a pull that changes `constraints.txt`, run `make dev-vms`. A running container keeps the
+versions of its own build, and `tests/test_constraints.py` fails until you rebuild.
