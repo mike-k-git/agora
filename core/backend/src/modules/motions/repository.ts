@@ -17,6 +17,11 @@ export interface FreezeRosterInput {
 
 export type FreezeRosterResult = "created" | "existing";
 
+export interface ScheduledOpenRepository {
+  listDueOpenCandidates(limit: number, after?: string): Promise<string[]>;
+  prepareScheduledOpen(motionId: string): Promise<FreezeRosterResult | "skipped">;
+}
+
 export interface MotionsRepository {
   freezeRosterAndEnqueueOpen(
     input: FreezeRosterInput,
@@ -30,6 +35,8 @@ export class InvalidFrozenRosterError extends Error {
   }
 }
 
+class ScheduledOpenWindowEndedError extends Error {}
+
 interface LockedMotion {
   id: string;
   organizationId: string | null;
@@ -37,6 +44,11 @@ interface LockedMotion {
   quorumThreshold: Prisma.Decimal | null;
   status: string | null;
   voteType: string | null;
+  opensAt: Date | null;
+  closesAt: Date | null;
+  cancelReason: string | null;
+  cancelledAt: Date | null;
+  cancelledByUserId: string | null;
 }
 
 interface CandidateUser {
@@ -98,13 +110,13 @@ export function createMotionsRepository(
     createId?: () => string;
     lifecycleTimeouts?: UserLifecycleTimeouts;
   } = {},
-): MotionsRepository {
+): MotionsRepository & ScheduledOpenRepository {
   const createId = options.createId ?? randomUUID;
   const lifecycleTimeouts =
     options.lifecycleTimeouts ?? DEFAULT_USER_LIFECYCLE_TIMEOUTS;
 
-  return {
-    async freezeRosterAndEnqueueOpen(input) {
+  async function freeze(input: { motionId: string; frozenAt?: Date }): Promise<FreezeRosterResult | "skipped"> {
+      const scheduled = input.frozenAt === undefined;
       const existing = await prisma.motionRosterSnapshot.findUnique({
         where: { motionId: input.motionId },
         select: { motionId: true },
@@ -118,6 +130,7 @@ export function createMotionsRepository(
         select: { organizationId: true },
       });
       if (identity === null || identity.organizationId === null) {
+        if (scheduled) return "skipped";
         throw new InvalidFrozenRosterError(
           "The motion does not belong to an organization",
         );
@@ -134,7 +147,10 @@ export function createMotionsRepository(
                    passing_threshold AS "passingThreshold",
                    quorum_threshold AS "quorumThreshold",
                    status::text AS status,
-                   vote_type::text AS "voteType"
+                   vote_type::text AS "voteType",
+                   opens_at AS "opensAt", closes_at AS "closesAt",
+                   cancel_reason AS "cancelReason", cancelled_at AS "cancelledAt",
+                   cancelled_by_user_id AS "cancelledByUserId"
             FROM motions
             WHERE id = ${input.motionId}::uuid
             FOR UPDATE
@@ -148,6 +164,7 @@ export function createMotionsRepository(
             (motion.voteType !== "OWNER_VOTING" &&
               motion.voteType !== "TENANT_VOTING")
           ) {
+            if (scheduled) return "skipped";
             throw new InvalidFrozenRosterError(
               "The motion is not ready to open",
             );
@@ -162,6 +179,18 @@ export function createMotionsRepository(
             return "existing";
           }
 
+          // Scheduled preparation samples the database clock after the motion
+          // lock, not the discovery time or the configured opening time. Keep
+          // the existing explicit freeze API's caller-supplied time unchanged.
+          const frozenAt = input.frozenAt ?? (await transaction.$queryRaw<Array<{ now: Date }>>`
+            SELECT date_trunc('milliseconds', clock_timestamp()) AS now
+          `)[0]!.now;
+          if (scheduled && (
+            motion.opensAt === null || motion.closesAt === null ||
+            motion.opensAt > frozenAt || motion.closesAt <= frozenAt ||
+            motion.cancelReason !== null || motion.cancelledAt !== null || motion.cancelledByUserId !== null
+          )) return "skipped";
+
           const candidates = await transaction.$queryRaw<CandidateUser[]>`
             SELECT DISTINCT memberships.user_id AS "userId"
             FROM memberships
@@ -172,11 +201,11 @@ export function createMotionsRepository(
               AND memberships.user_id IS NOT NULL
               AND (
                 memberships.valid_from IS NULL
-                OR memberships.valid_from <= ${input.frozenAt}
+                OR memberships.valid_from <= ${frozenAt}
               )
               AND (
                 memberships.valid_to IS NULL
-                OR memberships.valid_to > ${input.frozenAt}
+                OR memberships.valid_to > ${frozenAt}
               )
             ORDER BY memberships.user_id
           `;
@@ -202,11 +231,11 @@ export function createMotionsRepository(
                 WHERE memberships.organization_id = ${organizationId}::uuid
                   AND (
                     memberships.valid_from IS NULL
-                    OR memberships.valid_from <= ${input.frozenAt}
+                    OR memberships.valid_from <= ${frozenAt}
                   )
                   AND (
                     memberships.valid_to IS NULL
-                    OR memberships.valid_to > ${input.frozenAt}
+                    OR memberships.valid_to > ${frozenAt}
                   )
               ),
               active_units AS (
@@ -249,6 +278,17 @@ export function createMotionsRepository(
             "zero",
           );
 
+          // A lifecycle/user lock wait can consume the remaining window. The
+          // motion lock still protects its schedule and cancellation metadata.
+          if (scheduled) {
+            const [window] = await transaction.$queryRaw<Array<{ ready: boolean }>>`
+              SELECT opens_at <= ${frozenAt}::timestamptz
+                AND closes_at > clock_timestamp() AS ready
+              FROM motions WHERE id = ${motion.id}::uuid
+            `;
+            if (window?.ready !== true) return "skipped";
+          }
+
           await transaction.motionRosterSnapshot.create({
             data: {
               motionId: motion.id,
@@ -256,7 +296,7 @@ export function createMotionsRepository(
               passingThreshold,
               quorumBasis: "HEADCOUNT",
               quorumThreshold,
-              frozenAt: input.frozenAt,
+              frozenAt,
               units: {
                 create: units.map((unit) => ({
                   id: createId(),
@@ -278,16 +318,54 @@ export function createMotionsRepository(
               motionId: motion.id,
               type: "OPEN",
               status: "PENDING",
-              nextAttemptAt: input.frozenAt,
+              nextAttemptAt: frozenAt,
               attemptCount: 0,
-              createdAt: input.frozenAt,
+              createdAt: frozenAt,
             },
           });
+
+          if (scheduled) {
+            const [window] = await transaction.$queryRaw<Array<{ ready: boolean }>>`
+              SELECT closes_at > clock_timestamp() AS ready
+              FROM motions WHERE id = ${motion.id}::uuid
+            `;
+            // Throw rather than return: an insert/trigger wait may have used
+            // the rest of the window, so both newly written artifacts roll back.
+            if (window?.ready !== true) throw new ScheduledOpenWindowEndedError();
+          }
 
           return "created";
         },
         lifecycleTimeouts,
-      );
+      ).catch((error: unknown): "skipped" => {
+        if (scheduled && error instanceof ScheduledOpenWindowEndedError) return "skipped";
+        throw error;
+      });
+  }
+
+  return {
+    async freezeRosterAndEnqueueOpen(input) {
+      const result = await freeze(input);
+      if (result === "skipped") throw new InvalidFrozenRosterError("The motion is not ready to open");
+      return result;
+    },
+    prepareScheduledOpen: (motionId) => freeze({ motionId }),
+    async listDueOpenCandidates(limit, after) {
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+          (after !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(after))) {
+        throw new Error("Invalid scheduled OPEN discovery bounds");
+      }
+      const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT motions.id FROM motions
+        WHERE status = 'PUBLISHED'::motion_status
+          AND opens_at <= clock_timestamp() AND closes_at > clock_timestamp()
+          AND cancel_reason IS NULL AND cancelled_at IS NULL AND cancelled_by_user_id IS NULL
+          AND (${after ?? null}::uuid IS NULL OR motions.id > ${after ?? null}::uuid)
+          AND NOT EXISTS (SELECT 1 FROM motion_roster_snapshots WHERE motion_id = motions.id)
+          AND NOT EXISTS (SELECT 1 FROM motion_commands WHERE motion_id = motions.id AND type = 'open'::motion_command_type)
+        ORDER BY motions.id LIMIT ${limit}
+      `;
+      return rows.map(({ id }) => id);
     },
   };
 }
