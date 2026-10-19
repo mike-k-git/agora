@@ -4,8 +4,11 @@
 implementation.** Core accepts the direction below. Mikhail confirmed D1's
 synchronous preparation, this slice's I1 scope and the opening boundary. Eduardo
 and Mikhail agreed the broader I1 exceptions on October 14; their approved journal
-implementation is #177, still awaiting merge at this update. Integration with
-that foundation and Oleksandr's consumer agreement remain outstanding. This
+implementation #177 is merged (`88c0413`); recovery #167 is merged (`7344d06`).
+Publication integration and Oleksandr's HTTP/metadata consumer agreement remain
+outstanding. Eduardo confirmed on October 19 that notice persistence lands
+atomically with publication now; list/read UI and live push follow in #194/#201.
+This
 document alone authorizes no publication migration,
 handler registration or worker activation.
 
@@ -20,8 +23,8 @@ changes retain their respective owners and require explicit agreement.
 - [#170](https://github.com/mike-k-git/agora/issues/170): motion lifecycle journal;
   [Core's response](https://github.com/mike-k-git/agora/issues/170#issuecomment-6112046305)
   selects its publication transition as canonical evidence.
-- [#177](https://github.com/mike-k-git/agora/pull/177): approved journal foundation
-  awaiting merge; [Eduardo's #169 review](https://github.com/mike-k-git/agora/pull/169#pullrequestreview-5532438202)
+- [#177](https://github.com/mike-k-git/agora/pull/177): merged journal foundation;
+  [Eduardo's #169 review](https://github.com/mike-k-git/agora/pull/169#pullrequestreview-5532438202)
   identifies the trigger-time boundary and agrees the membership notice direction.
 - [Mikhail's #169 review](https://github.com/mike-k-git/agora/pull/169#pullrequestreview-5482833974):
   synchronous preparation, I1 scope and legacy-compatible opening confirmation.
@@ -60,7 +63,15 @@ publication-history availability is not an additional opening prerequisite.
    event/table proposed originally. Its timestamp is the source of `publishedAt`;
    never infer it from mutable `updatedAt` or draft creation.
 5. Notify eligible, active memberships, including co-owners. This is narrower
-   than the mock's organization-wide broadcast and needs frontend acceptance.
+   than the mock's organization-wide broadcast. Product audience/persistence
+   direction is agreed; later frontend presentation/read-state remains separate.
+
+October 19 sequencing clarification on #169: publication stores the notification
+rows in the same transaction now. The notification list, read state, reconnect
+catch-up and WebSocket UI are later #194/#201 consumers, not prerequisites for
+the publication storage slice. Preserve the original publication-time audience
+and duplicate-safe references; do not regenerate notices from later memberships.
+The public publication HTTP/metadata/replay/error contract still needs Oleksandr.
 
 ## Candidate HTTP contract — requires agreement
 
@@ -127,6 +138,12 @@ precision, valid ordered dates, and ordinary-motion content. Reject clause,
 proposed-wording and attachment data for this initial ordinary slice. Use #159's
 accepted validation/serializer foundation without rounding ratios or silently
 trimming/repairing existing stored content during publication.
+
+The agreed #188 minimum scheduled window is 30 minutes, with longer windows
+allowed: validate the complete stored `closesAt - opensAt >= 30 minutes` at
+database precision. This is not a reading delay or 30 usable minutes after OPEN
+confirmation. Refuse invalid legacy drafts on a new publication; preserve their
+readable metadata/history without silently repairing their dates.
 
 After candidate account locks and authority checks, execute the status transition
 with the authenticated actor context. #177's trigger samples its own database
@@ -206,16 +223,12 @@ He also confirmed that this slice adds publication evidence and frozen content,
 not full historical coverage. The preexisting mutable-lifecycle I1 gap is tracked
 by #170 and does not block the publication slice on its own. Eduardo agreed the
 draft/lifecycle-field exceptions on October 14 and Mikhail confirmed them.
-#177 implements the journal and RFC amendment and has both approvals; merge and
-publication integration, rather than owner agreement on I1, remain outstanding.
+#177 merged the journal and RFC amendment; publication integration, rather than
+owner agreement on I1 or journal merge, remains outstanding.
 
-Core selects one canonical journal-backed publication record. Prefer landing the
-journal foundation first so #168 does not create a second evidence source. This
-is a sequencing preference, not a claim that the slices cannot be reviewed or
-progress independently. Agree the schema/merge-order integration before writing
-publication implementation; migration must not invent missing history. If publication
-lands first, reconcile its genuine evidence/notice references explicitly without
-discarding it or synthesizing unknown legacy transitions.
+Core selects one canonical journal-backed publication record. The journal landed
+first; integrate that actual foundation without creating a second evidence source
+or inventing missing history. The older merge-order alternatives are superseded.
 
 ## Notification audience and read-model review
 
@@ -242,9 +255,23 @@ to eligible memberships. This is a follow-up for that slice, not an RFC edit by
 this docs-only proposal. Frontend presentation/read-state acceptance remains open.
 
 Atomic persistence means durable in-app notice records, not proof that a browser
-has displayed/read them. Publication/notification consumer acceptance must define
-how these records reach the live UI. Any notification list/read HTTP adaptation
-needs its own explicitly agreed owner scope before public activation.
+has displayed/read them. Under the October 19 split, #194/#201 own their later
+notification list/read/push consumer acceptance. Do not make that whole consumer
+feature a prerequisite for publication storage. Public publication registration
+still requires its own agreed HTTP/metadata/authorisation/replay consumer checks.
+
+The organisation WebSocket channel may broadcast only events every member may
+see; personal notification content/read state is recipient-filtered. No route
+publishes another unit's participation before or after seal; only accepted
+post-seal aggregates and the requester's unit receipt are available. Admin role
+views have no choice access; the same person's separately held frozen-unit rights
+remain resident authority. Trusted Core/BFF enforcement still needs implementation.
+
+Eduardo's new erased-owner electorate proposal on #220 is conditional on Core/VMS
+agreement, not current roster behaviour. If accepted, revise the recipient versus
+electorate distinction explicitly: a frozen unit with no authorised active account
+has no person to notify. Do not silently change existing eligibility or historical
+snapshots while implementing publication.
 
 ## Transaction and lock acceptance
 
@@ -289,7 +316,7 @@ that wait graph, not just uncontended lock order.
 | Concurrent publication | One publication journal row and notice set; truthful no-op replay |
 | Replay after dates become historical | Preserve original evidence/notices; no new window or recipients |
 | OPEN/terminal or legacy unknown publication | Explicit agreed conflict/read-back behavior; no reopening or invented time |
-| Missing/invalid stored content/policy/window | No partial publication or silent repair |
+| Missing/invalid stored content/policy/window, including <30 scheduled minutes | No partial publication or silent repair; minimum is not a reading delay |
 | Preliminary clock passes, trigger timestamp reaches/passes opensAt | Refuse and roll back status, journal and all notices; do not backdate evidence |
 | Authenticated publication actor | Journal actor equals the real publisher; request-body actor spoofing is rejected |
 | Co-owners, tenant fallback, temporal/erased memberships | Correct reviewed recipient set and duplicate-safe rows |
@@ -308,10 +335,11 @@ that wait graph, not just uncontended lock order.
 ## Review and implementation sequence
 
 1. Record decisions on #168 or the docs-only proposal PR.
-2. Oleksandr accepts endpoint/DTO/error/replay behavior and notification
-   audience, multi-membership/read-state presentation and consumer path.
+2. Oleksandr accepts publication endpoint/DTO/error/replay behaviour. Per-membership
+   audience and atomic storage are agreed; notification presentation/read-state
+   and push consumer work are deferred to #194/#201, not a storage blocker.
 3. Retain Mikhail's confirmed D1/I1-scope/opening answers and the October 14 I1
-   agreement. Integrate the actual #177 journal after merge, including its trigger
+   agreement. Integrate the merged #177 journal, including its trigger
    timestamp and actor helper. Any further shared
    amendment requires its own authorized review; this note does not amend the RFC.
 4. Prefer the focused journal foundation first, then finalize the additive Core

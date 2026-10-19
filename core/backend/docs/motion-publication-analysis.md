@@ -4,9 +4,17 @@
 supports `motion-publication-proposal.md`. It records source/fixture findings and
 maps future acceptance work. It implements no publication service or migration.
 Mikhail's D1/I1-scope/opening answers and the October 14 I1-exception agreement
-are recorded in the proposal. #177 is approved by Eduardo and Mikhail and awaits
-merge at this update. Frontend acceptance and actual journal/publication
+are recorded in the proposal. #177 and #167 are now merged; the baseline below
+remains a dated source assessment, not a fresh implementation test. Publication
+HTTP consumer acceptance and actual journal/publication
 integration remain gates; owner agreement on the I1 exceptions is resolved.
+
+October 19 alignment: Eduardo confirms publication persists its notices atomically
+now; notification list/read state and live push come later under #194/#201.
+That consumer feature is not a publication-storage blocker. The hard minimum is
+30 scheduled voting minutes; no minimum reading delay is added. The erased-owner
+electorate change proposed on #220 remains conditional and is not implemented by
+this historical lock/eligibility analysis.
 
 ## Baseline and limits
 
@@ -199,13 +207,11 @@ the proposed separate publication table. Add acceptance for:
   publishing actor or original publication timestamp.
 - Legacy absence of history retained, with no changed roster-freeze eligibility.
 
-Prefer journal foundation first; then the publication migration consumes the
-agreed journal schema/mechanism. If the slices land in another order, specify how
-genuine already-written evidence and notice references survive integration. Do
-not drop evidence, keep two competing sources for new publication time or invent
-historical rows to smooth the rollout. Eduardo's I1-exception decision is recorded
-and confirmed by Mikhail; #177 implements it. This resolves that policy gate,
-while merge/integration and frontend consumer acceptance remain outstanding.
+The journal foundation landed first; the publication migration consumes that
+schema/mechanism. Do not drop genuine evidence, keep competing publication-time
+sources or invent historical rows to smooth rollout. Eduardo's I1 decision and
+merged #177 resolve that policy/merge gate; publication integration and its HTTP
+consumer acceptance remain outstanding. Notification UI/push is a later consumer.
 
 Before rollout, a separately authorized deployment preflight should report
 aggregate counts by lifecycle/completeness/evidence class, without dumping motion
@@ -256,7 +262,7 @@ Paths listed as future files below are proposed, not created or implemented.
 | Journal/publication integration | #170 status-change acceptance plus existing completion fences | Same-motion publication links, one canonical record, empty worker actor, no no-op/stale rows; legacy freeze without evidence still works |
 | Trigger-time future window | #177 database timestamp and actor context | Actual persisted time and final audience validated before commit; crossing opensAt after a preliminary check rolls back all writes |
 | New-write/legacy boundary | Pre-migration seed and real upgrade fixtures | New non-DRAFT INSERT rejected by database; legacy rows preserved without invented publication evidence |
-| DTO/privacy/notification consumer | #159 candidate HTTP composition; frontend mock audience inspected for #169 | Stored nullable publication-time projection, no actor/recipient leakage, agreed grouping/read-state/live notices |
+| DTO/privacy/notification consumer | #159 candidate HTTP composition; frontend mock audience inspected for #169 | Publication projection/authorisation/replay accepted before route registration; grouping/read-state/live notices later under #194/#201 |
 
 Candidate future test files:
 
@@ -270,7 +276,7 @@ Candidate future test files:
 
 After recorded agreement on #168/#169:
 
-1. Integrate the approved #177 journal after merge, with its actual trigger clock
+1. Integrate the merged #177 journal, with its actual trigger clock
    and actor helper. I1 exceptions are agreed. Finalize fanout schema and the
    database DRAFT-only new-write boundary with explicit legacy fixture treatment.
 2. Add the publication/fanout migration against that agreed journal, with strict
@@ -279,15 +285,17 @@ After recorded agreement on #168/#169:
    with all new lock/FK effects covered by deterministic concurrency acceptance.
 4. Add the approved metadata projection and candidate HTTP tests through explicit
    test composition; reuse #159 after merge or an agreed stack.
-5. Complete the agreed notification consumer/presentation acceptance before public
-   registration. Persistence alone does not prove UI delivery/read state.
+5. Complete publication HTTP/metadata/replay consumer acceptance before its public
+   registration. Later notification UI/read/push acceptance belongs to #194/#201;
+   persistence alone does not prove delivery/read state and does not require it.
 6. Run narrow checks first, then Core unit/database, TypeScript, migration/drift
    and diff checks. Runtime opening/scheduler/provider activation remains separate.
 
 D1 synchronous preparation and the opening boundary are confirmed; this slice's
 limited audit scope is confirmed while the broader journal gap is tracked in #170.
-I1 agreement is recorded and implemented in the approved #177 awaiting merge.
-Remaining work is integration, legacy replay behavior, exact wire/errors and
-multi-membership notification presentation/read-state. Eduardo agrees the eligible
+I1 agreement is recorded and implemented in merged #177. Remaining publication
+work is integration, legacy replay behaviour and exact HTTP/metadata/errors.
+Multi-membership notification presentation/read-state is later consumer work.
+Eduardo agrees the eligible
 membership audience; #168 must carry the matching RFC D1 wording update when it
 lands. Frontend acceptance remains required. This analysis does not claim it.
