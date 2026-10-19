@@ -23,7 +23,7 @@ A condo/homeowners association management platform with cryptographically verifi
 | Task queue | SAQ (async background jobs, retries, dead-letter queue) |
 | Blockchain | Solidity smart contract on Avalanche Fuji; AsyncWeb3 for anchoring Merkle commitments |
 | Frontend | React 19, TypeScript, Tailwind |
-| Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; Google OAuth2 and TOTP planned |
+| Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; mandatory TOTP 2FA planned (#199); Google OAuth2 deferred (team meeting 17/10) |
 | Testing | Node test runner (Core); pytest, pytest-asyncio, httpx (VMS) |
 | Logging | ELK Stack |
 | Deployment | Docker Compose – single `docker compose up` |
@@ -287,6 +287,8 @@ the README.
 
 **D7 — Clause structure**
 
+**Status (17/10): postponed.** Bylaws, clauses and proposals are outside the evaluation scope; this decision stays as the design if they come back.
+
 Bylaws are stored as individual numbered clauses, not as a monolithic
 document. Sub-clauses (4.a, 4.b) are part of the parent clause's text
 field, not separate rows. A motion that amends clause 4 replaces the
@@ -297,6 +299,8 @@ replacement) and keeps the schema simple.
 ---
 
 **D8 — Initial bylaw ingestion**
+
+**Status (17/10): postponed.** Bylaws, clauses and proposals are outside the evaluation scope; this decision stays as the design if they come back.
 
 Two paths, both ending in structured clause rows:
 
@@ -311,6 +315,8 @@ opportunity (see Growth Opportunities).
 ---
 
 **D9 — Proposal board**
+
+**Status (17/10): postponed.** Bylaws, clauses and proposals are outside the evaluation scope; this decision stays as the design if they come back.
 
 Any resident (owner or tenant) can submit a proposal — a free-text
 suggestion for something they want the building to address. Proposals
@@ -351,6 +357,21 @@ then creates units and assigns owner and tenant accounts.
   notification to all current active units.
 - Ownership and occupancy changes do not trigger building-wide
   notifications.
+- The superuser approves or rejects requests from a terminal, through Core's
+  endpoints; there is no review screen (team meeting 17/10).
+- **Invites.** An invite names an email, a unit and a role. An address that
+  already has an account is added in a holding status and confirms with a
+  button in an email; while held, it has no access to the organization and is
+  left out of motion rosters. An address with no account gets an email to
+  create one; an account created from that link with exactly the invited email
+  confirms the address and accepts the invite. An account with any other email
+  cannot claim the invite. (#219; agreed 19/10)
+- **Units.** A unit can be deleted only while no owner is attached. A unit's
+  owner never goes back to empty: ownership passes from one owner to the next.
+  Memberships are never deleted; they end with `valid_to`, so tenure history
+  is kept.
+- **Organization deletion** is allowed only when no motion went past `DRAFT`
+  and no unit has an owner; otherwise an organization is not deleted. (19/10)
 
 ---
 
@@ -598,14 +619,20 @@ See Growth Opportunities.
 
 **D14 — Notification delivery**
 
-In-app only. Notifications are stored in the `notification` table and
-surfaced in the UI. No email, SMS, or push in v1. Future delivery
-channels require only a new delivery adapter reading from the existing
-table — no schema change needed.
+Notifications are stored in the `notification` table, one per recipient
+membership, and served by Core, so one created while a member was offline is
+still there later. An open page also receives new notifications, and the
+motion's status changes, live over one WebSocket channel per organization
+(#201); on reconnect the page catches up from the stored rows. The channel
+never carries a tally or turnout before the seal (I7). Notifications are not
+sent by email, SMS or push; Core's only emails are account mails (D18).
+(agreed 19/10)
 
 ---
 
 **D15 — Search**
+
+**Status (17/10):** bylaws are postponed, so search covers motions and residents only.
 
 A single global search endpoint across bylaws (clause text), motions
 (title + description), and residents (name + unit identifier). Results
@@ -617,6 +644,8 @@ feature.
 ---
 
 **D16 — RAG context**
+
+**Status (17/10): dropped** for the evaluation: with bylaws postponed, RAG has nothing to read.
 
 Two retrieval contexts fed to the local LLM (Ollama):
 
@@ -745,8 +774,29 @@ Core-to-VMS calls use the separate ES256 user and service capability-token
 contracts enforced by VMS. Core family revocation does not revoke an already
 issued VMS capability, and VMS has no JWT denylist or revocation endpoint.
 User capabilities require the bounded lifetime and post-erasure authorization
-semantics defined by D11. Google OAuth2 and TOTP may reuse the Core account and
-session model when implemented, but neither is part of this slice.
+semantics defined by D11.
+
+**Email confirmation, reset and 2FA** (agreed 19/10; contracts on #185 and
+#199, built under #219). A password account must confirm its email before the
+first login. Password reset goes by email and is offered only to confirmed
+accounts; a reset does not confirm an email, keeps the second factor and ends
+every session. The request routes give the same answer whether the account
+exists or not, and are rate-limited per address. A correct password is only
+the first factor: it yields a short, restricted challenge, never a session.
+Every account uses a TOTP authenticator, with ±1 time step, replay rejection
+and 10 one-time recovery codes stored as hashes. An account that loses both
+its authenticator and its recovery codes is not recovered: the operator erases
+it (D11), and an admin invites the person again. OAuth sign-in is deferred.
+
+---
+
+**D19 — Result and receipt visibility**
+
+After the seal, the result is visible to the whole organization. No route
+shows an organization admin how a unit voted. A receipt belongs to the unit:
+every account on the unit's frozen roster can read it, and it shows the unit's
+latest live ballot, whoever cast it, because VMS records ballots per unit, not
+per account. (agreed 19/10 on #192)
 
 ---
 
@@ -1095,6 +1145,12 @@ notification system as a new notification type backed by a
 Notification rows already exist. Adding email or push requires only a
 new delivery adapter reading from the `notification` table — no schema
 change.
+
+---
+
+**Google OAuth2 sign-in** _(D18)_
+Deferred on 17/10. When built, OAuth-only accounts need provider
+re-authentication for erasure (D11).
 
 ---
 
