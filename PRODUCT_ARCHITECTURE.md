@@ -144,8 +144,9 @@ summary.
   how many units voted, quorum met or not, final status
 - **Receipt:** "Download receipt" for your unit, and a link to the receipt
   check page
-- **If voting never opened** (an operational error): the page says "This
-  vote couldn't take place for a technical reason"; no result is shown
+- **If voting never opened** (an operational error): the infra operator
+  cancels it, and it shows as cancelled, like an admin cancellation, with no
+  result
 
 **Admin extras:**
 
