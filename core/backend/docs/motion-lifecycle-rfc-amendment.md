@@ -1,0 +1,103 @@
+# Proposed D1/D17 alignment text — for #184/#192 review
+
+**Draft text, not an amendment to the shared RFC.** Read with
+`late-open-closing-policy.md`. Reflects Eduardo/Mikhail's October 19 decisions.
+#220 deliberately leaves D1/D17 to Core's draft. Runtime acceptance is separate.
+
+## D1 prose / state descriptions to replace
+
+The scheduled voting window is at least 30 minutes from `opensAt` to `closesAt`;
+administrators may set a longer window. It is never extended for opening delays.
+Publication precedes the scheduled opening, with no fixed minimum reading delay.
+
+Core exposes voting only after verified VMS OPEN confirmation and while its
+close-bounded admission checks still permit an action. VMS stores no motion
+deadline: Core refuses cast/withdraw independently of scheduler progress and
+uses close-bounded tokens with VMS post-lock expiry checks. The existing signer
+may conservatively stop admission in the fractional-second tail before close.
+
+An OPEN first confirmed before close uses the remaining window. If less than
+30 minutes remain, the admin is warned and may cancel before close/before SEAL
+intent and create another motion. This is not an automatic reschedule/cancel.
+
+An OPEN first confirmed after close is an operational error, not a completed
+vote. Core records the verified receipt, shows that voting could not take place,
+and sends no SEAL or result. A motion expired before roster preparation follows
+the same operational-error direction without inventing a late roster. An audited
+InfraOperator procedure cancels these motions; it is not ordinary admin authority
+and is not automatic cancellation. Exact replay of an earlier genuine pre-close
+confirmation does not reclassify a motion as never opened.
+
+For a normally opened motion, at close Core ends voting independently of the
+scheduler and presents finalising results until validated result evidence is
+available. The close transaction journals `OPEN -> SEAL_IN_PROGRESS` and enqueues
+one SEAL. A valid SEAL receipt and matching validated tally precede terminal
+`CLOSED_YES`, `CLOSED_NO` or `CANCELLED_NO_QUORUM`. Deadline closure alone does
+not establish a result; the never-opened path never receives those outcomes.
+
+- **OPEN:** VMS opening confirmed; actual action availability also requires the
+  unexpired deadline, current Core account/frozen-unit authority and no stop intent.
+- **SEAL_IN_PROGRESS:** Voting unavailable; closing/anchor/result reconciliation
+  is pending. It may include fetching/validating a result after SEAL receipt.
+- **SEAL_FAILED:** Closing or finalisation requires InfraOperator intervention;
+  it is not evidence that anchoring failed or that voting is available.
+- **Admin cancellation:** Only PUBLISHED/OPEN before close and before any SEAL
+  intent, with the existing authority checks and immutable request evidence.
+
+Cancellation after OPEN does not erase an already-anchored roster commitment.
+Retain proof/attempt/history evidence and the accepted older-OPEN ambiguity guard.
+No failed/expired job or generic state observation proves all old senders stopped.
+
+## D17 replacement
+
+At and after the effective deadline, Core refuses ballots regardless of scheduler
+or delivery state. Closing failures never make the motion votable again.
+
+SEAL transport uncertainty and documented 503 responses, including insufficient
+funds, remain pending with bounded backoff. They do not permit automatic CANCEL,
+reopening or assuming remote work stopped after a fixed number of retries.
+`409 motion is not open` stops blind SEAL retry and requires lifecycle/history
+reconciliation. Authentication/configuration failure, unknown motion, lost or
+conflicting roster/anchor, server error and malformed success require operator
+review under the accepted provider classifications.
+
+A SEAL 200 supplies the decision anchor transaction, not the outcome. Core
+persists it under the delivery fence, validates matching tally evidence, and
+persists the immutable result and terminal journal transition atomically. A
+crash or transport failure after the receipt resumes result reconciliation;
+it does not discard the receipt or require another logical SEAL command.
+
+`SEAL_FAILED` indicates operator-blocked closing/finalisation, including blocked
+validation after an anchor receipt. The InfraOperator repairs the cause and
+uses audited, fenced recovery to resume the same SEAL/result evidence. An
+organisation admin cannot re-seal, reset proof/history, or restore OPEN. Alerts
+and later notifications report failure but do not change authority or state.
+
+## R1 replacement and glossary alignment
+
+**R1 — Closing/delivery failure:** a failed scheduler, provider or chain call can
+delay sealing/results but never extend voting. Retryable uncertainty retains
+the same operation/evidence; operator-classified failures stop automatic
+progress for review. Recovery is an audited InfraOperator operation, not an
+admin dashboard re-seal. A late first OPEN confirmation is a separate
+never-opened technical error with no SEAL/result and explicit operator cancellation.
+
+**SEAL_FAILED:** Core state for operator-blocked closing or result finalisation;
+not proof of a failed anchor. Voting remains unavailable; the same accepted
+operation/evidence is resumed after repair.
+
+## Decisions needed before shared-RFC merge / implementation
+
+1. First-confirmation equality at close and the persisted clock/evidence rule.
+   Propose treating equality as too late; do not substitute receipt replay time.
+2. Late/never-prepared operational evidence and cancellation terminal mapping:
+   reuse a legacy cancellation state with precise semantics or define another
+   reviewed representation, without inventing a Core-user actor for InfraOperator.
+3. Operator identity/reason audit schema and I1-compatible attribution, including
+   a never-prepared local cancellation versus prepared remote uncertainty.
+4. Publication notice sequencing belongs to #168/#169/#194; the existing D1
+   eligible-unit wording must eventually match agreed per-membership persistence.
+
+Do not copy this draft into the RFC as a claim that those recovery mechanisms or
+new state transitions already exist. No changes to D11/lost-factor erasure,
+receipt dual-role privacy or shared code are implied by this closing amendment.

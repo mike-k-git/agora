@@ -1,0 +1,180 @@
+# Late OPEN and automatic closing — #192 agreed direction
+
+**Product direction agreed October 19; persistence/recovery and implementation
+acceptance pending.** Baseline main `9e375a5`. This note supersedes the earlier
+proposal to park SEAL for an unresolved OPEN and turn a late first confirmation
+into a result. It changes no runtime, schema, shared RFC or VMS contract.
+
+## Authority and boundaries
+
+- [Original A–D request](https://github.com/mike-k-git/agora/issues/192#issuecomment-6261555141)
+  and subsequent Mikhail/Eduardo replies on [#192](https://github.com/mike-k-git/agora/issues/192).
+- [#189](https://github.com/mike-k-git/agora/issues/189) records late OPEN as an
+  operational error; [#188](https://github.com/mike-k-git/agora/issues/188) fixes
+  the minimum scheduled voting duration at 30 minutes, with longer windows allowed.
+- [#210 provider review](https://github.com/mike-k-git/agora/pull/210#issuecomment-6248862181):
+  VMS stores no deadline. Core owns scheduling and action admission.
+- Accepted response classes on #211/#212/#214; #161 gates runtime user-token
+  registration. #205 and deployment timing/clock acceptance remain separate.
+- Eduardo requests matching D1/D17 text under #184; #220 deliberately excludes
+  that amendment. This Core note is not itself a shared RFC change.
+
+Existing authentication and synthetic accounts support the motion critical path.
+Enhanced login #219 is parallel. No OAuth, abstention, bylaw or proposal work is
+introduced. Notifications remain required later under #194/#201.
+
+## 1. Fixed deadlines, availability and finality
+
+- Never extend `closesAt` for delay, downtime, funding or retry backoff. The
+  30-minute minimum is `closesAt - opensAt`, not 30 usable minutes after OPEN
+  confirmation and not a minimum publication reading delay.
+- Core refuses cast/withdraw at the existing signer's conservative effective
+  deadline, including its fractional-second tail, independent of scheduler
+  progress/status. The due close job uses stored `closesAt`. Browser countdowns
+  and status alone are not security checks. VMS's post-lock token enforcement
+  and #161/deployment acceptance remain necessary; there is no strict physical
+  commit-at-deadline guarantee or remote stored deadline.
+- Votable OPEN requires confirmed success, active-account/frozen-unit authority,
+  a live window and no cancellation/closing intent. Do not expose credentials to
+  the browser. Pending or operator-blocked closing never reopens voting.
+- A normal motion is shown as finalising after close. SEAL 200 is an anchor
+  receipt, not the validated outcome; results appear only after accepted tally
+  evidence is persisted. A motion that never opened uses the technical-failure
+  presentation instead, not an endless finalising label or a fabricated result.
+
+## 2. First OPEN confirmation and late outcomes
+
+| Durable state/evidence | Agreed direction |
+| --- | --- |
+| First confirmed OPEN before close | Make OPEN available only for the remaining live window. If less than 30 minutes remain, warn the admin; do not extend the window. Admin may cancel before close and before SEAL intent, or create a replacement motion. |
+| Confirmed before close; now due; no CANCEL intent | Atomically journal `OPEN -> SEAL_IN_PROGRESS` and enqueue one SEAL. |
+| Unresolved prepared OPEN when close arrives | No parked SEAL. Preserve the original roster/command/attempt uncertainty and discoverable operational condition. Record any later verified success; do not freeze a replacement roster or manufacture a result. |
+| First OPEN confirmation after close | Persist the verified receipt under the current fence, retain a non-votable operational-error condition and stop the normal opening/result path. No automatic SEAL or result. InfraOperator cancellation follows an explicitly reviewed recovery procedure. |
+| Expired before any roster/OPEN preparation | Do not fabricate a late roster, result, no-quorum decision or admin request. Expose a technical failure and an operator-required local cancellation path. |
+| Exact replay of an OPEN already confirmed before close | Preserve the original confirmation/history. Response arrival after close alone does not reclassify the motion as never-opened or suppress its legitimate closing/results. |
+
+The earlier two-update `PUBLISHED -> OPEN -> SEAL_IN_PROGRESS` late-success
+proposal is withdrawn. Do not implement it from the original #192 request.
+
+The exact equality rule and durable confirmation-time predicate must be agreed
+in the implementation contract. Conservative proposal: a first confirmation at
+`closesAt` is too late because it leaves no live voting interval. Use actual
+database-clock evidence after lock waits, not provider response time, a client
+clock, dispatch time or an invented/backdated journal row. Distinguish a genuine
+earlier confirmation from an overdue first observation. Existing fields alone
+must not be assumed to capture every needed distinction.
+
+No new public error/status enum is selected here. Persisted operational evidence,
+catalog projection, sweeper discovery and eligible recovery transitions need a
+focused schema/DTO review. Bare legacy OPEN without reliable confirmation time
+must not be guessed into either successful voting or never-opened cancellation.
+
+Exact OPEN replay on sealing/sealed VMS returns the stored roster hash and cannot
+reopen it; Mikhail adds provider tests under #212. This establishes idempotent
+postconditions, not old-sender quiescence. Replaying OPEN cannot repair a lost
+chain anchor. Unknown attempts, timeouts, expired leases and BLOCKED commands do
+not prove remote work stopped. Retain the accepted #132 older-OPEN cancellation
+guard; never use the new operator direction as permission to bypass it.
+
+## 3. Admin CANCEL versus automatic close
+
+- Recheck authority/state and fresh DB time under the motion lock. Admin CANCEL
+  requires PUBLISHED/OPEN, time strictly before `closesAt`, and no SEAL intent.
+  At/after close, stale OPEN metadata grants no cancellation right.
+- A valid earlier CANCEL intent owns that path; the timer does not enqueue a
+  competing SEAL. Preserve the write-once reason/request time/actor triple.
+- A SEAL intent prevents later admin CANCEL even before delivery. Operator-blocked
+  sealing does not reopen admin cancellation or voting.
+- Preserve never-frozen local cancellation. Prepared/dispatched OPEN retains all
+  older-attempt ambiguity checks; later insufficient funds settles only itself.
+- CANCEL 204 records actual cancellation; sealing/sealed 409 rejects the command
+  and requires lifecycle/result reconciliation, not blind CANCEL retry. Preserve
+  the request triple and record separate durable resolution evidence so rejected
+  intent cannot permanently block accepted finalisation. Do not mark rejection
+  delivered, clear metadata, or infer success from enum rank/creation time.
+
+### New operator-cancellation boundary still requiring implementation agreement
+
+Product permits InfraOperator cancellation of never-opened technical failures
+after the deadline, not ordinary admin cancellation and not automatic CANCEL.
+The existing Core recovery CLI supports OPEN/erasure, not this workflow. Existing
+cancellation metadata requires an actual Core-user request actor while PUBLISHED/
+OPEN; an InfraOperator is not that actor. Do not invent a user UUID, overwrite
+metadata, backdate a request or weaken I1 to make the operation fit.
+
+Agree actor authentication/execution identity, append-only reason/audit evidence,
+fencing/idempotency, terminal-state mapping and journal attribution under I1/D1.
+Separate never-prepared local completion from remote cancellation. Retain original
+OPEN proof and attempt history. Contradictory commands/provider sealing require
+inspection/reconciliation, not a forced CANCEL or invented outcome.
+
+## 4. SEAL evidence and result finalisation (normal opened motions)
+
+- Claim SEAL only for accepted pre-close OPEN confirmation, committed closing
+  intent and resolved CANCEL ordering. Persist dispatch permission before HTTP.
+- Validated SEAL 200 gives an immutable decision anchor hash. Store receipt and
+  delivered command under the current fence atomically. Deliberately extend the
+  existing OPEN-only receipt constraint without weakening immutability.
+- Delivered SEAL without aggregate result is a restart-safe discovery predicate.
+  Fetch tally outside locks; a crash after receipt persistence cannot strand it
+  or require resealing just to reconstruct a job.
+- Validate identity/version, exact decimal strings, frozen roster/policy and
+  matching SEAL/tally `anchored_tx`; preserve signed evidence without lossy
+  conversion. VMS verifies its stored signature on reads. Shape/hash matching
+  is not independent chain verification or proof of counting correctness.
+- Atomically persist immutable aggregate evidence plus terminal status/journal:
+  `passed -> CLOSED_YES`, `failed -> CLOSED_NO`, `no_quorum -> CANCELLED_NO_QUORUM`.
+  Never apply this mapping to the never-opened technical-error path.
+- Exact/concurrent finalisation agrees with existing evidence or stops on
+  contradiction. No ballot copy, per-unit choice, submitter identity or bylaw
+  mutation. Organisation-wide result access grants no receipt authority.
+
+After SEAL 200 VMS has committed Decision/sealed. An unavailable tally is not an
+expected post-SEAL not-sealed response: distinguish transport failures from
+401/404/500 or contradictory observations. Preserve proof and reconcile; do not
+invent results or automatically recreate provider history.
+
+## 5. D17 direction and operational safety
+
+| Observation | Policy |
+| --- | --- |
+| Transport interruption or documented SEAL 503, including funds | Preserve uncertainty; bounded backoff/retry, no automatic CANCEL or reopening. |
+| `409 motion is not open` | Stop blind SEAL retry; validated lifecycle/history reconciliation under #214. No blind OPEN recreation. |
+| 401, unexpected 404, lost/diverged/conflicting anchor, every 500, malformed success | Operator-required; preserve proof/history, no automatic re-anchor/repair. |
+| SEAL receipt saved, tally transport failure | Retain receipt and closing state; retry result reconciliation rather than reset/reseal merely to recreate work. |
+| Tally integrity failure or contradiction | Operator-blocked finalisation with retained evidence; no fabricated result. |
+
+No arbitrary N-attempt exhaustion rule proves remote quiescence. `SEAL_FAILED`
+means operator-blocked closing/finalisation, even when a receipt exists; it does
+not prove anchoring failed. Audited InfraOperator recovery resumes the same SEAL/
+result evidence and closing path, never votable OPEN. Organisation admins have
+no re-seal/reset powers. Alerts do not change these safety rules.
+
+Motion-before-command lock ordering, fresh DB clocks after waits, stable unique
+command identities, lease fencing and atomic journal/evidence/command changes
+apply throughout. All signing/HTTP stays outside these transactions. Eligibility
+must agree between claim, dispatch and recovery; do not add a motion-after-command
+lock to an existing command-only claim path.
+
+## 6. Acceptance / remaining owner gates
+
+- First OPEN success before/at/after close; warning with <30 minutes left; replay
+  of genuinely pre-close confirmation after close; stale/ambiguous completions.
+- Never-prepared and late-confirmed cases produce no SEAL/result; technical-error
+  discovery survives restart without starvation; operator cancellation preserves
+  immutable reason/actor/proof boundaries and all older-attempt safeguards.
+- Deadline refusal with stopped/delayed schedulers, equality/fractional seconds
+  and token expiry after provider lock waits (#161).
+- Both CANCEL/close lock orders, response loss, lease takeover, older unresolved
+  OPEN followed by insufficient funds, and provider sealing conflicts.
+- SEAL replay/response loss, pre/post-sealing 503 failures, saved receipt followed
+  by failed tally/crash, concurrent finalisation and audited operator recovery.
+- No admin choice/other-unit receipt/early-turnout disclosure. The dual-role
+  admin/resident capability boundary still needs explicit frontend/Core agreement.
+- D1/D17, R1 and glossary amendments reviewed with #184/#220; public presentation
+  and persistence transitions reviewed before activation. Provider-first fixtures
+  #211/#212/#214 and deployment/clock/#205 gates remain.
+
+No new application tests establish this policy: it is unimplemented. Existing
+#210 scheduled preparation and #191 ballot admission remain disabled candidates;
+their prior test evidence does not establish the revised late-OPEN behaviour.
