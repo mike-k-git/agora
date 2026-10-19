@@ -275,10 +275,11 @@ Rules 1005 and 1006 apply on every path outside `/api/`. Rule 1005 removes the
 form-urlencoded post that holds one of them.
 
 Rule 1007 applies only on `/welcome` and `/join`, the two pages that read
-`invite`. When another argument matches a CRS rule that reads the whole query,
-URI or request line, the message of that rule holds the token. Rule 1007
-therefore drops the messages from the audit records of these pages. It removes
-no field from CRS, and the block still happens. A new claim page needs the list.
+`invite`. It also matches either path with a final slash. When another
+argument matches a CRS rule that reads the whole query, URI or request line,
+the message of that rule holds the token. Rule 1007 therefore drops the
+messages from the audit records of these pages. It does not change what CRS
+inspects or blocks. A new claim page needs the list.
 
 Rules 1000 to 1003 and 1005 to 1007 normalize the path as nginx does, so they
 match the path that Core receives. Rules 1001 to 1003 also accept a space or a
