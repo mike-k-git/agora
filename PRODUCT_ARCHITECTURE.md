@@ -34,7 +34,7 @@ every resident can see exactly what was decided and why.
 
 | Role | Description |
 |---|---|
-| **Platform operator** | Approves or rejects organization requests from a terminal, through Core's endpoints; approval makes the requester the first admin. It is not a Core user account. |
+| **Platform operator** | Approves or rejects organization requests from a terminal, through Core's endpoints; approval makes the requester the first admin. It is a Core account whose ID is listed in `SUPERUSER_USER_IDS`. |
 | **Infra operator** | Runs the server. From a terminal, recovers stuck deliveries and failed seals, and cancels a motion that couldn't run (voting never opened). Admins have no such powers. |
 | **Building admin** | Manages units, assigns owners and tenants, publishes motions (proposals and bylaws are postponed). One or more per building. |
 | **Owner** | Holds at least one unit. Votes on `OWNER_VOTING` motions. Falls back to tenant-eligible voting on `TENANT_VOTING` motions if their unit has no active tenant. |
@@ -138,10 +138,10 @@ summary.
   - "Change vote" available until close
   - "Withdraw vote" available until close
   - Countdown to close time
-- **From the closing time:** ballots are refused and the page shows
-  "Finalising results" until the seal
+- **From the closing time:** Core refuses ballots (VMS keeps no deadline)
+  and the page shows "Finalising results" until the seal
 - **After seal:** result summary, visible to every member — yes/no weights,
-  quorum met or not, final status
+  how many units voted, quorum met or not, final status
 - **Receipt:** "Download receipt" for your unit, and a link to the receipt
   check page
 - **If voting never opened** (an operational error): the page says "This
@@ -154,6 +154,8 @@ summary.
   reason)
 - A warning when a motion opened with less than 30 minutes left, offering
   to cancel it and create a new one
+- The admin role never shows how a unit voted; an admin who is also an owner
+  or tenant sees their own unit's ballot through that role
 - Current lifecycle state visible in the status badge
 
 #### Create motion (admin only)
@@ -284,16 +286,17 @@ Building directory, transparent to all residents.
 
 - Current owner and tenant
 - Voting participation history for this unit (list of motions and
-  whether the unit participated)
-- A unit can only see its own vote choice; every other account, admins
-  included, sees only "participated / did not participate"
+  whether the unit participated), visible to the unit only
+- A unit sees its own participation and choice; nobody else, admins
+  included, sees whether the unit voted, before or after the seal
 
 #### Admin extras
 
 - Add unit button
 - Edit unit: invite an owner or tenant by email (held until they
   confirm); ownership passes from one owner to the next, never back to
-  empty; a unit can be deleted only while no owner is attached
+  empty (account erasure is the exception, D11); a unit can be deleted only
+  while no owner is attached
 - All changes to the unit list (additions, removals) trigger a
   building-wide notification
 

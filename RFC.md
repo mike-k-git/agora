@@ -358,7 +358,9 @@ then creates units and assigns owner and tenant accounts.
 - Ownership and occupancy changes do not trigger building-wide
   notifications.
 - The superuser approves or rejects requests from a terminal, through Core's
-  endpoints; there is no review screen (team meeting 17/10).
+  endpoints; there is no review screen (team meeting 17/10). The superuser is
+  a Core account whose ID is listed in `SUPERUSER_USER_IDS`: from the terminal
+  it signs in and calls the review routes.
 - **Invites.** An invite names an email, a unit and a role. An address that
   already has an account is added in a holding status and confirms with a
   button in an email; while held, it has no access to the organization and is
@@ -366,10 +368,12 @@ then creates units and assigns owner and tenant accounts.
   create one; an account created from that link with exactly the invited email
   confirms the address and accepts the invite. An account with any other email
   cannot claim the invite. (#219; agreed 19/10)
-- **Units.** A unit can be deleted only while no owner is attached. A unit's
-  owner never goes back to empty: ownership passes from one owner to the next.
-  Memberships are never deleted; they end with `valid_to`, so tenure history
-  is kept.
+- **Units.** A unit can be deleted only while no owner is attached. When an
+  admin changes a unit's owner, ownership passes from one owner to the next,
+  never back to empty. Account erasure is the exception: it ends the erased
+  account's memberships (D11), and the unit is inactive until an admin assigns
+  an owner (a later change may keep it in the electorate; #224). Memberships
+  are never deleted; they end with `valid_to`, so tenure history is kept.
 - **Organization deletion** is allowed only when no motion went past `DRAFT`
   and no unit has an owner; otherwise an organization is not deleted. (19/10)
 
@@ -622,8 +626,10 @@ See Growth Opportunities.
 Notifications are stored in the `notification` table, one per recipient
 membership, and served by Core, so one created while a member was offline is
 still there later. An open page also receives new notifications, and the
-motion's status changes, live over one WebSocket channel per organization
-(#201); on reconnect the page catches up from the stored rows. The channel
+motion's status changes, live over WebSocket (#201): status changes go on a
+channel shared by the organization's members, and a personal notification
+goes only to its recipient. On reconnect the page catches up from the stored
+rows. The channel
 never carries a tally or turnout before the seal (I7). Notifications are not
 sent by email, SMS or push; Core's only emails are account mails (D18).
 (agreed 19/10)
@@ -785,15 +791,20 @@ exists or not, and are rate-limited per address. A correct password is only
 the first factor: it yields a short, restricted challenge, never a session.
 Every account uses a TOTP authenticator, with ±1 time step, replay rejection
 and 10 one-time recovery codes stored as hashes. An account that loses both
-its authenticator and its recovery codes is not recovered: the operator erases
-it (D11), and an admin invites the person again. OAuth sign-in is deferred.
+its authenticator and its recovery codes is not recovered: the infra operator
+erases it, and an admin invites the person again. That operator erasure path
+does not exist yet (D11 is self-service only); it is tracked under #219. OAuth
+sign-in is deferred.
 
 ---
 
 **D19 — Result and receipt visibility**
 
-After the seal, the result is visible to the whole organization. No route
-shows an organization admin how a unit voted. A receipt belongs to the unit:
+After the seal, the result is visible to the whole organization, including
+how many units voted. Nobody else sees whether a given unit voted, before or
+after the seal. The admin role never shows how a unit voted; a person who is
+also an owner or tenant reads their own unit's receipt through that role. A
+receipt belongs to the unit:
 every account on the unit's frozen roster can read it, and it shows the unit's
 latest live ballot, whoever cast it, because VMS records ballots per unit, not
 per account. (agreed 19/10 on #192)
