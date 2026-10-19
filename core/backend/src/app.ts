@@ -11,6 +11,7 @@ import Fastify, {
 
 import type { DatabaseHealthClient } from "./database/prisma";
 import { ApplicationError } from "./errors/application-error";
+import { getSafeErrorMetadata, safeRequestLogger } from "./middleware/log-safety";
 import {
   createRequestId,
   registerRequestIdHeader,
@@ -39,24 +40,6 @@ export interface BuildAppOptions {
   logger?: FastifyServerOptions["logger"];
 }
 
-function getErrorMetadata(error: unknown): {
-  errorCode?: string;
-  errorType: string;
-} {
-  const errorType = error instanceof Error ? error.name : typeof error;
-
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (typeof error.code === "string" || typeof error.code === "number")
-  ) {
-    return { errorCode: String(error.code), errorType };
-  }
-
-  return { errorType };
-}
-
 function sendError(
   requestId: string,
   statusCode: number,
@@ -83,7 +66,7 @@ function isInvalidJsonBody(error: unknown): boolean {
 export function buildApp(options: BuildAppOptions): FastifyInstance {
   const app = Fastify({
     genReqId: createRequestId,
-    logger: options.logger ?? true,
+    logger: safeRequestLogger(options.logger),
   });
 
   app.setValidatorCompiler(validatorCompiler);
@@ -96,7 +79,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       if (error.statusCode >= 500) {
         request.log.error(
           {
-            ...getErrorMetadata(error.cause ?? error),
+            ...getSafeErrorMetadata(error.cause ?? error),
             requestId: request.id,
           },
           error.message,
@@ -133,7 +116,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     }
 
     request.log.error(
-      { ...getErrorMetadata(error), requestId: request.id },
+      { ...getSafeErrorMetadata(error), requestId: request.id },
       "Request failed",
     );
 
