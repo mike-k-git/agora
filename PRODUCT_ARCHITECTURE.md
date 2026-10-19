@@ -34,8 +34,9 @@ every resident can see exactly what was decided and why.
 
 | Role | Description |
 |---|---|
-| **Platform operator** | Separate non-resident entity that manually approves organizations and assigns the first admin out of band until an operator interface exists. It is not a Core user account. |
-| **Building admin** | Manages units, assigns owners and tenants, publishes motions, moderates proposals, manages bylaws. One or more per building. |
+| **Platform operator** | Approves or rejects organization requests from a terminal, through Core's endpoints; approval makes the requester the first admin. It is not a Core user account. |
+| **Infra operator** | Runs the server. From a terminal, recovers stuck deliveries and failed seals, and cancels a motion that couldn't run (voting never opened). Admins have no such powers. |
+| **Building admin** | Manages units, assigns owners and tenants, publishes motions (proposals and bylaws are postponed). One or more per building. |
 | **Owner** | Holds at least one unit. Votes on `OWNER_VOTING` motions. Falls back to tenant-eligible voting on `TENANT_VOTING` motions if their unit has no active tenant. |
 | **Tenant** | Occupies a unit. Votes on `TENANT_VOTING` motions. |
 
@@ -51,7 +52,7 @@ Persistent header, visible on all authenticated pages:
 
 - **Logo / home link** — returns to Dashboard
 - **Global search bar** — lands on the Search Results page
-- **Notification bell** — shows unread count, opens notification drawer
+- **Notification bell** — shows unread count, opens notification drawer; updates live, without a reload
 - **Account menu** — profile, settings, logout
 
 ---
@@ -68,10 +69,15 @@ is behind authentication.
 **Contents:**
 
 - Email + password login form
-- Google OAuth button
-- TOTP 2FA prompt (second step if MFA is enabled on the account)
+- TOTP code, always required (2FA is mandatory; the first login asks to
+  set it up)
+- Email confirmation before the first login
+- Forgot password (reset by email)
 - Register link — self-registration creates an account; unit assignment
-  is completed by the admin afterward
+  is completed by the admin afterward. An invite link pre-fills the
+  invited email, locked; registering from it confirms the email and joins
+  the unit
+- Google OAuth sign-in is deferred
 
 ---
 
@@ -87,7 +93,7 @@ Personal overview and entry point to everything relevant today.
   (voted / not yet voted) and time remaining
 - Recent notifications (last 3–5, with link to full notification feed)
 - Open proposals with the highest net reaction score (top 3, with link
-  to Proposals page)
+  to Proposals page) — postponed with proposals
 - Quick links to all main sections
 
 ---
@@ -98,7 +104,7 @@ The primary governance surface.
 
 #### Motion list
 
-Two tabs: **Active** (status `PUBLISHED`, `OPEN`, or `SEAL_IN_PROGRESS`) and
+Two tabs: **Active** (status `PUBLISHED`, `OPEN`, or `SEAL_IN_PROGRESS`, shown as "finalising results") and
 **Past** (all closed or cancelled motions). `DRAFT` and `IN_PROGRESS` are
 admin-only preparation states.
 
@@ -123,20 +129,31 @@ summary.
 - Quorum threshold and participation requirement
 - Voting window (open → close timestamps)
 - If the motion affects a clause: original clause text and proposed new
-  wording shown side by side
-- Attached file (if any), downloadable
+  wording shown side by side — postponed with bylaws
+- Attached file (if any), downloadable — stretch
 - **Voting panel** (visible only during `OPEN` state, only to eligible
   units):
   - YES / NO buttons
   - Current selection highlighted if the unit has already voted
   - "Change vote" available until close
+  - "Withdraw vote" available until close
   - Countdown to close time
-- **After seal:** result summary — yes/no weights, quorum met or not, final status
+- **From the closing time:** ballots are refused and the page shows
+  "Finalising results" until the seal
+- **After seal:** result summary, visible to every member — yes/no weights,
+  quorum met or not, final status
+- **Receipt:** "Download receipt" for your unit, and a link to the receipt
+  check page
+- **If voting never opened** (an operational error): the page says "This
+  vote couldn't take place for a technical reason"; no result is shown
 
 **Admin extras:**
 
-- Cancel motion button (available in `PUBLISHED` or `OPEN`; requires
-  confirmation and a mandatory cancellation reason)
+- Cancel motion button (available in `PUBLISHED` or `OPEN`, only before
+  the closing time; requires confirmation and a mandatory cancellation
+  reason)
+- A warning when a motion opened with less than 30 minutes left, offering
+  to cancel it and create a new one
 - Current lifecycle state visible in the status badge
 
 #### Create motion (admin only)
@@ -151,10 +168,10 @@ Form fields:
 - Passing threshold (percentage)
 - Scheduled publish date/time
 - Scheduled open date/time
-- Scheduled close date/time
+- Scheduled close date/time — at least 30 minutes after opening
 - Clause reference (optional): select an existing clause, paste
-  proposed new wording
-- File attachment (optional)
+  proposed new wording — postponed with bylaws
+- File attachment (optional) — stretch
 
 Actions:
 
@@ -169,6 +186,9 @@ motion must be cancelled and a new one created.
 ---
 
 ### Bylaws
+
+**Status (17/10): postponed.** Outside the evaluation scope; this section
+stays as the design if bylaws come back.
 
 The living rulebook of the building.
 
@@ -203,6 +223,9 @@ No clause becomes active without explicit admin confirmation.
 ---
 
 ### Proposals
+
+**Status (17/10): postponed.** Outside the evaluation scope; this section
+stays as the design if proposals come back.
 
 Democratic pressure and idea submission before things become formal
 motions.
@@ -262,20 +285,24 @@ Building directory, transparent to all residents.
 - Current owner and tenant
 - Voting participation history for this unit (list of motions and
   whether the unit participated)
-- A unit can only see its own vote choice; other units see only
-  "participated / did not participate"
+- A unit can only see its own vote choice; every other account, admins
+  included, sees only "participated / did not participate"
 
 #### Admin extras
 
 - Add unit button
-- Edit unit: assign or change owner account, assign or change tenant
-  account, deactivate unit
+- Edit unit: invite an owner or tenant by email (held until they
+  confirm); ownership passes from one owner to the next, never back to
+  empty; a unit can be deleted only while no owner is attached
 - All changes to the unit list (additions, removals) trigger a
   building-wide notification
 
 ---
 
 ### Ask Agora (RAG chat)
+
+**Status (17/10): dropped** for the evaluation: with bylaws postponed, there
+is nothing to read.
 
 Residents can ask natural language questions about the bylaws and
 building history.
@@ -311,12 +338,12 @@ Unified results for the global header search.
 
 - Search bar pre-filled with the current query
 - Results in a single ranked list; each item clearly labelled with a
-  type badge: `Bylaw` / `Motion` / `Resident`
+  type badge: `Motion` / `Resident` (`Bylaw` is postponed with bylaws)
 - Clicking a result navigates to the relevant detail page
 - Empty state with suggestions if no results found
 
-Searches across: clause text, motion titles and descriptions, resident
-names and unit identifiers.
+Searches across: motion titles and descriptions, resident names and unit
+identifiers (clause text is postponed with bylaws).
 
 ---
 
@@ -329,6 +356,8 @@ Full notification history for this unit.
 - Chronological list of all notifications
 - Read / unread state; unread count shown on the bell icon in the header
 - Each notification links to the relevant page
+- New notifications appear live (WebSocket); missed ones are there after
+  reconnecting
 
 **Notification types:**
 
@@ -338,7 +367,7 @@ Full notification history for this unit.
 | Voting opens | Motion transitions to `OPEN` | All eligible units |
 | Voting closing soon | 1 day / 1 hour / 30 min before close | All eligible units that have not yet voted |
 | Motion result | Motion sealed | All units in the building |
-| Proposal archived | Admin archives a proposal | All units in the building |
+| Proposal archived (postponed) | Admin archives a proposal | All units in the building |
 | Unit list changed | Admin adds or removes a unit | All currently active units |
 
 ---
@@ -349,9 +378,10 @@ Personal account management.
 
 **Contents:**
 
-- Display name and email (email read-only if account uses OAuth)
+- Display name and email
 - Change password
-- TOTP 2FA setup / disable
+- TOTP 2FA setup and recovery codes (2FA can't be disabled)
+- Export my data (GDPR)
 - **GDPR — Delete Core account:** confirms the current password and immediately
   erases Core credentials and pseudonymizes the retained account. Password
   step-up supports password-backed accounts; provider reauthentication must be
@@ -394,8 +424,7 @@ Admins see all resident pages with additional controls surfaced inline
 - Open motions count
 - Recent admin action log (unit added, motion published, proposal
   archived)
-- `SEAL_FAILED` alert banner if any motion is in that state, with a
-  retry seal button
+- `SEAL_FAILED` alert banner if any motion is in that state
 
 ### Seal failure recovery
 
@@ -403,6 +432,7 @@ If a motion enters `SEAL_FAILED` state:
 
 - Alert banner appears on the admin home page and on the motion detail
   page
-- "Retry seal" button triggers a manual re-seal attempt
+- The infra operator resumes the seal from a terminal; admins have no
+  retry button
 - The tally is always recomputable from `ballot_event` rows regardless
   of on-chain anchor status
