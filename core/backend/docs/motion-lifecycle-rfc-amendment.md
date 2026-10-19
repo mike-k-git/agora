@@ -28,6 +28,15 @@ InfraOperator procedure cancels these motions; it is not ordinary admin authorit
 and is not automatic cancellation. Exact replay of an earlier genuine pre-close
 confirmation does not reclassify a motion as never opened.
 
+First confirmation exactly at `closesAt` is also too late, as agreed on #192.
+The InfraOperator uses a new audited recovery-CLI command with a request ID,
+reason code and expected-state fence. Late-opened motions use normal CANCEL
+delivery; never-prepared motions cancel locally. Completion uses the existing
+`CANCELLED_BY_ADMIN` enum (a legacy name), without fabricating an admin identity
+or rewriting the immutable admin request fields. Core proposes a NULL journal
+actor; the separate audit supplies trusted execution identity and attribution.
+These mechanisms are specified direction, not implemented CLI capabilities.
+
 For a normally opened motion, at close Core ends voting independently of the
 scheduler and presents finalising results until validated result evidence is
 available. The close transaction journals `OPEN -> SEAL_IN_PROGRESS` and enqueues
@@ -86,17 +95,19 @@ never-opened technical error with no SEAL/result and explicit operator cancellat
 not proof of a failed anchor. Voting remains unavailable; the same accepted
 operation/evidence is resumed after repair.
 
-## Decisions needed before shared-RFC merge / implementation
+## Agreed decisions and remaining implementation review
 
-1. First-confirmation equality at close and the persisted clock/evidence rule.
-   Propose treating equality as too late; do not substitute receipt replay time.
-2. Late/never-prepared operational evidence and cancellation terminal mapping:
-   reuse a legacy cancellation state with precise semantics or define another
-   reviewed representation, without inventing a Core-user actor for InfraOperator.
-3. Operator identity/reason audit schema and I1-compatible attribution, including
-   a never-prepared local cancellation versus prepared remote uncertainty.
-4. Publication notice sequencing belongs to #168/#169/#194; the existing D1
-   eligible-unit wording must eventually match agreed per-membership persistence.
+1. Equality and terminal mapping are agreed above. The persisted confirmation
+   evidence/clock predicate remains implementation review; do not substitute
+   replay/dispatch time or backdate evidence.
+2. Specify operational-condition evidence, CLI expected-state fence, audit/intent
+   schema and reason codes, preserving all older remote-attempt safeguards.
+3. Review Core's proposed NULL journal attribution and separate execution audit;
+   no new Core-user identity or mutable admin-request exception is introduced.
+4. Publication stores per-eligible-membership notice rows atomically now; list,
+   read state and push are later #194/#201 consumers. Shared organisation events
+   contain only data every member may see; personal notices stay recipient-only.
+   The D1 publication wording should say eligible memberships, not eligible units.
 
 Do not copy this draft into the RFC as a claim that those recovery mechanisms or
 new state transitions already exist. No changes to D11/lost-factor erasure,

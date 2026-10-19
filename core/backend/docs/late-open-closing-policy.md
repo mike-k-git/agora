@@ -56,9 +56,9 @@ introduced. Notifications remain required later under #194/#201.
 The earlier two-update `PUBLISHED -> OPEN -> SEAL_IN_PROGRESS` late-success
 proposal is withdrawn. Do not implement it from the original #192 request.
 
-The exact equality rule and durable confirmation-time predicate must be agreed
-in the implementation contract. Conservative proposal: a first confirmation at
-`closesAt` is too late because it leaves no live voting interval. Use actual
+Eduardo confirms equality is too late: first confirmation at `closesAt` leaves
+no live voting interval. The durable confirmation-time predicate still requires
+implementation review. Use actual
 database-clock evidence after lock waits, not provider response time, a client
 clock, dispatch time or an invented/backdated journal row. Distinguish a genuine
 earlier confirmation from an overdue first observation. Existing fields alone
@@ -93,7 +93,7 @@ guard; never use the new operator direction as permission to bypass it.
   intent cannot permanently block accepted finalisation. Do not mark rejection
   delivered, clear metadata, or infer success from enum rank/creation time.
 
-### New operator-cancellation boundary still requiring implementation agreement
+### Agreed operator-cancellation direction; implementation pending
 
 Product permits InfraOperator cancellation of never-opened technical failures
 after the deadline, not ordinary admin cancellation and not automatic CANCEL.
@@ -102,8 +102,19 @@ cancellation metadata requires an actual Core-user request actor while PUBLISHED
 OPEN; an InfraOperator is not that actor. Do not invent a user UUID, overwrite
 metadata, backdate a request or weaken I1 to make the operation fit.
 
-Agree actor authentication/execution identity, append-only reason/audit evidence,
-fencing/idempotency, terminal-state mapping and journal attribution under I1/D1.
+Eduardo selected a new audited command in the existing recovery CLI pattern:
+request ID, reason code, expected-state fence and immutable audit record. The
+terminal mapping is existing `CANCELLED_BY_ADMIN` (legacy enum name), with no
+fake admin user, new frontend status or rewriting of admin request fields.
+For a late-opened provider motion, enqueue CANCEL for normal fenced delivery;
+for never-prepared expiry, complete locally. This does not make the current CLI
+or workers capable of either operation yet.
+
+Core's proposed journal attribution is explicit NULL for both CLI-local and
+worker-driven completion; the CLI audit carries trusted InfraOperator execution
+identity, reason and request ID. Do not put that identity into the Core-user FK.
+The audit/intent-to-motion link, expected-state contract and commit fences still
+require schema/implementation review under I1/D1.
 Separate never-prepared local completion from remote cancellation. Retain original
 OPEN proof and attempt history. Contradictory commands/provider sealing require
 inspection/reconciliation, not a forced CANCEL or invented outcome.
@@ -169,8 +180,13 @@ lock to an existing command-only claim path.
   OPEN followed by insufficient funds, and provider sealing conflicts.
 - SEAL replay/response loss, pre/post-sealing 503 failures, saved receipt followed
   by failed tally/crash, concurrent finalisation and audited operator recovery.
-- No admin choice/other-unit receipt/early-turnout disclosure. The dual-role
-  admin/resident capability boundary still needs explicit frontend/Core agreement.
+- No admin-view choice or other-unit receipt disclosure. Eduardo confirms that
+  a person with admin plus resident rights can use their separate frozen-unit
+  resident receipt authority. Core/BFF role-context enforcement remains reviewed
+  implementation work, not trust in a client-supplied panel flag.
+- No route publishes another unit's participation, before or after seal. Only
+  accepted post-seal aggregate participation is public; personal notifications
+  are recipient-filtered, not broadcast to every organisation subscriber.
 - D1/D17, R1 and glossary amendments reviewed with #184/#220; public presentation
   and persistence transitions reviewed before activation. Provider-first fixtures
   #211/#212/#214 and deployment/clock/#205 gates remain.
