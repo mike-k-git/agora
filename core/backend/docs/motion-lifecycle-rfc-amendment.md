@@ -1,6 +1,6 @@
 # Proposed D1/D17 alignment text — for #184/#192 review
 
-**Draft text, not an amendment to the shared RFC.** Read with
+**Decided 19/10, not built yet — draft for the shared RFC after #220 merges.** Read with
 `late-open-closing-policy.md`. Reflects Eduardo/Mikhail's October 19 decisions.
 #220 deliberately leaves D1/D17 to Core's draft. Runtime acceptance is separate.
 
@@ -21,8 +21,8 @@ An OPEN first confirmed before close uses the remaining window. If less than
 intent and create another motion. This is not an automatic reschedule/cancel.
 
 An OPEN first confirmed after close is an operational error, not a completed
-vote. Core records the verified receipt, shows that voting could not take place,
-and sends no SEAL or result. A motion expired before roster preparation follows
+vote. Core records the verified receipt and sends no SEAL or result. A motion
+expired before roster preparation follows
 the same operational-error direction without inventing a late roster. An audited
 InfraOperator procedure cancels these motions; it is not ordinary admin authority
 and is not automatic cancellation. Exact replay of an earlier genuine pre-close
@@ -36,6 +36,8 @@ delivery; never-prepared motions cancel locally. Completion uses the existing
 or rewriting the immutable admin request fields. Core proposes a NULL journal
 actor; the separate audit supplies trusted execution identity and attribution.
 These mechanisms are specified direction, not implemented CLI capabilities.
+After cancellation the UI uses the ordinary cancelled display with no result;
+no special technical-failure label or new DTO field is required.
 
 For a normally opened motion, at close Core ends voting independently of the
 scheduler and presents finalising results until validated result evidence is
@@ -112,3 +114,8 @@ operation/evidence is resumed after repair.
 Do not copy this draft into the RFC as a claim that those recovery mechanisms or
 new state transitions already exist. No changes to D11/lost-factor erasure,
 receipt dual-role privacy or shared code are implied by this closing amendment.
+
+#220 must merge before the shared-RFC patch to avoid overlapping edits. Preserve
+the "decided 19/10, not built yet" status in D1/D17/R1 when that patch is submitted.
+#224 is deferred beyond evaluation: this amendment does not change D11 membership
+ending, future roster eligibility or existing frozen electorates/proofs.

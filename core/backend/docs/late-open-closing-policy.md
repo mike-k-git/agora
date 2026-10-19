@@ -39,8 +39,10 @@ introduced. Notifications remain required later under #194/#201.
   the browser. Pending or operator-blocked closing never reopens voting.
 - A normal motion is shown as finalising after close. SEAL 200 is an anchor
   receipt, not the validated outcome; results appear only after accepted tally
-  evidence is persisted. A motion that never opened uses the technical-failure
-  presentation instead, not an endless finalising label or a fabricated result.
+  evidence is persisted. After operator cancellation, a motion that never opened
+  uses the ordinary cancelled display with no result. No special label or new DTO
+  field is needed. Internal failure evidence remains operational, not a reason
+  to fabricate a result or retain finalising after cancellation.
 
 ## 2. First OPEN confirmation and late outcomes
 
@@ -49,8 +51,8 @@ introduced. Notifications remain required later under #194/#201.
 | First confirmed OPEN before close | Make OPEN available only for the remaining live window. If less than 30 minutes remain, warn the admin; do not extend the window. Admin may cancel before close and before SEAL intent, or create a replacement motion. |
 | Confirmed before close; now due; no CANCEL intent | Atomically journal `OPEN -> SEAL_IN_PROGRESS` and enqueue one SEAL. |
 | Unresolved prepared OPEN when close arrives | No parked SEAL. Preserve the original roster/command/attempt uncertainty and discoverable operational condition. Record any later verified success; do not freeze a replacement roster or manufacture a result. |
-| First OPEN confirmation after close | Persist the verified receipt under the current fence, retain a non-votable operational-error condition and stop the normal opening/result path. No automatic SEAL or result. InfraOperator cancellation follows an explicitly reviewed recovery procedure. |
-| Expired before any roster/OPEN preparation | Do not fabricate a late roster, result, no-quorum decision or admin request. Expose a technical failure and an operator-required local cancellation path. |
+| First OPEN confirmation after close | Persist the verified receipt under the current fence, retain a non-votable operational-error condition and stop the normal opening/result path. No automatic SEAL or result. After InfraOperator cancellation, show ordinary cancellation with no result. |
+| Expired before any roster/OPEN preparation | Do not fabricate a late roster, result, no-quorum decision or admin request. Retain operator-required local cancellation; after completion show ordinary cancellation, without a special label/DTO. |
 | Exact replay of an OPEN already confirmed before close | Preserve the original confirmation/history. Response arrival after close alone does not reclassify the motion as never-opened or suppress its legitimate closing/results. |
 
 The earlier two-update `PUBLISHED -> OPEN -> SEAL_IN_PROGRESS` late-success
@@ -190,6 +192,13 @@ lock to an existing command-only claim path.
 - D1/D17, R1 and glossary amendments reviewed with #184/#220; public presentation
   and persistence transitions reviewed before activation. Provider-first fixtures
   #211/#212/#214 and deployment/clock/#205 gates remain.
+
+Eduardo requests landing shared D1/D17/R1 text after #220 merges, marked
+"decided 19/10, not built yet", without waiting for runtime implementation.
+#220 is still unmerged at this update; no shared amendment has landed.
+#224's erased-owner electorate change is deferred beyond evaluation. Existing
+D11 ends memberships; if no active owner remains, the unit is inactive for future
+rosters. An already-frozen electorate and its proofs stay unchanged.
 
 No new application tests establish this policy: it is unimplemented. Existing
 #210 scheduled preparation and #191 ballot admission remain disabled candidates;
