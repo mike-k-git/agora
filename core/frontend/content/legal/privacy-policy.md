@@ -4,48 +4,55 @@ Version: 2026-10-20
 
 Agora is a student project of 42 Berlin: a prototype for running votes in residential buildings. This version covers the prototype as it runs for the team and for the 42 evaluation, with test accounts and test data. It will be rewritten before the service opens to the public.
 
+Parts of Agora are still being built. Anything marked "(not active yet)" describes how it will work once it is switched on; until then it doesn't happen.
+
 ## Who is responsible
 
 The Agora team: Eduardo, Mikhail, Matthias and Oleksandr, students at 42 Berlin.
 
 Contact for anything about your data: contact@agora.example
 
-## Please don't enter real personal data
+## Use made-up data only
 
-This prototype is meant to be used with test data. Use an email address you are comfortable sharing with the team, and don't enter anyone else's personal data. The team may delete or reset all data at any time, without notice.
+This prototype may only hold test data. Use a made-up name and email address (for example `alice@agora.example`), and don't enter real personal data, yours or anyone else's. Accounts for real people open only with a public version of Agora, under a new version of this policy. The team may delete or reset all data at any time, without notice.
 
 ## What we store, and why
 
 | What | Why | How long |
 | --- | --- | --- |
-| Your email address | To sign you in, and to send account emails (confirmation, password reset, invitations, data requests) | Until you delete your account |
-| Your name, if you add one | To show who you are to the members of your building | Until you delete your account or change it |
+| Your email address | To sign you in, and to send account emails: confirmation, password reset, invitations, data requests (not active yet) | Until you delete your account |
+| Your name, if you add one (not active yet) | To show who you are to the members of your building | Until you delete your account or change it |
 | Your password | Stored only as a salted hash (Argon2id); nobody, including the team, can read it | Until you delete your account or change it |
-| Your second-factor secret and recovery codes | For two-factor sign-in; the recovery codes are stored only as hashes | Until you delete your account |
+| Your second-factor secret and recovery codes (not active yet) | For two-factor sign-in; the recovery codes are stored only as hashes | Until you delete your account |
 | Your sessions | To keep you signed in | 60 minutes without activity in the browser; at most 30 days in total |
 | Your memberships: building, unit, role (owner or tenant), start and end dates | To decide what you may see and on which motions your unit may vote | Kept as the building's history (see "Deleting your account") |
-| Invitations sent to you: your email, the unit and the role | To let you join a building | Until used, revoked or expired (7 days) |
-| Requests to create an organisation: its name and address | To let the platform operator approve them | Kept as the organisation's history |
-| Motions, their status history and results | The building's record of what was decided | Kept as the building's history |
-| Your unit's ballots (see "About your vote") | To count the vote and give your unit a receipt | Kept as the building's history |
-| Technical logs of requests: time, address, URL, response | To keep the service running and secure | 14 days |
+| Invitations sent to you: your email, the unit and the role | To let you join a building; an invitation can be used for 7 days | Kept as the building's history, marked as used, revoked or expired |
+| Requests to create an organisation: its name and address | To let the platform operator approve them | Kept as the organisation's history, until the person who asked deletes their account |
+| Motions, their status history and results (not active yet) | The building's record of what was decided | Kept as the building's history |
+| Your unit's ballots (see "About your vote") (not active yet) | To count the vote and give your unit a receipt | Kept as the building's history |
+| Technical logs of requests: time, address, URL, response | To keep the service running and secure | 14 days (not active yet); until then, as long as the test environment runs |
 
 We never sell your data, show you advertising, or use analytics or tracking tools.
 
 ## About your vote
 
+Voting is not active yet; this is how it will work.
+
 - **Votes belong to units, not to people.** A unit's ballot records the unit, the choice, its weight and a random value; it doesn't record which person of the unit cast it. If several people may vote for a unit, the latest ballot counts.
 - **Before the seal, nobody sees a tally.** Results appear only after the motion is sealed, and then to every member of the building.
-- **No admin sees how a unit voted.** The building's admins see who took part, not what anyone chose.
+- **The admin role never shows how a unit voted.** If you are an admin and also an owner or tenant, your owner or tenant role shows your own unit's receipt; your admin role shows nobody's choice.
+- **Nobody else sees whether your unit voted.** After the seal, the result shows only how many units voted.
 - **Your receipt** shows your unit's latest ballot and lets anyone on the unit check that it was counted in the final result.
 - **What is public, and permanent.** When a vote opens and when it is sealed, a digital fingerprint (a hash) of the list of eligible units, of the ballots and of the result is written to a public blockchain (a local test chain during development, the Avalanche Fuji test network otherwise). These fingerprints contain no names, emails or choices, and they can't be removed. They let anyone check later that the recorded result wasn't changed.
 - **What we can technically see.** The vote is counted on our server, which stores each unit's choice. The team, who run the server, could technically read it there; nothing in the application shows it to anyone. The blockchain proves that the result wasn't changed after the seal; it doesn't prove that the people running the server behaved honestly before it.
 
 ## Deleting your account
 
-You can delete your account at any time from your settings, after confirming your password. We then remove your email address, name, password, second-factor secret, sessions and admin rights at once, and end your memberships. What stays, without your name or email: an internal account number, the dates of your memberships, and your unit's votes, because they belong to the unit and to the building's record. A record that your account was deleted is also kept, so that a delayed or restored copy of the data can't bring your identity back.
+You can delete your account at any time, after confirming your password; the button in your settings is (not active yet). We then remove your email address, name, password, second-factor secret, sessions and admin rights at once, and end your memberships. The vote engine removes its own link to your account shortly after.
 
-You can also download a copy of your data from your settings.
+What stays: an internal account number, the dates of your memberships, and your unit's votes, because they belong to the unit and to the building's record. These no longer name you, but together with your building and unit they may still identify you, so they remain personal data. A record that your account was deleted is also kept, so that a delayed or restored copy of the data can't bring your identity back. Deleting your account doesn't remove what was already written to technical logs.
+
+You can also download a copy of your data from your settings (not active yet).
 
 ## Your rights
 

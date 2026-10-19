@@ -6,7 +6,9 @@ These terms apply when you use Agora. By creating an account you accept them, to
 
 ## What Agora is
 
-Agora is a student project of 42 Berlin, built by Eduardo, Mikhail, Matthias and Oleksandr: a prototype for running votes in residential buildings. It runs for the team and for the 42 evaluation, with test accounts and test data.
+Agora is a student project of 42 Berlin, built by Eduardo, Mikhail, Matthias and Oleksandr: a prototype for running votes in residential buildings. It runs for the team and for the 42 evaluation, with test accounts and test data. Use a made-up name and email address only; don't enter real personal data.
+
+Parts of Agora are still being built. Anything marked "(not active yet)" describes how it will work once it is switched on.
 
 **It is a prototype, not a service.** It may change, stop working or be switched off at any time. The team may delete or reset all data at any time, without notice. There is no guarantee that it works, that it is available, or that data is kept.
 
@@ -14,20 +16,23 @@ Agora is a student project of 42 Berlin, built by Eduardo, Mikhail, Matthias and
 
 ## Who may use it
 
-You must be at least 16 years old. Create one account for yourself only, with an email address you control.
+You must be at least 16 years old. Create one account for yourself only.
 
 ## Your account
 
-- Keep your password, your authenticator app and your recovery codes to yourself. Two-factor sign-in is required for every account.
-- If you lose both your authenticator and your recovery codes, the account can't be recovered: it is deleted, and an admin of your building can invite you again.
-- You can delete your account at any time from your settings; the Privacy Policy explains what stays.
+- Keep your password to yourself. Two-factor sign-in, with an authenticator app and recovery codes, will be required for every account (not active yet).
+- If you lose both your authenticator and your recovery codes, the account can't be recovered: the team deletes it, and an admin of your building can invite you again (not active yet).
+- You can delete your account at any time; the Privacy Policy explains what stays.
 
 ## Organisations, units and invitations
 
 - Anyone with an account may ask for an organisation (a building). The platform operator decides whether to approve it; the person who asked becomes its first admin.
-- Admins add units and invite owners and tenants by email. An invitation is for one email address: only an account with exactly that address can accept it. Until you accept it, you have no access to the building and can't vote.
+- Admins add units and invite owners and tenants. Today the admin passes the invitation link on; sending it by email is (not active yet).
+- An invitation is for one email address: only an account with exactly that address can accept it, and until you accept it you have no access to the building and can't vote (not active yet).
 
 ## Voting
+
+Voting is not active yet; these rules apply once it is.
 
 - Votes belong to units. Anyone allowed to vote for a unit may cast, change or withdraw the unit's ballot while the motion is open; the latest ballot counts.
 - A motion opens and closes at its scheduled times; ballots sent after the closing time are refused. An admin may cancel a motion only before its closing time.
