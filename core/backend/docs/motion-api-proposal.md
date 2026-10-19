@@ -93,6 +93,27 @@ Dates are UTC ISO strings converted to domain Dates; excess ratio precision is
 rejected. Stored incomplete/invalid metadata yields a sanitized error rather than
 inventing timestamps, rounding rules or pretending it is a complete motion.
 
+### Implemented candidate delta — #188 scheduled minimum
+
+New draft writes now require at least 30 scheduled voting minutes; equality
+passes, 29:59.999 fails, and longer windows remain allowed. The rule is enforced
+both in domain/repository validation and before candidate HTTP persistence.
+It does not consult the current clock, extend dates, create a reading delay or
+promise 30 usable minutes after OPEN confirmation. Existing shorter-window
+metadata remains readable and is not rewritten.
+
+HTTP retains the existing UTC timestamp syntax/conversion rather than introducing
+an unaccepted millisecond-only restriction. Before Date conversion, decimal tails
+beyond milliseconds are compared exactly at the minimum boundary, so a slightly
+shorter interval cannot round/truncate into an accepted 30 minutes. Stored/returned
+Date precision remains milliseconds, as in the original candidate.
+
+No PATCH/publication implementation or runtime registration is added here.
+Those future writers must validate their full merged/stored window too; this
+does not select editor concurrency, DTO/paging or optimistic-lock semantics.
+#224's changed erased-owner electorate is deferred beyond evaluation; existing
+D11 erasure/freeze behaviour remains. Auth improvements under #219 are parallel.
+
 Proposed input errors: `400` for invalid dates, ordering, text, ratio encoding,
 unknown fields or unsupported input; `401` for missing/invalid account authority;
 `404` for an inaccessible organization/motion; existing retryable lifecycle

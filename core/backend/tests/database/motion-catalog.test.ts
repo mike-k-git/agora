@@ -75,6 +75,56 @@ test("candidate HTTP routes create a real draft and enforce scoped reads through
   });
 });
 
+test("repository and HTTP reject short new windows atomically and persist the exact minimum without side effects", async () => {
+  await withFixture(async ({ database, organizationId, adminId }) => {
+    const context = await routeContext(database);
+    const fields = draft(organizationId);
+    const shortClose = new Date(fields.opensAt.getTime() + 1_799_999);
+    await assert.rejects(context.repository.createDraft(adminId, { ...fields, closesAt: shortClose }), InvalidMotionDraftError);
+    assert.equal(await database.prisma.motion.count({ where: { organizationId } }), 0);
+    const app = buildMotionCatalogTestApp(context.auth, context.repository, { database });
+    try {
+      const headers = await context.headers(adminId);
+      const invalid = await app.inject({ method: "POST", url: "/motions", headers, payload: {
+        ...fields, opensAt: "2026-11-01T12:00:00.0001Z", closesAt: "2026-11-01T12:30:00.0000Z",
+      } });
+      assert.equal(invalid.statusCode, 400);
+      assert.equal(await database.prisma.motion.count({ where: { organizationId } }), 0);
+      const exactClose = new Date(fields.opensAt.getTime() + 1_800_000);
+      const response = await app.inject({ method: "POST", url: "/motions", headers, payload: {
+        ...fields, opensAt: fields.opensAt.toISOString(), closesAt: exactClose.toISOString(),
+      } });
+      assert.equal(response.statusCode, 201);
+      const id = response.json<{ id: string }>().id;
+      const stored = await database.prisma.motion.findUniqueOrThrow({ where: { id } });
+      assert.equal(stored.status, "DRAFT");
+      assert.equal(stored.opensAt!.getTime(), fields.opensAt.getTime());
+      assert.equal(stored.closesAt!.getTime(), exactClose.getTime());
+      assert.equal(await database.prisma.motionStatusTransition.count({ where: { motionId: id } }), 0);
+      assert.equal(await database.prisma.motionCommand.count({ where: { motionId: id } }), 0);
+      assert.equal(await database.prisma.motionRosterSnapshot.count({ where: { motionId: id } }), 0);
+    } finally { await app.close(); }
+  });
+});
+
+test("existing short-window drafts remain readable and unchanged through real database metadata reads", async () => {
+  await withFixture(async ({ database, organizationId, adminId }) => {
+    const context = await routeContext(database);
+    const created = await context.repository.createDraft(adminId, draft(organizationId));
+    assert.ok(created !== null);
+    // Owner fixture only: model pre-rule legacy data, not a supported new write.
+    const closesAt = new Date(created.opensAt!.getTime() + 60_000);
+    await database.prisma.motion.update({ where: { id: created.id }, data: { closesAt } });
+    const app = buildMotionCatalogTestApp(context.auth, context.repository, { database });
+    try {
+      const response = await app.inject({ method: "GET", url: `/motions/${created.id}`, headers: await context.headers(adminId) });
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.json().closesAt, closesAt.toISOString());
+      assert.equal((await database.prisma.motion.findUniqueOrThrow({ where: { id: created.id } })).closesAt!.getTime(), closesAt.getTime());
+    } finally { await app.close(); }
+  });
+});
+
 test("candidate HTTP reads reject future/ended membership and never open a due published fixture", async () => {
   await withFixture(async ({ database, organizationId, adminId, memberId, futureId, endedId, erasedId }) => {
     const context = await routeContext(database);

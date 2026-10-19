@@ -5,6 +5,7 @@ import { createAuthenticate } from "../auth/authenticate";
 import type { AuthService } from "../auth/service";
 import { motionMetadataSchema, motionRatioSchema, serializeMotionMetadata } from "./catalog-metadata";
 import type { MotionCatalogService } from "./catalog-service";
+import { hasMinimumUtcVotingWindow } from "./voting-window";
 
 const id = z.uuid().transform((value) => value.toLowerCase());
 const detailError = z.object({ detail: z.string() }).strict();
@@ -16,7 +17,7 @@ const body = z.object({
   quorumThreshold: motionRatioSchema,
   passingThreshold: motionRatioSchema.refine((value) => value !== "0.0000"),
   opensAt: z.iso.datetime(), closesAt: z.iso.datetime(),
-}).strict().refine((value) => new Date(value.closesAt) > new Date(value.opensAt));
+}).strict().refine((value) => hasMinimumUtcVotingWindow(value.opensAt, value.closesAt));
 
 interface MotionCatalogRouteOptions { auth: AuthService; motions: MotionCatalogService }
 
@@ -30,7 +31,7 @@ export const motionCatalogRoutes: FastifyPluginAsyncZod<MotionCatalogRouteOption
     preHandler: authenticate,
     schema: {
       operationId: "createCoreMotionDraft", summary: "Create an ordinary motion draft",
-      description: "Creates DRAFT only for an active organization administrator; no publication, snapshot or VMS dispatch.",
+      description: "Creates DRAFT only for an active organization administrator, with at least 30 scheduled voting minutes; no publication, snapshot or VMS dispatch.",
       tags: ["Motions"], security: [{ CoreAccessToken: [] }], body,
       response: { 201: motionMetadataSchema, 400: detailError, 401: detailError, 404: detailError, 503: detailError },
     },

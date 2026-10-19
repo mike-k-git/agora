@@ -39,3 +39,18 @@ test("draft validation rejects invalid text, references, time ordering and calle
     assert.throws(() => validateMotionDraft(invalid), InvalidMotionDraftError);
   }
 });
+
+test("draft validation enforces exactly 30 scheduled minutes without moving dates or consulting now", () => {
+  for (const duration of [0, -1, 1, 1_799_999]) {
+    assert.throws(() => validateMotionDraft({ ...input, closesAt: new Date(input.opensAt.getTime() + duration) }), InvalidMotionDraftError);
+  }
+  for (const opensAt of [new Date("2000-01-01T00:00:00.999Z"), input.opensAt]) {
+    for (const duration of [1_800_000, 1_800_001, 86_400_000]) {
+      const closesAt = new Date(opensAt.getTime() + duration);
+      const prepared = validateMotionDraft({ ...input, opensAt, closesAt });
+      assert.equal(prepared.opensAt.getTime(), opensAt.getTime());
+      assert.equal(prepared.closesAt.getTime(), closesAt.getTime());
+      assert.equal(opensAt.getTime() + duration, closesAt.getTime());
+    }
+  }
+});

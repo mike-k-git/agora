@@ -139,6 +139,48 @@ test("draft HTTP rejects legacy aliases, server fields, profiles and ambiguous i
   });
 });
 
+test("draft HTTP enforces the exact scheduled minimum before writes, including sub-millisecond boundary input", async () => {
+  await withApp(async ({ app, calls, rows, headers }) => {
+    for (const [opensAt, closesAt] of [
+      ["2026-11-01T12:00:00.000Z", "2026-11-01T12:29:59.999Z"],
+      ["2026-11-01T12:00:00.0001Z", "2026-11-01T12:30:00.0000Z"],
+      ["2026-11-01T12:00:00.999999Z", "2026-11-01T12:30:00.999998Z"],
+      ["2026-11-01T12:00:00.0000000000000000001Z", "2026-11-01T12:30:00Z"],
+    ]) {
+      const response = await app.inject({ method: "POST", url: "/motions", headers: await headers(), payload: { ...input, opensAt, closesAt } });
+      assert.equal(response.statusCode, 400);
+      assert.equal(response.headers["cache-control"], "no-store");
+      assert.deepEqual(response.json(), { detail: "The request contains invalid input." });
+    }
+    assert.equal(calls.length, 0); assert.equal(rows.length, 0);
+    for (const [opensAt, closesAt] of [
+      ["2026-11-01T12:00:00Z", "2026-11-01T12:30:00Z"],
+      ["2026-11-01T12:00:00.999Z", "2026-11-01T12:30:00.999Z"],
+      ["2026-11-01T12:00:00.0001Z", "2026-11-01T12:30:00.000100Z"],
+      ["2026-11-01T12:00:00.0001Z", "2026-11-01T12:30:00.0002Z"],
+      ["2000-01-01T23:45:00.000Z", "2000-01-02T00:15:00.001Z"],
+    ]) {
+      const response = await app.inject({ method: "POST", url: "/motions", headers: await headers(), payload: { ...input, opensAt, closesAt } });
+      assert.equal(response.statusCode, 201);
+      assert.equal(response.json().opensAt, new Date(opensAt!).toISOString());
+      assert.equal(response.json().closesAt, new Date(closesAt!).toISOString());
+    }
+    assert.equal(calls.length, 5); assert.equal(rows.length, 5);
+  });
+});
+
+test("motion reads preserve legacy short-window metadata without applying a new write rule", async () => {
+  await withApp(async ({ app, rows, headers }) => {
+    const legacy = record({ closesAt: new Date(new Date(input.opensAt).getTime() + 60_000) });
+    rows.push(legacy);
+    const response = await app.inject({ method: "GET", url: `/motions/${legacy.id}`, headers: await headers() });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().closesAt, legacy.closesAt!.toISOString());
+    const list = await app.inject({ method: "GET", url: `/motions?organizationId=${organizationId}&scope=drafts`, headers: await headers() });
+    assert.deepEqual(list.json(), [response.json()]);
+  });
+});
+
 test("motion HTTP listing requires explicit scope context and applies bounded lifecycle partitions", async () => {
   await withApp(async ({ app, rows, calls, headers }) => {
     for (const status of ["DRAFT", "IN_PROGRESS", "PUBLISHED", "OPEN", "SEAL_IN_PROGRESS", "SEAL_FAILED", "CLOSED_YES", "CLOSED_NO", "CANCELLED_NO_QUORUM", "CANCELLED_BY_ADMIN"] as const) rows.push(record({ status }));

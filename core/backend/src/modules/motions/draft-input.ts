@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { hasMinimumVotingWindow } from "./voting-window";
+
 const ratio = z.string().length(6).regex(/^(?:0\.[0-9]{4}|1\.0000)$/u);
 const draft = z.object({
   organizationId: z.uuid().transform((id) => id.toLowerCase()),
@@ -10,7 +12,7 @@ const draft = z.object({
   passingThreshold: ratio.refine((value) => value !== "0.0000"),
   opensAt: z.date(),
   closesAt: z.date(),
-}).strict().refine((value) => value.closesAt > value.opensAt);
+}).strict().refine((value) => hasMinimumVotingWindow(value.opensAt, value.closesAt));
 
 // Core-domain input: Date objects/ratio strings, not an approved HTTP schema.
 // Publication will separately require a valid future voting window. Historical
