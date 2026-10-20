@@ -16,11 +16,13 @@ import type { NextConfig } from "next";
  * only — `allowedDevOrigins` has no effect on a production build.
  */
 function localNetworkOrigins(): string[] {
-  return Object.values(networkInterfaces())
+  const networkOrigins = Object.values(networkInterfaces())
     .flat()
     .flatMap((address) =>
       address?.family === "IPv4" && !address.internal ? [address.address] : [],
     );
+
+  return ["localhost", "127.0.0.1", ...networkOrigins];
 }
 
 const nextConfig: NextConfig = {

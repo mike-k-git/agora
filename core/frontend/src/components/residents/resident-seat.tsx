@@ -54,7 +54,7 @@ const COPY = {
  */
 function claimUrl(token: string): string {
   const origin = typeof window === "undefined" ? "" : window.location.origin;
-  return `${origin}${routes.welcome}?invite=${encodeURIComponent(token)}`;
+  return `${origin}${routes.join}?invite=${encodeURIComponent(token)}`;
 }
 
 /** The link, with a copy button. Shown once and never retrievable again. */

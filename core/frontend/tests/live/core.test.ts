@@ -173,7 +173,9 @@ describe("against a running Core", { skip: enabled ? false : "set AGORA_LIVE=1" 
       // The whole path depends on userId reaching the membership list.
       const { body } = await call(`/organizations/${orgId}/memberships`, { token: admin });
       const rows = body as Json[];
-      const withId = rows.find((row) => typeof row.userId === "string");
+      const withId = rows.find(
+        (row) => typeof row.userId === "string" && row.accountActive === true,
+      );
 
       assert.ok(
         withId,
