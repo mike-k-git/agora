@@ -294,6 +294,10 @@ The `methods` mode of the script sends PATCH, PUT and DELETE through the WAF
 and checks that the WAF rejects PROPFIND. `make test-smoke` runs it as
 check 13, and `make test-smoke-prod` runs it as check 9.
 
+**A `429 Too Many Requests` on login or register**
+
+nginx limits `POST /login` and `POST /register` per client IP and per route: 10 attempts at once pass, then one more every 6 seconds; the form shows "Too many attempts…" until then. Only those two POSTs count, so pages and other routes are never limited, and the dev-only `/api/core/` routes are not limited either. Locally every client shares one IP (Docker's gateway), so a test that logs in more than 10 times in a row hits the limit: reuse one session or wait a minute. Refusals appear as `429` lines in `make logs-nginx`. The rule is the `auth` zone in `infra/nginx/nginx.conf` and `nginx.prod.conf`. `infra/nginx/rate-limit-smoke.sh` proves it: `make test-rate-limit` runs it on dev (also the last step of `make test`), and `make test-smoke-prod` runs it as its last check (9). It uses up the limit for a minute, so it is not part of `make test-smoke`, which CI runs more than once.
+
 **Core migration reports that the database is not empty (`P3005`)**
 
 This can occur only with a disposable Core volume initialized by the earlier
