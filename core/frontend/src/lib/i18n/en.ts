@@ -142,6 +142,9 @@ export const en = {
     inviteCodeHint: "If your administrator sent you one. Leave empty otherwise.",
     createAccount: "Create account",
     creatingAccount: "Creating account…",
+    /* The request never reached the app: nginx's rate limit (429) or no connection. */
+    requestFailed:
+      "Too many attempts, or the server could not be reached. Wait a minute and try again.",
     registerDoneTitle: "Account created",
     registerDoneBody:
       "You are not in a building yet. Ask your administrator to add your unit, then sign in.",

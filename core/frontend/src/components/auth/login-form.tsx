@@ -47,7 +47,14 @@ export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) 
 
   async function onSubmit(values: LoginInput) {
     setFormError(null);
-    const result = await login(values);
+    let result: Awaited<ReturnType<typeof login>>;
+    try {
+      result = await login(values);
+    } catch {
+      // The action throws when its answer is not the app's, e.g. nginx's 429.
+      setFormError(t.auth.requestFailed);
+      return;
+    }
 
     if (!result.ok) {
       setFormError(result.message);

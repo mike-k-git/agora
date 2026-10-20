@@ -42,7 +42,14 @@ export function RegisterForm() {
 
   async function onSubmit(values: RegisterInput) {
     setFormError(null);
-    const result = await registerAccount(values);
+    let result: Awaited<ReturnType<typeof registerAccount>>;
+    try {
+      result = await registerAccount(values);
+    } catch {
+      // The action throws when its answer is not the app's, e.g. nginx's 429.
+      setFormError(t.auth.requestFailed);
+      return;
+    }
 
     if (!result.ok) {
       setFormError(result.message);
