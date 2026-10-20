@@ -591,12 +591,13 @@ authoritative erasure journal must be retained outside the rollback domain
 shared by Core and VMS so a coordinated restore cannot resurrect identities.
 
 The platform operator is a Core account listed in `SUPERUSER_USER_IDS` (D10).
-It has no screen: from a terminal on the server (Core's API is not published
-outside it in production) it signs in through Core's login endpoint and calls
-the review routes with the token it gets. Core applies the same active-account
-check as for any account, so erasing that account ends its review authority.
-The `super_user` table only records which accounts have reviewed requests; it
-is not a separate login.
+It has no screen: from a terminal on the server it signs in through Core's
+login endpoint and calls the review routes with the token it gets, through
+nginx, which accepts those paths only from inside the stack's Docker network,
+agora-network (not built yet, #186). The rest of Core's API stays behind the
+frontend. Core applies the same active-account check as for any account, so
+erasing that account ends its review authority. The `super_user` table only
+records which accounts have reviewed requests; it is not a separate login.
 
 Every protected Core request rechecks the active-account predicate after JWT
 verification. Any transaction that authorizes a mutation through a Core
