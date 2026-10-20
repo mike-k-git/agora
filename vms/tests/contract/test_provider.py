@@ -1,16 +1,22 @@
+import asyncio
 import uuid
 from asyncio import wait_for
 from pathlib import Path
+from typing import NoReturn, cast
 
 import pytest
+from fastapi import status
 from httpx import AsyncClient, Response
 from pydantic import JsonValue, TypeAdapter
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
 
+from app import chain as real_chain
+from app.config import settings
+from app.main import app
 from app.models import MotionStatus
-from tests.conftest import MakeMotion, MakeTombstone
+from tests.conftest import MakeMotion, MakeTombstone, commit_stub
 from tests.contract.loader import (
     auth_headers,
     case_files,
@@ -21,7 +27,7 @@ from tests.contract.loader import (
     with_motion_id,
 )
 from tests.contract.matcher import mismatch
-from tests.contract.models import Case
+from tests.contract.models import Auth, Case
 from tests.contract.paths import FIXTURES
 from tests.contract.states import STATES, Ctx
 
@@ -107,3 +113,81 @@ async def test_409_sealing_holds_for_status(
         headers=auth_headers(case.request.auth),
     )
     _assert_matches(case, response)
+
+
+async def test_open_retry_that_returns_200_after_an_older_anchor_reaches_the_chain(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    contract: AsyncContract,
+):
+    real_commit: real_chain.Commit = real_chain.commit
+
+    @commit_stub
+    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
+        _ = args
+        _ = kwargs
+        raise RuntimeError("broadcast fails")
+
+    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+
+    motion_id = uuid.uuid4()
+    r = await client.post(
+        "/motions/open", json=open_body(motion_id), headers=auth_headers(Auth.SERVICE)
+    )
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+
+    values: list[bytes] = []
+
+    @commit_stub
+    async def anchor_with_insufficient_funds(
+        w3: AsyncWeb3[AsyncHTTPProvider],
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: real_chain.Kind,
+        value: bytes,
+        key: str,
+        chain_id: int,
+        *,
+        nonce_lock: asyncio.Lock,
+    ) -> NoReturn:
+        _ = w3
+        _ = contract
+        _ = motion_id
+        _ = kind
+        _ = key
+        _ = chain_id
+        _ = nonce_lock
+        values.append(value)
+        raise real_chain.InsufficientFundsError()
+
+    monkeypatch.setattr(real_chain, "commit", anchor_with_insufficient_funds)
+
+    r = await client.post(
+        "/motions/open", json=open_body(motion_id), headers=auth_headers(Auth.SERVICE)
+    )
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert (
+        r.json()["detail"]
+        == "anchor wallet has insufficient funds, motion is in 'anchoring'"
+    )
+    assert len(values) == 1
+
+    receipt = await real_commit(
+        chain,
+        contract,
+        motion_id,
+        real_chain.Kind.ROSTER_ROOT,
+        values[0],
+        settings.anchor_wallet_private_key,
+        settings.chain_id,
+        nonce_lock=cast(asyncio.Lock, app.state.nonce_lock),
+    )
+    tx_a = receipt["transactionHash"].hex()
+
+    r = await client.post(
+        "/motions/open", json=open_body(motion_id), headers=auth_headers(Auth.SERVICE)
+    )
+    assert r.status_code == status.HTTP_200_OK
+    assert tx_a == r.json()["tx_hash"]
