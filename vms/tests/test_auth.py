@@ -1,12 +1,13 @@
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 
-from app.auth import verify_token
+from app.auth import TimedClaims, verify_token
 from app.config import USER_TOKEN_MAX_LIFETIME
 from tests.auth_helpers import (
     DEFAULT_EXP_DELTA,
@@ -80,6 +81,37 @@ def test_user_token_at_max_lifetime_is_accepted():
     assert claims["aud"] == audience
     assert claims["iss"] == issuer
     assert claims["sub"] == str(user_id)
+
+
+def test_user_token_whose_exp_precedes_iat_is_accepted():
+    user_id = uuid.uuid4()
+    issuer = "core"
+    audience = "cast-withdraw"
+    typ = "voting-user+jwt"
+
+    token = mint(
+        USER_PRIVATE_KEY,
+        iss=issuer,
+        aud=audience,
+        typ=typ,
+        sub=user_id,
+        iat=True,
+        exp_delta=timedelta(seconds=-25),
+    )
+
+    pub_key = public_key(USER_PRIVATE_KEY)
+
+    claims = verify_token(
+        token,
+        key=pub_key,
+        audience=audience,
+        issuer=issuer,
+        typ=typ,
+        max_lifetime=USER_TOKEN_MAX_LIFETIME,
+    )
+
+    timed = cast(TimedClaims, claims)
+    assert timed["exp"] < timed["iat"]
 
 
 def test_user_token_without_iat_is_rejected():
