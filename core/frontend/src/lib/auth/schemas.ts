@@ -62,6 +62,16 @@ export const registerSchema = z
      * `actions.ts` keeps the two the same shape.
      */
     inviteCode: z.string().trim().max(64, "That code is too long.").optional(),
+    /**
+     * A boolean that must be true, rather than `z.literal(true)`: the box starts
+     * unticked, and a literal would make `false` an invalid default value.
+     *
+     * Checked here and so again in the server action. Which version was
+     * accepted is not recorded yet: that is Core's job, in #225.
+     */
+    acceptLegal: z.boolean().refine((value) => value, {
+      message: "Accept the Terms of Service and the Privacy Policy to continue.",
+    }),
   })
   // Attached to the confirmation field rather than the form, so the message
   // appears under the box the person has to change.

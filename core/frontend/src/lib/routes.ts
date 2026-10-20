@@ -2,6 +2,8 @@ export const routes = {
     home: '/',
     login: '/login',
     register: '/register',
+    privacy: '/privacy',
+    terms: '/terms',
 
     /**
      * Where a signed-in account with no building lands. Every other signed-in
