@@ -334,6 +334,40 @@ async def roster_row_locked(ctx: Ctx) -> AsyncGenerator[None]:
         yield
 
 
+@asynccontextmanager
+async def opened(ctx: Ctx) -> AsyncGenerator[None]:
+    await _open(ctx, ctx.open_body)
+    yield
+
+
+@asynccontextmanager
+async def sealing(ctx: Ctx) -> AsyncGenerator[None]:
+    await _open(ctx, ctx.open_body)
+    async with ctx.sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            update(Motion)
+            .where(Motion.id == ctx.motion_id)
+            .values(motion_status=MotionStatus.sealing)
+        )
+        await editor.commit()
+    yield
+
+
+@asynccontextmanager
+async def anchoring_after_insufficient_funds(ctx: Ctx) -> AsyncGenerator[None]:
+    async with wallet_drained(ctx):
+        response = await ctx.client.post(
+            "/motions/open",
+            json=ctx.open_body,
+            headers=auth_headers(Auth.SERVICE),
+        )
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.json()["detail"] == (
+            "anchor wallet has insufficient funds, motion is in 'anchoring'"
+        )
+    yield
+
+
 STATES = {
     "new_motion": new_motion,
     "opened_with_the_same_body": opened_with_the_same_body,
@@ -353,4 +387,7 @@ STATES = {
     "subject_erased_under_another_event": subject_erased_under_another_event,
     "event_recorded_with_other_fields": event_recorded_with_other_fields,
     "roster_row_locked": roster_row_locked,
+    "opened": opened,
+    "sealing": sealing,
+    "anchoring_after_insufficient_funds": anchoring_after_insufficient_funds,
 }

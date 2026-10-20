@@ -1,0 +1,12 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "404-unknown-motion",
+  "state": "new_motion",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/cancel",
+    "auth": "service"
+  },
+  "response": { "status": 404, "body": { "detail": "unknown motion" } },
+  "core": "operator"
+}
