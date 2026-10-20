@@ -41,6 +41,7 @@ class Ctx:
     monkeypatch: pytest.MonkeyPatch
     motion_id: uuid.UUID
     body: Mapping[str, JsonValue]
+    open_body: Mapping[str, JsonValue]
     request_path: str
     make_tombstone: MakeTombstone
 
@@ -99,7 +100,7 @@ async def opened_with_another_roster(ctx: Ctx) -> AsyncGenerator[None]:
 
 @asynccontextmanager
 async def cancelled_with_a_proof_row(ctx: Ctx) -> AsyncGenerator[None]:
-    await _open(ctx, ctx.body)
+    await _open(ctx, ctx.open_body)
     await _cancel(ctx)
     yield
 
@@ -238,7 +239,7 @@ async def broadcast_fails(ctx: Ctx) -> AsyncGenerator[None]:
 
 @asynccontextmanager
 async def motion_row_locked(ctx: Ctx) -> AsyncGenerator[None]:
-    await _open(ctx, ctx.body)
+    await _open(ctx, ctx.open_body)
     async with ctx.sessionmaker_factory() as competitor:
         _ = await competitor.execute(
             select(Motion).where(Motion.id == ctx.motion_id).with_for_update(read=True)

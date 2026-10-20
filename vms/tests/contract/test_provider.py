@@ -15,7 +15,9 @@ from tests.contract.loader import (
     case_files,
     case_id,
     load_case,
+    open_body,
     resolve_body,
+    with_motion_id,
 )
 from tests.contract.matcher import mismatch
 from tests.contract.states import STATES, Ctx
@@ -39,6 +41,7 @@ async def test_case(
     case = load_case(path)
     motion_id = uuid.uuid4()
     body = resolve_body(case, path.parent, motion_id)
+    path_sent = with_motion_id(case.request.path, motion_id)
     ctx = Ctx(
         client=client,
         db_session=db_session,
@@ -48,8 +51,9 @@ async def test_case(
         make_motion=make_motion,
         monkeypatch=monkeypatch,
         motion_id=motion_id,
-        body=body,
-        request_path=case.request.path,
+        body=body or {},
+        open_body=open_body(motion_id),
+        request_path=path_sent,
         make_tombstone=make_tombstone,
     )
 
@@ -57,12 +61,15 @@ async def test_case(
         response = await wait_for(
             client.request(
                 case.request.method,
-                case.request.path,
+                path_sent,
                 json=body,
                 headers=auth_headers(case.request.auth),
             ),
             10,
         )
+
+    if body is None:
+        assert response.request.content == b"", response.request.content
 
     assert response.status_code == case.response.status, response.text
 
