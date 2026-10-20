@@ -371,8 +371,10 @@ then creates units and assigns owner and tenant accounts.
 - **Units.** A unit can be deleted only while no owner is attached. When an
   admin changes a unit's owner, ownership passes from one owner to the next,
   never back to empty. Account erasure is the exception: it ends the erased
-  account's memberships (D11), and the unit is inactive until an admin assigns
-  an owner (a later change may keep it in the electorate; #224). Memberships
+  account's memberships (D11). If the unit is left with no active owner, it is
+  inactive for future rosters until an admin assigns one (a later change may
+  keep it in the electorate; #224). Erasing a tenant, or one of several owners,
+  leaves the unit active, and rosters already frozen do not change. Memberships
   are never deleted; they end with `valid_to`, so tenure history is kept.
 - **Organization deletion** is allowed only when no motion went past `DRAFT`
   and no unit has an owner; otherwise an organization is not deleted. (19/10)
@@ -588,9 +590,13 @@ restore horizons are not yet bounded. Before any backup or PITR is enabled, an
 authoritative erasure journal must be retained outside the rollback domain
 shared by Core and VMS so a coordinated restore cannot resurrect identities.
 
-The `super_user` table represents a separate platform-operator entity, not a
-Core `users` account or role assignment. Its lifecycle and authentication are
-outside D11; Core account erasure does not affect operator authority.
+The platform operator is a Core account listed in `SUPERUSER_USER_IDS` (D10).
+It has no screen: from a terminal on the server (Core's API is not published
+outside it in production) it signs in through Core's login endpoint and calls
+the review routes with the token it gets. Core applies the same active-account
+check as for any account, so erasing that account ends its review authority.
+The `super_user` table only records which accounts have reviewed requests; it
+is not a separate login.
 
 Every protected Core request rechecks the active-account predicate after JWT
 verification. Any transaction that authorizes a mutation through a Core
@@ -801,7 +807,8 @@ sign-in is deferred.
 **D19 — Result and receipt visibility**
 
 After the seal, the result is visible to the whole organization, including
-how many units voted. Nobody else sees whether a given unit voted, before or
+how many units voted (not built yet: VMS's `/tally` returns only the yes and
+no weights). Nobody else sees whether a given unit voted, before or
 after the seal. The admin role never shows how a unit voted; a person who is
 also an owner or tenant reads their own unit's receipt through that role. A
 receipt belongs to the unit:

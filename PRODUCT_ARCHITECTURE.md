@@ -141,7 +141,7 @@ summary.
 - **From the closing time:** Core refuses ballots (VMS keeps no deadline)
   and the page shows "Finalising results" until the seal
 - **After seal:** result summary, visible to every member — yes/no weights,
-  how many units voted, quorum met or not, final status
+  how many units voted (not built yet), quorum met or not, final status
 - **Receipt:** "Download receipt" for your unit, and a link to the receipt
   check page
 - **If voting never opened** (an operational error): the infra operator
@@ -369,10 +369,15 @@ Full notification history for this unit.
 |---|---|---|
 | Motion published | Admin publishes a motion | All eligible units |
 | Voting opens | Motion transitions to `OPEN` | All eligible units |
-| Voting closing soon | 1 day / 1 hour / 30 min before close | All eligible units that have not yet voted |
+| Voting closing soon (not built yet) | 10 minutes before close | All eligible units |
 | Motion result | Motion sealed | All units in the building |
 | Proposal archived (postponed) | Admin archives a proposal | All units in the building |
 | Unit list changed | Admin adds or removes a unit | All currently active units |
+
+"Voting closing soon" goes to every eligible unit, whether or not it has
+voted. Choosing the recipients by who voted would reveal who took part (D19),
+and Core holds no ballots. There is one reminder only, because voting lasts
+30 minutes.
 
 ---
 
