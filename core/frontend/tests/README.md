@@ -8,9 +8,14 @@ Two rounds, because the app has two implementations and they must agree.
 | `npm run test:live` | the running stack at `:81` | `make dev-detach`, an administrator account |
 
 `npm test` fails below **80%** of lines, branches and functions across
-`src/lib/**`. Components and route handlers are outside that scope: they need a
-React or a Next runtime, and counting files nothing exercises would only move
-the number without moving the risk.
+`src/lib/**`. `tests/unit/coverage-imports.test.ts` imports every library file
+before coverage is collected, so a new file is visible as 0% until tested.
+Components and route handlers are outside that scope: they need a
+React or a Next runtime.
+
+The server-only modules that import `next/headers` or `next/server` use small
+test-runtime stubs in `tests/support/next-*.mjs`. The stubs only make imports
+possible; application behavior still has to be covered by tests.
 
 ## Why the store is tested like a backend
 

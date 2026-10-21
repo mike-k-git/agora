@@ -54,9 +54,20 @@ export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) 
       return;
     }
 
-    // Only follow an internal path — an absolute URL here would be an open redirect.
+    // Fix on issue #226 [FRONT] Keep the sign-in redirect on our own site
+    const safeNext = (next: string | null) : string => {
+      if (!next) return routes.dashboard;
+      try {
+        const url = new URL(next, window.location.origin);
+        if (!url.origin || url.origin === window.location.origin) {
+          return url.pathname + url.search + url.hash;
+        }
+      } catch {}
+      return routes.dashboard;
+    };
+
     const next = searchParams.get("next");
-    router.replace(next?.startsWith("/") ? next : routes.dashboard);
+    router.replace(safeNext(next));
     router.refresh();
   }
 

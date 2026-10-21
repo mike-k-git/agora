@@ -24,8 +24,8 @@ import type {
   UnitOccupant,
 } from "@/lib/api/types";
 import { formatDate } from "@/lib/format";
+import { claimUrl } from "@/lib/invites";
 import { inviteResidentSchema, type InviteResidentValues } from "@/lib/schemas/resident";
-import { routes } from "@/lib/routes";
 import { fill, t } from "@/lib/i18n";
 
 const COPY = {
@@ -52,11 +52,6 @@ const COPY = {
  * exists only here, on the screen of the administrator who created it, and only
  * this once.
  */
-function claimUrl(token: string): string {
-  const origin = typeof window === "undefined" ? "" : window.location.origin;
-  return `${origin}${routes.join}?invite=${encodeURIComponent(token)}`;
-}
-
 /** The link, with a copy button. Shown once and never retrievable again. */
 function ClaimLink({ token }: { token: string }) {
   const [copied, setCopied] = useState(false);
