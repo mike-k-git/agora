@@ -108,6 +108,28 @@ probe() {
   fi
 }
 
+get() {
+  local path="$1"
+  curl --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
+    -b "$cookies" "$base_url$path" || true
+}
+
+form() {
+  if (($# % 2)); then
+    echo "odd number of arguments" >&2
+    return 1
+  fi
+
+  jq -nr '$ARGS.positional | [range(0; length; 2) as $i | [.[$i],(.[$i+1] | @uri)] | join("=")] | join("&")' --args "$@"
+}
+
+message_holds() {
+  local marker="$1" value="$2" since="$3"
+
+  docker logs --since "$since" "$container" 2>&1 |
+    jq -enR --arg m "$marker" --arg v "$value" '[inputs | fromjson? | select(.transaction.request.uri | contains($m)) | .transaction.messages ] | tostring | ascii_downcase | contains($v | ascii_downcase)' >/dev/null
+}
+
 leaks() {
   local login_body sqli="1%27%20OR%20%271%27%3D%271" markers="A${run_id} B${run_id}"
   login_body=$(jq -nc --arg e "$email" --arg p "$password" '{email: $e, password: $p}')
@@ -152,6 +174,63 @@ leaks() {
     markers="${markers} ${marker}"
   done
 
+  claim_body=$(jq -nc --arg t "$token" '[{token: $t}]')
+  code=$(probe "/welcome?probe=K1${run_id}&q=${sqli}" "text/plain;charset=UTF-8" "$claim_body" "abc123")
+  [ "$code" = 403 ] || fail "probe K1${run_id}" "$code" "body"
+  markers="${markers} K1${run_id}"
+
+  code=$(probe "/join?probe=K2${run_id}&q=${sqli}" "text/plain;charset=UTF-8" "$claim_body" "abc123")
+  [ "$code" = 403 ] || fail "probe K2${run_id}" "$code" "body"
+  markers="${markers} K2${run_id}"
+
+  code=$(probe "/login?probe=K3${run_id}&q=${sqli}" "text/plain;charset=UTF-8" "$claim_body" "abc123")
+  [ "$code" = 403 ] || fail "probe K3${run_id}" "$code" "body"
+  markers="${markers} K3${run_id}"
+
+  local form_body
+  form_body=$(form token "$token")
+  code=$(probe "/login?probe=U1${run_id}&q=${sqli}" "application/x-www-form-urlencoded" "$form_body")
+  [ "$code" = 403 ] || fail "probe U1${run_id}" "$code" "body"
+  markers="${markers} U1${run_id}"
+
+  form_body=$(form email "$email" password "$password")
+  code=$(probe "/login?probe=P1${run_id}&q=${sqli}" "application/x-www-form-urlencoded" "$form_body")
+  [ "$code" = 403 ] || fail "probe P1${run_id}" "$code" "body"
+  markers="${markers} P1${run_id}"
+
+  form_body=$(form email "$email" password "$java_password" passwordConfirmation "$java_password" inviteCode "$token")
+  code=$(probe "/register?probe=P2${run_id}&q=${sqli}" "application/x-www-form-urlencoded" "$form_body")
+  [ "$code" = 403 ] || fail "probe P2${run_id}" "$code" "body"
+  markers="${markers} P2${run_id}"
+
+  code=$(get "/join?invite=${qtoken}&probe=W1${run_id}&q=..%2F..%2Fetc%2Fpasswd")
+  [ "$code" = 403 ] || fail "get W1${run_id}" "$code" "body"
+  markers="${markers} W1${run_id}"
+
+  code=$(get "/welcome?invite=${qtoken}&probe=W2${run_id}&q=_CONF%5Bpath%5D%3Dhttp%3A%2F%2Fevil.test")
+  [ "$code" = 403 ] || fail "get W2${run_id}" "$code" "body"
+  markers="${markers} W2${run_id}"
+
+  code=$(get "/join/?invite=${qtoken}&probe=W3${run_id}&q=..%2F..%2Fetc%2Fpasswd")
+  [ "$code" = 403 ] || fail "get W3${run_id}" "$code" "body"
+  markers="${markers} W3${run_id}"
+
+  code=$(get "/welcome/?invite=${qtoken}&probe=W4${run_id}&q=_CONF%5Bpath%5D%3Dhttp%3A%2F%2Fevil.test")
+  [ "$code" = 403 ] || fail "get W4${run_id}" "$code" "body"
+  markers="${markers} W4${run_id}"
+
+  code=$(get "/join/x?invite=${qtoken}&probe=G6${run_id}&q=${sqli}")
+  [ "$code" = 403 ] || fail "get G6${run_id}" "$code" "body"
+  markers="${markers} G6${run_id}"
+
+  code=$(get "/welcome?invite=${qtoken}&probe=V1${run_id}&q=${sqli}")
+  [ "$code" = 403 ] || fail "get V1${run_id}" "$code" "body"
+  markers="${markers} V1${run_id}"
+
+  code=$(get "/join?invite=${qtoken}&probe=V2${run_id}&q=${sqli}")
+  [ "$code" = 403 ] || fail "get V2${run_id}" "$code" "body"
+  markers="${markers} V2${run_id}"
+
   local since=$((run_id - 60))
   for marker in $markers; do
     local i=0
@@ -162,10 +241,42 @@ leaks() {
     done
   done
 
+  if message_holds "V1${run_id}" "$qtoken" "$since"; then fail "message_holds V1${run_id}" "leak"; fi
+  if message_holds "V2${run_id}" "$qtoken" "$since"; then fail "message_holds V2${run_id}" "leak"; fi
+  if message_holds "W1${run_id}" "$qtoken" "$since"; then fail "message_holds W1${run_id}" "leak"; fi
+  if message_holds "W2${run_id}" "$qtoken" "$since"; then fail "message_holds W2${run_id}" "leak"; fi
+  if message_holds "W3${run_id}" "$qtoken" "$since"; then fail "message_holds W3${run_id}" "leak"; fi
+  if message_holds "W4${run_id}" "$qtoken" "$since"; then fail "message_holds W4${run_id}" "leak"; fi
+  if message_holds "G6${run_id}" "$qtoken" "$since"; then fail "message_holds G6${run_id}" "leak"; fi
+  if ! message_holds "G6${run_id}" 942100 "$since"; then fail "message_holds G6${run_id}" "no 942100"; fi
+
   if lines=$(docker logs --since "$since" "$container" 2>&1 | grep -iF "$sentinel"); then
     echo "$lines"
     fail "sentinel in logs" "leak"
   fi
+
+  code=$(get "/welcome?invite=${qtoken}&probe=S1${run_id}")
+  [ "$code" != 403 ] && [ "$code" != 400 ] || fail "get S1${run_id}" "$code" "body"
+
+  code=$(probe "/join?probe=S2${run_id}" "text/plain;charset=UTF-8" "$(jq -nc --arg t "$token" '[{token: $t}]')" "abc123")
+  [ "$code" != 403 ] && [ "$code" != 400 ] || fail "probe S2${run_id}" "$code" "body"
+
+  form_body=$(form email "x' OR 1=1 --" password abcdefgh)
+  code=$(probe "/login?probe=G1${run_id}" "application/x-www-form-urlencoded" "$form_body")
+  [ "$code" = 403 ] || fail "probe G1${run_id}" "$code" "body"
+
+  form_body=$(form token "$qtoken")
+  code=$(probe "/api/waf-probe?probe=G2${run_id}" "application/x-www-form-urlencoded" "$form_body")
+  [ "$code" = 403 ] || fail "probe G2${run_id}" "$code" "body"
+
+  code=$(probe "//api/waf-probe?probe=G3${run_id}" "application/x-www-form-urlencoded" "$form_body")
+  [ "$code" = 403 ] || fail "probe G3${run_id}" "$code" "body"
+
+  code=$(get "/api/waf-probe?invite=${qtoken}&probe=G4${run_id}")
+  [ "$code" = 403 ] || fail "get G4${run_id}" "$code" "body"
+
+  code=$(get "//api/waf-probe?invite=${qtoken}&probe=G5${run_id}")
+  [ "$code" = 403 ] || fail "get G5${run_id}" "$code" "body"
 
   code=$(probe "/?probe=C${run_id}" "text/plain;charset=UTF-8" "$array_body" "abc123")
   [ "$code" = 404 ] || fail "probe C" "$code" "body"
@@ -184,6 +295,9 @@ email="smoke-${run_id}@example.com"
 password="${sentinel}x' OR 1=1 --"
 token=""
 printf -v token '7--%s%027dA' "$sentinel" 0
+qtoken=""
+printf -v qtoken '7--%s%027dA' "Q${run_id}y" 0
+java_password="${sentinel}java.lang.Runtime"
 types=($'application/json\t;charset=utf-8' "application/json ; charset=utf-8")
 access_token=""
 logged_in=""
