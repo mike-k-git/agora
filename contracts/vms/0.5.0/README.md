@@ -143,10 +143,10 @@ tests assert the handling.
 | `reconcile` | Core stops the delivery of this command and reads the state of the motion. Core then handles the state that it reads. The value does not open the voting again |
 
 A value describes one command or one event. The order of several commands follows contract v2,
-section 2. For `open`, `retry` means that Core retries until VMS returns a status other than 503.
-Core sends `cancel` only after that. An `open` attempt is unresolved after a timeout, a connection
-failure or `503 anchoring did not complete`, until a later `open` returns a status other than 503.
-For `seal`, `retry` does not allow `cancel`.
+section 2. For `open`, `retry` means that Core retries until VMS returns a `success` or `cancelled`
+response. Core sends `cancel` only after that. An `open` attempt is unresolved after a timeout, a
+connection failure or `503 anchoring did not complete`, until a later `open` returns a `success` or
+`cancelled` response. For `seal`, `retry` does not allow `cancel`.
 
 ### Corrections to contract v2
 
