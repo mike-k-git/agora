@@ -20,6 +20,12 @@ It does not run Prisma migration deployment against a supplied persistent databa
 The runner needs CREATE/DROP DATABASE privileges, like the existing isolated
 publication/journal tests. It must only use disposable test infrastructure.
 
+The runner explicitly sets `CORE_TEST_SCHEMA_PROFILE=publication-candidate` for
+its child tests. Only test code reads this setting; it selects an exact assertion
+set, not application behavior or a guard bypass. Ordinary commands default to
+`deployed`. Unknown profile values fail immediately. Schema shape is never used
+to automatically relax expectations or infer which additions have been approved.
+
 Important: some tests create their own old-version databases/schemas to test
 historical migrations. The root candidate database does not automatically upgrade
 those nested databases. Passing journal tests on their old schema is not evidence
@@ -89,15 +95,13 @@ catalog cases and two strict deployed-schema expectations above. The runner retu
 nonzero; it deliberately does not filter these failures out. This is measurable
 partial progress, **not full-schema acceptance**.
 
-The catalog follow-up below resolves item 1 of that initial inventory.
+The catalog follow-up resolves its six cases. The schema-expectation follow-up
+below addresses the two exact-shape failures without approving the proposal.
 
-1. Keep the deployed-schema contract strict and add an explicitly reviewed candidate
-   schema expectation for its four additive columns, composite FK and indexes.
-   This must not imply the schema was accepted by its owners or change Prisma yet.
-2. Separate historical journal migration tests from runtime journal/completion tests.
+1. Separate historical journal migration tests from runtime journal/completion tests.
    Upgrade the latter fixtures, preserving original timing/actor/rollback assertions
    while accounting for genuine publication history instead of deleting it.
-3. Audit remaining fixture cleanup and nested databases, then run the entire
+2. Audit remaining fixture cleanup and nested databases, then run the entire
    compatibility suite without guard-disabling setup/cleanup. A green normal suite
    alone is not sufficient. Production migration/drift representation, scale/lock
    budgets and schema/retention/consumer approval remain later gates.
@@ -132,5 +136,41 @@ returns nonzero. Nested historical journal databases are still not automatically
 upgraded, so this is not complete new-schema or production migration acceptance.
 No runtime code, candidate SQL guard, schema expectation or test-name filter was
 changed by this follow-up. Root-schema and nested journal coverage remain distinct.
+
+## Explicit candidate-schema expectation follow-up
+
+The deployed column/FK maps remain unchanged. Only an explicit candidate test
+profile adds the four specified nullable, no-default columns and the same-motion
+composite FK. Exact comparison still rejects additional/missing/wrongly typed
+columns, keys, defaults, nullability and relationships in either profile. Names
+of profile-sensitive tests say `deployed` or `publication-candidate`, not approved
+candidate schema.
+
+Two new tests inspect the four publication indexes (including the composite
+unique-constraint index): exact table, key order, predicate, uniqueness, method,
+readiness/validity and absence of extra INCLUDE attributes. They also check that
+the same-motion FK is validated, immediate, MATCH SIMPLE and NO ACTION on update/
+delete, and the composite unique constraint remains validated and immediate.
+The deployed profile requires these candidate indexes/constraints to be absent.
+
+The nine focused candidate schema tests pass. Six disposable negative controls
+confirm refusal of a missing recipient index, nonunique replacement index, extra
+column, changed FK delete action, candidate DB with deployed expectations, and an
+unknown test profile. Controls mutate only their generated databases and drop
+them afterward; no source guard or test-name filter is changed.
+
+The whole candidate-root command now passes **210/210 DB tests**, no skips and
+exit zero. The extra two tests inspect candidate index/constraint definitions in
+candidate mode and their absence in deployed mode. Earlier 206/208 and 200/208
+results above are dated progress evidence, not the current command outcome.
+The normal commands separately pass **231 API/unit + 210 DB tests**, both TypeScript
+checks, 12 deployed migrations, build, Prisma validation and deployed-schema
+no-drift. Both commands still include historical tests with their intentionally
+old databases; those counts are not 210 upgraded runtime databases.
+
+This tests the proposal precisely, not owner agreement. Neither Prisma schema nor
+production migration/guard SQL changes. A green candidate-root run still cannot
+prove nested runtime journal databases are upgraded or cleanup bypasses removed;
+the remaining audit above is required before complete new-schema acceptance.
 
 No route, worker, signer, retention purge, frontend acceptance or merge is enabled.

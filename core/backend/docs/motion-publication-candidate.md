@@ -127,14 +127,16 @@ and production migration/fixture promotion requirements.
 
 ## Verification — 21 October
 
-Full-schema fixture preparation now has a separate, deliberately non-green
+Full-schema fixture preparation now has a separate
 `pnpm test:db:publication` probe. See `motion-publication-compatibility.md`: baseline
-72 failures reduced first to 8, then to **2** (206/208 pass). Catalog fixtures now
+72 failures reduced first to 8, then to 2; explicit strict candidate-schema
+expectations now give **210/210 pass**. This is a test profile, not schema approval.
+Catalog fixtures now
 join the four earlier runtime fixture suites moved
 to real candidate-schema publication and database-drop cleanup without disabling
-guards. The unchanged exact-schema assertions and nested journal classification work remain;
+guards. Deployed-schema assertions remain strict; nested journal classification work remains;
 do not promote the SQL or claim full-schema acceptance from the normal suite.
-Normal commands pass 231 API/unit and 208 DB tests with the adapted fixtures,
+Normal commands pass 231 API/unit and 210 DB tests with the adapted fixtures,
 both TypeScript checks, build, validation, 12 deployed migrations and no drift.
 
 Schema-review follow-up: 231 API/unit and 207 DB tests pass, including all 28
