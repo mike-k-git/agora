@@ -2,6 +2,7 @@ import asyncio
 import uuid
 from asyncio import wait_for
 from collections.abc import Mapping
+from contextlib import AsyncExitStack
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -15,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
+from web3.types import TxReceipt
 
 from app import chain as real_chain
 from app.config import settings
@@ -295,4 +297,63 @@ async def test_a_lock_before_the_sealing_transition_keeps_open(
         response = await _request(client, case, path)
     _assert_matches(case, response)
     assert await _status(sessionmaker_factory, motion_id) == MotionStatus.open
+    assert await _decision(sessionmaker_factory, motion_id) is None
+
+
+@pytest.mark.usefixtures("chain")
+async def test_a_lock_after_the_sealing_transition_keeps_sealing(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    motion_id = uuid.uuid4()
+    r = await client.post(
+        "/motions/open", json=open_body(motion_id), headers=auth_headers(Auth.SERVICE)
+    )
+    assert r.status_code == status.HTTP_200_OK
+
+    real_commit: real_chain.Commit = real_chain.commit
+    held = AsyncExitStack()
+
+    @commit_stub
+    async def anchor_with_competitor(
+        w3: AsyncWeb3[AsyncHTTPProvider],
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: real_chain.Kind,
+        value: bytes,
+        key: str,
+        chain_id: int,
+        *,
+        nonce_lock: asyncio.Lock,
+    ) -> TxReceipt:
+        receipt = await real_commit(
+            w3,
+            contract,
+            motion_id,
+            kind,
+            value,
+            key,
+            chain_id,
+            nonce_lock=nonce_lock,
+        )
+        competitor = await held.enter_async_context(sessionmaker_factory())
+        _ = await competitor.execute(
+            select(Motion).where(Motion.id == motion_id).with_for_update(read=True)
+        )
+        return receipt
+
+    monkeypatch.setattr(real_chain, "commit", anchor_with_competitor)
+
+    async with held:
+        response = await wait_for(
+            client.post(
+                f"/motions/{motion_id}/seal", headers=auth_headers(Auth.SERVICE)
+            ),
+            10,
+        )
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.json()["detail"] == "lock is not available"
+    assert await _status(sessionmaker_factory, motion_id) == MotionStatus.sealing
     assert await _decision(sessionmaker_factory, motion_id) is None
