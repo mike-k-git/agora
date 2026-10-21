@@ -1,0 +1,128 @@
+# Atomic publication candidate — #168 / #169
+
+**Inactive, stacked on #159 reconciled with main `29b13a3`.** This is executable
+Core repository/service/HTTP preparation plus an isolated SQL schema proposal.
+`tests/fixtures/motion-publication-candidate.sql` is NOT in Prisma migrations;
+`schema.prisma`, `buildApp`, `index.ts`, VMS, shared fixtures and infrastructure
+are unchanged. No runtime route, worker, signer or deployment is enabled.
+
+## Candidate contract
+
+`POST /motions/:motionId/publish`, existing bearer/active-account authentication,
+strict JSON `{}`, 200 common #159 metadata including nullable `publishedAt` and
+`Cache-Control: no-store`. Request actor/content/organisation overrides are refused.
+400 uses the ordinary Core invalid-input detail, 401 existing auth behaviour,
+404 `The motion was not found.` for missing/inaccessible/non-admin targets,
+409 `The motion cannot be published in its current state.` for authorised
+unsupported state/content/window, 503 bounded contention, and sanitized 500 for
+unexpected storage failures. These Core defaults are not frontend acceptance.
+
+New publication requires an ordinary complete DRAFT. Partial PATCH remains a
+separate #159 operation. Publication validates stored text/ratios/schedule and
+does not trim, round, backdate, repair or extend them. The full SQL-precision
+scheduled interval must be at least 30 minutes. Actual journal `changed_at` must
+precede `opens_at`. There is no minimum reading delay or promise about commit
+finishing before opening. The transaction selects no roster and sends no OPEN.
+
+## Transaction
+
+1. Resolve organisation identity; acquire shared organisation membership boundary,
+   then the motion row. Reject a stale organisation identity.
+2. Discover a conservative superset of all associated membership accounts, with
+   no temporal filter; include the authenticated actor and lock in UUID order.
+   A future membership can qualify while waits occur. Supported membership writers
+   take the exclusive organisation boundary; D11 only ends retained associations.
+3. Recheck active actor and actual admin row under locks. Missing/inaccessible
+   targets get 404 before lifecycle/content-specific details.
+4. Validate locked ordinary draft. Execute one status-only DRAFT -> PUBLISHED
+   update under the existing scoped actor helper. The real journal trigger stamps
+   time and actor; neither comes from a request or a preliminary clock sample.
+5. Validate actual journal time and the persisted window in SQL; select the final
+   eligible membership recipients at exactly that time. OWNER selects all active
+   co-owners. TENANT prefers active tenants, otherwise owners, only in units with
+   an active owner. No active owner means inactive for future audiences. Admin
+   authority alone supplies no notice; one account can receive several unit notices.
+6. Insert generic recipient-only notices, with same-motion journal references,
+   then commit. Deferred SQL validation compares the complete expected and stored
+   recipient sets; failure rolls back motion, journal and all notices together.
+
+No locks span HTTP, SMTP or chain operations. Notification list/read/push UI is
+later #194/#201 work and is not a storage blocker. Notice persistence is not proof
+of browser delivery and grants no access or frozen voting authority.
+
+## SQL proposal requiring schema/rollout review
+
+- Add immutable nullable `publication_format` and `publication_fence` (UUID)
+  to journal rows. The new trigger writes format 1/a fresh construction fence only for
+  a new DRAFT -> PUBLISHED record. Existing journal rows retain NULL: a known old
+  transition time does not establish that its notice fanout was completed.
+- A matching transaction-local fence setting limits linked notice insertion to
+  that publication's construction transaction; normal later transactions cannot
+  extend its original audience. The fence resets on commit/rollback and is not
+  a public token, DTO or authentication grant. A DB owner can forge GUCs; that
+  threat is explicitly not solved. Persisted database transaction numbers were
+  rejected here because logical restore can change their number space.
+- Add nullable `publication_transition_id` and `publication_motion_id` to notices,
+  with a composite same-motion FK and transition/recipient uniqueness. Only the
+  correct publication transition and organisation membership may be linked.
+- Linked notice identity/content is retained immutable; only `readAt` can change.
+  Legacy unlinked notices are not relinked, rewritten or deleted by this SQL.
+- A deferred journal constraint validates evidence/window and exact notice audience
+  at commit, including valid empty-audience publication. New motion INSERTs must
+  start DRAFT; new departures from DRAFT use publication. No production legacy flag.
+- I3 protects published/terminal legacy content as stored, and protects recorded
+  publication through later lifecycle states. Cancellation/updatedAt and existing
+  delivery/status operations remain separate permitted mutations. Returning to
+  DRAFT/IN_PROGRESS or republishing an advanced lifecycle is not permitted.
+
+This prototype does not turn the actor GUC into authentication, protect against a
+database owner disabling triggers/forging arbitrary SQL, or implement #181 runtime
+grants. The current actor helper explicitly is not an authorisation boundary.
+Fence/format fields and retained immutable notice semantics are new schema proposals, not silently
+accepted requirements. Before promotion: review the fields/constraints/retention,
+add their Prisma representation and production migration with bounded upgrade/
+rollback acceptance, adapt existing post-publication fixture setup without guard
+bypasses, and run normal/full-stack migration and consumer acceptance.
+
+## Replay / legacy
+
+An authorised repeat while PUBLISHED and with one format-1 transition returns the
+same metadata and does not consult a new clock, recompute recipients, update dates
+or insert notices. This works after opening becomes due and with an empty audience.
+Every repeat reauthorises the current actor.
+
+OPEN/sealing/terminal states return 409; read metadata after ambiguous delivery,
+never recreate or republish. Legacy PUBLISHED without a transition returns 409.
+Legacy journal-only PUBLISHED also returns 409: its timestamp remains readable,
+but its fanout completeness is unknown, so the candidate neither invents success
+nor regenerates notices. This is an explicit migration refinement for review.
+Existing legacy PUBLISHED records still freeze under the unchanged roster function;
+the opening gate does not acquire a new publication-evidence requirement.
+
+#224 remains deferred beyond evaluation. D11 membership ending and already-frozen
+roots/proofs are unchanged. #219 enhanced login is parallel; synthetic accounts and
+existing authentication are used here. Shared RFC edits remain separate from this
+Core implementation candidate.
+
+## Verification — 21 October
+
+Combined tree: 231 API/unit and 198 database tests pass, including 19 isolated
+publication cases; both TypeScript checks, build, Prisma validation and unchanged
+deployed-schema drift check pass. Each publication case applies all 12 deployed
+migrations and then the test-only SQL in a fresh disposable database. The ordinary
+179 DB regressions run against the deployed schema, not the proposed schema: this
+does **not** claim full-suite compatibility with production publication guards.
+
+The 19 cases cover real HTTP/auth and common metadata, strict body/default absence,
+concurrent and empty-audience replay, tenant preference/co-owner/multi-unit rules,
+SQL-precision minimum, actual-trigger opening boundary, journal/notice failure
+rollback, deferred completeness and immutability, legacy data preservation and
+freeze compatibility, membership time edges, authority revocation/timeouts,
+future starts crossing waits, real D11 and PATCH races in both orders, supported
+membership assignment in both orders, queued roster freeze, due-time replay, and
+same-connection construction-fence reset after commit/rollback.
+
+Disposable-image negative controls removing the deferred completeness trigger or
+the I3 content trigger each fail their targeted regression with a missing expected
+rejection; the unchanged candidate passes. No browser/BFF/WAF, live VMS, production
+migration, notification UI/push or runtime activation acceptance is claimed.

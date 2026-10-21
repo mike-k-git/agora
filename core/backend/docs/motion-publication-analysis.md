@@ -1,5 +1,11 @@
 # Publication compatibility and lock analysis — #168 / #169
 
+**21 October follow-up:** the inactive executable candidate is described in
+`motion-publication-candidate.md`. This analysis remains the dated preparation
+record, not evidence of production migration or consumer acceptance. The candidate
+uses isolated databases for the proposed SQL guards; the ordinary deployed schema
+and existing fixtures are unchanged.
+
 **Status: implementation preparation, not contract acceptance.** This note
 supports `motion-publication-proposal.md`. It records source/fixture findings and
 maps future acceptance work. It implements no publication service or migration.

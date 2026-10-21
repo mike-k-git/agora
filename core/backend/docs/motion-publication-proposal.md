@@ -1,5 +1,11 @@
 # Legacy Core motion publication proposal — #168 / #132
 
+**21 October implementation follow-up:** `motion-publication-candidate.md`
+describes the separately reviewed inactive repository/HTTP and test-only SQL
+candidate stacked on reconciled #159. It records Core HTTP defaults, additive
+schema proposals and legacy journal-only replay handling; no production migration
+or frontend acceptance is implied. The following proposal retains decision history.
+
 **Status: proposal for interface/lifecycle review, not an accepted contract or
 implementation.** Core accepts the direction below. Mikhail confirmed D1's
 synchronous preparation, this slice's I1 scope and the opening boundary. Eduardo
@@ -267,11 +273,10 @@ post-seal aggregates and the requester's unit receipt are available. Admin role
 views have no choice access; the same person's separately held frozen-unit rights
 remain resident authority. Trusted Core/BFF enforcement still needs implementation.
 
-Eduardo's new erased-owner electorate proposal on #220 is conditional on Core/VMS
-agreement, not current roster behaviour. If accepted, revise the recipient versus
-electorate distinction explicitly: a frozen unit with no authorised active account
-has no person to notify. Do not silently change existing eligibility or historical
-snapshots while implementing publication.
+#224 defers the erased-owner electorate change beyond evaluation. Existing D11
+membership-ending/future-roster behaviour stays; already-frozen roots and proofs
+remain unchanged. A frozen unit with no authorised active account has no person
+to notify. Do not introduce the deferred contract while implementing publication.
 
 ## Transaction and lock acceptance
 

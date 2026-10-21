@@ -23,6 +23,7 @@ const metadata = {
 
 // Persistence record only. Wire DTOs/decimal/date serializers await #157 review.
 export type MotionCatalogRecord = Prisma.MotionGetPayload<{ select: typeof metadata }>;
+export const motionCatalogMetadataSelect = metadata;
 export class MotionDraftConflictError extends Error {}
 export interface MotionCatalogRepository {
   createDraft(actorUserId: string, input: DraftMotionInput): Promise<MotionCatalogRecord | null>;
