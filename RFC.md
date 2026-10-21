@@ -808,9 +808,13 @@ sign-in is deferred.
 **D19 — Result and receipt visibility**
 
 After the seal, the result is visible to the whole organization, including
-how many units voted (not built yet: VMS's `/tally` returns only the yes and
-no weights). Nobody else sees whether a given unit voted, before or
-after the seal. The admin role never shows how a unit voted; a person who is
+how many units voted (not built yet: #231 adds the count to VMS's `/tally`).
+No screen or API shows another unit's ballot or whether it voted, and nothing
+is shown before the seal: no tally, no turnout. The published result can still
+let members infer participation, and sometimes a choice: a count of 0 or of
+every unit on the roster, a small building or a unanimous result can reveal
+who voted. The result is not suppressed for that. The admin role never shows
+how a unit voted; a person who is
 also an owner or tenant reads their own unit's receipt through that role. A
 receipt belongs to the unit:
 every account on the unit's frozen roster can read it, and it shows the unit's

@@ -141,7 +141,7 @@ summary.
 - **From the closing time:** Core refuses ballots (VMS keeps no deadline)
   and the page shows "Finalising results" until the seal
 - **After seal:** result summary, visible to every member — yes/no weights,
-  how many units voted (not built yet), quorum met or not, final status
+  how many units voted (not built yet, #231), quorum met or not, final status
 - **Receipt:** "Download receipt" for your unit, and a link to the receipt
   check page
 - **If voting never opened** (an operational error): the infra operator
@@ -288,8 +288,9 @@ Building directory, transparent to all residents.
 - Current owner and tenant
 - Voting participation history for this unit (list of motions and
   whether the unit participated), visible to the unit only
-- A unit sees its own participation and choice; nobody else, admins
-  included, sees whether the unit voted, before or after the seal
+- A unit sees its own participation and choice; no screen shows them to
+  anyone else, admins included. After the seal, the building's totals can
+  still allow an inference (D19)
 
 #### Admin extras
 
