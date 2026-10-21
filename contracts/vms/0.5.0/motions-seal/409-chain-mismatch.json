@@ -1,0 +1,15 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "409-chain-mismatch",
+  "state": "another_decision_on_chain",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/seal",
+    "auth": "service"
+  },
+  "response": {
+    "status": 409,
+    "body": { "detail": "local commitment does not match on-chain commitment" }
+  },
+  "core": "operator"
+}

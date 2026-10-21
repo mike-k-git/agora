@@ -1,0 +1,12 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "409-roster-diverged",
+  "state": "roster_edited_after_open",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/seal",
+    "auth": "service"
+  },
+  "response": { "status": 409, "body": { "detail": "roster_diverged_from_anchor" } },
+  "core": "operator"
+}
