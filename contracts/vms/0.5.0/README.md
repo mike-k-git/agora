@@ -24,6 +24,8 @@ and is not an operation.
     <status>-<name>.json
   motions-cancel/         # POST /motions/{motion_id}/cancel
     <status>-<name>.json  # no request.json: cancel does not take a body
+  motions-seal/           # POST /motions/{motion_id}/seal
+    <status>-<name>.json  # no request.json: seal does not take a body
   tokens/
     service.json          # the service token template
     erasure.json          # the erasure token template
@@ -59,10 +61,10 @@ directories can have the same case name.
 
 ### `body` and `$ref`
 
-An `open` request and an erasure request have a body. A `cancel` request does not have one. A case
-without a request body omits `body`. A request `"body": null` fails the VMS loader, because a
-response `"body": null` means zero bytes. The VMS provider tests send zero bytes for a request
-without a body. They do not send `{}` or a JSON `null`.
+An `open` request and an erasure request have a body. A `cancel` request and a `seal` request
+do not have one. A case without a request body omits `body`. A request `"body": null` fails the
+VMS loader, because a response `"body": null` means zero bytes. The VMS provider tests send zero
+bytes for a request without a body. They do not send `{}` or a JSON `null`.
 
 A request body is an object. `{"$ref": "request.json"}` takes the body from `request.json` in the
 directory of the case. Every other top-level key of the case body replaces the key of the same
@@ -79,6 +81,7 @@ Core consumer tests keep the literal id and compare the path exactly.
 | --- | --- |
 | `motions-open/` | the body key `id`. The path does not hold a motion id |
 | `motions-cancel/` | the literal in the path. The case does not have a body |
+| `motions-seal/` | the literal in the path. The case does not have a body |
 | `account-erasures/` | the case does not hold one. The path holds the event id |
 
 The literal is `b032b3e2-5ed0-4875-9b39-4fea2fa5c86e`, the `id` of `motions-open/request.json`.
@@ -125,7 +128,8 @@ A case with an unknown state fails the VMS tests. A registered state without a c
 
 `core` names the Core handling that Core approved. Contract v2 (#132) covers `open`, with the cancel
 rule of #132 comment 5974310789. #145 covers the erasure. #211 comment 6248504099 covers `cancel`.
-VMS checks only that the value is valid. The Core consumer tests assert the handling.
+\#212 comment 6248507228 covers `seal`. VMS checks only that the value is valid. The Core consumer
+tests assert the handling.
 
 | Value | Core handling |
 | --- | --- |
@@ -136,11 +140,25 @@ VMS checks only that the value is valid. The Core consumer tests assert the hand
 | `cancelled` | Core records `CANCELLED_BY_ADMIN` and does not retry |
 | `operator` | Core stops the automatic delivery of this command or event until an operator acts. For the erasure, the stop covers one event |
 | `rejected` | Core stops this attempt of the command and reads the state of the motion. The value ends the attempt. It does not end the motion or record a delivery |
+| `reconcile` | Core stops the delivery of this command and reads the state of the motion. Core then handles the state that it reads. The value does not open the voting again |
 
 A value describes one command or one event. The order of several commands follows contract v2,
 section 2. For `open`, `retry` means that Core retries until VMS returns a status other than 503.
 Core sends `cancel` only after that. An `open` attempt is unresolved after a timeout, a connection
 failure or `503 anchoring did not complete`, until a later `open` returns a status other than 503.
+For `seal`, `retry` does not allow `cancel`.
+
+### Corrections to contract v2
+
+Core approved one change to the handling of contract v2 (#132 comment 5850418801).
+
+| Command | Response | Contract v2 | Now | Approval |
+| --- | --- | --- | --- | --- |
+| `seal` | `409 no_roster_commitment` | deliver or reconcile `open`, then retry `seal` | `operator` | [#212 comment 6248507228](https://github.com/mike-k-git/agora/issues/212#issuecomment-6248507228) |
+
+The chain does not hold the roster anchor of an `open`, `sealing` or `sealed` motion, for example
+after a chain reset. A retry of `open` does not repair it, because `open` returns the stored
+hash and does not read the chain.
 
 ## Token templates
 
