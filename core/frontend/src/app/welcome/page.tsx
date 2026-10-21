@@ -1,9 +1,12 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
+import { ClaimInviteForm } from "@/components/auth/claim-invite-form";
 import { SignOutButton } from "@/components/auth/sign-out-button";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { hasBuilding } from "@/lib/api/types";
 import { getSession } from "@/lib/auth/session";
 import { routes } from "@/lib/routes";
@@ -50,13 +53,21 @@ export default async function WelcomePage() {
         </p>
       </Card>
 
-      <Card variant="subtle" className="flex flex-col gap-1.5">
-        <h2 className="font-heading text-sm font-semibold">
-          {t.auth.welcomeInvitedTitle}
-        </h2>
-        <p className="text-sm text-muted-foreground text-pretty">
-          {t.auth.welcomeInvitedBody}
-        </p>
+      <Card variant="subtle" className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1.5">
+          <h2 className="font-heading text-sm font-semibold">
+            {t.auth.welcomeInvitedTitle}
+          </h2>
+          <p className="text-sm text-muted-foreground text-pretty">
+            {t.auth.welcomeInvitedBody}
+          </p>
+        </div>
+
+        {/* Reads `?invite=` from the link, so it needs the client boundary and
+            a fallback while it resolves. */}
+        <Suspense fallback={<Skeleton className="h-24 w-full rounded-lg" />}>
+          <ClaimInviteForm />
+        </Suspense>
       </Card>
 
       <Card variant="subtle" className="flex flex-col items-start gap-2">

@@ -181,18 +181,33 @@ function isUnauthenticatedRoute(path: string): boolean {
 }
 
 /**
+ * What Core answers for a path it serves no route for.
+ *
+ * It installs its own `setNotFoundHandler` (`core/backend/src/app.ts`), so its
+ * route-not-found reply arrives in the same `{detail}` envelope as a real
+ * refusal rather than as a bare framework 404.
+ */
+const CORE_ROUTE_NOT_FOUND = "The requested route does not exist.";
+
+/**
  * True for a `404` that means "this app called a route the backend does not
  * serve", as opposed to one that means "no such record".
  *
  * The two are worth telling apart because the frontend deliberately returns
  * `404` for a record in another building (`docs/BACKEND-CONTRACT.md` §3.3), so
  * a blanket "404 means unimplemented" would report a working access rule as a
- * missing endpoint. The discriminator is the error envelope: every endpoint
- * this app talks to answers `{detail}` (§3.1), while a framework's own
- * route-not-found reply does not.
+ * missing endpoint.
+ *
+ * Two shapes qualify. A `404` with no `detail` at all came from a framework or
+ * a proxy rather than from an endpoint, since §3.1 requires the envelope. And
+ * Core's own not-found sentence, matched literally: it is the one case where
+ * the envelope is present and still means "no such route". Matching a sentence
+ * is brittle, and it is worth it — without it every unbuilt endpoint reached
+ * the screen as Core's bare wording, naming neither the route nor the fact that
+ * nothing is broken.
  */
 function isRouteMissing(status: number, detail: string | null): boolean {
-  return status === 404 && detail === null;
+  return status === 404 && (detail === null || detail === CORE_ROUTE_NOT_FOUND);
 }
 
 /**
@@ -258,7 +273,12 @@ export async function proxyJson<T>(
     response = await fetch(url, {
       ...rest,
       headers: {
-        "Content-Type": "application/json",
+        // Only when something is actually being sent. Fastify refuses an empty
+        // body that declares a JSON content type, so announcing it on a
+        // bodiless DELETE turned every revoke into a `400` naming nothing.
+        ...(rest.body === undefined || rest.body === null
+          ? {}
+          : { "Content-Type": "application/json" }),
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
         ...headers,
       },
@@ -320,17 +340,24 @@ export async function proxyJson<T>(
       withDeveloperHint(
         "This part of Agora is not available yet. The service is running, but " +
           "this feature has not been built on it.",
-        `${method} ${path} is not implemented upstream`,
+        `${response.status} from ${method} ${path} — not implemented upstream`,
       ),
     );
   }
 
   if (!response.ok) {
     // A `detail` is the backend's own words, written for the person who will
-    // read them (§3.1), so it is passed through untouched.
+    // read them (§3.1), so it is passed through untouched. What the backend
+    // cannot say is which of this app's calls produced it — the browser never
+    // saw the upstream request — so in development the status and the route are
+    // appended. Without them a screenful of refusals is indistinguishable from
+    // one refusal rendered several times.
     const message = detail ?? unexplainedFailure(response.status);
     logUpstreamFailure(method, path, `${response.status}: ${message}`, { url });
-    throw new ApiError(response.status, message);
+    throw new ApiError(
+      response.status,
+      withDeveloperHint(message, `${response.status} from ${method} ${path}`),
+    );
   }
 
   return body as T;

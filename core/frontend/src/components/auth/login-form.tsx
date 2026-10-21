@@ -19,9 +19,18 @@ const DEMO_ACCOUNTS = [
   { email: "admin@agora.test", role: t.auth.demoRoleAdmin },
   { email: "owner@agora.test", role: t.auth.demoRoleOwner },
   { email: "tenant@agora.test", role: t.auth.demoRoleTenant },
+  // Two units in one building. Listed because it is the only way to reach that
+  // case in the demo, and it is the case most of the identity model exists for.
+  { email: "marc@agora.test", role: t.auth.demoRoleMultiUnit },
 ];
 
-export function LoginForm() {
+/**
+ * `demoAccounts` is decided by the page, not read here: the switch lives in a
+ * server-only module, and these credentials exist only in the demo store. Shown
+ * against a real backend they would be an invitation to try four passwords on
+ * a live sign-in form, and every one of them would fail.
+ */
+export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [formError, setFormError] = useState<string | null>(null);
@@ -58,7 +67,7 @@ export function LoginForm() {
 
   return (
     <div className="flex flex-col gap-6">
-      <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
+      <form method="post" onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
         <FormInput
           label={t.auth.email}
           type="email"
@@ -84,24 +93,30 @@ export function LoginForm() {
         </Button>
       </form>
 
-      <Card>
-        <p className="text-sm font-medium">{t.auth.demoAccountsTitle}</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">{t.auth.demoAccountsHint}</p>
-        <ul className="mt-3 flex flex-col gap-1">
-          {DEMO_ACCOUNTS.map((account) => (
-            <li key={account.email}>
-              <button
-                type="button"
-                onClick={() => fillDemo(account.email)}
-                className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-              >
-                <span className="font-mono text-xs">{account.email}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">{account.role}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </Card>
+      {demoAccounts ? (
+        <Card>
+          <p className="text-sm font-medium">{t.auth.demoAccountsTitle}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {t.auth.demoAccountsHint}
+          </p>
+          <ul className="mt-3 flex flex-col gap-1">
+            {DEMO_ACCOUNTS.map((account) => (
+              <li key={account.email}>
+                <button
+                  type="button"
+                  onClick={() => fillDemo(account.email)}
+                  className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                >
+                  <span className="font-mono text-xs">{account.email}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {account.role}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
     </div>
   );
 }

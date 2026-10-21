@@ -11,6 +11,8 @@
 
 import "server-only";
 
+import { randomBytes } from "node:crypto";
+
 import type {
   AccountSettings,
   AppNotification,
@@ -18,8 +20,12 @@ import type {
   ClauseDetail,
   ClauseSummary,
   ClauseVersion,
+  CreatedInvite,
+  EstateSummary,
+  ResidentAdded,
   CreateMotionInput,
   CreateProposalInput,
+  CreateUnitInput,
   DashboardSummary,
   MotionAmendment,
   MotionDetail,
@@ -33,16 +39,22 @@ import type {
   Reaction,
   ResidentRole,
   SearchResult,
+  UnitBallot,
   UnitDetail,
+  UnitInvite,
+  UnitMembership,
+  UnitOccupant,
   UnitParticipation,
   UnitSummary,
   VoteChoice,
 } from "@/lib/api/types";
 import { ALL_BUILDINGS, canUsePanel, panelMemberships } from "@/lib/api/types";
+import { selectScope } from "@/lib/auth/identity";
 import { byBuildingThen, compareRecordNumber } from "@/lib/api/ordering";
 import { can, denialMessage, roleOf, type Capability } from "@/lib/auth/permissions";
 import type { ScopedViewer, Viewer } from "@/lib/auth/viewer";
 import * as seed from "@/lib/mock/seed";
+import { fill, t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import { MIN_QUERY_LENGTH } from "@/lib/search";
 
@@ -51,11 +63,11 @@ import { MIN_QUERY_LENGTH } from "@/lib/search";
 /* ------------------------------------------------------------------ */
 
 export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
     this.name = "ApiError";
   }
 }
@@ -69,6 +81,7 @@ type Db = {
   accounts: seed.AccountRecord[];
   memberships: seed.MembershipRecord[];
   units: seed.UnitRecord[];
+  invites: seed.InviteRecord[];
   clauses: seed.ClauseRecord[];
   motions: seed.MotionRecord[];
   ballots: seed.BallotRecord[];
@@ -86,6 +99,7 @@ function createDb(): Db {
     accounts: [...seed.accounts],
     memberships: [...seed.memberships],
     units: [...seed.units],
+    invites: [...seed.invites],
     clauses: [...seed.clauses],
     motions: [...seed.motions],
     ballots: [...seed.ballots],
@@ -105,6 +119,19 @@ function newId(prefix: string): string {
   return `${prefix}-${db.nextId++}-${Date.now().toString(36)}`;
 }
 
+/** How long an invitation stays claimable, matching Core's `INVITE_TTL_SECONDS`. */
+const INVITE_TTL_MS = 604_800 * 1000;
+
+/** One invitation, as the unit screen shows it. */
+function toUnitInvite(invite: seed.InviteRecord): UnitInvite {
+  return {
+    inviteId: invite.id,
+    email: invite.email,
+    role: invite.role === "OWNER" ? "owner" : "tenant",
+    expiresAt: invite.expiresAt,
+  };
+}
+
 /** The building a record belongs to, in the shape summaries carry. */
 function orgRef(orgId: string): OrgRef {
   const org = db.organizations.find((o) => o.id === orgId);
@@ -115,13 +142,42 @@ function orgRef(orgId: string): OrgRef {
 /* Identity                                                            */
 /* ------------------------------------------------------------------ */
 
-/** The account's unit inside one specific building. */
-function unitOf(accountId: string, orgId: string): seed.UnitRecord | undefined {
-  return db.units.find(
+/**
+ * Every unit the account holds inside one specific building.
+ *
+ * Several is the normal case, not an edge one: owning a flat and renting
+ * another in the same building is an ordinary arrangement, and each tenure
+ * carries its own ballot. Returning one of them would silently disenfranchise
+ * the other.
+ */
+function unitsOf(accountId: string, orgId: string): seed.UnitRecord[] {
+  return db.units.filter(
     (u) =>
       u.organizationId === orgId &&
       (u.ownerAccountId === accountId || u.tenantAccountId === accountId),
   );
+}
+
+/**
+ * The tenure that unit represents for this account.
+ *
+ * Tenancy wins when an account happens to hold both seats of one unit — an
+ * owner living in their own flat is an owner, and the seed does not produce
+ * that row, but the rule has to be written down rather than left to the order
+ * of two conditions.
+ */
+function tenureOf(unit: seed.UnitRecord, accountId: string): UnitMembership {
+  const unitRole = unit.tenantAccountId === accountId ? "TENANT" : "OWNER";
+
+  return {
+    // The demo store has no membership table of its own: a tenure is a seat in
+    // a unit, so the seat is its identity. Core mints a real uuid here, and
+    // nothing reads this value except as an opaque key.
+    membershipId: `${unit.id}:${unitRole.toLowerCase()}`,
+    unitId: unit.id,
+    unit: unit.unitNumber,
+    unitRole,
+  };
 }
 
 function membershipsOf(account: seed.AccountRecord): OrgMembership[] {
@@ -131,20 +187,15 @@ function membershipsOf(account: seed.AccountRecord): OrgMembership[] {
       const org = db.organizations.find((o) => o.id === membership.organizationId);
       if (!org) return [];
 
-      const unit = unitOf(account.id, org.id);
       return [
         {
           orgId: org.id,
           orgName: org.name,
           orgAddress: org.address,
           isAdmin: membership.isAdmin,
-          unitRole: !unit
-            ? null
-            : unit.tenantAccountId === account.id
-              ? ("TENANT" as const)
-              : ("OWNER" as const),
-          unit: unit?.unitNumber ?? null,
-          unitId: unit?.id ?? null,
+          units: unitsOf(account.id, org.id).map((unit) =>
+            tenureOf(unit, account.id),
+          ),
         },
       ];
     });
@@ -159,48 +210,35 @@ function membershipsOf(account: seed.AccountRecord): OrgMembership[] {
  * stored once, inside `memberships` — the active building is named by id, not
  * copied out.
  *
- * Both requested values are treated as preferences, not instructions. A panel
- * the account cannot use falls back to the one it can; a building outside the
- * resulting panel falls back to that panel's first membership, which is join
- * order. That keeps a stale request (a demotion between two clicks) from
- * producing a session that validation would reject outright.
+ * The choice of panel and building is `selectScope`, shared with the Core
+ * provider so that the same account resolves the same way whichever backend is
+ * serving it. What is not shared is what follows: this store throws where the
+ * Core provider returns a scopeless session. An account with no building is a
+ * valid new account upstream and a broken fixture here, and the two callers are
+ * entitled to different answers about their own data.
  */
 export function buildIdentity(
   account: seed.AccountRecord,
-  preferred: { panel?: Panel; activeOrgId?: string } = {},
+  preferred: { panel?: Panel; activeOrgId?: string; activeUnitId?: string | null } = {},
 ): AuthIdentity {
   const memberships = membershipsOf(account);
   if (memberships.length === 0) {
     throw new ApiError(403, "This account does not belong to any building yet.");
   }
 
-  // Residency is the default hat: most people never open the admin panel, and
-  // an administrator who also owns a unit should land on their own building.
-  const panel: Panel =
-    preferred.panel && canUsePanel(memberships, preferred.panel)
-      ? preferred.panel
-      : canUsePanel(memberships, "resident")
-        ? "resident"
-        : "admin";
-
-  const scope = panelMemberships(memberships, panel);
-  if (scope.length === 0) {
+  const { panel, activeOrgId, activeUnitId } = selectScope(memberships, preferred);
+  if (activeOrgId === null) {
     throw new ApiError(
       403,
       "This account is not assigned to a unit and administers no building.",
     );
   }
 
-  const activeOrgId =
-    preferred.activeOrgId === ALL_BUILDINGS ||
-    scope.some((m) => m.orgId === preferred.activeOrgId)
-      ? (preferred.activeOrgId as string)
-      : scope[0].orgId;
-
   return {
     userId: account.id,
     name: account.name,
     email: account.email,
+    activeUnitId,
     panel,
     activeOrgId,
     memberships,
@@ -283,6 +321,50 @@ export function switchPanel(identity: AuthIdentity, panel: Panel): AuthIdentity 
   return buildIdentity(account, {
     panel,
     activeOrgId: identity.activeOrgId ?? undefined,
+    activeUnitId: identity.activeUnitId,
+  });
+}
+
+/**
+ * Moves the session to another unit of the building it is already in.
+ *
+ * Held units only, and the check is the store's own rather than a re-reading of
+ * `selectScope`'s fallback: naming a unit somebody does not hold has to be a
+ * refusal, not a silent landing somewhere else.
+ */
+/**
+ * Re-reads the identity from the store, keeping the current scope.
+ *
+ * The store's mutations change `db` in place, so this is a genuine re-read: an
+ * account added to a unit a moment ago comes back holding it.
+ */
+export function refreshAccess(identity: AuthIdentity): AuthIdentity {
+  const account = db.accounts.find((a) => a.id === identity.userId);
+  if (!account) throw new ApiError(404, "Account not found.");
+
+  return buildIdentity(account, {
+    panel: identity.panel,
+    activeOrgId: identity.activeOrgId ?? undefined,
+    activeUnitId: identity.activeUnitId,
+  });
+}
+
+export function switchUnit(identity: AuthIdentity, unitId: string): AuthIdentity {
+  const account = db.accounts.find((a) => a.id === identity.userId);
+  if (!account) throw new ApiError(404, "Account not found.");
+
+  const held = membershipsOf(account)
+    .find((m) => m.orgId === identity.activeOrgId)
+    ?.units.some((unit) => unit.unitId === unitId);
+
+  if (!held) {
+    throw new ApiError(403, "That unit is not one you hold here.");
+  }
+
+  return buildIdentity(account, {
+    panel: identity.panel,
+    activeOrgId: identity.activeOrgId ?? undefined,
+    activeUnitId: unitId,
   });
 }
 
@@ -300,11 +382,48 @@ function requireCan(viewer: Viewer, capability: Capability): void {
   }
 }
 
-function requireUnit(viewer: Viewer): string {
-  if (!viewer.unitId) {
-    throw new ApiError(403, "Your account is not assigned to a unit yet.");
+/**
+ * The units the viewer can sign something with, in the active building.
+ *
+ * A tenure whose `unitId` is null is a real membership — it puts its holder in
+ * the resident panel — but it names nothing that can hold a ballot, an
+ * authorship or a reaction. It is dropped here, in one place, so that every
+ * caller gets the same answer to "which units are mine to act with".
+ */
+function signingUnits(viewer: Viewer): UnitMembership[] {
+  return viewer.units.filter((u) => u.unitId !== null);
+}
+
+/**
+ * Resolves the one unit an action is taken with, and refuses rather than
+ * guessing when there are several.
+ *
+ * Used by the surfaces where a unit is a byline rather than a vote — a proposal
+ * and a reaction are attributed to a unit, and nothing in the model says which
+ * of a person's two units authored an idea. Ballots do not come through here:
+ * a vote names its unit explicitly, because holding two units means casting two
+ * ballots.
+ */
+function requireSingleUnit(viewer: Viewer): string {
+  const units = signingUnits(viewer);
+
+  if (units.length === 0) {
+    throw new ApiError(
+      403,
+      viewer.units.length === 0
+        ? "Your account is not assigned to a unit yet."
+        : "Your membership of this building does not name a unit, so there is nothing to act with here.",
+    );
   }
-  return viewer.unitId;
+
+  if (units.length > 1) {
+    throw new ApiError(
+      409,
+      "You hold several units in this building. Which one this is from cannot be decided here.",
+    );
+  }
+
+  return units[0].unitId as string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -391,10 +510,37 @@ function rosterFor(motion: seed.MotionRecord): seed.UnitRecord[] {
   );
 }
 
-function isEligible(viewer: Viewer, motion: seed.MotionRecord): boolean {
-  const unit = db.units.find((u) => u.id === viewer.unitId);
-  if (!unit) return false;
-  return eligibleAccountFor(unit, motion.motionType) === viewer.userId;
+/**
+ * The viewer's own units that hold a ballot in this motion.
+ *
+ * Derived from the unit records rather than from `viewer.units`, because the
+ * records carry a fact the identity does not: a tenant vote falls to the owner
+ * when the unit has no tenant. Reading it from one place keeps "who may vote"
+ * and "whose ballot is this" from being two rules that drift apart.
+ *
+ * Several units means several ballots. The list is what the caller iterates.
+ */
+function ballotUnitsFor(
+  viewer: Viewer,
+  motion: seed.MotionRecord,
+): seed.UnitRecord[] {
+  return rosterFor(motion).filter(
+    (unit) => eligibleAccountFor(unit, motion.motionType) === viewer.userId,
+  );
+}
+
+/**
+ * The viewer's ballots in this motion, one per unit of theirs that votes in it.
+ *
+ * Order follows the roster, which is the seed's unit order — stable, and the
+ * order the voting panel draws its groups in.
+ */
+function myBallotsFor(viewer: Viewer, motion: seed.MotionRecord): UnitBallot[] {
+  return ballotUnitsFor(viewer, motion).map((unit) => ({
+    unitId: unit.id,
+    unit: unit.unitNumber,
+    choice: latestBallot(motion.id, unit.id)?.choice ?? null,
+  }));
 }
 
 /** Latest ballot wins — the ballot table is append-only. */
@@ -406,6 +552,11 @@ function latestBallot(motionId: string, unitId: string): seed.BallotRecord | und
 }
 
 function toMotionSummary(viewer: Viewer, motion: seed.MotionRecord): MotionSummary {
+  // Eligibility and the ballots are the same question asked twice: a viewer is
+  // eligible exactly when they hold a unit that votes here. Deriving one from
+  // the other keeps a card that says "not eligible" from also offering a ballot.
+  const ballots = myBallotsFor(viewer, motion);
+
   return {
     id: motion.id,
     org: orgRef(motion.organizationId),
@@ -415,8 +566,8 @@ function toMotionSummary(viewer: Viewer, motion: seed.MotionRecord): MotionSumma
     quorumThreshold: motion.quorumThreshold,
     opensAt: motion.opensAt,
     closesAt: motion.closesAt,
-    isEligible: isEligible(viewer, motion),
-    myVote: viewer.unitId ? (latestBallot(motion.id, viewer.unitId)?.choice ?? null) : null,
+    isEligible: ballots.length > 0,
+    myBallots: ballots,
   };
 }
 
@@ -539,20 +690,38 @@ function recomputeTally(motion: seed.MotionRecord): seed.DecisionRecord {
   };
 }
 
+/**
+ * Casts one ballot, for one unit.
+ *
+ * The unit is named by the caller rather than derived from the session, because
+ * a person holding two units in this building has two ballots and the server
+ * cannot know which one this click is. Naming it is safe because it is checked:
+ * only a unit on this motion's roster that the caller personally votes for is
+ * accepted, so a request cannot vote as somebody else's flat.
+ *
+ * Refusing an unknown unit with `403` rather than `404` is deliberate — the
+ * unit may well exist, and saying which is the case would answer a question
+ * about the building that the caller has no standing to ask.
+ */
 function castVoteIn(
   viewer: Viewer,
   motionId: string,
   choice: VoteChoice,
+  unitId: string,
 ): MotionDetail {
   requireCan(viewer, "motion:vote");
-  const unitId = requireUnit(viewer);
   const motion = findMotion(motionId);
   if (!motion || motion.organizationId !== viewer.orgId) {
     throw new ApiError(404, "Motion not found.");
   }
   if (motion.status !== "OPEN") throw new ApiError(409, "Voting is not open for this motion.");
-  if (!isEligible(viewer, motion)) {
+
+  const eligible = ballotUnitsFor(viewer, motion);
+  if (eligible.length === 0) {
     throw new ApiError(403, "Your unit is not eligible to vote on this motion.");
+  }
+  if (!eligible.some((unit) => unit.id === unitId)) {
+    throw new ApiError(403, "That unit does not hold a ballot in this motion.");
   }
 
   // Append-only: changing a vote inserts a new row rather than updating.
@@ -909,8 +1078,14 @@ function toProposal(viewer: Viewer, record: seed.ProposalRecord): Proposal {
     createdAt: record.createdAt,
     upCount: forProposal.filter((r) => r.reaction === "up").length,
     downCount: forProposal.filter((r) => r.reaction === "down").length,
+    // A reaction belongs to a unit, so someone holding two of them could hold
+    // two reactions to the same proposal. Whichever is found first is shown as
+    // theirs; `reactToProposalIn` refuses the ambiguous case outright, so the
+    // second one cannot come from this app.
     myReaction:
-      forProposal.find((r) => r.unitId === viewer.unitId)?.reaction ?? null,
+      forProposal.find((r) =>
+        viewer.units.some((u) => u.unitId === r.unitId),
+      )?.reaction ?? null,
     archiveReason: record.archiveReason,
     archivedAt: record.archivedAt,
   };
@@ -946,7 +1121,7 @@ function createProposalIn(
   input: CreateProposalInput,
 ): Proposal {
   requireCan(viewer, "proposal:create");
-  const unitId = requireUnit(viewer);
+  const unitId = requireSingleUnit(viewer);
   const record: seed.ProposalRecord = {
     id: newId("p"),
     organizationId: viewer.orgId,
@@ -969,7 +1144,7 @@ function reactToProposalIn(
   reaction: Reaction | null,
 ): Proposal {
   requireCan(viewer, "proposal:react");
-  const unitId = requireUnit(viewer);
+  const unitId = requireSingleUnit(viewer);
   const record = db.proposals.find((p) => p.id === proposalId);
   if (!record || record.organizationId !== viewer.orgId) {
     throw new ApiError(404, "Proposal not found.");
@@ -1033,6 +1208,35 @@ function nameOf(accountId: string | null): string | null {
   return db.accounts.find((a) => a.id === accountId)?.name ?? null;
 }
 
+/**
+ * Who holds this unit right now.
+ *
+ * The demo has two seats per unit and Core does not, so this list is at most
+ * two long here and can be longer against a real backend. The identity of a
+ * tenure is the seat, matching `tenureOf` — the same string the session carries
+ * as `membershipId`, so ending one from this screen names the same thing the
+ * session does.
+ */
+function occupantsOf(unit: seed.UnitRecord): UnitOccupant[] {
+  const seats: { accountId: string | null; role: ResidentRole }[] = [
+    { accountId: unit.ownerAccountId, role: "owner" },
+    { accountId: unit.tenantAccountId, role: "tenant" },
+  ];
+
+  return seats.flatMap(({ accountId, role }) =>
+    accountId
+      ? [
+          {
+            membershipId: `${unit.id}:${role}`,
+            email: db.accounts.find((a) => a.id === accountId)?.email ?? null,
+            role,
+            since: null,
+          },
+        ]
+      : [],
+  );
+}
+
 function toUnitSummary(unit: seed.UnitRecord): UnitSummary {
   return {
     id: unit.id,
@@ -1066,7 +1270,9 @@ function getUnitIn(viewer: Viewer, unitId: string): UnitDetail {
     throw new ApiError(404, "Unit not found.");
   }
 
-  const isOwnUnit = viewer.unitId === unit.id;
+  // Any of the viewer's own units, not one designated primary unit: a person
+  // holding two flats sees the private column of each.
+  const isOwnUnit = viewer.units.some((u) => u.unitId === unit.id);
 
   // Only motions that are no longer open: revealing that a unit has already
   // voted in a live vote would leak information the roster does not publish.
@@ -1087,27 +1293,88 @@ function getUnitIn(viewer: Viewer, unitId: string): UnitDetail {
       };
     });
 
-  return { ...toUnitSummary(unit), isOwnUnit, participation };
+  return {
+    ...toUnitSummary(unit),
+    isOwnUnit,
+    participation,
+    occupants: occupantsOf(unit),
+    pendingInvites: db.invites
+      .filter((invite) => invite.unitId === unit.id && invite.status === "PENDING")
+      .map(toUnitInvite),
+  };
 }
 
 /**
- * Puts a person into a unit, or takes them out of it.
+ * Adds a unit to a building.
  *
- * Assignment is by email against an account that already exists. Inviting
- * someone who has never signed up belongs to the backend — it needs to send
- * mail and mint a single-use link — so this refuses with a message that says
- * so rather than half-creating an account nobody can sign into.
+ * A unit arrives empty, and in this model a unit without an owner is inactive:
+ * it takes part in no vote until somebody is assigned to it. That is the same
+ * rule `assignResidentIn` applies from the other direction, not a special case
+ * for new units.
  *
- * A unit is active exactly when it has an owner. That is what "inactive" means
- * in this model (a flat between sales), so the status follows the assignment
- * rather than being a separate switch someone has to remember to flip.
+ * Its weight is `0` because nothing has given it a share. The quotas of a
+ * building already add up to 100 and there is no endpoint anywhere — here or on
+ * Core, which has no weight column at all — that reallocates them. `0` is what
+ * "no share has been allocated" means in a model where shares are numbers; it
+ * is not a claim that this unit was denied one.
  */
-function assignResidentIn(
+function createUnitIn(viewer: Viewer, input: CreateUnitInput): UnitSummary {
+  requireCan(viewer, "unit:create");
+
+  const number = input.number.trim();
+  const duplicate = db.units.some(
+    (u) => u.organizationId === viewer.orgId && u.unitNumber === number,
+  );
+  if (duplicate) {
+    throw new ApiError(
+      409,
+      "A unit with this number already exists in the organization.",
+    );
+  }
+
+  const unit: seed.UnitRecord = {
+    id: newId("u"),
+    organizationId: viewer.orgId,
+    unitNumber: number,
+    ownerAccountId: null,
+    tenantAccountId: null,
+    status: "inactive",
+    weight: 0,
+  };
+  db.units.push(unit);
+
+  recordUnitChange(viewer, unit, `Added unit ${unit.unitNumber}`);
+  return toUnitSummary(unit);
+}
+
+/**
+ * Invites somebody to a unit, and withdraws an invitation.
+ *
+ * Assignment used to happen here directly, against the demo's fixed cast of
+ * accounts. It does not any more, and not because the demo cannot: it is
+ * because Core cannot. `POST /organizations/{id}/memberships` needs a `userId`
+ * that nothing in the API will hand out, so an invitation is the only way an
+ * administrator can add anyone — and the demo is a second implementation of the
+ * same rules, not a nicer version of them.
+ *
+ * It is also the truer model. Somebody joining a building accepts; they are not
+ * placed in it by another person's click.
+ */
+/**
+ * Adds somebody to a unit, taking the same fork as the Core path.
+ *
+ * The building either already knows the address or does not, and only the
+ * second case needs an invitation. Against Core the difference is whether the
+ * membership list can produce a `userId`; here it is whether an account holds a
+ * membership of this organization. Both answer the same question — has this
+ * person ever been part of this building — so the two implementations agree on
+ * which of the two things an administrator's click did.
+ */
+function addResidentIn(
   viewer: Viewer,
   unitId: string,
-  role: ResidentRole,
-  email: string,
-): UnitDetail {
+  input: { email: string; role: ResidentRole },
+): ResidentAdded {
   requireCan(viewer, "resident:assign");
 
   const unit = db.units.find((u) => u.id === unitId);
@@ -1115,42 +1382,179 @@ function assignResidentIn(
     throw new ApiError(404, "Unit not found.");
   }
 
-  const account = db.accounts.find(
-    (a) => a.email.toLowerCase() === email.trim().toLowerCase(),
-  );
-  if (!account) {
-    throw new ApiError(
-      404,
-      "No account uses that email. Invitations by email are not available yet — ask them to create an account first.",
+  const email = input.email.trim().toLowerCase();
+  const account = db.accounts.find((a) => a.email.toLowerCase() === email);
+  const known =
+    account &&
+    db.memberships.some(
+      (m) => m.accountId === account.id && m.organizationId === viewer.orgId,
     );
+
+  if (account && known) {
+    return { outcome: "assigned", occupant: seatIn(unit, account, input.role) };
   }
 
-  // One person, one unit per building: the session derives a single unit for
-  // each membership, so a second one here would silently be ignored.
-  const heldElsewhere = db.units.find(
-    (u) =>
-      u.organizationId === unit.organizationId &&
-      u.id !== unit.id &&
-      (u.ownerAccountId === account.id || u.tenantAccountId === account.id),
-  );
-  if (heldElsewhere) {
-    throw new ApiError(
-      409,
-      `${account.name} already holds unit ${heldElsewhere.unitNumber} in this building.`,
-    );
+  return { outcome: "invited", ...createInviteIn(viewer, unit, email, input.role) };
+}
+
+/**
+ * Seats a known account, which is what a direct assignment is here.
+ *
+ * The refusals are the ones Core answers for `POST /memberships`: holding the
+ * seat already, and the seat being taken by somebody else.
+ */
+function seatIn(
+  unit: seed.UnitRecord,
+  account: seed.AccountRecord,
+  role: ResidentRole,
+): UnitOccupant {
+  const type = role === "owner" ? "OWNER" : "TENANT";
+  const seat = type === "OWNER" ? unit.ownerAccountId : unit.tenantAccountId;
+
+  if (seat === account.id) {
+    throw new ApiError(409, "You already hold an active membership for this unit.");
+  }
+  if (seat) {
+    throw new ApiError(409, `Unit ${unit.unitNumber} already has a ${role}.`);
   }
 
-  const other = role === "owner" ? unit.tenantAccountId : unit.ownerAccountId;
-  if (other === account.id) {
-    throw new ApiError(409, "The same person cannot own and rent the same unit.");
-  }
-
-  if (role === "owner") {
+  if (type === "OWNER") {
     unit.ownerAccountId = account.id;
+    // An owned unit takes part again: no owner, no vote.
     unit.status = "active";
   } else {
     unit.tenantAccountId = account.id;
   }
+
+  recordUnitChange(
+    { orgId: unit.organizationId } as Viewer,
+    unit,
+    `Added ${account.email} as ${role} of unit ${unit.unitNumber}`,
+  );
+
+  return {
+    membershipId: `${unit.id}:${role}`,
+    email: account.email,
+    role,
+    since: new Date().toISOString(),
+  };
+}
+
+function createInviteIn(
+  viewer: Viewer,
+  unit: seed.UnitRecord,
+  email: string,
+  role: ResidentRole,
+): CreatedInvite {
+
+  // Core holds a partial unique index on (organization, email) over pending
+  // invites, so a second one is a 409 there. Refusing here as well keeps the
+  // two implementations from disagreeing about what an administrator may do.
+  const pending = db.invites.find(
+    (invite) =>
+      invite.organizationId === viewer.orgId &&
+      invite.email === email &&
+      invite.status === "PENDING",
+  );
+  if (pending) {
+    const blocking = db.units.find((u) => u.id === pending.unitId);
+    throw new ApiError(
+      409,
+      fill(t.residents.invitePendingElsewhere, {
+        email,
+        unit: blocking?.unitNumber ?? t.common.notAvailable,
+      }),
+    );
+  }
+
+  const record: seed.InviteRecord = {
+    id: newId("i"),
+    organizationId: viewer.orgId,
+    unitId: unit.id,
+    email,
+    role: role === "owner" ? "OWNER" : "TENANT",
+    status: "PENDING",
+    token: randomBytes(32).toString("base64url"),
+    expiresAt: new Date(Date.now() + INVITE_TTL_MS).toISOString(),
+    createdAt: new Date().toISOString(),
+  };
+  db.invites.push(record);
+
+  recordUnitChange(
+    viewer,
+    unit,
+    `Invited ${email} as ${role} of unit ${unit.unitNumber}`,
+  );
+
+  return { invite: toUnitInvite(record), claimToken: record.token };
+}
+
+function revokeInviteIn(viewer: Viewer, unitId: string, inviteId: string): UnitDetail {
+  requireCan(viewer, "resident:assign");
+
+  const invite = db.invites.find(
+    (candidate) => candidate.id === inviteId && candidate.unitId === unitId,
+  );
+  if (!invite || invite.organizationId !== viewer.orgId) {
+    throw new ApiError(404, "The invite was not found.");
+  }
+  if (invite.status === "CLAIMED") {
+    throw new ApiError(409, "A claimed invite cannot be revoked.");
+  }
+
+  invite.status = "REVOKED";
+  return getUnitIn(viewer, unitId);
+}
+
+/**
+ * Accepts an invitation, which is how an account gains its first building.
+ *
+ * The token is the whole credential and the invited address is not checked
+ * against the person claiming it — that is Core's behaviour (`claimInvite` in
+ * `core/backend/src/modules/invitations/repository.ts` looks the invite up by
+ * token hash and nothing else), and the demo mirrors it rather than being
+ * quietly stricter. It is also why the screen that hands out the link calls it
+ * a credential.
+ *
+ * One divergence, and it is structural: a unit here has one owner seat and one
+ * tenant seat, while upstream a unit can hold several memberships of a role. A
+ * claim onto a seat somebody else holds is refused rather than silently
+ * replacing them.
+ */
+function claimInviteIn(identity: AuthIdentity, token: string): AuthIdentity {
+  const account = db.accounts.find((a) => a.id === identity.userId);
+  if (!account) throw new ApiError(404, "Account not found.");
+
+  const invite = db.invites.find((candidate) => candidate.token === token);
+  if (!invite) throw new ApiError(400, "The claim token is invalid.");
+
+  if (invite.status !== "PENDING" || Date.parse(invite.expiresAt) <= Date.now()) {
+    throw new ApiError(409, "The invite is no longer claimable.");
+  }
+
+  const unit = db.units.find((u) => u.id === invite.unitId);
+  if (!unit) throw new ApiError(404, "The unit was not found.");
+
+  const seat = invite.role === "OWNER" ? unit.ownerAccountId : unit.tenantAccountId;
+  if (seat === account.id) {
+    throw new ApiError(409, "You already hold an active membership for this unit.");
+  }
+  if (seat) {
+    throw new ApiError(
+      409,
+      `Unit ${unit.unitNumber} already has a ${invite.role.toLowerCase()}.`,
+    );
+  }
+
+  if (invite.role === "OWNER") {
+    unit.ownerAccountId = account.id;
+    // An owned unit takes part again: no owner, no vote.
+    unit.status = "active";
+  } else {
+    unit.tenantAccountId = account.id;
+  }
+
+  invite.status = "CLAIMED";
 
   // Being placed in a unit is what makes someone part of the building.
   if (
@@ -1165,18 +1569,43 @@ function assignResidentIn(
     });
   }
 
-  recordUnitChange(
-    viewer,
-    unit,
-    `Assigned ${account.name} as ${role} of unit ${unit.unitNumber}`,
-  );
-  return getUnitIn(viewer, unitId);
+  db.notifications.unshift({
+    id: newId("n"),
+    organizationId: unit.organizationId,
+    recipientUnitId: null,
+    type: "UNIT_LIST_CHANGED",
+    title: `Unit ${unit.unitNumber} was updated`,
+    body: "The register of owners and tenants has changed.",
+    href: routes.residents,
+    createdAt: new Date().toISOString(),
+  });
+  db.adminLog.unshift({
+    id: newId("l"),
+    organizationId: unit.organizationId,
+    actor: account.name,
+    action: `Accepted an invitation as ${invite.role.toLowerCase()} of unit ${unit.unitNumber}`,
+    createdAt: new Date().toISOString(),
+  });
+
+  // The session is rebuilt rather than patched: this may be the moment a whole
+  // building appears, and with it a panel the account could not use before.
+  return buildIdentity(account, {
+    panel: identity.panel,
+    activeOrgId: identity.activeOrgId ?? undefined,
+  });
 }
 
-function removeResidentIn(
+/**
+ * Takes a person out of a unit.
+ *
+ * A unit is active exactly when it has an owner. That is what "inactive" means
+ * in this model — a flat between sales — so the status follows the assignment
+ * rather than being a separate switch someone has to remember to flip.
+ */
+function endMembershipIn(
   viewer: Viewer,
   unitId: string,
-  role: ResidentRole,
+  membershipId: string,
 ): UnitDetail {
   requireCan(viewer, "resident:remove");
 
@@ -1185,9 +1614,17 @@ function removeResidentIn(
     throw new ApiError(404, "Unit not found.");
   }
 
+  // The tenure is named, not the seat: a unit can hold more than one of a role
+  // upstream, so "remove the owner" is not a question with one answer.
+  const occupant = occupantsOf(unit).find((o) => o.membershipId === membershipId);
+  if (!occupant) {
+    throw new ApiError(404, "The membership was not found.");
+  }
+
+  const role = occupant.role;
   const removedId = role === "owner" ? unit.ownerAccountId : unit.tenantAccountId;
   if (!removedId) {
-    throw new ApiError(409, `This unit has no ${role}.`);
+    throw new ApiError(404, "The membership was not found.");
   }
   const removedName = nameOf(removedId) ?? "Someone";
 
@@ -1269,7 +1706,9 @@ function recordUnitChange(
  */
 function visibleNotifications(scoped: ScopedViewer): seed.NotificationRecord[] {
   const unitIds = new Set(
-    scoped.memberships.map((m) => m.unitId).filter((id): id is string => id !== null),
+    scoped.memberships.flatMap((m) =>
+      m.units.map((u) => u.unitId).filter((id): id is string => id !== null),
+    ),
   );
   const orgIds = new Set(scoped.memberships.map((m) => m.orgId));
 
@@ -1402,11 +1841,13 @@ export function castVote(
   scoped: ScopedViewer,
   motionId: string,
   choice: VoteChoice,
+  unitId: string,
 ): MotionDetail {
   return castVoteIn(
     viewerIn(scoped, motionOrg(motionId), MOTION_NOT_FOUND),
     motionId,
     choice,
+    unitId,
   );
 }
 
@@ -1562,29 +2003,127 @@ export function getUnit(scoped: ScopedViewer, unitId: string): UnitDetail {
   return getUnitIn(viewerIn(scoped, unitOrg(unitId), UNIT_NOT_FOUND), unitId);
 }
 
-export function assignResident(
+export function createUnit(
   scoped: ScopedViewer,
-  unitId: string,
-  role: ResidentRole,
-  email: string,
-): UnitDetail {
-  return assignResidentIn(
-    viewerIn(scoped, unitOrg(unitId), UNIT_NOT_FOUND),
-    unitId,
-    role,
-    email,
+  input: CreateUnitInput,
+): UnitSummary {
+  return createUnitIn(
+    viewerIn(scoped, input.orgId, "That building is not available in this panel."),
+    input,
   );
 }
 
-export function removeResident(
+export function claimInvite(identity: AuthIdentity, token: string): AuthIdentity {
+  return claimInviteIn(identity, token);
+}
+
+/**
+ * The same counts as the Core path, from the store's own shape.
+ *
+ * A unit here carries its two seats directly rather than a membership list, so
+ * "occupied" is "either seat filled" and a resident is a distinct account id.
+ * The two implementations agree on the numbers, not on how they reach them.
+ */
+/**
+ * Renames a building, or corrects where it is.
+ *
+ * Mirrors the Core path down to what it refuses: the viewer has to administer
+ * this particular building, and `address: null` clears while an omitted key
+ * leaves the value alone.
+ */
+export function updateBuilding(
+  scoped: ScopedViewer,
+  orgId: string,
+  changes: { name?: string; address?: string | null },
+): EstateSummary {
+  const viewer = viewerIn(scoped, orgId, "Building not found.");
+  requireCan(viewer, "building:edit");
+
+  const org = db.organizations.find((o) => o.id === orgId);
+  if (!org) throw new ApiError(404, "Building not found.");
+
+  if (changes.name !== undefined) org.name = changes.name;
+  if (changes.address !== undefined) org.address = changes.address;
+
+  const [summary] = estateSummary({ ...scoped, memberships: [membershipOf(scoped, orgId)] });
+  return summary;
+}
+
+export function estateSummary(scoped: ScopedViewer): EstateSummary[] {
+  return acrossScope(scoped, (viewer) => {
+    requireCan(viewer, "resident:view");
+    const org = viewer;
+    const units = db.units.filter((unit) => unit.organizationId === org.orgId);
+    const held = units.filter(
+      (unit) => unit.ownerAccountId !== null || unit.tenantAccountId !== null,
+    );
+    const people = new Set(
+      units.flatMap((unit) =>
+        [unit.ownerAccountId, unit.tenantAccountId].filter(
+          (id): id is string => id !== null,
+        ),
+      ),
+    );
+
+    // Read from `db` and not from the session's copy of the building: this is a
+    // live reading, and it is where the name is edited. Trusting the session
+    // would show an administrator their old name back the moment they changed
+    // it — the same rule the Core path follows.
+    const record = db.organizations.find((o) => o.id === org.orgId);
+
+    return [{
+      org: { id: org.orgId, name: record?.name ?? org.orgName ?? "" },
+      address: record ? record.address : org.orgAddress,
+      units: units.length,
+      occupiedUnits: held.length,
+      vacantUnits: units.length - held.length,
+      residents: people.size,
+      owners: new Set(
+        units.map((unit) => unit.ownerAccountId).filter((id): id is string => id !== null),
+      ).size,
+      tenants: new Set(
+        units.map((unit) => unit.tenantAccountId).filter((id): id is string => id !== null),
+      ).size,
+      pendingInvites: db.invites.filter(
+        (invite) => invite.organizationId === org.orgId && invite.status === "PENDING",
+      ).length,
+    }];
+  });
+}
+
+export function addResident(
   scoped: ScopedViewer,
   unitId: string,
-  role: ResidentRole,
-): UnitDetail {
-  return removeResidentIn(
+  input: { email: string; role: ResidentRole },
+): ResidentAdded {
+  return addResidentIn(
     viewerIn(scoped, unitOrg(unitId), UNIT_NOT_FOUND),
     unitId,
-    role,
+    input,
+  );
+}
+
+export function revokeInvite(
+  scoped: ScopedViewer,
+  unitId: string,
+  inviteId: string,
+): UnitDetail {
+  return revokeInviteIn(
+    viewerIn(scoped, unitOrg(unitId), UNIT_NOT_FOUND),
+    unitId,
+    inviteId,
+  );
+}
+
+export function endMembership(
+  scoped: ScopedViewer,
+  unitId: string,
+  membershipId: string,
+): UnitDetail {
+  return endMembershipIn(
+    viewerIn(scoped, unitOrg(unitId), UNIT_NOT_FOUND),
+    unitId,
+    membershipId,
   );
 }
 
@@ -1753,7 +2292,7 @@ function searchIn(viewer: Viewer, rawQuery: string): SearchResult[] {
 /* Settings                                                            */
 /* ------------------------------------------------------------------ */
 
-export function getSettings(viewer: Viewer): AccountSettings {
+export function getSettings(viewer: ScopedViewer): AccountSettings {
   const account = db.accounts.find((a) => a.id === viewer.userId);
   if (!account) throw new ApiError(404, "Account not found.");
   return {
@@ -1761,10 +2300,14 @@ export function getSettings(viewer: Viewer): AccountSettings {
     email: account.email,
     authProvider: account.authProvider,
     twoFactorEnabled: account.twoFactorEnabled,
+    // The store holds the profile it serves, so it can change it. Core cannot,
+    // and the page renders the form on this answer rather than on the mode.
+    canEditProfile: true,
+    access: membershipsOf(account),
   };
 }
 
-export function updateProfile(viewer: Viewer, name: string): AccountSettings {
+export function updateProfile(viewer: ScopedViewer, name: string): AccountSettings {
   const account = db.accounts.find((a) => a.id === viewer.userId);
   if (!account) throw new ApiError(404, "Account not found.");
   account.name = name;

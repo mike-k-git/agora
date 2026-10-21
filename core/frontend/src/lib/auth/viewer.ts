@@ -7,7 +7,13 @@ import {
   type OrgMembership,
   type Panel,
 } from "@/lib/api/types";
-import { roleOf, type Role } from "@/lib/auth/permissions";
+import {
+  can,
+  denialMessage,
+  roleOf,
+  type Capability,
+  type Role,
+} from "@/lib/auth/permissions";
 import { ApiError } from "@/lib/mock/store";
 
 /**
@@ -74,6 +80,37 @@ export function toViewer(identity: AuthIdentity): Viewer {
     role: roleOf(identity.panel, active),
     ...active,
   };
+}
+
+/**
+ * The building a request named, checked for the right it needs there.
+ *
+ * Creating something is the one case where the browser has to name a building:
+ * a list can span all of them and a record carries its own, but a unit that
+ * does not exist yet has to be told which building it belongs to. Naming it is
+ * a request, not an authorisation — the id is looked up among the viewer's own
+ * memberships and the capability is resolved against that membership, so a
+ * building the account does not hold is `404` rather than an act performed
+ * somewhere it should not reach.
+ *
+ * `404` and not `403` for an unknown building, per `docs/BACKEND-CONTRACT.md`
+ * §3.3: the caller has no business learning that the id exists.
+ */
+export function membershipFor(
+  scoped: ScopedViewer,
+  orgId: string,
+  capability: Capability,
+): OrgMembership {
+  const membership = scoped.memberships.find((m) => m.orgId === orgId);
+  if (!membership) {
+    throw new ApiError(404, "That building is not available in this panel.");
+  }
+
+  if (!can(roleOf(scoped.panel, membership), capability)) {
+    throw new ApiError(403, denialMessage(capability));
+  }
+
+  return membership;
 }
 
 /**

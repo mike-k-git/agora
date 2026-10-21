@@ -151,6 +151,7 @@ class MemoryInvitationsRepository implements InvitationsRepository {
       unitId: invite.unitId,
       unitNumber: "3B",
       userEmail: "member@agora.test",
+      accountActive: true,
       type: invite.role,
       validFrom: input.now,
       validTo: null,

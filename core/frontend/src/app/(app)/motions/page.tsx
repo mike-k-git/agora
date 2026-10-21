@@ -26,7 +26,7 @@ function MotionList({ scope, asAdmin }: { scope: Scope; asAdmin: boolean }) {
   });
 
   if (isPending) return <LoadingState rows={3} />;
-  if (isError) return <ErrorState message={error.message} onRetry={() => refetch()} />;
+  if (isError) return <ErrorState error={error} onRetry={() => refetch()} />;
   if (data.length === 0) {
     return (
       <EmptyState

@@ -51,6 +51,7 @@ export interface MembershipRecord {
   unitId: string | null;
   unitNumber: string | null;
   userEmail: string | null;
+  accountActive: boolean;
   type: MembershipTypeValue;
   validFrom: Date | null;
   validTo: Date | null;
@@ -161,7 +162,7 @@ interface MembershipRow {
   createdAt: Date | null;
   updatedAt: Date | null;
   unit: { number: string | null } | null;
-  user: { email: string | null } | null;
+  user: { email: string | null; anonymizedAt: Date | null } | null;
 }
 
 function toMembershipRecord(membership: MembershipRow): MembershipRecord {
@@ -172,6 +173,7 @@ function toMembershipRecord(membership: MembershipRow): MembershipRecord {
     unitId: membership.unitId,
     unitNumber: membership.unit?.number ?? null,
     userEmail: membership.user?.email ?? null,
+    accountActive: membership.user?.anonymizedAt === null,
     type: membership.type,
     validFrom: membership.validFrom,
     validTo: membership.validTo,
@@ -191,7 +193,7 @@ const membershipSelect = {
   createdAt: true,
   updatedAt: true,
   unit: { select: { number: true } },
-  user: { select: { email: true } },
+  user: { select: { email: true, anonymizedAt: true } },
 } as const;
 
 export function createInvitationsRepository(

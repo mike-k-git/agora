@@ -18,6 +18,7 @@ export const en = {
     submitting: "Submitting…",
     back: "Back",
     search: "Search",
+    notBuiltYet: "Not built yet",
     somethingWentWrong: "Something went wrong",
     nothingHere: "Nothing here yet",
     notAvailable: "—",
@@ -59,8 +60,19 @@ export const en = {
     roleAdmin: "Administrator",
     roleOwner: "Owner · {unit}",
     roleTenant: "Tenant · {unit}",
+    // Appended to the line above when the account holds more than one unit in
+    // the same building. The switcher line has to stay one line wide, so the
+    // rest are counted rather than listed.
+    roleMoreUnits: " +{count}",
     roleNoUnit: "No unit assigned",
+    // A building whose name was never recorded. Rare, but the column allows it
+    // and a blank line in the switcher reads as a rendering fault.
+    unnamedBuilding: "Unnamed building",
     adminSuffix: " · admin",
+    unitLabel: "Your unit here",
+    unitLine: "{unit} — {role}",
+    switchUnit: "Switch unit",
+    yourUnits: "Units you hold here",
     allBuildings: "All buildings",
     allBuildingsCount: "{count} buildings",
     allBuildingsHint: "Everything you have here, side by side.",
@@ -142,7 +154,11 @@ export const en = {
       "Agora is organised by building, and your account is not part of one yet. An administrator has to add you to a unit before there is anything to see.",
     welcomeInvitedTitle: "Were you invited?",
     welcomeInvitedBody:
-      "If an administrator sent you an invitation link, open it while signed in and you will be added automatically.",
+      "Paste the invitation code an administrator gave you. Opening their link while signed in fills this in for you.",
+    claimLabel: "Invitation code",
+    claimPlaceholder: "43 characters",
+    claimAction: "Join the building",
+    claimWorking: "Joining…",
     welcomeOwnOrgTitle: "Do you manage a building?",
     welcomeOwnOrgBody:
       "You can ask for a building of your own. Once it is approved you become its administrator and can add units and residents yourself.",
@@ -155,6 +171,7 @@ export const en = {
     demoRoleAdmin: "Administrator · owner of 2A",
     demoRoleOwner: "Owner of 3B",
     demoRoleTenant: "Tenant in 1A",
+    demoRoleMultiUnit: "Owner of 1B, tenant in 3A",
   },
 
   dashboard: {
@@ -165,6 +182,26 @@ export const en = {
     identityTenant: "Tenant in unit {unit}",
     identityNoUnit: "No unit assigned yet",
     identityAdmin: "Administrator",
+    myUnitLine: "Unit {unit} — {role}",
+    myUnitMore: "You hold {count} more here — switch in the sidebar.",
+    estateTitle: "Your buildings",
+    estateUnits: "Units",
+    estateOccupied: "Occupied",
+    estateVacant: "Vacant",
+    estateResidents: "Residents",
+    estateOwners: "Owners",
+    estateTenants: "Tenants",
+    estatePeopleNote:
+      "Counted by person, not by unit. Somebody who owns one unit and rents another is counted in both.",
+    estateSavedNotShown:
+      "Saved, but the rest of the app still shows the old name until you sign in again.",
+    estateEdit: "Edit",
+    estateEditTitle: "Building details",
+    estateEditDescription: "The name and address everyone in this building sees.",
+    estateName: "Name",
+    estateAddress: "Address",
+    estateAddressHint: "Leave empty to remove it.",
+    estateInvites: "{count} invitation(s) waiting to be accepted.",
     activeMotions: "Motions you can vote on",
     activeMotionsEmpty: "No motions are open for your unit right now.",
     recentNotifications: "Recent activity",
@@ -192,6 +229,10 @@ export const en = {
     closed: "Closed",
     youVoted: "You voted {choice}",
     notVoted: "You have not voted",
+    // Several units in one building means several ballots, so the card counts
+    // them instead of naming a single choice that would not be the whole truth.
+    youVotedUnits: "You voted with {voted} of {total} units",
+    notVotedUnits: "None of your {count} units has voted",
     notEligible: "Your unit is not eligible for this vote",
     typeTenant: "Tenant vote",
     typeOwner: "Owner vote",
@@ -220,6 +261,12 @@ export const en = {
       attachment: "Attachment",
       cancelled: "This motion was cancelled",
       votingPanel: "Cast your vote",
+      votingPanelUnits: "Cast your votes",
+      // Each unit votes on its own, so the buttons are grouped per unit and the
+      // group has to say which one it belongs to.
+      ballotForUnit: "Unit {unit}",
+      ballotsHint:
+        "You hold {count} units in this building. Each one has its own ballot and they can differ.",
       voteYes: "Yes",
       voteNo: "No",
       voteAbstain: "Abstain",
@@ -385,19 +432,49 @@ export const en = {
     /** Read out where a percentage would be when no weight is on record. */
     weightUnknownLabel: "Share of the vote not recorded",
     yourUnit: "Your unit",
-    assignOwner: "Assign owner",
-    assignTenant: "Assign tenant",
-    replaceOwner: "Replace owner",
-    replaceTenant: "Replace tenant",
+    addUnit: "Add unit",
+    addUnitTitle: "Add a unit",
+    addUnitDescription:
+      "A new unit starts empty. It takes part in no vote until an owner is assigned to it.",
+    unitNumber: "Number",
+    unitNumberPlaceholder: "3B",
+    unitNumberHint: "How the building refers to it. Unique within the building.",
+    unitName: "Name (optional)",
+    unitNamePlaceholder: "Attic flat",
+    addUnitConfirm: "Add unit",
+    inviteOwner: "Invite owner",
+    inviteTenant: "Invite tenant",
     removeOwner: "Remove owner",
     removeTenant: "Remove tenant",
-    assignTitle: "Assign a resident",
-    assignDescription:
-      "Enter the email of an existing account. They are added to this building and to this unit.",
-    assignEmail: "Email",
-    assignEmailPlaceholder: "resident@example.com",
-    assignConfirm: "Assign",
-    removeTitle: "Remove this resident",
+    inviteTitle: "Invite a resident",
+    inviteDescription:
+      "They are sent nothing automatically. Agora creates a one-time link, and you pass it on yourself.",
+    inviteEmail: "Email",
+    inviteEmailPlaceholder: "resident@example.com",
+    inviteConfirm: "Create invitation",
+    assignedTitle: "Resident added",
+    assignedWho:
+      "{email} is now the {role} of unit {unit}. They already belong to this building, so there was nothing to send.",
+    inviteCreatedTitle: "Invitation created",
+    inviteCreatedFor: "For {email}, as {role} of this unit.",
+    inviteExpires: "Expires {date}.",
+    /** The link is the credential — say so plainly, it is not a formality. */
+    inviteLinkWarning:
+      "Anyone who opens this link joins the unit, whichever account they are signed into. Send it only to the person it is for. It is shown once.",
+    inviteCopy: "Copy link",
+    inviteCopied: "Copied",
+    inviteDone: "Done",
+    invitePending: "Invited",
+    invitePendingHint: "{email} — waiting to accept",
+    invitePendingElsewhere:
+      "{email} already has an invitation to unit {unit} in this building. Withdraw it there, or wait until it is accepted.",
+    inviteRevoke: "Withdraw",
+    inviteRevokeTitle: "Withdraw this invitation",
+    inviteRevokeDescription:
+      "The link stops working. You can invite the same address again afterwards.",
+    inviteRevokeConfirm: "Withdraw",
+    removeTitle: "End this tenure",
+    removeWho: "{who} stops holding this unit.",
     removeDescriptionOwner:
       "The unit becomes inactive until a new owner is assigned, and takes no part in votes meanwhile. Ballots already cast stay in the record.",
     removeDescriptionTenant:
@@ -467,6 +544,12 @@ export const en = {
     email: "Email",
     emailReadOnly: "Managed by your sign-in provider and cannot be changed here.",
     saved: "Profile updated.",
+    accessTitle: "Your access",
+    accessAdmin: "Administrator",
+    accessNoUnit: "No unit held here",
+    accessEmpty: "You do not belong to a building yet.",
+    profileReadOnly: "The backend serves no way to change this yet.",
+    notReported: "Not reported",
     security: "Security",
     changePassword: "Change password",
     twoFactor: "Two-factor authentication",

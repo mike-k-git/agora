@@ -11,7 +11,7 @@ import {
 } from "@/components/record-card";
 import { OrgBadge } from "@/components/org-badge";
 import { RelativeTime } from "@/components/relative-time";
-import type { MotionSummary } from "@/lib/api/types";
+import type { MotionSummary, VoteChoice } from "@/lib/api/types";
 import { routes } from "@/lib/routes";
 import { fill, t } from "@/lib/i18n";
 
@@ -31,18 +31,32 @@ function VoteStatus({ motion }: { motion: MotionSummary }) {
       </span>
     );
   }
-  if (motion.myVote) {
+  // One ballot has a choice worth naming. Several have a count: naming one of
+  // them would suggest it stands for the rest, and they can differ.
+  const cast = motion.myBallots.filter((ballot) => ballot.choice !== null);
+  const several = motion.myBallots.length > 1;
+
+  if (cast.length > 0) {
     return (
       <span className="flex items-center gap-1.5 font-medium text-primary">
         <CheckCircle2 className="size-3.5" aria-hidden />
-        {fill(t.motions.youVoted, { choice: VOTE_LABEL[motion.myVote] })}
+        {several
+          ? fill(t.motions.youVotedUnits, {
+              voted: cast.length,
+              total: motion.myBallots.length,
+            })
+          : fill(t.motions.youVoted, {
+              choice: VOTE_LABEL[cast[0].choice as VoteChoice],
+            })}
       </span>
     );
   }
   return (
     <span className="flex items-center gap-1.5 text-muted-foreground">
       <CircleDashed className="size-3.5" aria-hidden />
-      {t.motions.notVoted}
+      {several
+        ? fill(t.motions.notVotedUnits, { count: motion.myBallots.length })
+        : t.motions.notVoted}
     </span>
   );
 }

@@ -19,6 +19,7 @@ export interface MembershipSummary {
   unitId: string | null;
   unitNumber: string | null;
   userEmail: string | null;
+  accountActive: boolean;
   type: MembershipTypeValue;
   validFrom: Date | null;
   validTo: Date | null;
@@ -135,7 +136,7 @@ const membershipSelect = {
   createdAt: true,
   updatedAt: true,
   unit: { select: { number: true } },
-  user: { select: { email: true } },
+  user: { select: { email: true, anonymizedAt: true } },
 } as const;
 
 type MembershipRow = {
@@ -149,7 +150,7 @@ type MembershipRow = {
   createdAt: Date | null;
   updatedAt: Date | null;
   unit: { number: string | null } | null;
-  user: { email: string | null } | null;
+  user: { email: string | null; anonymizedAt: Date | null } | null;
 };
 
 function toMembershipSummary(membership: MembershipRow): MembershipSummary {
@@ -160,6 +161,7 @@ function toMembershipSummary(membership: MembershipRow): MembershipSummary {
     unitId: membership.unitId,
     unitNumber: membership.unit?.number ?? null,
     userEmail: membership.user?.email ?? null,
+    accountActive: membership.user?.anonymizedAt === null,
     type: membership.type,
     validFrom: membership.validFrom,
     validTo: membership.validTo,

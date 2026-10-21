@@ -112,7 +112,7 @@ export default function ClauseDetailPage({
 
       {isPending ? <LoadingState className="mt-4" rows={2} /> : null}
       {isError ? (
-        <ErrorState className="mt-4" message={error.message} onRetry={() => refetch()} />
+        <ErrorState className="mt-4" error={error} onRetry={() => refetch()} />
       ) : null}
 
       {data ? (

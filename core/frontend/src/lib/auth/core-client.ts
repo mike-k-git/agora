@@ -17,7 +17,9 @@ import { ApiError } from "@/lib/mock/store";
  * "your session has expired".
  *
  * `GET /auth/me` is the exception that proves the rule — it needs the token it
- * was just handed, and lives here only because it completes the login flow.
+ * was just handed. It lives here because it completes the login flow, and it is
+ * called again whenever the viewer switches building or panel, since that is
+ * where per-building rights are re-read.
  *
  * Responses are parsed rather than cast. The backend freezes its token claims
  * and error shape (see `core/backend/src/modules/auth/`), so a body that stops
@@ -62,13 +64,82 @@ const tokenBundleSchema = z.object({
 
 export type CoreTokenBundle = z.infer<typeof tokenBundleSchema>;
 
-const userResponseSchema = z.object({
+/**
+ * What `POST /auth/register` answers, and it alone.
+ *
+ * Registration returns the account that was just created and nothing about
+ * where it belongs, because it belongs nowhere yet. This stayed as it was when
+ * `GET /auth/me` grew its organization access, so the two endpoints no longer
+ * share a shape — and must no longer share a schema. Extending one schema to
+ * cover both would have turned every successful registration into a `502`.
+ */
+const registeredUserSchema = z.object({
   id: z.uuid(),
   email: z.email(),
 });
 
+/**
+ * One unit the caller holds in a building.
+ *
+ * `unitId` is nullable alongside a non-null role: the wire shape allows a
+ * membership that names a role but no unit. Such a membership is not a ballot —
+ * there is nothing to sign one with — and the model downstream branches on it
+ * rather than skipping it silently.
+ *
+ * Every constraint is copied from `currentUserMembershipResponseSchema` in
+ * `core/backend/src/modules/auth/routes.ts` verbatim. A stricter one here would
+ * reject a legal response as a broken contract.
+ */
+const coreUnitMembershipSchema = z.object({
+  membershipId: z.uuid(),
+  unitRole: z.enum(["OWNER", "TENANT"]),
+  unit: z.string().max(255).nullable(),
+  unitId: z.uuid().nullable(),
+});
+
+/**
+ * One building the caller has access to, with every unit they hold in it.
+ *
+ * The nesting is the point. An earlier revision of the backend served one flat
+ * row per building and lost data for anyone owning one unit and renting
+ * another in the same building; grouping was the fix. Nothing on this side may
+ * collapse it back.
+ *
+ * `isAdmin` is an organization-level relation and is independent of units: an
+ * administrator who lives elsewhere arrives with `memberships: []`.
+ *
+ * `organizationName` is nullable because the column is. No API write path can
+ * produce it today, but a name is used for sorting and a missing one must not
+ * throw.
+ */
+const coreOrganizationSchema = z.object({
+  organizationId: z.uuid(),
+  organizationName: z.string().max(255).nullable(),
+  organizationAddress: z.string().max(255).nullable(),
+  isAdmin: z.boolean(),
+  memberships: z.array(coreUnitMembershipSchema),
+});
+
+/**
+ * What `GET /auth/me` answers: the account, and its complete access.
+ *
+ * Ordering is the backend's: organizations by name then id, memberships by
+ * unit, unit id, then membership id. It is deterministic upstream, so nothing
+ * here re-sorts — a second sort with a different collation would only make the
+ * two disagree.
+ */
+const currentUserSchema = z.object({
+  id: z.uuid(),
+  name: z.string().max(511).nullable(),
+  email: z.email(),
+  organizations: z.array(coreOrganizationSchema),
+});
+
 export type CoreCredential = CoreTokenBundle;
-export type CoreUser = z.infer<typeof userResponseSchema>;
+export type CoreRegisteredUser = z.infer<typeof registeredUserSchema>;
+export type CoreCurrentUser = z.infer<typeof currentUserSchema>;
+export type CoreOrganizationAccess = z.infer<typeof coreOrganizationSchema>;
+export type CoreUnitMembership = z.infer<typeof coreUnitMembershipSchema>;
 
 function parse<T>(schema: z.ZodType<T>, body: unknown, route: string): T {
   const result = schema.safeParse(body);
@@ -132,11 +203,44 @@ export async function coreLogout(refreshToken: string): Promise<void> {
   });
 }
 
-/** Who the token belongs to. Today: an id and an email, and nothing more. */
-export async function coreMe(accessToken: string): Promise<CoreUser> {
+/**
+ * Who the token belongs to, and every building they may act in.
+ *
+ * This is the read the whole session rests on: it is what turns an
+ * authenticated token into an identity that can reach the app rather than only
+ * the welcome page. It is also re-read on every organization and panel switch,
+ * because rights are granted per building and may have been withdrawn between
+ * two clicks.
+ *
+ * An empty `organizations` array is a valid answer, not a failure — a new
+ * account belongs to nothing until an administrator adds it to a unit.
+ */
+export async function coreMe(accessToken: string): Promise<CoreCurrentUser> {
   const body = await proxyJson<unknown>("/auth/me", { accessToken });
 
-  return parse(userResponseSchema, body, "GET /auth/me");
+  return parse(currentUserSchema, body, "GET /auth/me");
+}
+
+/**
+ * Accepts an invitation, which is how an account gains its first building.
+ *
+ * Not an `/auth` route, and here anyway: it changes what the session *is*,
+ * which is what this file is for. Everything else about a building goes through
+ * `src/lib/api/core-residents.ts`, but nothing there can alter the identity.
+ *
+ * The response is the membership that was created. It is discarded — the caller
+ * re-reads `GET /auth/me` rather than patching one row into the session, since
+ * the same claim may also be the moment a whole building appears.
+ */
+export async function coreClaimInvite(
+  accessToken: string,
+  token: string,
+): Promise<void> {
+  await proxyJson<unknown>("/invites/claim", {
+    accessToken,
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
 }
 
 /**
@@ -146,11 +250,11 @@ export async function coreMe(accessToken: string): Promise<CoreUser> {
 export async function coreRegister(
   email: string,
   password: string,
-): Promise<CoreUser> {
+): Promise<CoreRegisteredUser> {
   const body = await proxyJson<unknown>("/auth/register", {
     method: "POST",
     body: JSON.stringify({ email, password }),
   });
 
-  return parse(userResponseSchema, body, "POST /auth/register");
+  return parse(registeredUserSchema, body, "POST /auth/register");
 }

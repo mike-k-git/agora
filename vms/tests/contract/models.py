@@ -12,6 +12,7 @@ from pydantic import (
     JsonValue,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 
 class _Strict(BaseModel):
@@ -35,13 +36,20 @@ class CoreClass(enum.StrEnum):
     CONFLICT = "conflict"
     CANCELLED = "cancelled"
     OPERATOR = "operator"
+    REJECTED = "rejected"
 
 
 class Request(_Strict):
     method: Literal["POST", "PUT"]
     path: str = Field(pattern=r"^/")
     auth: Auth
-    body: dict[str, JsonValue]
+    body: dict[str, JsonValue] | SkipJsonSchema[None] = None
+
+    @model_validator(mode="after")
+    def body_not_null(self) -> Self:
+        if "body" in self.model_fields_set and self.body is None:
+            raise ValueError("omit body instead of null")
+        return self
 
 
 class Response(_Strict):

@@ -38,9 +38,25 @@ def load_case(p: Path) -> Case:
     return case
 
 
+_OPEN_REQUEST = FIXTURES / "motions-open/request.json"
+
+
+def _open_request() -> dict[str, JsonValue]:
+    return _BODY.validate_json(_OPEN_REQUEST.read_bytes())
+
+
+def _read_motion_id() -> str:
+    raw = _open_request()["id"]
+    if not isinstance(raw, str):
+        raise ValueError(f"id is not of type string in {_OPEN_REQUEST}")
+    return raw
+
+
 def resolve_body(
     case: Case, directory: Path, motion_id: uuid.UUID
-) -> dict[str, JsonValue]:
+) -> dict[str, JsonValue] | None:
+    if case.request.body is None:
+        return None
     body = dict(case.request.body)
     ref = body.pop("$ref", None)
     base: dict[str, JsonValue]
@@ -88,3 +104,15 @@ def auth_headers(auth: Auth) -> dict[str, str]:
             return bearer(sign(load_token("erasure"), _UNKNOWN_KEY_PEM))
         case _:
             assert_never(auth)
+
+
+MOTION_ID = _read_motion_id()
+
+
+def with_motion_id(text: str, motion_id: uuid.UUID) -> str:
+    return text.replace(MOTION_ID, str(motion_id))
+
+
+def open_body(motion_id: uuid.UUID) -> dict[str, JsonValue]:
+    body = _open_request()
+    return {**body, "id": str(motion_id)}
