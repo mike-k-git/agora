@@ -32,7 +32,7 @@ interface Fixture {
   organization: string; unit: string; ownerMembership: string; tenantMembership: string;
   legacy: string; journalOnly: string;
 }
-async function fixture(callback: (f: Fixture) => Promise<void>) {
+async function fixture(callback: (f: Fixture) => Promise<void>, installCandidate = true) {
   const adminUrl = new URL(testUrl); adminUrl.pathname = "/postgres";
   const adminPool = new Pool({ connectionString: adminUrl.toString() });
   const name = `agora_publication_${randomUUID().replaceAll("-", "")}_test`;
@@ -61,12 +61,41 @@ async function fixture(callback: (f: Fixture) => Promise<void>) {
     }
     await database.prisma.motion.update({ where: { id: journalOnly }, data: { status: "PUBLISHED" } });
     await database.prisma.notification.create({ data: { id: randomUUID(), type: "LEGACY_TEST", recipientMembershipId: ownerMembership, title: "Retained legacy notice", payload: { legacy: true } } });
-    await pool.query(await readFile(resolve(__dirname, "../fixtures/motion-publication-candidate.sql"), "utf8"));
+    if (installCandidate) await pool.query(await publicationSql());
     await callback({ pool, database, admin, owner, tenant, other, organization, unit, ownerMembership, tenantMembership, legacy, journalOnly });
   } finally {
     await database?.disconnect(); await pool?.end();
     try { if (created) await adminPool.query(`DROP DATABASE "${name}"`); } finally { await adminPool.end(); }
   }
+}
+function publicationSql() {
+  return readFile(resolve(__dirname, "../fixtures/motion-publication-candidate.sql"), "utf8");
+}
+
+async function schemaSnapshot(pool: Pool) {
+  return (await pool.query(`
+    SELECT 'column' kind, table_name || '.' || column_name name,
+      data_type || ':' || udt_name || ':' || is_nullable definition
+      FROM information_schema.columns WHERE table_schema = 'public'
+    UNION ALL SELECT 'constraint', conname, pg_get_constraintdef(oid)
+      FROM pg_constraint WHERE connamespace = 'public'::regnamespace
+    UNION ALL SELECT 'trigger', tgname, pg_get_triggerdef(oid)
+      FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN
+        (SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace)
+    UNION ALL SELECT 'function', proname, pg_get_functiondef(oid)
+      FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+    UNION ALL SELECT 'index', indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'
+    ORDER BY 1, 2, 3
+  `)).rows;
+}
+
+async function legacySnapshot(f: Fixture) {
+  return (await f.pool.query(`
+    SELECT 'motion' kind, to_jsonb(m) value FROM motions m WHERE id = ANY($1::uuid[])
+    UNION ALL SELECT 'journal', to_jsonb(j) FROM motion_status_transitions j WHERE motion_id = ANY($1::uuid[])
+    UNION ALL SELECT 'notice', to_jsonb(n) FROM notifications n WHERE type = 'LEGACY_TEST'
+    ORDER BY 1, 2
+  `, [[f.legacy, f.journalOnly]])).rows;
 }
 function fields(organizationId: string) {
   const opensAt = new Date(Date.now() + 3_600_000);
@@ -471,4 +500,81 @@ test("the construction fence resets on commit and rollback on the same connectio
       assert.deepEqual(await counts(f, rolledBack.id), { status: "DRAFT", transitions: 0, notices: 0 });
     } finally { await client.query("ROLLBACK").catch(() => {}); client.release(); }
   });
+});
+
+test("candidate upgrade DDL failure rolls back all schema, trigger-function and legacy-data changes", async () => {
+  await fixture(async (f) => {
+    const before = await schemaSnapshot(f.pool), legacy = await legacySnapshot(f);
+    const client = await f.pool.connect();
+    try {
+      const sql = await publicationSql();
+      // Fail at the very end, after replacement of the existing journal function.
+      const failing = sql.replace("COMMIT;", "SELECT * FROM publication_candidate.deliberately_missing;\nCOMMIT;");
+      assert.notEqual(failing, sql);
+      await assert.rejects(client.query(failing), (error: unknown) => (error as { code: string }).code === "42P01");
+      await client.query("ROLLBACK");
+      assert.deepEqual(await schemaSnapshot(f.pool), before);
+      assert.deepEqual(await legacySnapshot(f), legacy);
+      assert.equal((await f.pool.query("SELECT to_regnamespace('publication_candidate') name")).rows[0]!.name, null);
+      // An ordinary attributed journal write still works after function rollback.
+      const row = await draft(f);
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('agora.motion_status_actor', $1, true)", [f.admin]);
+      await client.query("UPDATE motions SET status = 'PUBLISHED' WHERE id = $1", [row.id]);
+      await client.query("COMMIT");
+      assert.equal((await f.database.prisma.motionStatusTransition.findFirstOrThrow({ where: { motionId: row.id } })).actorUserId, f.admin);
+      // A fresh attempt succeeds without a guard bypass or fabricated backfill.
+      await client.query(sql);
+      assert.ok(await createMotionPublicationRepository(f.database.prisma).publish(f.admin, (await draft(f)).id));
+    } finally { await client.query("ROLLBACK").catch(() => {}); client.release(); }
+  }, false);
+});
+
+test("candidate upgrade lock timeout is bounded, leaves no partial schema and permits a clean retry", async () => {
+  await fixture(async (f) => {
+    const before = await schemaSnapshot(f.pool), legacy = await legacySnapshot(f);
+    const blocker = await f.pool.connect(), migration = await f.pool.connect();
+    try {
+      await blocker.query("BEGIN"); await blocker.query("LOCK TABLE notifications IN ACCESS SHARE MODE");
+      const started = Date.now();
+      await assert.rejects(migration.query(await publicationSql()), (error: unknown) => (error as { code: string }).code === "55P03");
+      assert.ok(Date.now() - started < 10_000, "three-second SQL lock budget must bound the wait");
+      await migration.query("ROLLBACK");
+      assert.deepEqual(await schemaSnapshot(f.pool), before);
+      assert.deepEqual(await legacySnapshot(f), legacy);
+      assert.equal((await f.pool.query("SELECT to_regnamespace('publication_candidate') name")).rows[0]!.name, null);
+      await blocker.query("COMMIT");
+      await migration.query(await publicationSql());
+      assert.ok(await createMotionPublicationRepository(f.database.prisma).publish(f.admin, (await draft(f)).id));
+    } finally {
+      await blocker.query("ROLLBACK").catch(() => {}); await migration.query("ROLLBACK").catch(() => {});
+      blocker.release(); migration.release();
+    }
+  }, false);
+});
+
+test("candidate upgrade waits for temporary contention and preserves legacy values without backfill", async () => {
+  await fixture(async (f) => {
+    const legacy = await legacySnapshot(f), blocker = await f.pool.connect(), migration = await f.pool.connect();
+    let upgrading: Promise<unknown> | undefined;
+    try {
+      await blocker.query("BEGIN"); await blocker.query("LOCK TABLE notifications IN ACCESS SHARE MODE");
+      upgrading = migration.query(await publicationSql()); void upgrading.catch(() => {});
+      await waitFor(f, "query LIKE '%LOCK TABLE motions, motion_status_transitions, notifications%'");
+      await blocker.query("COMMIT"); await upgrading;
+      // Only additive nullable columns are allowed to differ on retained rows.
+      const after = (await legacySnapshot(f)).map((row) => {
+        const value = { ...row.value };
+        for (const column of ["publication_format", "publication_fence", "publication_transition_id", "publication_motion_id"]) {
+          if (column in value) { assert.equal(value[column], null); delete value[column]; }
+        }
+        return { ...row, value };
+      });
+      assert.deepEqual(after, legacy);
+      assert.ok(await createMotionPublicationRepository(f.database.prisma).publish(f.admin, (await draft(f)).id));
+    } finally {
+      await blocker.query("ROLLBACK").catch(() => {}); await upgrading?.catch(() => {});
+      await migration.query("ROLLBACK").catch(() => {}); blocker.release(); migration.release();
+    }
+  }, false);
 });

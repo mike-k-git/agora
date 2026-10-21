@@ -1,6 +1,6 @@
 # Atomic publication candidate — #168 / #169
 
-**Inactive, stacked on #159 reconciled with main `29b13a3`.** This is executable
+**Inactive, stacked on #159 reconciled with main `fdd8c4a`.** This is executable
 Core repository/service/HTTP preparation plus an isolated SQL schema proposal.
 `tests/fixtures/motion-publication-candidate.sql` is NOT in Prisma migrations;
 `schema.prisma`, `buildApp`, `index.ts`, VMS, shared fixtures and infrastructure
@@ -106,7 +106,23 @@ Core implementation candidate.
 
 ## Verification — 21 October
 
-Combined tree: 231 API/unit and 198 database tests pass, including 19 isolated
+The follow-up adds isolated upgrade acceptance against the current deployed
+schema: a late injected DDL failure must restore the original schema, journal
+function and legacy values; real table contention must fail within the SQL lock
+budget without partial changes and allow retry; temporary contention must clear
+and leave legacy data unchanged except for additive NULL fields. These tests use
+the proposed SQL only, not a production Prisma migration. They do not establish
+rollback after a successful deployment or full fixture compatibility under the
+new guards.
+
+Fresh reconciled-tree verification on main `fdd8c4a`: 231 API/unit and 201 DB
+tests pass, including all 22 isolated publication/upgrade cases. Both TypeScript
+checks, all 12 deployed migrations, build, Prisma validation and deployed-schema
+no-drift pass. The separate #159 reconciliation at `16758af` passes 231 API/unit
+and 179 DB tests with the same type/build/migration checks. No frontend suite or
+browser/live-stack acceptance was rerun for this reconciliation.
+
+Initial candidate evidence: 231 API/unit and 198 database tests pass, including 19 isolated
 publication cases; both TypeScript checks, build, Prisma validation and unchanged
 deployed-schema drift check pass. Each publication case applies all 12 deployed
 migrations and then the test-only SQL in a fresh disposable database. The ordinary
