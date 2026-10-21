@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Checks the login and register rate limit of nginx (nginx.conf, nginx.prod.conf):
-# from one client, 10 attempts at once per route pass and the 11th gets 429,
-# while pages and other routes stay reachable. Run it last: it uses up this
-# client's limit for about a minute, and needs a client that made no login or
-# register attempt in the minute before.
+# Checks the Server Action rate limit of nginx (nginx.conf, nginx.prod.conf),
+# with the login and register actions: from one client, 10 calls at once per
+# action pass and the 11th gets 429, on whatever path the action is posted to,
+# while pages and POSTs without a Next-Action header stay unlimited. Run it
+# last: it uses up this client's limit for about a minute, and needs a client
+# that made no login or register attempt in the minute before.
 set -euo pipefail
 
 usage() {
@@ -99,6 +100,14 @@ code=$(attempt "/log%69n" "$login_id" "$login_body" e)
 [ "$code" = 429 ] || fail "POST /log%69n while blocked: $code, expected 429 (an encoded path must not reset the count)"
 pass "POST /login with a query string or an encoded path is still refused"
 
+# Next runs an action on any path it is posted to, so the limit follows the
+# action, not the path: the login action posted elsewhere is still refused.
+for path in / /does-not-exist; do
+  code=$(attempt "$path" "$login_id" "$login_body" "other")
+  [ "$code" = 429 ] || fail "POST $path with the login action while blocked: $code, expected 429"
+done
+pass "the login action posted to / or to an unknown path is still refused"
+
 code=$(curl --cacert "$ca_file" -s -o /dev/null -w '%{http_code}' "$base_url/login")
 [ "$code" = 200 ] || fail "GET /login while blocked: $code, expected 200"
 pass "GET /login still loads while its POST is refused"
@@ -107,8 +116,8 @@ burst /register "$register_id" "$register_body"
 
 for i in $(seq 1 12); do
   code=$(curl --cacert "$ca_file" -s -o /dev/null -w '%{http_code}' -X POST --data x "$base_url/")
-  [ "$code" != 429 ] || fail "POST / attempt $i got 429; only /login and /register may be limited"
+  [ "$code" != 429 ] || fail "POST / attempt $i got 429; a POST without a Next-Action header may not be limited"
 done
-pass "12 POSTs to / are not limited"
+pass "12 POSTs to / without a Next-Action header are not limited"
 
 printf 'rate limit: all %s checks passed\n' "$checks"

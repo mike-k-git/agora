@@ -142,9 +142,11 @@ export const en = {
     inviteCodeHint: "If your administrator sent you one. Leave empty otherwise.",
     createAccount: "Create account",
     creatingAccount: "Creating account…",
-    /* The request never reached the app: nginx's rate limit (429) or no connection. */
+    /* The action threw instead of answering: nginx's rate limit (429), no
+       connection, or an unexpected error the action rethrew. The message has
+       to fit all three, since the form can't tell them apart. */
     requestFailed:
-      "Too many attempts, or the server could not be reached. Wait a minute and try again.",
+      "The request didn't go through: too many attempts, or a problem on our side. Wait a minute and try again.",
     registerDoneTitle: "Account created",
     registerDoneBody:
       "You are not in a building yet. Ask your administrator to add your unit, then sign in.",

@@ -46,7 +46,8 @@ export function RegisterForm() {
     try {
       result = await registerAccount(values);
     } catch {
-      // The action throws when its answer is not the app's, e.g. nginx's 429.
+      // The action throws when its answer is not the app's (nginx's 429, no
+      // connection) and when it rethrows an unexpected error.
       setFormError(t.auth.requestFailed);
       return;
     }
