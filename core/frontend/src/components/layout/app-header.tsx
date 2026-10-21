@@ -31,7 +31,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
-import { logout } from "@/lib/auth/actions";
+import { logout } from "@/lib/auth/client-actions";
 import { routes } from "@/lib/routes";
 import { MIN_QUERY_LENGTH } from "@/lib/search";
 import { cn } from "@/lib/utils";
@@ -131,7 +131,9 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
   const unreadCount = useUnreadCount();
 
   async function onSignOut() {
-    await logout();
+    const result = await logout();
+    // Refused before it reached the app (nginx's 429): still signed in, so stay.
+    if (!result.ok) return;
     queryClient.clear();
     router.replace(routes.home);
     router.refresh();

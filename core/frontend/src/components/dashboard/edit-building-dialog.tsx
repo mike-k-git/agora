@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
-import { refreshAccess } from "@/lib/auth/actions";
+import { refreshAccess } from "@/lib/auth/client-actions";
 import type { EstateSummary } from "@/lib/api/types";
 import { updateBuildingSchema, type UpdateBuildingValues } from "@/lib/schemas/resident";
 import { t } from "@/lib/i18n";

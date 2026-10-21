@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
-import { logout } from "@/lib/auth/actions";
+import { logout } from "@/lib/auth/client-actions";
 import { routes } from "@/lib/routes";
 import { t } from "@/lib/i18n";
 
@@ -22,7 +22,12 @@ export function SignOutButton() {
 
   async function onSignOut() {
     setPending(true);
-    await logout();
+    const result = await logout();
+    // Refused before it reached the app (nginx's 429): still signed in, so stay.
+    if (!result.ok) {
+      setPending(false);
+      return;
+    }
     router.replace(routes.login);
     router.refresh();
   }

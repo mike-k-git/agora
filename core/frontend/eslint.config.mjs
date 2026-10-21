@@ -28,6 +28,26 @@ const eslintConfig = defineConfig([
       ],
     },
   },
+  {
+    // Screens call Server Actions through the wrappers that turn nginx's 429
+    // into a refusal; a direct import would throw in the browser instead.
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/lib/auth/client-actions.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@/lib/auth/actions",
+              message: "Import Server Actions from @/lib/auth/client-actions.",
+              allowTypeImports: true,
+            },
+          ],
+        },
+      ],
+    },
+  },
 ]);
 
 export default eslintConfig;

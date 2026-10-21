@@ -8,7 +8,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FormError, FormInput } from "@/components/ui/form-field";
-import { login } from "@/lib/auth/actions";
+import { login } from "@/lib/auth/client-actions";
 import { safeLoginRedirect } from "@/lib/auth/redirect";
 import { loginSchema, type LoginInput } from "@/lib/auth/schemas";
 import { t } from "@/lib/i18n";
@@ -47,16 +47,7 @@ export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) 
 
   async function onSubmit(values: LoginInput) {
     setFormError(null);
-    let result: Awaited<ReturnType<typeof login>>;
-    try {
-      result = await login(values);
-    } catch {
-      // The action throws when its answer is not the app's (nginx's 429, no
-      // connection) and when it rethrows an unexpected error.
-      setFormError(t.auth.requestFailed);
-      return;
-    }
-
+    const result = await login(values);
     if (!result.ok) {
       setFormError(result.message);
       return;
