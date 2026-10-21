@@ -4,6 +4,12 @@ Status: Core-internal candidate, not runtime activation. `index.ts`, `buildApp`,
 environment/Compose settings and the VMS contract are unchanged. The service is
 disabled by default. This does not close #189 or imply browser acceptance.
 
+Reconciled with main `1561650`. The [confirmation/recovery design](open-confirmation-recovery-design.md)
+now separates current preparation behavior from the pending #192/#223 policy.
+It proposes immutable confirmation/admission evidence, restart discovery and
+audited cancellation fences, with E1–E18 planned regressions. No proof/condition/
+intent schema or late-OPEN completion change is implemented by those documents.
+
 ## Candidate behavior
 
 - Each pass discovers at most 100 due `PUBLISHED` motions using the database
@@ -41,19 +47,26 @@ keeps its prior semantics, including caller-supplied time and exact replay.
 
 ## Activation and decisions still outstanding
 
-- Confirm the candidate preparation-time roster sampling for delayed opening.
-  This does not reconstruct historic membership/account state at `opensAt`.
+- VMS confirmed the provider boundary and leaves roster sampling to Core on
+  [#210](https://github.com/mike-k-git/agora/pull/210#issuecomment-6248862181).
+  Candidate preparation-time sampling does not reconstruct historic state at
+  `opensAt`; Core/deployment acceptance remains distinct from VMS non-objection.
 - This scheduler is polling/best-effort, not an exact-time guarantee. Capacity,
   polling interval, query/index performance and monitoring require deployment
   acceptance. A pass has a bounded number of candidates, not a global wall-time
   deadline; each preparation has existing transaction/lock bounds.
-- Reconcile publication (#168/#169), scheduled-window requirements (#188),
-  expired-before-delivery policy and automatic sealing. This slice never
-  extends `closesAt` or promises 30 usable voting minutes after confirmation.
+- Reconcile publication (#168/#169), scheduled-window requirements (#188) and
+  the #192/#223 direction: first confirmation at/after close retains receipt but
+  produces no SEAL/result; explicit operator cancellation follows. Genuine
+  pre-close confirmation replay is preserved. This preparation code does not
+  implement that direction and never extends `closesAt` or promises 30 usable
+  voting minutes after confirmation.
 - Before constructing/starting delivery, reassess #205 recovery timing and test
   the owner-confirmed #206 90-second request / 180-second lease profile. A caller
   timeout remains ambiguous; it does not prove non-broadcast or safe cancellation.
-- OPEN is visible only after the existing VMS completion path confirms it.
+- Current completion can promote PUBLISHED on success without reading closesAt;
+  its timestamp/proof/admission guards still need the linked design/implementation
+  review. Do not activate it merely because preparation tests pass.
   Frontend/provider/consumer and deployment failure/recovery acceptance are
   still required before activation. No shared defaults or contracts are amended
   by this candidate.
