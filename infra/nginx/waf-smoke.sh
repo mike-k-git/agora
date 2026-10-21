@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <passwords|leaks> <base-url> <run-id> [container]" >&2
+  echo "usage: $0 <passwords|leaks|methods> <base-url> <run-id> [container]" >&2
   exit 2
 }
 
@@ -130,6 +130,18 @@ message_holds() {
     jq -enR --arg m "$marker" --arg v "$value" '[inputs | fromjson? | select(.transaction.request.uri | contains($m)) | .transaction.messages ] | tostring | ascii_downcase | contains($v | ascii_downcase)' >/dev/null
 }
 
+wait_for_records() {
+  local markers="$1" since="$2" marker
+  for marker in $markers; do
+    local i=0
+    until docker logs --since "$since" "$container" 2>&1 | jq -enR --arg m "$marker" '[inputs | fromjson? | select(.transaction.request.uri | contains($m))] | length > 0' >/dev/null; do
+      i=$((i + 1))
+      [ "$i" -ge 5 ] && fail "record ${marker} missing" "none"
+      sleep 1
+    done
+  done
+}
+
 leaks() {
   local login_body sqli="1%27%20OR%20%271%27%3D%271" markers="A${run_id} B${run_id}"
   login_body=$(jq -nc --arg e "$email" --arg p "$password" '{email: $e, password: $p}')
@@ -232,14 +244,7 @@ leaks() {
   markers="${markers} V2${run_id}"
 
   local since=$((run_id - 60))
-  for marker in $markers; do
-    local i=0
-    until docker logs --since "$since" "$container" 2>&1 | jq -enR --arg m "$marker" '[inputs | fromjson? | select(.transaction.request.uri | contains($m))] | length > 0' >/dev/null; do
-      i=$((i + 1))
-      [ "$i" -ge 5 ] && fail "record ${marker} missing" "none"
-      sleep 1
-    done
-  done
+  wait_for_records "$markers" "$since"
 
   if message_holds "V1${run_id}" "$qtoken" "$since"; then fail "message_holds V1${run_id}" "leak"; fi
   if message_holds "V2${run_id}" "$qtoken" "$since"; then fail "message_holds V2${run_id}" "leak"; fi
@@ -282,6 +287,37 @@ leaks() {
   [ "$code" = 404 ] || fail "probe C" "$code" "body"
 }
 
+probe_method() {
+  local method="$1" path="$2" body="${3:-}"
+  if [ -n "$body" ]; then
+    curl -X "$method" --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
+      -H "Content-Type: application/json" \
+      -d "$body" "$base_url$path" || true
+  else
+    curl -X "$method" --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
+      -H "Content-Type: application/json" "$base_url$path" || true
+  fi
+}
+
+methods() {
+  code=$(probe_method "PATCH" "/api/waf-methods" "{}")
+  [ "$code" = 404 ] || fail "methods PATCH" "$code" "body"
+
+  code=$(probe_method "PUT" "/api/waf-methods" "{}")
+  [ "$code" = 404 ] || fail "methods PUT" "$code" "body"
+
+  code=$(probe_method "DELETE" "/api/waf-methods")
+  [ "$code" = 404 ] || fail "methods DELETE" "$code" "body"
+
+  code=$(probe_method "PROPFIND" "/api/waf-methods/PROPFIND${run_id}")
+  [ "$code" = 403 ] || fail "methods PROPFIND${run_id}" "$code" "body"
+
+  local since=$((run_id - 60))
+  wait_for_records "PROPFIND${run_id}" "$since"
+
+  if ! message_holds "PROPFIND${run_id}" 911100 "$since"; then fail "message_holds PROPFIND${run_id}" "no 911100"; fi
+}
+
 [ $# -ge 3 ] || usage
 
 base_url="$2"
@@ -308,5 +344,6 @@ trap cleanup EXIT
 case "$1" in
 passwords) passwords ;;
 leaks) leaks ;;
+methods) methods ;;
 *) usage ;;
 esac

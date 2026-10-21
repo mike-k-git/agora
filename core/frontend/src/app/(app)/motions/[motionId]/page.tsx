@@ -67,7 +67,7 @@ export default function MotionDetailPage({
 
       {isPending ? <LoadingState className="mt-4" rows={3} /> : null}
       {isError ? (
-        <ErrorState className="mt-4" message={error.message} onRetry={() => refetch()} />
+        <ErrorState className="mt-4" error={error} onRetry={() => refetch()} />
       ) : null}
 
       {data ? (

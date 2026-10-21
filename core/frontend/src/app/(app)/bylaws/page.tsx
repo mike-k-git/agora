@@ -129,7 +129,7 @@ export default function BylawsPage() {
 
       <div className="mt-6">
         {isPending ? <LoadingState rows={4} /> : null}
-        {isError ? <ErrorState message={error.message} onRetry={() => refetch()} /> : null}
+        {isError ? <ErrorState error={error} onRetry={() => refetch()} /> : null}
         {data?.length === 0 ? <EmptyState title={t.bylaws.empty} /> : null}
 
         {data && data.length > 0 ? (

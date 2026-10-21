@@ -75,7 +75,7 @@ When all containers are up, verify the stack:
 make test-smoke
 ```
 
-All 12 checks should pass. If anything fails, see Troubleshooting below.
+All 13 checks should pass. If anything fails, see Troubleshooting below.
 
 ---
 
@@ -289,6 +289,10 @@ A new credential field in Core, in a Server Action or in a form post needs an
 exclusion there before it merges. `infra/nginx/waf-smoke.sh` proves the
 exclusions. `make test-smoke` runs it as checks 11 and 12. `make test-smoke-prod`
 runs its leak check as check 8.
+
+The `methods` mode of the script sends PATCH, PUT and DELETE through the WAF
+and checks that the WAF rejects PROPFIND. `make test-smoke` runs it as
+check 13, and `make test-smoke-prod` runs it as check 9.
 
 **Core migration reports that the database is not empty (`P3005`)**
 

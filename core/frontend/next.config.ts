@@ -1,4 +1,29 @@
+import { networkInterfaces } from "node:os";
+
 import type { NextConfig } from "next";
+
+/**
+ * This machine's own LAN addresses, so the dev server can be opened from a
+ * phone or a second computer.
+ *
+ * Next refuses cross-origin requests to `/_next/*` in development, and the
+ * refusal is a `403` on the page's own script chunks. Nothing on screen says
+ * so: the HTML still renders, so the page looks fine and is simply dead — a
+ * form submits natively as a `GET` and every button does nothing.
+ *
+ * The addresses are read rather than written down because DHCP moves them, and
+ * a stale literal here would fail in exactly the same silent way. Development
+ * only — `allowedDevOrigins` has no effect on a production build.
+ */
+function localNetworkOrigins(): string[] {
+  const networkOrigins = Object.values(networkInterfaces())
+    .flat()
+    .flatMap((address) =>
+      address?.family === "IPv4" && !address.internal ? [address.address] : [],
+    );
+
+  return ["localhost", "127.0.0.1", ...networkOrigins];
+}
 
 const nextConfig: NextConfig = {
   /**
@@ -16,6 +41,8 @@ const nextConfig: NextConfig = {
    * directory, so inside the image that prefix names nothing.
    */
   outputFileTracingRoot: __dirname,
+
+  allowedDevOrigins: localNetworkOrigins(),
 };
 
 export default nextConfig;

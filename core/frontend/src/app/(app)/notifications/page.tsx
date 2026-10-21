@@ -56,7 +56,7 @@ export default function NotificationsPage() {
 
       <div className="mt-4">
         {isPending ? <LoadingState rows={4} /> : null}
-        {isError ? <ErrorState message={error.message} onRetry={() => refetch()} /> : null}
+        {isError ? <ErrorState error={error} onRetry={() => refetch()} /> : null}
         {data?.length === 0 ? <EmptyState title={t.notifications.empty} /> : null}
 
         {data && data.length > 0 ? (

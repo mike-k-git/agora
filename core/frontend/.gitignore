@@ -17,6 +17,9 @@
 /.next/
 /out/
 
+# local working notes: briefs, diaries, scratch. Never shipped.
+/.work/
+
 # production
 /build
 

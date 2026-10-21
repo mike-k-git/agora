@@ -1,12 +1,14 @@
 "use server";
 
-import type { Panel } from "@/lib/api/types";
+import type { AuthIdentity, Panel } from "@/lib/api/types";
 import { ApiError } from "@/lib/mock/store";
 import { coreLogout } from "@/lib/auth/core-client";
 import { authProvider } from "@/lib/auth/provider";
 import {
+  claimInviteSchema,
   loginSchema,
   registerSchema,
+  type ClaimInviteInput,
   type LoginInput,
   type RegisterInput,
 } from "@/lib/auth/schemas";
@@ -113,6 +115,33 @@ export async function logout(): Promise<ActionResult> {
 }
 
 /**
+ * Accepts an invitation and re-issues the session with what it granted.
+ *
+ * The cookie has to be rewritten, not refreshed by a page load: the account was
+ * carrying no memberships a moment ago, and `src/proxy.ts` routes on exactly
+ * that. Until the new identity is signed into the cookie, the app still knows
+ * the person as somebody with nowhere to go.
+ */
+export async function claimInvite(input: ClaimInviteInput): Promise<ActionResult> {
+  const parsed = claimInviteSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, message: "That does not look like an invitation code." };
+  }
+
+  const session = await getSession();
+  if (!session) return { ok: false, message: "Your session has expired." };
+
+  try {
+    const next = await authProvider.claimInvite(session, parsed.data.token);
+    await issueSession(next, await getUpstreamCredential());
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+/**
  * Makes a different building the active one by re-issuing the session cookie.
  * The active building lives in the session rather than the URL, so every page
  * is scoped by it without carrying an org id around.
@@ -131,6 +160,104 @@ export async function setActiveOrganization(orgId: string): Promise<ActionResult
   try {
     const next = await authProvider.setActiveOrganization(session, orgId);
     // Re-issuing the cookie must not drop the backend credential with it.
+    await issueSession(next, await getUpstreamCredential());
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+/**
+ * Moves the session to another unit of the building it is already in.
+ *
+ * A unit, like a building and a panel, is scope rather than navigation: it
+ * decides what every per-unit screen answers about, so it lives in the session
+ * instead of in the URL. Rejecting a unit the account does not hold is the
+ * provider's job — this control is a client control.
+ */
+/**
+ * Re-reads what the account may do, and re-issues the cookie with it.
+ *
+ * The session is a snapshot taken at sign-in. Somebody added to a unit while
+ * signed in saw nothing until they signed out and back in, and reloading did
+ * not help because the page is rendered from the cookie — so the fix has to
+ * write a new one, which only an action or a route handler may do. A server
+ * component cannot, which is why this is called from the client rather than
+ * from the layout.
+ *
+ * Reports whether anything changed, so a caller can re-render only when there
+ * is something new — and *why* it failed, so a caller that was asked for this
+ * can say so.
+ *
+ * Both matter, and they are not the same caller. Run on its own — when the app
+ * opens, when the tab is returned to — a failure is not worth interrupting
+ * anybody over: the session they had a moment ago is the session they still
+ * have. Run because somebody just renamed a building, silence is the bug: the
+ * change was made upstream and the screen would go on showing the old name with
+ * nothing to explain it.
+ *
+ * The usual reason is a refresh family that can no longer be spent — expired,
+ * or revoked after a replay — which means the session cannot act at all and the
+ * only cure is signing in again. That is worth being told once, by the screen
+ * that noticed.
+ */
+export async function refreshAccess(): Promise<{
+  ok: boolean;
+  changed: boolean;
+  message?: string;
+}> {
+  const session = await getSession();
+  if (!session) return { ok: false, changed: false, message: "Your session has expired." };
+
+  try {
+    const next = await authProvider.refreshAccess(session);
+    const changed = accessFingerprint(next) !== accessFingerprint(session);
+    if (changed) await issueSession(next, await getUpstreamCredential());
+    return { ok: true, changed };
+  } catch (error) {
+    return {
+      ok: false,
+      changed: false,
+      message:
+        error instanceof ApiError ? error.message : "Could not re-read your access.",
+    };
+  }
+}
+
+/**
+ * Everything about a session that a screen would render differently.
+ *
+ * Built field by field rather than by stringifying the identity, because that
+ * compares key order too: two objects carrying identical access would differ
+ * whenever one was rebuilt with its keys in another sequence, and every
+ * refresh would then re-issue the cookie and re-render the app for nothing.
+ *
+ * Ordered, because the backend's order is what the switcher renders — a
+ * building moving up the list is a visible change even when nothing was gained
+ * or lost.
+ */
+function accessFingerprint(identity: AuthIdentity): string {
+  return JSON.stringify([
+    identity.panel,
+    identity.activeOrgId,
+    identity.activeUnitId,
+    identity.memberships.map((membership) => [
+      membership.orgId,
+      membership.orgName,
+      membership.orgAddress,
+      membership.isAdmin,
+      membership.units.map((unit) => [unit.membershipId, unit.unitId, unit.unit, unit.unitRole]),
+    ]),
+  ]);
+}
+
+export async function setActiveUnit(unitId: string): Promise<ActionResult> {
+  const session = await getSession();
+  if (!session) return { ok: false, message: "Your session has expired." };
+
+  try {
+    const next = await authProvider.setActiveUnit(session, unitId);
     await issueSession(next, await getUpstreamCredential());
     return { ok: true };
   } catch (error) {
