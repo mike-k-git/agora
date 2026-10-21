@@ -20,6 +20,7 @@ import { createMotionPublicationService } from "../../src/modules/motions/public
 import { createMotionsRepository } from "../../src/modules/motions/repository";
 import { createMembershipsRepository } from "../../src/modules/memberships/repository";
 import { buildMotionCatalogTestApp } from "../helpers/motion-catalog-app";
+import { publicationCandidateSql } from "../helpers/publication-sql";
 
 // The 12 deployed migrations plus the SQL proposal run in a NEW database per
 // case. The ordinary DB suite never loads these extra columns/triggers.
@@ -69,7 +70,7 @@ async function fixture(callback: (f: Fixture) => Promise<void>, installCandidate
   }
 }
 function publicationSql() {
-  return readFile(resolve(__dirname, "../fixtures/motion-publication-candidate.sql"), "utf8");
+  return publicationCandidateSql();
 }
 
 async function schemaSnapshot(pool: Pool) {

@@ -4,6 +4,13 @@ This is test preparation, not schema-owner approval or production migration
 promotion. Baseline reviewed: `efa4f9d`, main `fdd8c4a`. No production source,
 Prisma schema/migration, frontend or runtime composition is changed here.
 
+Current status supersedes that original baseline: Mikhail's four schema points
+were conditionally accepted at 13:44 on 21 October, with shared eligibility as
+the pre-migration prerequisite (see `motion-publication-schema-review.md`). The
+shared-rule follow-up refactors inactive roster source as well as test SQL;
+Prisma/migrations/normal composition remain unchanged. Historical evidence below
+must not be read as a continuing blanket absence of schema-owner response.
+
 ## Reproducible full-suite probe
 
 With an isolated PostgreSQL test service and `TEST_DATABASE_URL` ending `_test`:
@@ -13,7 +20,8 @@ pnpm test:db:publication
 ```
 
 The runner creates a uniquely named disposable database, applies all deployed
-migrations plus `tests/fixtures/motion-publication-candidate.sql`, runs every
+migrations plus `tests/fixtures/motion-publication-candidate.sql` rendered through
+`tests/helpers/publication-sql.ts` from the shared eligibility definition, runs every
 existing `tests/database/*.test.ts` file with that database URL, propagates the
 test process's exit status, checks for disabled guards and drops its own database.
 It does not run Prisma migration deployment against a supplied persistent database.
@@ -255,3 +263,35 @@ The first full-suite container invocation omitted Prisma generation and failed
 module loading before most API tests. Corrected invocation starts with
 `pnpm typecheck` (which generates the client); the complete fresh rerun above
 passes. No source or test assertion was relaxed to address that setup error.
+## Shared eligibility prerequisite — 21 October follow-up
+
+`eligibleMotionMemberships` is the one membership-level SQL source. Freeze uses
+bound values and distinct unit/account projection; all candidate SQL installers
+render the same query into `recipients()` through the shared test-only loader.
+No new production DB function dependency, Prisma/migration, lifecycle admission
+or runtime registration. The four schema points are conditionally accepted;
+this prerequisite implementation itself is submitted for owner re-review.
+
+Three new DB cases characterise owner/tenant voting, multiple co-owners/tenants,
+tenant fallback, empty/tenant-only/erased-owner units, ended/future tenures,
+multi-unit accounts and native microsecond start/end equality. Real publication
+notice IDs and real frozen roster pairs are checked against explicit expectations,
+not just against each other. Erased synthetic users explicitly set anonymizedAt;
+the initial matrix failed because NULL email alone is not that lifecycle signal.
+The production predicate was not changed to accommodate that fixture error.
+
+Two disposable-container mutations of the shared source prove the expectations
+are not self-fulfilling: dropping the active-owner condition fails the tenant
+matrix; reversing tenant preference fails that matrix and the precise boundary
+case. No repository source was mutated for these controls.
+
+Fresh final checks: **231 API/unit + 219 normal DB + 219 candidate-root DB**, no
+skips; both types, build, 12 migrations, validation and deployed no-drift pass.
+The historical-only journal/migration classifications remain as documented, not
+219 uniformly upgraded DBs. Exact 500-unit / 3,000-candidate publication/replay
+regression passes all three samples under unchanged budgets; independent 10-unit
+late-user contention still rolls back exactly and permits explicit retry.
+
+No browser/BFF/live-VMS, deployment-host or broader profiling claim. Conditional
+schema acceptance is not migration/retention/consumer/activation acceptance. No
+#224 electorate change or publication reading-delay requirement is introduced.

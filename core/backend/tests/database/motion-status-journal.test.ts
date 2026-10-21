@@ -15,6 +15,7 @@ import { createMotionsRepository, InvalidFrozenRosterError } from "../../src/mod
 import { withMotionStatusActor } from "../../src/modules/motions/status-actor";
 import { createMotionPublicationRepository } from "../../src/modules/motions/publication-repository";
 import { createPublicationTestDatabase, publicationDatabaseUrl } from "../helpers/publication-database";
+import { publicationCandidateSql } from "../helpers/publication-sql";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !decodeURIComponent(new URL(url).pathname.slice(1)).endsWith("_test")) {
@@ -480,7 +481,7 @@ test("legacy invalid draft history is preserved and still restricts deletion and
     await fixture.pool.query("UPDATE motions SET status = 'DRAFT' WHERE id = $1", [motionId]);
     const rosterUnit = await fixture.database.prisma.motionRosterUnit.findFirstOrThrow({ where: { motionId } });
     await fixture.pool.query(await readFile(journalPath, "utf8"));
-    await fixture.pool.query(await readFile(resolve(__dirname, "../fixtures/motion-publication-candidate.sql"), "utf8"));
+    await fixture.pool.query(await publicationCandidateSql());
     await assert.rejects(fixture.pool.query("DELETE FROM motions WHERE id = $1", [motionId]), code("23503"));
     await assert.rejects(fixture.pool.query("INSERT INTO motion_roster_authorizations (id, roster_unit_id, user_id) VALUES ($1, $2, $3)", [randomUUID(), rosterUnit.id, userId]), code("23514"));
     const unitId = randomUUID();
@@ -579,7 +580,7 @@ test("legacy partial cancellation records stay unchanged and cannot be completed
       items.push({ ...item, before });
     }
     await pool.query(await readFile(journalPath, "utf8"));
-    await pool.query(await readFile(resolve(__dirname, "../fixtures/motion-publication-candidate.sql"), "utf8"));
+    await pool.query(await publicationCandidateSql());
     for (const item of items) {
       await assert.rejects(pool.query(`UPDATE motions SET
         cancel_reason = coalesce(cancel_reason, 'Another request'),

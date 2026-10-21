@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
+import { eligibleMotionMemberships } from "./eligibility";
 import {
   DEFAULT_USER_LIFECYCLE_TIMEOUTS,
   type UserLifecycleTimeouts,
@@ -187,57 +188,9 @@ export function createMotionsRepository(
 
           const authorizations =
             await transaction.$queryRaw<EligibleAuthorization[]>`
-              WITH active_memberships AS (
-                SELECT DISTINCT
-                       memberships.unit_id,
-                       memberships.user_id,
-                       memberships.type
-                FROM memberships
-                INNER JOIN units
-                  ON units.id = memberships.unit_id
-                 AND units.organization_id = memberships.organization_id
-                INNER JOIN users
-                  ON users.id = memberships.user_id
-                 AND users.anonymized_at IS NULL
-                WHERE memberships.organization_id = ${organizationId}::uuid
-                  AND (
-                    memberships.valid_from IS NULL
-                    OR memberships.valid_from <= ${input.frozenAt}
-                  )
-                  AND (
-                    memberships.valid_to IS NULL
-                    OR memberships.valid_to > ${input.frozenAt}
-                  )
-              ),
-              active_units AS (
-                SELECT unit_id
-                FROM active_memberships
-                GROUP BY unit_id
-                HAVING bool_or(type = 'OWNER'::membership_type)
-              )
-              SELECT memberships.unit_id AS "unitId",
-                     memberships.user_id AS "userId"
-              FROM active_memberships AS memberships
-              INNER JOIN active_units USING (unit_id)
-              WHERE (
-                  ${motion.voteType} = 'OWNER_VOTING'
-                  AND memberships.type = 'OWNER'::membership_type
-                ) OR (
-                  ${motion.voteType} = 'TENANT_VOTING'
-                  AND (
-                    memberships.type = 'TENANT'::membership_type
-                    OR (
-                      memberships.type = 'OWNER'::membership_type
-                      AND NOT EXISTS (
-                        SELECT 1
-                        FROM active_memberships AS tenants
-                        WHERE tenants.unit_id = memberships.unit_id
-                          AND tenants.type = 'TENANT'::membership_type
-                      )
-                    )
-                  )
-                )
-              ORDER BY memberships.unit_id, memberships.user_id
+              SELECT DISTINCT eligible.unit_id AS "unitId", eligible.user_id AS "userId"
+              FROM (${eligibleMotionMemberships({ organizationId, voteType: motion.voteType, atTime: input.frozenAt })}) eligible
+              ORDER BY "unitId", "userId"
             `;
           const units = groupRoster(authorizations);
           const passingThreshold = canonicalPolicyDecimal(

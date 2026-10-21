@@ -1,4 +1,5 @@
--- #168 executable schema proposal. TEST DATABASES ONLY, not a Prisma migration.
+-- #168 schema proposal template. TEST DATABASES ONLY, not a Prisma migration.
+-- Install through tests/helpers/publication-sql.ts to render shared eligibility.
 -- Legacy rows are deliberately not backfilled or reclassified.
 BEGIN;
 SET LOCAL lock_timeout = '3s';
@@ -51,21 +52,12 @@ FOR EACH ROW EXECUTE FUNCTION publication_candidate.protect_recipient_identity()
 
 CREATE FUNCTION publication_candidate.recipients(target UUID, at_time TIMESTAMPTZ)
 RETURNS TABLE(membership_id UUID) LANGUAGE SQL STABLE AS $$
-  WITH active AS (
-    SELECT m.id, m.unit_id, m.type
-    FROM memberships m JOIN users u ON u.id = m.user_id AND u.anonymized_at IS NULL
-    JOIN units unit ON unit.id = m.unit_id AND unit.organization_id = m.organization_id
-    JOIN motions motion ON motion.id = target AND motion.organization_id = m.organization_id
-    WHERE (m.valid_from IS NULL OR m.valid_from <= at_time)
-      AND (m.valid_to IS NULL OR m.valid_to > at_time)
-  )
-  SELECT a.id FROM active a JOIN motions motion ON motion.id = target
-  WHERE EXISTS (SELECT 1 FROM active owner WHERE owner.unit_id = a.unit_id AND owner.type = 'OWNER')
-    AND ((motion.vote_type = 'OWNER_VOTING' AND a.type = 'OWNER')
-      OR (motion.vote_type = 'TENANT_VOTING' AND
-        (a.type = 'TENANT' OR (a.type = 'OWNER' AND NOT EXISTS
-          (SELECT 1 FROM active tenant WHERE tenant.unit_id = a.unit_id AND tenant.type = 'TENANT')))))
-  ORDER BY a.id
+  -- Rendered by tests/helpers/publication-sql.ts from the same rule as freeze.
+  SELECT eligible.membership_id FROM motions motion
+  CROSS JOIN LATERAL (
+    /* SHARED_MOTION_ELIGIBILITY */
+  ) eligible
+  WHERE motion.id = target ORDER BY eligible.membership_id
 $$;
 
 CREATE FUNCTION publication_candidate.protect_motion() RETURNS trigger LANGUAGE plpgsql AS $$

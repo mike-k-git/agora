@@ -5,6 +5,7 @@ import { Pool } from "pg";
 
 import { createDatabaseClient, type DatabaseClient } from "../../src/database/prisma";
 import { createMotionPublicationRepository } from "../../src/modules/motions/publication-repository";
+import { publicationCandidateSql } from "./publication-sql";
 
 const urls = new WeakMap<DatabaseClient, string>();
 
@@ -34,7 +35,7 @@ export async function createPublicationTestDatabase(beforeUpgrade?: (database: D
     // Genuine historical exceptions are seeded while only the deployed schema
     // exists. This callback cannot bypass a guard in an already-upgraded DB.
     await beforeUpgrade?.(database);
-    await pool.query(await readFile(resolve(__dirname, "../fixtures/motion-publication-candidate.sql"), "utf8"));
+    await pool.query(await publicationCandidateSql());
     const client = database, inspection = pool;
     const wrapped: DatabaseClient = {
       ...client,

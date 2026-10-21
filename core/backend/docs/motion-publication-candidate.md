@@ -6,6 +6,13 @@ Core repository/service/HTTP preparation plus an isolated SQL schema proposal.
 `schema.prisma`, `buildApp`, `index.ts`, VMS, shared fixtures and infrastructure
 are unchanged. No runtime route, worker, signer or deployment is enabled.
 
+Schema status correction: [Mikhail accepted the four schema points](https://github.com/mike-k-git/agora/pull/233#pullrequestreview-5600696777),
+conditional on one eligibility definition for notices and freeze before migration.
+The current extraction uses `src/modules/motions/eligibility.ts` for both. The SQL
+fixture is rendered through `tests/helpers/publication-sql.ts`; it is no longer
+a standalone script. See `motion-publication-schema-review.md` for the exact
+remaining re-review, production representation, retention and consumer gates.
+
 ## Candidate contract
 
 `POST /motions/:motionId/publish`, existing bearer/active-account authentication,

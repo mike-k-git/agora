@@ -208,3 +208,16 @@ the independent late-user timeout was 3071.64ms with exact rollback. This closes
 the exact-boundary fixture gap only. It is not a deployment SLA, schema approval,
 host probe, concurrent-publication guarantee or a reason to resume broader
 profiling before the agreed trigger.
+## Shared-rule extraction regression — 21 October
+
+After generating recipient SQL from the common eligibility definition, reran
+only the accepted exact 500-unit / 3,000-candidate fixture as a regression:
+three publications 978.39 / 906.83 / 888.52ms; unchanged exact replays 611.11 /
+598.49 / 605.92ms. Canonical evidence/500 exact membership notices/no roster or
+OPEN and complete replay snapshots pass. Independent 10-unit contention times
+out at 3085.63ms, with exact rollback and explicit retry unchanged.
+
+These local Docker/tmpfs samples are not a controlled performance comparison,
+deployment SLA or completed profiling. No budgets/guards were relaxed and the
+larger default/2,000-unit matrix was not rerun. The agreed profiling trigger and
+one-publication-at-a-time assumption remain unchanged; no queue/cap is added.

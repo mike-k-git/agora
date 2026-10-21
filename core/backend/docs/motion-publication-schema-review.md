@@ -5,6 +5,40 @@ This is an author-side engineering assessment, **not independent approval or
 permission to deploy**. The follow-up changes only Core documentation and the
 test-only SQL/acceptance suite. No production Prisma migration or runtime wiring.
 
+## Owner response and current prerequisite — 21 October
+
+Correction to earlier status reports: [Mikhail's 13:44 review](https://github.com/mike-k-git/agora/pull/233#pullrequestreview-5600696777)
+explicitly accepts all four requested schema points: journal format/fence,
+same-motion canonical notice references, tenure identity guard, and per-recipient
+validation/SHARE lock/partial index. The 13:18 operating-envelope comment was not
+the last word on schema review. This is conditional acceptance, not blanket
+approval of later heads, production promotion or consumer/privacy acceptance.
+
+The one requested prerequisite before migration is **one eligibility definition
+for publication and roster freeze**. The follow-up extracts membership-level
+`src/modules/motions/eligibility.ts`. Freeze executes that parameterised SQL;
+`tests/helpers/publication-sql.ts` renders the SAME definition into the candidate
+recipient function using fixed internal identifiers. The `.sql` fixture is now
+a template, not a standalone install script; all test upgrade paths use the
+renderer. No runtime filesystem read or new DB function dependency is added to
+freeze. Existing candidate recipient guards/locks call that rendered function.
+
+Notices keep one row per eligible membership, while freeze projects distinct
+unit/account pairs in stable order. Sampling is still caller-owned: actual
+journal time for notices versus freeze time for the roster, including native
+SQL start-inclusive/end-exclusive boundaries. Shared policy does not mean the
+audiences at two different times must match. #224 remains deferred; it must
+change this common rule rather than only one consumer.
+
+This is an author implementation of the prerequisite for re-review, not an
+assertion that Mikhail reviewed the new extraction. Production representation
+must preserve the single source and verify any emitted migration/function body
+against it; do not promote the template verbatim or introduce an independently
+maintained SQL copy. Retention stays with Eduardo/#204; legacy 409/actual consumer
+acceptance stays with Oleksandr. Profiling remains deferred to the accepted
+envelope/host trigger; the review points to repeated whole-audience per-notice
+validation as the first place to investigate then, not permission to drop it.
+
 ## Findings and candidate fixes
 
 1. **Legacy I3 NULL escape.** `motions.status` is nullable. A legacy PUBLISHED
@@ -140,10 +174,10 @@ incompatible preparation records require explicit repair before publication.
 
 Not ready to promote the SQL into Prisma migrations solely on these tests.
 
-1. Core/schema review (#169/#233): approve or change nullable format/fence fields,
-   same-motion FK/uniqueness, canonical payload/time, tenure identity guard and
-   construction lock/index cost. Per-notice eligibility checking adds work with
-   audience size; production scale needs measured transaction/lock budgets.
+1. Core/schema review (#169/#233): four points conditionally accepted as recorded
+   above. Retain owner re-review of the shared eligibility extraction before
+   migration, not another blanket request to approve the already answered points.
+   Keep the accepted operating envelope; deployment cost/profiling follows its trigger.
 2. Product/privacy owners (#204): settle notice/read-state retention and supported
    purge/restore behavior above. Evaluation synthetic data does not waive the gate
    for real-user launch. No new fixed reading delay or #224 change is proposed.
