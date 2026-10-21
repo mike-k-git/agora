@@ -18,6 +18,12 @@ const body = z.object({
   passingThreshold: motionRatioSchema.refine((value) => value !== "0.0000"),
   opensAt: z.iso.datetime(), closesAt: z.iso.datetime(),
 }).strict().refine((value) => hasMinimumUtcVotingWindow(value.opensAt, value.closesAt));
+const patchBody = z.object({
+  title: z.string().trim().min(1).max(255).optional(), description: z.string().trim().min(1).optional(),
+  voteType: z.enum(["OWNER_VOTING", "TENANT_VOTING"]).optional(),
+  quorumThreshold: motionRatioSchema.optional(), passingThreshold: motionRatioSchema.refine((value) => value !== "0.0000").optional(),
+  opensAt: z.iso.datetime().optional(), closesAt: z.iso.datetime().optional(),
+}).strict().refine((value) => Object.keys(value).length > 0);
 
 interface MotionCatalogRouteOptions { auth: AuthService; motions: MotionCatalogService }
 
@@ -44,6 +50,19 @@ export const motionCatalogRoutes: FastifyPluginAsyncZod<MotionCatalogRouteOption
     return reply.code(201).send(serializeMotionMetadata(created));
   });
 
+  app.patch("/motions/:motionId", {
+    preHandler: authenticate,
+    schema: {
+      operationId: "updateCoreMotionDraft", summary: "Partially edit an ordinary DRAFT; overlapping fields are last-write-wins",
+      tags: ["Motions"], security: [{ CoreAccessToken: [] }],
+      params: z.object({ motionId: id }).strict(), body: patchBody,
+      response: { 200: motionMetadataSchema, 400: detailError, 401: detailError, 404: detailError, 409: detailError, 503: detailError },
+    },
+  }, async (request) => {
+    if (request.authentication === null) throw new Error("Authentication pre-handler did not set request identity");
+    return serializeMotionMetadata(await motions.updateDraft(request.authentication.userId, request.params.motionId, request.body));
+  });
+
   app.get("/motions", {
     preHandler: authenticate,
     schema: {
@@ -53,14 +72,15 @@ export const motionCatalogRoutes: FastifyPluginAsyncZod<MotionCatalogRouteOption
       querystring: z.object({
         organizationId: id, scope: z.enum(["drafts", "active", "past"]).default("active"),
         limit: z.coerce.number().int().min(1).max(100).default(50),
+        cursor: z.string().min(1).max(1024).optional(),
       }).strict(),
-      response: { 200: z.array(motionMetadataSchema), 400: detailError, 401: detailError, 404: detailError },
+      response: { 200: z.object({ items: z.array(motionMetadataSchema), nextCursor: z.string().nullable() }).strict(), 400: detailError, 401: detailError, 404: detailError },
     },
   }, async (request) => {
     if (request.authentication === null) throw new Error("Authentication pre-handler did not set request identity");
-    const { organizationId, scope, limit } = request.query;
-    const rows = await motions.list(request.authentication.userId, organizationId, scope, limit);
-    return rows.map(serializeMotionMetadata);
+    const { organizationId, scope, limit, cursor } = request.query;
+    const page = await motions.list(request.authentication.userId, organizationId, scope, limit, cursor);
+    return { items: page.items.map(serializeMotionMetadata), nextCursor: page.nextCursor };
   });
 
   app.get("/motions/:motionId", {

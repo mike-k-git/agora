@@ -7,6 +7,7 @@ import { createAccessTokenService } from "../../src/modules/auth/access-token";
 import type { AuthService } from "../../src/modules/auth/service";
 import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
 import type { MotionCatalogRecord, MotionCatalogRepository } from "../../src/modules/motions/catalog-repository";
+import { MotionDraftConflictError } from "../../src/modules/motions/catalog-repository";
 import { buildMotionCatalogTestApp } from "../helpers/motion-catalog-app";
 
 const now = new Date("2026-10-06T12:00:00.000Z");
@@ -24,7 +25,7 @@ function record(overrides: Partial<MotionCatalogRecord> = {}): MotionCatalogReco
     id: randomUUID(), ...input, status: "DRAFT", voteType: "OWNER_VOTING",
     quorumThreshold: new Prisma.Decimal(input.quorumThreshold), passingThreshold: new Prisma.Decimal(input.passingThreshold),
     opensAt: new Date(input.opensAt), closesAt: new Date(input.closesAt),
-    createdByUserId: adminId, createdAt: now, updatedAt: now, ...overrides,
+    createdByUserId: adminId, createdAt: now, updatedAt: now, statusTransitions: [], ...overrides,
   };
 }
 
@@ -50,7 +51,19 @@ async function withApp(callback: (context: {
       if (!visibleUsers.has(actor) || org !== organizationId) return null;
       return rows.filter((row) => row.organizationId === org &&
         (actor === adminId || !["DRAFT", "IN_PROGRESS"].includes(row.status ?? "")) &&
-        (query.statuses === undefined || query.statuses.includes(row.status!))).slice(0, query.limit);
+         (query.statuses === undefined || query.statuses.includes(row.status!)) &&
+         (query.afterId === undefined || row.id > query.afterId))
+         .sort((a, b) => a.id.localeCompare(b.id)).slice(0, (query.limit ?? 50) + (query.includeNext ? 1 : 0));
+    },
+    async updateDraft(actor, motionId, patch) {
+      calls.push({ method: "update", args: [actor, motionId, patch] });
+      const current = rows.find((row) => row.id === motionId && row.organizationId === organizationId);
+      if (!current || actor !== adminId) return null;
+      if (current.status !== "DRAFT") throw new MotionDraftConflictError();
+      Object.assign(current, patch);
+      for (const key of ["opensAt", "closesAt"] as const) if (typeof patch[key] === "string") current[key] = new Date(patch[key]);
+      for (const key of ["quorumThreshold", "passingThreshold"] as const) if (patch[key] !== undefined) current[key] = new Prisma.Decimal(patch[key]);
+      return current;
     },
     async findVisible(actor, motionId) {
       calls.push({ method: "get", args: [actor, motionId] });
@@ -82,6 +95,8 @@ test("candidate motion routes are absent from normal application composition and
     assert.equal(response.json().detail, "The requested route does not exist.");
     const document = (await app.inject({ method: "GET", url: "/documentation/json" })).json();
     assert.equal(document.paths["/motions"], undefined);
+    assert.equal(document.paths["/motions/{motionId}"], undefined);
+    assert.equal((await app.inject({ method: "PATCH", url: `/motions/${randomUUID()}`, headers: await headers(), payload: { title: "Not active" } })).statusCode, 404);
     assert.equal(calls.length, 0);
   }, { registered: false, documentationEnabled: true });
 });
@@ -92,6 +107,7 @@ test("candidate motion routes require a valid bearer and an active account", asy
       { method: "POST" as const, url: "/motions", payload: input },
       { method: "GET" as const, url: `/motions?organizationId=${organizationId}` },
       { method: "GET" as const, url: `/motions/${randomUUID()}` },
+      { method: "PATCH" as const, url: `/motions/${randomUUID()}`, payload: { title: "Changed" } },
     ]) {
       for (const authorization of [undefined, "Bearer invalid", (await headers(randomUUID())).authorization]) {
         const response = await app.inject({ ...request, headers: authorization ? { authorization } : {} });
@@ -110,7 +126,7 @@ test("draft HTTP creation preserves ratios and UTC metadata and does not expose 
     const response = await app.inject({ method: "POST", url: "/motions", headers: await headers(), payload: { ...input, title: ` ${input.title} ` } });
     assert.equal(response.statusCode, 201);
     assert.equal(response.headers["cache-control"], "no-store");
-    assert.deepEqual(response.json(), { ...input, id: rows[0]!.id, status: "DRAFT", createdAt: now.toISOString(), updatedAt: now.toISOString() });
+    assert.deepEqual(response.json(), { ...input, id: rows[0]!.id, status: "DRAFT", createdAt: now.toISOString(), updatedAt: now.toISOString(), publishedAt: null });
     assert.equal(calls[0]!.args[0], adminId);
     assert.ok((calls[0]!.args[1] as { opensAt: unknown }).opensAt instanceof Date);
     assert.equal(JSON.stringify(response.json()).includes(adminId), false);
@@ -177,7 +193,7 @@ test("motion reads preserve legacy short-window metadata without applying a new 
     assert.equal(response.statusCode, 200);
     assert.equal(response.json().closesAt, legacy.closesAt!.toISOString());
     const list = await app.inject({ method: "GET", url: `/motions?organizationId=${organizationId}&scope=drafts`, headers: await headers() });
-    assert.deepEqual(list.json(), [response.json()]);
+    assert.deepEqual(list.json(), { items: [response.json()], nextCursor: null });
   });
 });
 
@@ -186,12 +202,13 @@ test("motion HTTP listing requires explicit scope context and applies bounded li
     for (const status of ["DRAFT", "IN_PROGRESS", "PUBLISHED", "OPEN", "SEAL_IN_PROGRESS", "SEAL_FAILED", "CLOSED_YES", "CLOSED_NO", "CANCELLED_NO_QUORUM", "CANCELLED_BY_ADMIN"] as const) rows.push(record({ status }));
     const active = await app.inject({ method: "GET", url: `/motions?organizationId=${organizationId}`, headers: await headers() });
     assert.equal(active.statusCode, 200);
-    assert.deepEqual(active.json().map((row: { status: string }) => row.status), ["PUBLISHED", "OPEN", "SEAL_IN_PROGRESS", "SEAL_FAILED"]);
+    assert.deepEqual(active.json().items.map((row: { status: string }) => row.status).sort(), ["PUBLISHED", "OPEN", "SEAL_IN_PROGRESS", "SEAL_FAILED"].sort());
     assert.equal((calls.at(-1)!.args[2] as { limit: number }).limit, 50);
     const past = await app.inject({ method: "GET", url: `/motions?organizationId=${organizationId}&scope=past&limit=2`, headers: await headers() });
-    assert.equal(past.json().length, 2);
+    assert.equal(past.json().items.length, 2);
+    assert.equal(typeof past.json().nextCursor, "string");
     const drafts = await app.inject({ method: "GET", url: `/motions?organizationId=${organizationId}&scope=drafts`, headers: await headers(memberId) });
-    assert.deepEqual(drafts.json(), []);
+    assert.deepEqual(drafts.json(), { items: [], nextCursor: null });
     const previous = calls.length;
     for (const url of ["/motions", `/motions?organizationId=${organizationId}&scope=all`, `/motions?organizationId=${organizationId}&limit=0`, `/motions?organizationId=${organizationId}&limit=101`, `/motions?organizationId=${organizationId}&limit=1.5`, `/motions?organizationId=${organizationId}&userId=${adminId}`]) {
       assert.equal((await app.inject({ method: "GET", url, headers: await headers() })).statusCode, 400);
@@ -243,6 +260,7 @@ test("candidate OpenAPI describes exact legacy metadata and no publication/profi
     assert.equal(document.paths["/motions"].post.operationId, "createCoreMotionDraft");
     assert.deepEqual(document.paths["/motions"].post.security, [{ CoreAccessToken: [] }]);
     assert.ok(document.paths["/motions/{motionId}"].get.responses[404]);
+    assert.equal(document.paths["/motions/{motionId}"].patch.operationId, "updateCoreMotionDraft");
     assert.equal(document.paths["/motions/{motionId}/publish"], undefined);
     const schema = document.paths["/motions"].post.requestBody.content["application/json"].schema;
     assert.ok(schema.required.includes("passingThreshold"));
@@ -250,4 +268,70 @@ test("candidate OpenAPI describes exact legacy metadata and no publication/profi
     assert.equal(schema.properties.ruleProfileId, undefined);
     assert.equal(schema.properties.createdByUserId, undefined);
   }, { documentationEnabled: true });
+});
+
+test("PATCH exposes only nonempty ordinary fields, uniform authority errors, no-store and sanitized conflicts", async () => {
+  await withApp(async ({ app, rows, calls, headers, repository }) => {
+    const current = record(); rows.push(current);
+    const url = `/motions/${current.id}`;
+    for (const payload of [{}, { title: null }, { organizationId }, { status: "OPEN" }, { publishedAt: null }, { revision: 1 }, { attachmentId: null }, { opensAt: "2026-02-30T12:00:00Z" }]) {
+      const previous = calls.length;
+      const response = await app.inject({ method: "PATCH", url, headers: await headers(), payload });
+      assert.equal(response.statusCode, 400); assert.equal(calls.length, previous);
+      assert.equal(response.headers["cache-control"], "no-store");
+    }
+    for (const user of [memberId, strangerId]) {
+      const response = await app.inject({ method: "PATCH", url, headers: await headers(user), payload: { title: "Changed" } });
+      assert.equal(response.statusCode, 404); assert.deepEqual(response.json(), { detail: "The motion was not found." });
+    }
+    const response = await app.inject({ method: "PATCH", url, headers: await headers(), payload: { title: " Updated title " } });
+    assert.equal(response.statusCode, 200); assert.equal(response.json().title, "Updated title");
+    assert.equal(response.json().publishedAt, null);
+    current.status = "OPEN";
+    assert.equal((await app.inject({ method: "PATCH", url, headers: await headers(), payload: { title: "Blocked" } })).statusCode, 409);
+    repository.updateDraft = async () => { throw new UserLifecycleTimeoutError(new Error("private")); };
+    assert.equal((await app.inject({ method: "PATCH", url, headers: await headers(), payload: { title: "Blocked" } })).statusCode, 503);
+  });
+});
+
+test("cursor pages are explicit, deterministic, context checked and reauthorize every read", async () => {
+  await withApp(async ({ app, rows, calls, headers }) => {
+    rows.push(...Array.from({ length: 5 }, () => record()));
+    const base = `/motions?organizationId=${organizationId}&scope=drafts&limit=2`;
+    const seen: string[] = [];
+    let cursor: string | null = null, firstCursor = "";
+    do {
+      const response: { statusCode: number; json(): { items: Array<{ id: string }>; nextCursor: string | null } } =
+        await app.inject({ method: "GET", url: base + (cursor ? `&cursor=${cursor}` : ""), headers: await headers() });
+      assert.equal(response.statusCode, 200);
+      seen.push(...response.json().items.map((row: { id: string }) => row.id));
+      cursor = response.json().nextCursor;
+      firstCursor ||= cursor ?? "";
+    } while (cursor);
+    assert.deepEqual(seen, rows.map((row) => row.id).sort());
+    for (const [url, user] of [
+      [base + "&cursor=not-json", adminId],
+      [base + `&cursor=${firstCursor}=`, adminId],
+      [base.replace("scope=drafts", "scope=active") + `&cursor=${firstCursor}`, adminId],
+      [base.replace(organizationId, randomUUID()) + `&cursor=${firstCursor}`, adminId],
+      [base + `&cursor=${firstCursor}`, memberId],
+    ] as const) {
+      const previous = calls.length;
+      assert.equal((await app.inject({ method: "GET", url, headers: await headers(user) })).statusCode, 400);
+      assert.equal(calls.length, previous);
+    }
+  });
+});
+
+test("publishedAt comes only from recorded publication evidence, never updatedAt or status inference", async () => {
+  await withApp(async ({ app, rows, headers }) => {
+    for (const [status, evidence, expected] of [
+      ["DRAFT", [], null], ["PUBLISHED", [], null], ["OPEN", [{ changedAt: now }], now.toISOString()],
+    ] as const) {
+      const row = record({ status, statusTransitions: [...evidence] }); rows.push(row);
+      const response = await app.inject({ method: "GET", url: `/motions/${row.id}`, headers: await headers() });
+      assert.equal(response.statusCode, 200); assert.equal(response.json().publishedAt, expected);
+      assert.equal(response.json().statusTransitions, undefined);
+    }
+  });
 });

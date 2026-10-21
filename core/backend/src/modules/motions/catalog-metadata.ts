@@ -12,6 +12,7 @@ export const motionMetadataSchema = z.object({
   passingThreshold: motionRatioSchema.refine((value) => value !== "0.0000"),
   opensAt: z.iso.datetime(), closesAt: z.iso.datetime(),
   createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),
+  publishedAt: z.iso.datetime().nullable(),
 }).strict();
 
 export type MotionMetadata = z.infer<typeof motionMetadataSchema>;
@@ -44,6 +45,7 @@ export function serializeMotionMetadata(record: MotionCatalogRecord): MotionMeta
     quorumThreshold: ratio(record.quorumThreshold), passingThreshold: ratio(record.passingThreshold),
     opensAt: instant(record.opensAt), closesAt: instant(record.closesAt),
     createdAt: instant(record.createdAt), updatedAt: instant(record.updatedAt),
+    publishedAt: record.status === "DRAFT" || record.status === "IN_PROGRESS" ? null : instant(record.statusTransitions[0]?.changedAt ?? null),
   });
   if (!parsed.success || parsed.data.closesAt <= parsed.data.opensAt) throw new InvalidMotionMetadataError();
   return parsed.data;

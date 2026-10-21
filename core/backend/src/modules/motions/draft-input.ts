@@ -20,6 +20,25 @@ const draft = z.object({
 export type DraftMotionInput = z.input<typeof draft>;
 export type ValidatedDraftMotionInput = z.output<typeof draft>;
 
+// Keep HTTP fractional tails until the locked merged-window check. Direct
+// domain callers may supply Dates; neither variant accepts null/extra fields.
+const patch = z.object({
+  title: z.string().trim().min(1).max(255).optional(),
+  description: z.string().trim().min(1).optional(),
+  voteType: z.enum(["OWNER_VOTING", "TENANT_VOTING"]).optional(),
+  quorumThreshold: ratio.optional(),
+  passingThreshold: ratio.refine((value) => value !== "0.0000").optional(),
+  opensAt: z.union([z.date(), z.iso.datetime()]).optional(),
+  closesAt: z.union([z.date(), z.iso.datetime()]).optional(),
+}).strict().refine((value) => Object.values(value).some((field) => field !== undefined));
+export type DraftMotionPatch = z.input<typeof patch>;
+
+export function validateMotionPatch(input: DraftMotionPatch): z.output<typeof patch> {
+  const parsed = patch.safeParse(input);
+  if (!parsed.success) throw new InvalidMotionDraftError();
+  return parsed.data;
+}
+
 export class InvalidMotionDraftError extends Error {
   constructor() {
     super("The motion draft is invalid");
