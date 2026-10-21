@@ -15,7 +15,14 @@ export function safeLoginRedirect(next: string | null, origin: string): string {
     if (url.origin !== origin || url.username || url.password) {
       return routes.dashboard;
     }
-    return url.pathname + url.search + url.hash;
+    const destination = url.pathname + url.search + url.hash;
+    if (
+      destination.startsWith("//") ||
+      new URL(destination, origin).origin !== origin
+    ) {
+      return routes.dashboard;
+    }
+    return destination;
   } catch {
     return routes.dashboard;
   }

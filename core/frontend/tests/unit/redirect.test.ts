@@ -18,6 +18,9 @@ describe("safeLoginRedirect", () => {
       "//evil.invalid/phish",
       "/\\evil.invalid/phish",
       "\\\\evil.invalid\\phish",
+      "/.//evil.invalid/phish",
+      "/safe/..//evil.invalid/phish",
+      "https://agora.example//evil.invalid/phish",
     ]) {
       assert.equal(safeLoginRedirect(next, ORIGIN), "/dashboard");
     }

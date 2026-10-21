@@ -40,8 +40,9 @@ function membership(
     unitId,
     type: options.type ?? "OWNER",
     accountActive: options.accountActive ?? true,
-    userId: options.userId ?? `user-${id}`,
-    userEmail: options.userEmail ?? `${id}@example.test`,
+    userId: options.userId === undefined ? `user-${id}` : options.userId,
+    userEmail:
+      options.userEmail === undefined ? `${id}@example.test` : options.userEmail,
     validFrom: options.validFrom ?? null,
     validTo: options.validTo ?? null,
   };
@@ -49,7 +50,7 @@ function membership(
 
 async function withCore(
   responses: Record<string, unknown>,
-  run: () => Promise<void>,
+  run: (requests: string[]) => Promise<void>,
 ) {
   const previousUrl = process.env.AGORA_API_URL;
   const previousFetch = globalThis.fetch;
@@ -67,7 +68,7 @@ async function withCore(
   };
 
   try {
-    await run();
+    await run(requests);
   } finally {
     globalThis.fetch = previousFetch;
     if (previousUrl === undefined) delete process.env.AGORA_API_URL;
@@ -146,11 +147,42 @@ test("ending a membership never patches another unit or a missing row", async ()
         membership("membership-a", "unit-a"),
       ],
     },
-    async () => {
+    async (requests) => {
       await assert.rejects(
         endUnitMembership(viewerMemberships, "unit-a", "membership-other", {}),
         (error: unknown) =>
           error instanceof ApiError && error.status === 404,
+      );
+      assert.equal(
+        requests.some((request) => request.startsWith("PATCH ")),
+        false,
+      );
+    },
+  );
+});
+
+test("ending a membership never patches a membership from another unit", async () => {
+  await withCore(
+    {
+      "/organizations/org-a": {
+        id: "org-a",
+        name: "Building A",
+        address: null,
+        units: [{ id: "unit-a", number: "1A", name: null }],
+      },
+      "/organizations/org-a/memberships": [
+        membership("membership-b", "unit-b"),
+      ],
+    },
+    async (requests) => {
+      await assert.rejects(
+        endUnitMembership(viewerMemberships, "unit-a", "membership-b", {}),
+        (error: unknown) =>
+          error instanceof ApiError && error.status === 404,
+      );
+      assert.equal(
+        requests.some((request) => request.startsWith("PATCH ")),
+        false,
       );
     },
   );
@@ -176,11 +208,49 @@ test("revoking an invitation never deletes another unit or a missing invite", as
         },
       ],
     },
-    async () => {
+    async (requests) => {
       await assert.rejects(
         revokeUnitInvite(viewerMemberships, "unit-a", "invite-other", {}),
         (error: unknown) =>
           error instanceof ApiError && error.status === 404,
+      );
+      assert.equal(
+        requests.some((request) => request.startsWith("DELETE ")),
+        false,
+      );
+    },
+  );
+});
+
+test("revoking an invitation never deletes an invite from another unit", async () => {
+  await withCore(
+    {
+      "/organizations/org-a": {
+        id: "org-a",
+        name: "Building A",
+        address: null,
+        units: [{ id: "unit-a", number: "1A", name: null }],
+      },
+      "/organizations/org-a/invites": [
+        {
+          id: "invite-b",
+          unitId: "unit-b",
+          email: "resident@example.test",
+          role: "OWNER",
+          expiresAt: tomorrow,
+          status: "PENDING",
+        },
+      ],
+    },
+    async (requests) => {
+      await assert.rejects(
+        revokeUnitInvite(viewerMemberships, "unit-a", "invite-b", {}),
+        (error: unknown) =>
+          error instanceof ApiError && error.status === 404,
+      );
+      assert.equal(
+        requests.some((request) => request.startsWith("DELETE ")),
+        false,
       );
     },
   );
