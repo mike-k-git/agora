@@ -17,6 +17,11 @@ The server-only modules that import `next/headers` or `next/server` use small
 test-runtime stubs in `tests/support/next-*.mjs`. The stubs only make imports
 possible; application behavior still has to be covered by tests.
 
+Post-login navigation is covered separately by
+`tests/unit/redirect.test.ts`. It accepts same-origin paths, including invite
+links, and falls back to `/dashboard` for external origins, protocol-relative
+URLs, backslash-normalized URLs, credentials in URLs, and non-HTTP schemes.
+
 ## Why the store is tested like a backend
 
 `src/lib/mock/store.ts` is a second full implementation, not a fixture: it

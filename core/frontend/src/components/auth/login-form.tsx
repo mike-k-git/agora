@@ -9,8 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { login } from "@/lib/auth/actions";
+import { safeLoginRedirect } from "@/lib/auth/redirect";
 import { loginSchema, type LoginInput } from "@/lib/auth/schemas";
-import { routes } from "@/lib/routes";
 import { t } from "@/lib/i18n";
 
 const DEMO_PASSWORD = "demo1234";
@@ -54,20 +54,8 @@ export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) 
       return;
     }
 
-    // Fix on issue #226 [FRONT] Keep the sign-in redirect on our own site
-    const safeNext = (next: string | null) : string => {
-      if (!next) return routes.dashboard;
-      try {
-        const url = new URL(next, window.location.origin);
-        if (!url.origin || url.origin === window.location.origin) {
-          return url.pathname + url.search + url.hash;
-        }
-      } catch {}
-      return routes.dashboard;
-    };
-
     const next = searchParams.get("next");
-    router.replace(safeNext(next));
+    router.replace(safeLoginRedirect(next, window.location.origin));
     router.refresh();
   }
 
