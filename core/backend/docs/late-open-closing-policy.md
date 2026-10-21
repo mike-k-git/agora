@@ -18,6 +18,9 @@ into a result. It changes no runtime, schema, shared RFC or VMS contract.
   registration. #205 and deployment timing/clock acceptance remain separate.
 - Eduardo requests matching D1/D17 text under #184; #220 deliberately excludes
   that amendment. This Core note is not itself a shared RFC change.
+- [Eduardo's October 20 display clarification](https://github.com/mike-k-git/agora/pull/223#issuecomment-6287985325)
+  accepts the temporary pre-cancellation display gap for evaluation, with prompt
+  operator cancellation under #190/#186 rather than a new public field.
 
 Existing authentication and synthetic accounts support the motion critical path.
 Enhanced login #219 is parallel. No OAuth, abstention, bylaw or proposal work is
@@ -39,10 +42,15 @@ introduced. Notifications remain required later under #194/#201.
   the browser. Pending or operator-blocked closing never reopens voting.
 - A normal motion is shown as finalising after close. SEAL 200 is an anchor
   receipt, not the validated outcome; results appear only after accepted tally
-  evidence is persisted. After operator cancellation, a motion that never opened
-  uses the ordinary cancelled display with no result. No special label or new DTO
-  field is needed. Internal failure evidence remains operational, not a reason
-  to fabricate a result or retain finalising after cancellation.
+  evidence is persisted. Between close and operator cancellation, the frontend
+  cannot distinguish a never-opened motion from one genuinely finalising. It may
+  therefore show "Finalising results" for the never-opened motion too. This gap
+  is explicitly accepted for evaluation; the operator must cancel promptly under
+  #190/#186, subject to the existing safety fences. That display is not evidence
+  of SEAL or a result and does not authorise either. After cancellation completes,
+  use the ordinary cancelled display with no result. No special label or new DTO
+  field is needed. Internal failure evidence remains operational; do not fabricate
+  a result or retain finalising after cancellation.
 
 ## 2. First OPEN confirmation and late outcomes
 
@@ -51,8 +59,8 @@ introduced. Notifications remain required later under #194/#201.
 | First confirmed OPEN before close | Make OPEN available only for the remaining live window. If less than 30 minutes remain, warn the admin; do not extend the window. Admin may cancel before close and before SEAL intent, or create a replacement motion. |
 | Confirmed before close; now due; no CANCEL intent | Atomically journal `OPEN -> SEAL_IN_PROGRESS` and enqueue one SEAL. |
 | Unresolved prepared OPEN when close arrives | No parked SEAL. Preserve the original roster/command/attempt uncertainty and discoverable operational condition. Record any later verified success; do not freeze a replacement roster or manufacture a result. |
-| First OPEN confirmation after close | Persist the verified receipt under the current fence, retain a non-votable operational-error condition and stop the normal opening/result path. No automatic SEAL or result. After InfraOperator cancellation, show ordinary cancellation with no result. |
-| Expired before any roster/OPEN preparation | Do not fabricate a late roster, result, no-quorum decision or admin request. Retain operator-required local cancellation; after completion show ordinary cancellation, without a special label/DTO. |
+| First OPEN confirmation at or after close | Persist the verified receipt under the current fence, retain a non-votable operational-error condition and stop the normal opening/result path. No automatic SEAL or result. Until InfraOperator cancellation completes, the frontend may show "Finalising results": it cannot distinguish this case from genuine finalisation. This gap is accepted for evaluation; cancel promptly under #190/#186 without bypassing safety fences. After cancellation, show ordinary cancellation with no result; no new label/DTO field. |
+| Expired before any roster/OPEN preparation | Do not fabricate a late roster, result, no-quorum decision or admin request. Retain operator-required local cancellation. The same accepted pre-cancellation "Finalising results" gap applies; cancel promptly under #190/#186. After completion show ordinary cancellation, without a special label/DTO or result. |
 | Exact replay of an OPEN already confirmed before close | Preserve the original confirmation/history. Response arrival after close alone does not reclassify the motion as never-opened or suppress its legitimate closing/results. |
 
 The earlier two-update `PUBLISHED -> OPEN -> SEAL_IN_PROGRESS` late-success
@@ -176,6 +184,10 @@ lock to an existing command-only claim path.
 - Never-prepared and late-confirmed cases produce no SEAL/result; technical-error
   discovery survives restart without starvation; operator cancellation preserves
   immutable reason/actor/proof boundaries and all older-attempt safeguards.
+- Before that cancellation completes, the accepted evaluation display may be
+  "Finalising results" despite no legitimate result path. Verify prompt operator
+  handling and ordinary cancelled/no-result display after completion. This is
+  presentation acceptance, not a new DTO or implemented recovery capability.
 - Deadline refusal with stopped/delayed schedulers, equality/fractional seconds
   and token expiry after provider lock waits (#161).
 - Both CANCEL/close lock orders, response loss, lease takeover, older unresolved

@@ -36,8 +36,14 @@ delivery; never-prepared motions cancel locally. Completion uses the existing
 or rewriting the immutable admin request fields. Core proposes a NULL journal
 actor; the separate audit supplies trusted execution identity and attribution.
 These mechanisms are specified direction, not implemented CLI capabilities.
-After cancellation the UI uses the ordinary cancelled display with no result;
-no special technical-failure label or new DTO field is required.
+Between close and completion of operator cancellation, the frontend cannot
+distinguish a never-opened motion from one genuinely finalising. It may show
+"Finalising results" in both cases. Eduardo accepted this gap for evaluation on
+October 20; cancel promptly under #190/#186, without bypassing safety fences.
+That display does not imply a SEAL or result and never authorises them for a
+never-opened motion. After cancellation the UI uses the ordinary cancelled
+display with no result. No special technical-failure label or new DTO field is
+required. This is decided presentation policy, not implemented recovery behavior.
 
 For a normally opened motion, at close Core ends voting independently of the
 scheduler and presents finalising results until validated result evidence is
