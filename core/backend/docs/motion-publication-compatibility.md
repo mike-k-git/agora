@@ -174,3 +174,30 @@ prove nested runtime journal databases are upgraded or cleanup bypasses removed;
 the remaining audit above is required before complete new-schema acceptance.
 
 No route, worker, signer, retention purge, frontend acceptance or merge is enabled.
+
+## Journal coverage and cleanup audit follow-up
+
+The [schema-specific journal and cleanup audit](motion-publication-journal-audit.md)
+supersedes the unresolved runtime-journal/trigger-cleanup inventory above, without
+reclassifying earlier test evidence. Of 28 journal tests, 18 now start on candidate
+schemas, four seed historical rows before candidate upgrade, and two upgrade both
+the historical journal and candidate before testing preserved exceptional data.
+Four historical-only migration/parent-key regressions intentionally remain on old
+schemas. A new candidate parent-key race checks its stronger identity boundary.
+
+All ten account-erasure contract cases now use candidate disposable databases;
+replicas close before database-drop cleanup. No DISABLE/ENABLE TRIGGER,
+`session_replication_role`, TRUNCATE or DROP TABLE commands remain in the tests
+tree. Remaining dropped triggers are synthetic test-only pause/failure guards.
+The shared helper checks nine required journal/publication guards still exist and
+are enabled, as well as checking for any disabled noninternal trigger.
+
+Final verification: **211/211 candidate-root DB tests**, **231/231 API/unit** and
+**211/211 normal DB tests**, no skips; both TypeScript checks, build, all 12
+deployed migrations, Prisma validation and deployed-schema no-drift pass.
+Focused journal/erasure verification passes **38/38**. These counts include the
+explicit historical-only regressions, not 211 uniformly upgraded databases.
+
+Production schema/migration, owner agreement, scale/lock budgets, consumer
+acceptance and real-user retention controls remain outstanding. Runtime stays
+inactive; this audit is not deployment or frontend/live-stack flow acceptance.

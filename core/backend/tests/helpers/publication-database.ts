@@ -30,6 +30,7 @@ export async function createPublicationTestDatabase(beforeUpgrade?: (database: D
       await pool.query(await readFile(resolve(root, entry.name, "migration.sql"), "utf8"));
     }
     database = createDatabaseClient(url.toString());
+    urls.set(database, url.toString());
     // Genuine historical exceptions are seeded while only the deployed schema
     // exists. This callback cannot bypass a guard in an already-upgraded DB.
     await beforeUpgrade?.(database);
@@ -41,6 +42,13 @@ export async function createPublicationTestDatabase(beforeUpgrade?: (database: D
         try {
           const disabled = await inspection.query("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgenabled <> 'O'");
           if (disabled.rowCount !== 0) throw new Error("Compatibility case left a database guard disabled");
+          const required = ["motion_status_transitions_immutable", "motions_immutable",
+            "motions_record_status_transition", "motions_stamp_status_transition",
+            "motions_cancellation_metadata_write_once", "motions_publication_content_guard",
+            "notifications_publication_guard", "memberships_publication_recipient_identity",
+            "publication_complete_at_commit"];
+          const installed = await inspection.query("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgname = ANY($1::text[]) AND tgenabled = 'O'", [required]);
+          if (installed.rowCount !== required.length) throw new Error("Compatibility case removed a required publication/journal guard");
         } finally {
           try { await client.disconnect(); } finally {
             try { await inspection.end(); } finally {
