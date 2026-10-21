@@ -1,12 +1,15 @@
 import type {
+  EstateSummary,
   AccountSettings,
   AppNotification,
   AuthIdentity,
   ChatAnswer,
   ClauseDetail,
   ClauseSummary,
+  ResidentAdded,
   CreateMotionInput,
   CreateProposalInput,
+  CreateUnitInput,
   DashboardSummary,
   MotionDetail,
   MotionSummary,
@@ -21,11 +24,11 @@ import type {
 
 /** Error shape every endpoint returns: `{ detail: string }`. */
 export class ApiClientError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
     this.name = "ApiClientError";
   }
 }
@@ -101,8 +104,8 @@ function post<T>(path: string, body: unknown): Promise<T> {
 /* ------------------------------------------------------------------ */
 
 export const queryKeys = {
-  session: ["session"] as const,
   dashboard: ["dashboard"] as const,
+  estate: ["estate"] as const,
   motions: (scope: "active" | "past") => ["motions", scope] as const,
   motion: (motionId: string) => ["motions", "detail", motionId] as const,
   bylaws: (includeRepealed: boolean) => ["bylaws", { includeRepealed }] as const,
@@ -125,14 +128,21 @@ export const api = {
   getSession: () => request<AuthIdentity>("/api/session"),
 
   getDashboard: () => request<DashboardSummary>("/api/dashboard"),
+  getEstate: () => request<EstateSummary[]>("/api/estate"),
+  updateBuilding: (input: { orgId: string; name?: string; address?: string | null }) =>
+    request<EstateSummary>("/api/estate", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
 
   getMotions: (scope: "active" | "past") =>
     request<MotionSummary[]>(`/api/motions?scope=${scope}`),
   getMotion: (motionId: string) => request<MotionDetail>(`/api/motions/${motionId}`),
   createMotion: (input: CreateMotionInput & { publish: boolean }) =>
     post<MotionSummary>("/api/motions", input),
-  vote: (motionId: string, choice: VoteChoice) =>
-    post<MotionDetail>(`/api/motions/${motionId}/vote`, { choice }),
+  vote: (motionId: string, choice: VoteChoice, unitId: string) =>
+    post<MotionDetail>(`/api/motions/${motionId}/vote`, { choice, unitId }),
   cancelMotion: (motionId: string, reason: string) =>
     post<MotionDetail>(`/api/motions/${motionId}/cancel`, { reason }),
   sealMotion: (motionId: string) => post<MotionDetail>(`/api/motions/${motionId}/seal`, {}),
@@ -155,14 +165,19 @@ export const api = {
     post<Proposal>(`/api/proposals/${proposalId}/archive`, { reason }),
 
   getUnits: () => request<UnitSummary[]>("/api/residents"),
+  createUnit: (input: CreateUnitInput) =>
+    post<UnitSummary>("/api/residents", input),
   getUnit: (unitId: string) => request<UnitDetail>(`/api/residents/${unitId}`),
-  assignResident: (unitId: string, role: ResidentRole, email: string) =>
-    request<UnitDetail>(`/api/residents/${unitId}/${role}`, {
-      method: "PUT",
-      body: JSON.stringify({ email }),
+  addResident: (unitId: string, role: ResidentRole, email: string) =>
+    post<ResidentAdded>(`/api/residents/${unitId}`, { email, role }),
+  revokeInvite: (unitId: string, inviteId: string) =>
+    request<UnitDetail>(`/api/residents/${unitId}/invites/${inviteId}`, {
+      method: "DELETE",
     }),
-  removeResident: (unitId: string, role: ResidentRole) =>
-    request<UnitDetail>(`/api/residents/${unitId}/${role}`, { method: "DELETE" }),
+  endMembership: (unitId: string, membershipId: string) =>
+    request<UnitDetail>(`/api/residents/${unitId}/memberships/${membershipId}`, {
+      method: "DELETE",
+    }),
 
   getNotifications: () => request<AppNotification[]>("/api/notifications"),
   markNotificationsRead: (notificationId: string | null) =>

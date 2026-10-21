@@ -71,3 +71,20 @@ export const registerSchema = z
   });
 
 export type RegisterInput = z.infer<typeof registerSchema>;
+
+/**
+ * The invitation credential, as it arrives from a link or a paste.
+ *
+ * 43 characters of unpadded base64url — 32 random bytes, per
+ * `INVITE_TOKEN_LENGTH` upstream. Checked here so an obvious typo is caught
+ * before a round trip, and no stricter than that: the backend holds the real
+ * rule and is the only thing that can say whether a well-formed token exists.
+ */
+export const claimInviteSchema = z.object({
+  token: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{43}$/, "That does not look like an invitation code."),
+});
+
+export type ClaimInviteInput = z.infer<typeof claimInviteSchema>;

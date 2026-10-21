@@ -1,36 +1,30 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Agora frontend
 
-## Getting Started
+The web application residents and building administrators use: motions and
+ballots, bylaws, proposals, the resident directory, notifications.
 
-First, run the development server:
+It is a Next.js app that also acts as its own backend-for-frontend — the
+browser never talks to the Core API directly. Everything under `src/app/api/`
+runs on the server, holds the session, and decides what a request is allowed to
+read before forwarding it upstream.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Running it
+
+```sh
+npm run dev                      # against a real Core backend
+USE_MOCK_DATA=true npm run dev   # against the in-process demo store
+npm run check                    # lint + typecheck; there is no test runner
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The demo store is a second full implementation of the same rules, not a set of
+fixtures: it is the only way to see motions, bylaws and proposals, which Core
+does not serve yet. Sign in with any account listed on the sign-in page.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+`npm run check` is the entire automatic safety net. Run it before every commit.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Documentation
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+[docs/README.md](./docs/README.md) says which of the five documents answers
+which question. If you are here to run the app and it looks broken, start with
+[docs/RUNNING.md](./docs/RUNNING.md) — most of what looks like breakage is the
+current state of the integration.

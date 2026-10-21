@@ -25,6 +25,10 @@ check_env = \
 	fi; \
 	echo "\033[32m ----- Env file found: $(1) -----\033[0m"
 
+# Parses each key rather than running `-check` on it: macOS ships LibreSSL,
+# whose `ec` has no `-check` flag, so that form failed on every valid key and
+# no `make dev` could start there. Parsing rejects what this guard is for --
+# an absent, empty, truncated or non-EC file.
 check_dev_keys = \
 	@ENV_FILE=$(ENV_DEV) sh infra/keys/dev-keys.sh check
 

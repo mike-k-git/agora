@@ -64,10 +64,33 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(routes.dashboard, request.url));
   }
 
+  if (pathname === routes.join) {
+    if (!session) {
+      const loginUrl = new URL(routes.login, request.url);
+      loginUrl.searchParams.set(
+        "next",
+        `${pathname}${request.nextUrl.search}`,
+      );
+      return NextResponse.redirect(loginUrl);
+    }
+
+    return NextResponse.next();
+  }
+
   // The welcome page is for accounts that belong to no building yet, and only
   // for them. Anyone with a building has an app to be in, and anyone without a
   // session has nothing to be welcomed to.
   if (pathname === routes.welcome) {
+    if (request.nextUrl.searchParams.has("invite")) {
+      const joinPath = `${routes.join}${request.nextUrl.search}`;
+      if (!session) {
+        const loginUrl = new URL(routes.login, request.url);
+        loginUrl.searchParams.set("next", joinPath);
+        return NextResponse.redirect(loginUrl);
+      }
+      return NextResponse.redirect(new URL(joinPath, request.url));
+    }
+
     if (!session) return NextResponse.redirect(new URL(routes.login, request.url));
     return hasBuilding(session)
       ? NextResponse.redirect(new URL(routes.dashboard, request.url))
@@ -81,7 +104,7 @@ export async function proxy(request: NextRequest) {
 
   if (!session) {
     const loginUrl = new URL(routes.login, request.url);
-    loginUrl.searchParams.set("next", pathname);
+    loginUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
     return NextResponse.redirect(loginUrl);
   }
 
@@ -122,5 +145,6 @@ export const config = {
     "/settings/:path*",
     "/admin/:path*",
     "/welcome",
+    "/join",
   ],
 };

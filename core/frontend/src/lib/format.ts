@@ -1,3 +1,6 @@
+import type { OrgMembership } from "@/lib/api/types";
+import { fill, t } from "@/lib/i18n";
+
 /**
  * Fixed locale so server and client render identical strings. Once a second
  * language ships this reads from the active locale instead.
@@ -79,4 +82,60 @@ export function percentage(part: number, total: number): number {
 export function toDateTimeLocalValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Buildings and tenures                                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * What a building is called on screen.
+ *
+ * The name is nullable upstream, and every screen that shows a building has to
+ * survive that. Rendering the raw value would leave a blank line where the
+ * heading is, which reads as a broken component rather than as missing data.
+ */
+export function buildingLabel(membership: Pick<OrgMembership, "orgName">): string {
+  return membership.orgName ?? t.organization.unnamedBuilding;
+}
+
+/**
+ * Alphabetical order for a list of buildings.
+ *
+ * Compares the rendered label rather than the raw name, so a nameless building
+ * sorts where the reader sees it rather than throwing on `null.localeCompare`.
+ */
+export function compareBuildings(
+  a: Pick<OrgMembership, "orgName">,
+  b: Pick<OrgMembership, "orgName">,
+): number {
+  return buildingLabel(a).localeCompare(buildingLabel(b));
+}
+
+/**
+ * How a tenure reads in one line: `Owner · 3B`, `Owner · 3B +1`, or
+ * `No unit assigned`.
+ *
+ * Someone can hold several units in one building, and the switcher is one line
+ * per building. The first unit is named and the rest are counted — naming them
+ * all would grow the line without bound, and naming none would hide the role,
+ * which is what decides whether the resident panel is available at all.
+ *
+ * "First" is the backend's order (unit number, then unit id, then membership
+ * id): a stable presentation choice, and no claim that one tenure outranks
+ * another.
+ */
+export function tenureLabel(membership: Pick<OrgMembership, "units">): string {
+  const [first, ...rest] = membership.units;
+  if (!first) return t.organization.roleNoUnit;
+
+  const template =
+    first.unitRole === "OWNER" ? t.organization.roleOwner : t.organization.roleTenant;
+  // A unit with no number of its own: the tenure is real, the label for it is
+  // not recorded.
+  const label = fill(template, { unit: first.unit ?? t.common.notAvailable });
+
+  return rest.length === 0
+    ? label
+    : `${label}${fill(t.organization.roleMoreUnits, { count: rest.length })}`;
 }

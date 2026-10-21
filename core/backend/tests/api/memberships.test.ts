@@ -132,6 +132,7 @@ class MemoryMembershipsRepository implements MembershipsRepository {
       unitId: input.unitId,
       unitNumber: "3B",
       userEmail: "resident@agora.test",
+      accountActive: true,
       type: input.type,
       validFrom: input.validFrom,
       validTo: input.validTo,

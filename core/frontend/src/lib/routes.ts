@@ -10,6 +10,11 @@ export const routes = {
      */
     welcome: '/welcome',
 
+    /**
+     * The page where a user can join a building.
+     */
+    join: '/join',
+
     dashboard: '/dashboard',
     
     motions: '/motions',

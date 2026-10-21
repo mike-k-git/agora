@@ -7,8 +7,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { ActionResult } from "@/lib/auth/actions";
 
 /**
- * Runs an action that changes what the session is scoped to — the building or
- * the panel — and puts the app back in a consistent state afterwards.
+ * Runs an action that changes what the session is scoped to — the building,
+ * the unit or the panel — and puts the app back in a consistent state
+ * afterwards.
  *
  * The cache clear is the part that matters. Every cached query was fetched
  * under the previous scope: another building's motions, or the same building

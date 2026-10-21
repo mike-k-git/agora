@@ -25,7 +25,7 @@ function SearchResults({ query }: { query: string }) {
   if (!enabled) return <EmptyState title={t.search.prompt} />;
   // `isPending` stays true for a disabled query, so it is only meaningful here.
   if (isPending) return <LoadingState rows={3} />;
-  if (isError) return <ErrorState message={error.message} onRetry={() => refetch()} />;
+  if (isError) return <ErrorState error={error} onRetry={() => refetch()} />;
   if (data.length === 0) return <EmptyState title={t.search.empty} />;
 
   return (

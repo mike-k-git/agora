@@ -87,7 +87,7 @@ export default function ChatPage() {
           </ol>
         )}
 
-        {ask.isError ? <ErrorState message={ask.error.message} /> : null}
+        {ask.isError ? <ErrorState error={ask.error} /> : null}
 
         <form onSubmit={onSubmit} className="flex gap-2">
           <Input
