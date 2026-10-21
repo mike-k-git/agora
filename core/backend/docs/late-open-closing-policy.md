@@ -16,8 +16,10 @@ amendment; it changes no runtime, schema or VMS contract.
   the minimum scheduled voting duration at 30 minutes, with longer windows allowed.
 - [#210 provider review](https://github.com/mike-k-git/agora/pull/210#issuecomment-6248862181):
   VMS stores no deadline. Core owns scheduling and action admission.
-- Accepted response classes on #211/#212/#214; #161 gates runtime user-token
-  registration. #205 and deployment timing/clock acceptance remain separate.
+- Accepted response classes on #211/#212/#214. #161's VMS tests merged through
+  #232 on 21/10: cast/withdraw check expiry after the motion lock at exp+29.5s
+  and exp+30.5s. That provider gate is met; Core signer registration remains
+  inactive. #205 and deployment timing/clock acceptance remain separate.
 - Eduardo requests matching D1/D17 text under #184; #220 deliberately excludes
   that amendment. After its merge, #223 now carries the shared RFC patch, marked
   "decided 19/10, not built yet". It is not runtime acceptance or a merged RFC claim.
@@ -38,8 +40,8 @@ introduced. Notifications remain required later under #194/#201.
   deadline, including its fractional-second tail, independent of scheduler
   progress/status. The due close job uses stored `closesAt`. Browser countdowns
   and status alone are not security checks. VMS's post-lock token enforcement
-  and #161/deployment acceptance remain necessary; there is no strict physical
-  commit-at-deadline guarantee or remote stored deadline.
+  is covered by merged #161/#232 tests; deployment acceptance remains necessary.
+   There is no strict physical commit-at-deadline guarantee or remote stored deadline.
 - Votable OPEN requires confirmed success, active-account/frozen-unit authority,
   a live window and no cancellation/closing intent. Do not expose credentials to
   the browser. Pending or operator-blocked closing never reopens voting.
@@ -82,7 +84,8 @@ catalog projection, sweeper discovery and eligible recovery transitions need a
 focused schema/DTO review. Bare legacy OPEN without reliable confirmation time
 must not be guessed into either successful voting or never-opened cancellation.
 
-Exact OPEN replay on sealing/sealed VMS returns the stored roster hash and cannot
+Exact OPEN replay on sealing/sealed VMS returns the stored roster-anchor `tx_hash`
+(not the roster root) and cannot
 reopen it; Mikhail adds provider tests under #212. This establishes idempotent
 postconditions, not old-sender quiescence. Replaying OPEN cannot repair a lost
 chain anchor. Unknown attempts, timeouts, expired leases and BLOCKED commands do
@@ -192,7 +195,8 @@ lock to an existing command-only claim path.
   handling and ordinary cancelled/no-result display after completion. This is
   presentation acceptance, not a new DTO or implemented recovery capability.
 - Deadline refusal with stopped/delayed schedulers, equality/fractional seconds
-  and token expiry after provider lock waits (#161).
+  and token expiry after provider lock waits (VMS coverage met by #161/#232;
+  Core integration/registration remains inactive).
 - Both CANCEL/close lock orders, response loss, lease takeover, older unresolved
   OPEN followed by insufficient funds, and provider sealing conflicts.
 - SEAL replay/response loss, pre/post-sealing 503 failures, saved receipt followed
