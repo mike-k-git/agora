@@ -2,6 +2,8 @@ import asyncio
 import uuid
 from asyncio import wait_for
 from collections.abc import Mapping
+from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import NoReturn, Protocol, cast
 
@@ -9,6 +11,7 @@ import pytest
 from fastapi import status
 from httpx import AsyncClient, Response
 from pydantic import JsonValue, TypeAdapter
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
@@ -16,7 +19,7 @@ from web3.contract import AsyncContract
 from app import chain as real_chain
 from app.config import settings
 from app.main import app
-from app.models import MotionStatus
+from app.models import Decision, Motion, MotionStatus, Outcome
 from tests.conftest import MakeMotion, MakeTombstone, commit_stub
 from tests.contract.loader import (
     auth_headers,
@@ -34,6 +37,59 @@ from tests.contract.states import STATES, Ctx
 
 _RESPONSE_BODY = TypeAdapter(dict[str, JsonValue])
 CASE_FILES = case_files()
+SEAL = FIXTURES / "motions-seal"
+
+
+async def _status(
+    sessionmaker_factory: async_sessionmaker[AsyncSession], motion_id: uuid.UUID
+) -> MotionStatus:
+    async with sessionmaker_factory() as reader:
+        return (
+            await reader.execute(
+                select(Motion.motion_status).where(Motion.id == motion_id)
+            )
+        ).scalar_one()
+
+
+async def _decision(
+    sessionmaker_factory: async_sessionmaker[AsyncSession], motion_id: uuid.UUID
+) -> (
+    tuple[
+        uuid.UUID,
+        uuid.UUID,
+        Outcome,
+        Decimal,
+        Decimal,
+        bool,
+        str,
+        str,
+        datetime,
+        str,
+        int,
+    ]
+    | None
+):
+    async with sessionmaker_factory() as reader:
+        decision = await reader.scalar(
+            select(Decision).where(Decision.motion_id == motion_id)
+        )
+        return (
+            None
+            if decision is None
+            else (
+                decision.id,
+                decision.roster_commitment_id,
+                decision.outcome,
+                decision.tally_yes,
+                decision.tally_no,
+                decision.quorum_met,
+                decision.sealed_root,
+                decision.anchored_tx,
+                decision.sealed_at,
+                decision.signature,
+                decision.preimage_version,
+            )
+        )
 
 
 class MakeCtx(Protocol):
@@ -225,3 +281,18 @@ async def test_open_retry_that_returns_200_after_an_older_anchor_reaches_the_cha
     )
     assert r.status_code == status.HTTP_200_OK
     assert tx_a == r.json()["tx_hash"]
+
+
+async def test_a_lock_before_the_sealing_transition_keeps_open(
+    client: AsyncClient,
+    make_ctx: MakeCtx,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    case = load_case(SEAL / "503-lock.json")
+    motion_id = uuid.uuid4()
+    path = with_motion_id(case.request.path, motion_id)
+    async with STATES[case.state](make_ctx(motion_id, request_path=path)):
+        response = await _request(client, case, path)
+    _assert_matches(case, response)
+    assert await _status(sessionmaker_factory, motion_id) == MotionStatus.open
+    assert await _decision(sessionmaker_factory, motion_id) is None
