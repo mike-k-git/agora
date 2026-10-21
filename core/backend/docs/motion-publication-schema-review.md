@@ -94,6 +94,31 @@ joint Core/VMS/infra replacement policy approval. This note does not amend that
 policy or choose a retention duration. #194/#201 list/read/push must reauthorise the
 recipient and cannot broadcast personal notices on an organisation channel.
 
+## Retention owner response — 21 October (proposed, not implemented)
+
+Eduardo [proposes](https://github.com/mike-k-git/agora/issues/204#issuecomment-6319167719)
+keeping notices/read-state while the account exists, for unread-state UX, and
+deleting both on D11 with a privacy disclosure. This supplies a proposed lifetime
+and erasure direction; it is not a legal finding, joint policy approval, or an
+implemented exception to the current linked-notice deletion guard.
+
+Core's [technical response](https://github.com/mike-k-git/agora/issues/204#issuecomment-6320260089)
+asks to preserve no-regeneration and restore guarantees. A recreated notice still
+links a potentially identifying tenure/account to motion eligibility, even with
+no read-state and no ability to sign in. Existing retained history does not make
+that row non-personal or justify recreating an erased row. Completion evidence
+must outlive any authorised notice deletion so replay returns unchanged without
+reconstructing recipients. Initial exact-audience construction and later narrow,
+audited D11 deletion need explicitly different schema rules/tests.
+
+Erasure must cover the subject's retained memberships, not just current tenure.
+A restore can reintroduce notices/read-state from a snapshot, so quarantine must
+reapply newer erasures/purges from the external authoritative erasure journal
+before serving data, alongside the existing Core/VMS restore requirements.
+Atomic erasure, crash/replay, completion-after-purge, backup/WAL expiry and restore
+tests remain unimplemented real-user gates. Neither RFC D11, DATA_RETENTION.md nor
+the privacy policy is amended here to present the proposal as already accepted.
+
 ## Replay and legacy disposition
 
 | Stored state | Candidate outcome | Reason |

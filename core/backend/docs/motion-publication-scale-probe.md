@@ -70,18 +70,30 @@ does not lengthen budgets to turn a failure green.
 
 ## Limits and interpretation
 
-There is no approved production audience size, concurrent-load envelope, p95/p99
-latency objective or deployment hardware budget. These few local samples cannot
-establish any of them. No load balancer, HTTP/BFF/browser, external mail, VMS,
+On 21 October the owner [agreed the publication operating envelope](https://github.com/mike-k-git/agora/pull/233#issuecomment-6317056685):
+**at most 500 units and 3,000 candidate users per organisation, with only one
+publication running at a time**. Candidate users include ended-tenure accounts
+and the publisher in the conservative lock superset. This is not permission for
+1,000 units or concurrent publication. No code cap was requested or added.
+The shared organisation lock does **not** serialize publications; one-at-a-time
+is an operating condition, not an implemented global/per-organisation queue.
+
+The 500-unit retained-tenure probe has 3,001 candidate users (including the
+publisher), one above the agreed envelope. It is nearby evidence, not a claim
+that the exact 3,000-user boundary or deployment host has been accepted by tests.
+No p95/p99 latency objective or deployment hardware budget was agreed. These few
+local samples cannot establish them. No load balancer, HTTP/BFF/browser, external mail, VMS,
 worker, signer or WebSocket is exercised. Shared-host/VM scheduling and caching
 affect timings. Record environment and whether other test loads were running.
 
 The current repository acquires one sorted lifecycle lock per candidate account,
 including ended tenures, before checking replay. The notice trigger recomputes
 eligibility for each recipient; the deferred check recomputes the whole audience.
-Both deserve query-plan/scale assessment before promotion. Measurements must not
-be used to silently remove those validation/fencing guarantees or invent indexes
-outside the pending schema-owner review.
+The owner deferred profiling both paths until an organisation exceeds the agreed
+envelope **or the first probe run on the deployment host**. This does not answer
+the schema review or accept unmeasured concurrent execution. Measurements must
+not be used to silently remove validation/fencing guarantees or invent indexes
+outside that pending review.
 
 This probe does not measure migration cost on large existing tables, lock queues
 under many concurrent publishers, D11 tail latency, constrained deployment disks,
@@ -152,7 +164,8 @@ these failures, and large timed-out attempts were not automatically replayed.
 **Conclusion:** this candidate is not proven suitable for arbitrary fanout or
 retained-tenure size under its current budgets. Recipient validation/recomputation
 and the serial conservative lifecycle-lock superset need owner-reviewed profiling
-and design decisions against an explicit deployment envelope. Successful 1,000-unit
+and design decisions when the owner-agreed profiling trigger above is reached.
+Successful 1,000-unit
 samples are not a supported maximum; failures at 2,000 on this machine are not a
 universal boundary. Do not fix this by suppressing completeness/identity checks,
 inventing an asynchronous non-atomic fanout, or lengthening timeouts silently.
