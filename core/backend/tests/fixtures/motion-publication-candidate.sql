@@ -2,7 +2,7 @@
 -- Legacy rows are deliberately not backfilled or reclassified.
 BEGIN;
 SET LOCAL lock_timeout = '3s';
-LOCK TABLE motions, motion_status_transitions, notifications IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE motions, motion_status_transitions, notifications, memberships IN ACCESS EXCLUSIVE MODE;
 CREATE SCHEMA publication_candidate;
 
 ALTER TABLE motion_status_transitions ADD COLUMN publication_format SMALLINT;
@@ -30,6 +30,24 @@ ALTER TABLE notifications ADD CONSTRAINT publication_notice_same_motion FOREIGN 
 CREATE UNIQUE INDEX publication_notice_recipient_once
   ON notifications(publication_transition_id, recipient_membership_id)
   WHERE publication_transition_id IS NOT NULL;
+CREATE INDEX publication_notice_membership_identity
+  ON notifications(recipient_membership_id) WHERE publication_transition_id IS NOT NULL;
+
+-- A retained membership ID is not enough if its account/unit association can be
+-- reassigned. Ending a tenure (including D11) or changing its role is unaffected.
+CREATE FUNCTION publication_candidate.protect_recipient_identity() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF ROW(NEW.id, NEW.user_id, NEW.organization_id, NEW.unit_id)
+    IS DISTINCT FROM ROW(OLD.id, OLD.user_id, OLD.organization_id, OLD.unit_id)
+    AND EXISTS (SELECT 1 FROM notifications WHERE recipient_membership_id = OLD.id
+      AND publication_transition_id IS NOT NULL) THEN
+    RAISE EXCEPTION 'publication recipient tenure identity is retained' USING ERRCODE = '55000';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER memberships_publication_recipient_identity
+BEFORE UPDATE OF id, user_id, organization_id, unit_id ON memberships
+FOR EACH ROW EXECUTE FUNCTION publication_candidate.protect_recipient_identity();
 
 CREATE FUNCTION publication_candidate.recipients(target UUID, at_time TIMESTAMPTZ)
 RETURNS TABLE(membership_id UUID) LANGUAGE SQL STABLE AS $$
@@ -66,7 +84,7 @@ BEGIN
   END IF;
   IF OLD.status IN ('PUBLISHED','OPEN','SEAL_IN_PROGRESS','SEAL_FAILED','CLOSED_YES','CLOSED_NO','CANCELLED_NO_QUORUM','CANCELLED_BY_ADMIN')
     OR EXISTS (SELECT 1 FROM motion_status_transitions WHERE motion_id = OLD.id AND previous_status = 'DRAFT' AND new_status = 'PUBLISHED') THEN
-    IF NEW.status IN ('DRAFT','IN_PROGRESS') OR
+    IF NEW.status IS NULL OR NEW.status IN ('DRAFT','IN_PROGRESS') OR
       ROW(NEW.id,NEW.organization_id,NEW.title,NEW.description,NEW.vote_type,NEW.quorum_threshold,
         NEW.passing_threshold,NEW.opens_at,NEW.closes_at,NEW.created_by_user_id,NEW.created_at,
         NEW.clause_id,NEW.proposed_clause,NEW.attachment_id)
@@ -122,17 +140,24 @@ BEGIN
     END IF;
   END IF;
   IF NEW.publication_transition_id IS NOT NULL THEN
+    -- Serialize identity UPDATEs, including after deferred checks have been
+    -- forced early. FK key-share alone permits non-key account reassignment.
+    PERFORM 1 FROM memberships WHERE id = NEW.recipient_membership_id FOR SHARE;
     IF NEW.type IS DISTINCT FROM 'MOTION_PUBLISHED' OR
       NOT EXISTS (SELECT 1 FROM motion_status_transitions t
         WHERE t.id = NEW.publication_transition_id AND t.motion_id = NEW.publication_motion_id
           AND t.previous_status = 'DRAFT' AND t.new_status = 'PUBLISHED' AND t.publication_format = 1
-          AND t.publication_fence = NULLIF(current_setting('agora.motion_publication_fence', true), '')::uuid) OR
+          AND t.publication_fence = NULLIF(current_setting('agora.motion_publication_fence', true), '')::uuid
+          AND NEW.created_at = t.changed_at
+          AND NEW.payload = jsonb_build_object('motionId', t.motion_id)
+          AND EXISTS (SELECT 1 FROM publication_candidate.recipients(t.motion_id, t.changed_at) r
+            WHERE r.membership_id = NEW.recipient_membership_id)) OR
       NOT EXISTS (SELECT 1 FROM memberships membership JOIN motions motion
         ON motion.organization_id = membership.organization_id
         WHERE membership.id = NEW.recipient_membership_id AND motion.id = NEW.publication_motion_id) THEN
       RAISE EXCEPTION 'notice requires its own motion publication and membership' USING ERRCODE = '23514';
     END IF;
-  ELSIF TG_OP = 'INSERT' AND NEW.type = 'MOTION_PUBLISHED' THEN
+  ELSIF NEW.type = 'MOTION_PUBLISHED' AND (TG_OP = 'INSERT' OR OLD.type IS DISTINCT FROM NEW.type) THEN
     RAISE EXCEPTION 'new publication notices require evidence' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;

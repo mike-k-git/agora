@@ -578,3 +578,95 @@ test("candidate upgrade waits for temporary contention and preserves legacy valu
     }
   }, false);
 });
+
+test("schema review: legacy published content cannot escape I3 through a nullable status", async () => {
+  await fixture(async (f) => {
+    // This legacy motion has no DRAFT -> PUBLISHED journal row to keep I3 armed.
+    await assert.rejects(f.pool.query("UPDATE motions SET status = NULL WHERE id = $1", [f.legacy]));
+    assert.equal((await f.database.prisma.motion.findUniqueOrThrow({ where: { id: f.legacy } })).status, "PUBLISHED");
+  });
+});
+
+test("schema review: linked tenure identity cannot redirect a retained personal notice", async () => {
+  await fixture(async (f) => {
+    const row = await draft(f);
+    await createMotionPublicationRepository(f.database.prisma).publish(f.admin, row.id);
+    await assert.rejects(f.pool.query("UPDATE memberships SET user_id = $2 WHERE id = $1", [f.ownerMembership, f.other]));
+    await assert.rejects(f.pool.query("UPDATE memberships SET user_id = NULL WHERE id = $1", [f.ownerMembership]));
+    const second = randomUUID();
+    await f.database.prisma.unit.create({ data: { id: second, organizationId: f.organization, number: "2" } });
+    await assert.rejects(f.pool.query("UPDATE memberships SET unit_id = $2 WHERE id = $1", [f.ownerMembership, second]));
+    // Ending/changing a tenure is not transferring it. D11 uses this end-date path.
+    await f.pool.query("UPDATE memberships SET valid_to = clock_timestamp(), type = 'TENANT' WHERE id = $1", [f.ownerMembership]);
+    await f.pool.query("UPDATE notifications SET read_at = clock_timestamp() WHERE publication_motion_id = $1", [row.id]);
+    assert.equal((await counts(f, row.id)).notices, 1);
+  });
+});
+
+test("schema review: forcing deferred checks early cannot append an ineligible notice in the construction transaction", async () => {
+  await fixture(async (f) => {
+    const row = await draft(f), client = await f.pool.connect();
+    try {
+      await client.query("BEGIN"); await client.query("SELECT set_config('agora.motion_status_actor', $1, true)", [f.admin]);
+      await client.query("UPDATE motions SET status = 'PUBLISHED' WHERE id = $1", [row.id]);
+      const insert = `INSERT INTO notifications(id,recipient_membership_id,type,title,message,payload,created_at,publication_transition_id,publication_motion_id)
+        SELECT gen_random_uuid(),$2::uuid,'MOTION_PUBLISHED','Motion published','A motion is available for reading.',
+          jsonb_build_object('motionId',j.motion_id),j.changed_at,j.id,j.motion_id
+        FROM motion_status_transitions j WHERE j.motion_id = $1 AND j.publication_format = 1`;
+      await client.query(insert, [row.id, f.ownerMembership]);
+      await client.query("SET CONSTRAINTS ALL IMMEDIATE");
+      // Same organisation and current construction fence, but not OWNER eligible.
+      await assert.rejects(client.query(insert, [row.id, f.tenantMembership]));
+    } finally { await client.query("ROLLBACK").catch(() => {}); client.release(); }
+    assert.deepEqual(await counts(f, row.id), { status: "DRAFT", transitions: 0, notices: 0 });
+  });
+});
+
+test("schema review: linked notice time and payload must match its canonical publication evidence", async () => {
+  await fixture(async (f) => {
+    const row = await draft(f), client = await f.pool.connect();
+    try {
+      for (const defect of ["time", "payload"]) {
+        await client.query("BEGIN"); await client.query("SELECT set_config('agora.motion_status_actor', $1, true)", [f.admin]);
+        await client.query("UPDATE motions SET status = 'PUBLISHED' WHERE id = $1", [row.id]);
+        await assert.rejects(client.query(`INSERT INTO notifications(id,recipient_membership_id,type,payload,created_at,publication_transition_id,publication_motion_id)
+          SELECT gen_random_uuid(),$2::uuid,'MOTION_PUBLISHED',
+            CASE WHEN $3 = 'payload' THEN jsonb_build_object('motionId',$4::uuid) ELSE jsonb_build_object('motionId',j.motion_id) END,
+            CASE WHEN $3 = 'time' THEN j.changed_at + interval '1 microsecond' ELSE j.changed_at END,j.id,j.motion_id
+          FROM motion_status_transitions j WHERE j.motion_id = $1 AND j.publication_format = 1`, [row.id, f.ownerMembership, defect, f.legacy]));
+        await client.query("ROLLBACK");
+      }
+    } finally { await client.query("ROLLBACK").catch(() => {}); client.release(); }
+    assert.deepEqual(await counts(f, row.id), { status: "DRAFT", transitions: 0, notices: 0 });
+  });
+});
+
+test("schema review: a concurrent tenure reassignment waits for notice construction and cannot transfer its recipient", async () => {
+  await fixture(async (f) => {
+    const row = await draft(f), publishing = await f.pool.connect(), updating = await f.pool.connect();
+    let reassignment: Promise<unknown> | undefined;
+    try {
+      await publishing.query("BEGIN"); await publishing.query("SELECT set_config('agora.motion_status_actor', $1, true)", [f.admin]);
+      await publishing.query("UPDATE motions SET status = 'PUBLISHED' WHERE id = $1", [row.id]);
+      await publishing.query(`INSERT INTO notifications(id,recipient_membership_id,type,payload,created_at,publication_transition_id,publication_motion_id)
+        SELECT gen_random_uuid(),$2::uuid,'MOTION_PUBLISHED',jsonb_build_object('motionId',j.motion_id),j.changed_at,j.id,j.motion_id
+        FROM motion_status_transitions j WHERE j.motion_id = $1 AND j.publication_format = 1`, [row.id, f.ownerMembership]);
+      reassignment = updating.query("UPDATE memberships SET user_id = $2 WHERE id = $1", [f.ownerMembership, f.other]);
+      void reassignment.catch(() => {});
+      await waitFor(f, "query LIKE 'UPDATE memberships SET user_id%'");
+      await publishing.query("COMMIT"); await assert.rejects(reassignment);
+      assert.equal((await f.database.prisma.membership.findUniqueOrThrow({ where: { id: f.ownerMembership } })).userId, f.owner);
+      assert.deepEqual(await counts(f, row.id), { status: "PUBLISHED", transitions: 1, notices: 1 });
+    } finally {
+      await publishing.query("ROLLBACK").catch(() => {}); await reassignment?.catch(() => {});
+      publishing.release(); updating.release();
+    }
+  });
+});
+
+test("schema review: legacy unlinked notice cannot be relabelled as a new publication notice", async () => {
+  await fixture(async (f) => {
+    await assert.rejects(f.pool.query("UPDATE notifications SET type = 'MOTION_PUBLISHED' WHERE type = 'LEGACY_TEST'"));
+    assert.equal((await f.pool.query("SELECT count(*)::integer count FROM notifications WHERE type = 'LEGACY_TEST'")).rows[0]!.count, 1);
+  });
+});

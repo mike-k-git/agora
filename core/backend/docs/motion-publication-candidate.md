@@ -64,16 +64,22 @@ of browser delivery and grants no access or frozen voting authority.
   rejected here because logical restore can change their number space.
 - Add nullable `publication_transition_id` and `publication_motion_id` to notices,
   with a composite same-motion FK and transition/recipient uniqueness. Only the
-  correct publication transition and organisation membership may be linked.
+  correct publication transition and eligible organisation membership may be
+  linked. Each new linked row must have exact journal time and the canonical
+  motion-pointer payload, even after deferred checks are forced early.
 - Linked notice identity/content is retained immutable; only `readAt` can change.
   Legacy unlinked notices are not relinked, rewritten or deleted by this SQL.
+- Linked tenure id/account/organisation/unit associations cannot be reassigned;
+  notice insertion takes membership SHARE locks so a concurrent identity UPDATE
+  cannot transfer the recipient. Ending a tenure and changing its role remain
+  permitted, including existing D11 membership ending.
 - A deferred journal constraint validates evidence/window and exact notice audience
   at commit, including valid empty-audience publication. New motion INSERTs must
   start DRAFT; new departures from DRAFT use publication. No production legacy flag.
 - I3 protects published/terminal legacy content as stored, and protects recorded
   publication through later lifecycle states. Cancellation/updatedAt and existing
   delivery/status operations remain separate permitted mutations. Returning to
-  DRAFT/IN_PROGRESS or republishing an advanced lifecycle is not permitted.
+  DRAFT/IN_PROGRESS/NULL or republishing an advanced lifecycle is not permitted.
 
 This prototype does not turn the actor GUC into authentication, protect against a
 database owner disabling triggers/forging arbitrary SQL, or implement #181 runtime
@@ -104,7 +110,30 @@ roots/proofs are unchanged. #219 enhanced login is parallel; synthetic accounts 
 existing authentication are used here. Shared RFC edits remain separate from this
 Core implementation candidate.
 
+## Author-side schema assessment
+
+`motion-publication-schema-review.md` records the completion-evidence, tenure
+identity, retention and legacy-replay assessment. Four old-SQL defects were
+reproduced before fixes; six regressions now cover NULL status, recipient transfer
+(including concurrent construction), early deferred checks, canonical notice
+time/payload and legacy notice relabelling. This is not independent approval.
+
+Retained notices/read state and tenure links remain potentially personal data.
+The current immutable-notice prototype has **no retention/purge implementation**;
+it must not become an implicit indefinite real-user policy. Owner decisions and
+implemented controls under #204 remain a real-user gate, separate from the later
+notification UI. The review note lists exact schema/retention/consumer decisions
+and production migration/fixture promotion requirements.
+
 ## Verification — 21 October
+
+Schema-review follow-up: 231 API/unit and 207 DB tests pass, including all 28
+isolated publication/upgrade/schema cases. Both TypeScript checks, all 12 deployed
+migrations, build, Prisma validation and deployed-schema no-drift pass. The four
+initial schema regressions failed on old SQL with missing expected rejections;
+the fixed SQL passes them, the concurrent identity case and all real D11 races.
+Only docs and test-only SQL/tests changed since the prior head; runtime remains
+absent and ordinary regressions still run against the deployed schema.
 
 The follow-up adds isolated upgrade acceptance against the current deployed
 schema: a late injected DDL failure must restore the original schema, journal
