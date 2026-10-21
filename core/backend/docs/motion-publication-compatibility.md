@@ -232,3 +232,26 @@ The [frontend handoff](motion-frontend-handoff.md) records exact request/DTO/pag
 publish/replay/error and ambiguous-delivery questions with F1–F11 consumer cases.
 It adds no API, test listener or normal runtime registration. Owner acceptance,
 retained BFF tests and actual frontend-flow evidence remain distinct milestones.
+## Reference-flow and exact-envelope follow-up — 21 October
+
+Added five test-only real-login/reference-consumer cases and the opt-in exact
+500-unit / 3,000-candidate fixture. No source route/schema/migration/composition
+changes. The handoff note records partial F6/F8/F11 coverage and explicitly
+distinguishes injected transport observations from frontend/browser acceptance.
+
+Fresh Node 24.18.0 / PostgreSQL 18.6 checks: 231 API/unit, 216 normal DB and 216
+candidate-root DB tests pass, no skips; both TypeScript checks, build, all 12
+migrations, Prisma validation and deployed no-drift pass. Candidate-root still
+includes the documented historical-only migration/journal regressions; it does
+not mean 216 uniformly upgraded databases. The five added reference flows each
+use the upgraded disposable helper and its required/enabled-guard disposal check.
+
+Three exact-envelope publications and exact replays passed; details/limitations
+are in `motion-publication-scale-probe.md`. The existing populated historical
+upgrade/DDL rollback/lock timeout and retry cases were rerun, not replaced with
+an empty-DB-only upgrade claim. No production promotion or deployment-host probe.
+
+The first full-suite container invocation omitted Prisma generation and failed
+module loading before most API tests. Corrected invocation starts with
+`pnpm typecheck` (which generates the client); the complete fresh rerun above
+passes. No source or test assertion was relaxed to address that setup error.

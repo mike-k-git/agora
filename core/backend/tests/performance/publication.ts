@@ -14,6 +14,7 @@ import { createPublicationTestDatabase, publicationDatabaseUrl } from "../helper
 // assertion/unexpected failures exit 1. Expected contention timeouts are separate.
 type Shape = "owners" | "tenant-preference" | "retained-tenures";
 const shapes: Shape[] = ["owners", "tenant-preference", "retained-tenures"];
+const exactEnvelope = process.env.CORE_PUBLICATION_PROBE_EXACT_ENVELOPE === "1";
 const ms = (start: number) => Math.round((performance.now() - start) * 100) / 100;
 const report = (value: object) => console.log(JSON.stringify(value));
 
@@ -22,7 +23,7 @@ function bounded(value: string, maximum: number): number {
   return Number(value);
 }
 
-async function seed(database: DatabaseClient, size: number, shape: Shape) {
+async function seed(database: DatabaseClient, size: number, shape: Shape, exact = false) {
   const actor = randomUUID(), organization = randomUUID();
   await database.prisma.user.create({ data: { id: actor, email: `${actor}@example.test`, passwordHash: "synthetic-probe-only" } });
   await database.prisma.organization.create({ data: { id: organization, name: "Synthetic fanout probe" } });
@@ -35,10 +36,21 @@ async function seed(database: DatabaseClient, size: number, shape: Shape) {
     if (shape === "tenant-preference") rows.push({ id: randomUUID(), userId: randomUUID(), unitId: unit.id, organizationId: organization, type: "TENANT", validTo: null });
     if (shape === "retained-tenures") for (let i = 0; i < 5; i++) rows.push({ id: randomUUID(), userId: randomUUID(), unitId: unit.id, organizationId: organization, type: "OWNER", validTo: new Date("2020-01-01T00:00:00Z") });
   }
+  if (exact) {
+    assert.equal(size, 500); assert.equal(shape, "retained-tenures");
+    // 500 current + 2,499 ended-tenure accounts + one distinct publisher.
+    const removed = rows.pop(); assert.ok(removed?.validTo);
+    assert.equal(new Set([actor, ...rows.map((row) => row.userId)]).size, 3_000);
+  }
   for (let start = 0; start < rows.length; start += 500) {
     const batch = rows.slice(start, start + 500);
     await database.prisma.user.createMany({ data: batch.map((row) => ({ id: row.userId, email: `${row.userId}@example.test`, passwordHash: "synthetic-probe-only" })) });
     await database.prisma.membership.createMany({ data: batch });
+  }
+  if (exact) {
+    assert.equal(await database.prisma.unit.count({ where: { organizationId: organization } }), 500);
+    assert.equal(await database.prisma.user.count(), 3_000);
+    assert.equal(await database.prisma.membership.count({ where: { organizationId: organization, validTo: { not: null } } }), 2_499);
   }
   return { actor, organization, expected: rows.filter((row) => row.validTo === null && row.type === (shape === "tenant-preference" ? "TENANT" : "OWNER")).map((row) => row.id).sort(),
     // The sorted conservative superset includes ended tenures and the actor.
@@ -140,16 +152,17 @@ async function contention(pool: Pool, database: DatabaseClient, audience: Audien
 }
 
 async function main() {
-  const sizes = [...new Set((process.env.CORE_PUBLICATION_PROBE_SIZES ?? "10,100,500,1000").split(",").map((value) => bounded(value, 2000)))];
+  const sizes = [...new Set((process.env.CORE_PUBLICATION_PROBE_SIZES ?? (exactEnvelope ? "500" : "10,100,500,1000")).split(",").map((value) => bounded(value, 2000)))];
   const samples = bounded(process.env.CORE_PUBLICATION_PROBE_SAMPLES ?? "3", 5);
   report({ kind: "environment", node: process.version, architecture: process.arch, sizes, samples, timeouts: DEFAULT_USER_LIFECYCLE_TIMEOUTS, synthetic: true, productionAcceptance: false });
   let exceeded = 0;
-  for (const shape of shapes) {
+  if (exactEnvelope) assert.deepEqual(sizes, [500]);
+  for (const shape of exactEnvelope ? ["retained-tenures" as const] : shapes) {
     for (const size of sizes) {
       const database = await createPublicationTestDatabase();
       const pool = new Pool({ connectionString: publicationDatabaseUrl(database) });
       try {
-        const audience = await seed(database, size, shape);
+        const audience = await seed(database, size, shape, exactEnvelope);
         // Explicit fresh planner statistics; no migration/production index changes.
         await pool.query("ANALYZE users; ANALYZE units; ANALYZE memberships;");
         const version = (await pool.query("SHOW server_version")).rows[0].server_version;

@@ -124,7 +124,43 @@ routes, production migrations or a public test listener just to obtain acceptanc
 If a BFF harness/listener is needed, agree its synthetic isolation and invocation
 as a separate test-only adapter before use.
 
-## 3. Specific owner response requested
+## 3. Core reference-flow evidence (not frontend acceptance)
+
+`tests/database/motion-reference-flow.test.ts` now composes the real catalog and
+publication HTTP plugins using Fastify injection, existing Argon2/password login
+and bearer authentication, and a generated candidate-schema PostgreSQL database
+per case. It starts no listener, worker or signer. The small reference consumer
+in `tests/helpers/motion-reference-consumer.ts` is test-only, not a production
+BFF adapter or a substitute for screens. Run after Prisma generation with:
+
+```sh
+pnpm exec tsx --test --test-concurrency=1 tests/database/motion-reference-flow.test.ts
+```
+
+Five retained tests cover F1/F2/F3/F4/F5/F7 and the ordinary replay part of F8;
+F6/F11 are explicitly partial. They check complete DTO keys, preserved values,
+no-op timestamps, disjoint saves/last-successful overlapping saves, every page
+continuation, invalid reused-scope cursor and new-context first page, strict
+publication, unchanged replay and no roster/OPEN artifact. Resident preparation
+privacy and invalidated-account refusal use actual Core HTTP/auth checks.
+
+F9/F10 use injected transport loss **before dispatch** and **after a completed
+HTTP mutation**. Known-ID save/publish perform one read-back and remain classified
+as uncertain, since current metadata does not prove attribution to that mutation.
+Unknown-ID create sends no second POST/read-by-title; a failed read stays uncertain.
+These are controlled in-process loss points, not TCP/BFF crash tests. Explicit
+400/401/404/409/503/500 response handling in the reference consumer is synthetic;
+it proves no replay, not every real HTTP error-production path. Existing domain/
+HTTP cases separately exercise those server paths.
+
+Still required from the frontend: actual UI percentage/date/field mapping,
+screens/browser behavior, refresh/context ownership, all F6 tenure/foreign-unit
+boundaries and F8 legacy/advanced/empty-audience flows, and user-visible error/
+ambiguity handling. Existing Core tests for those remaining server cases do not
+complete frontend acceptance. Do not relabel these five reference tests as full
+F1–F11 coverage or a deployed draft/publish journey.
+
+## 4. Specific owner response requested
 
 Oleksandr: please reply on #159/#233 with:
 

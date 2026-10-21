@@ -177,3 +177,34 @@ explicit-retry checks, exit 0. At 1,000 units publication ranges are 1,182–1,1
 replay ranges are 207–215, 385–438 and 1,167–1,261 ms respectively. Late-user
 timeouts are 3,014–3,048 ms. Differences from the first matrix illustrate why
 these small local samples must not be presented as a deployment SLA.
+## Exact accepted envelope follow-up — 21 October
+
+An additional opt-in fixture now measures **exactly 500 units / 3,000 distinct
+candidate users**: 500 current owners, 2,499 ended-tenure owners and one separate
+publisher. SQL-backed fixture assertions check all three counts; the original
+default 3,001-candidate nearby fixture remains unchanged.
+
+```sh
+CORE_PUBLICATION_PROBE_EXACT_ENVELOPE=1 pnpm probe:publication
+```
+
+This mode selects only the 500-unit retained-tenure shape, defaults to three
+samples, rejects a conflicting size selection, and retains the unchanged
+repository/SQL/timeouts. Each publication validates 500 exact membership notices,
+one attributed canonical completion, no roster/OPEN and byte-for-byte replay
+evidence. The separate 10-unit late-user lock test still proves timeout, exact
+rollback and explicit retry; it is **not** contention at the full envelope.
+
+Local Node 24.18.0 arm64 / PostgreSQL 18.6 Docker tmpfs measurement:
+
+| Sample | Publication ms | Exact replay ms |
+| --- | ---: | ---: |
+| 1 | 1230.84 | 632.67 |
+| 2 | 1111.79 | 584.50 |
+| 3 | 1152.75 | 580.91 |
+
+All three pass the existing 3s lock / 4s statement / 60s transaction budgets;
+the independent late-user timeout was 3071.64ms with exact rollback. This closes
+the exact-boundary fixture gap only. It is not a deployment SLA, schema approval,
+host probe, concurrent-publication guarantee or a reason to resume broader
+profiling before the agreed trigger.
