@@ -1,0 +1,12 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "204-cancelled-from-anchoring",
+  "state": "anchoring_after_insufficient_funds",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/cancel",
+    "auth": "service"
+  },
+  "response": { "status": 204, "body": null },
+  "core": "success"
+}

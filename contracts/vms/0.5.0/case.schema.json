@@ -18,7 +18,8 @@
         "retry-or-cancel",
         "conflict",
         "cancelled",
-        "operator"
+        "operator",
+        "rejected"
       ],
       "title": "CoreClass",
       "type": "string"
@@ -47,6 +48,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/JsonValue"
           },
+          "default": null,
           "title": "Body",
           "type": "object"
         }
@@ -54,8 +56,7 @@
       "required": [
         "method",
         "path",
-        "auth",
-        "body"
+        "auth"
       ],
       "title": "Request",
       "type": "object"

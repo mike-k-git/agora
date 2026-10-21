@@ -1,10 +1,11 @@
 import asyncio
 import uuid
 from collections.abc import Coroutine
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from decimal import Decimal
 from typing import Callable, Protocol, cast
 
+import jwt
 import pytest
 import pytest_asyncio
 from fastapi import status
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
 )
 
+from app.auth import Claims
 from app.deps import CHALLENGE_INVALID_TOKEN
 from app.fixtures import FIXTURE_ROSTER
 from app.merkle import merkle_root
@@ -30,7 +32,7 @@ from app.models import (
 from app.queries import get_live_ballots, lock_motion
 from app.routers import motion as motion_router
 from app.schemas import RosterRow
-from tests.auth_helpers import bearer, service_token, user_token
+from tests.auth_helpers import DEFAULT_EXP_DELTA, bearer, service_token, user_token
 from tests.conftest import MakeMotion
 from tests.merkle_helpers import rebuild_leaf, rebuild_policy_leaf, rebuild_roster_leaf
 from tests.payloads import (
@@ -902,6 +904,124 @@ async def test_expired_token_returns_401(
             )
         ).all()
         assert ballots == []
+
+
+class AtPostLockClock(Protocol):
+    async def __call__(
+        self,
+        *,
+        precast: bool,
+        exp_delta: timedelta,
+        after_exp: timedelta,
+        request: Callable[[uuid.UUID, str], Coroutine[object, object, Response]],
+    ) -> tuple[Response, int]: ...
+
+
+@pytest_asyncio.fixture
+async def at_post_lock_clock(
+    monkeypatch: pytest.MonkeyPatch,
+    client: AsyncClient,
+    make_motion: MakeMotion,
+) -> AtPostLockClock:
+    async def _run(
+        *,
+        precast: bool,
+        exp_delta: timedelta,
+        after_exp: timedelta,
+        request: Callable[[uuid.UUID, str], Coroutine[object, object, Response]],
+    ) -> tuple[Response, int]:
+        motion = await make_motion()
+        user = FIXTURE_ROSTER[0].user_id
+        if precast:
+            precast_response = await client.post(
+                f"/motions/{motion.id}/ballots",
+                json={"choice": "yes", "unit_id": str(FIXTURE_ROSTER[0].unit_id)},
+                headers=bearer(user_token(user)),
+            )
+            assert precast_response.status_code == status.HTTP_201_CREATED
+        token = user_token(user, exp_delta=exp_delta)
+        exp = datetime.fromtimestamp(
+            cast(
+                Claims,
+                cast(object, jwt.decode(token, options={"verify_signature": False})),
+            )["exp"],
+            tz=UTC,
+        )
+        reads = 0
+
+        class FrozenClock:
+            @staticmethod
+            def now(tz: tzinfo | None = None) -> datetime:
+                nonlocal reads
+                reads += 1
+                return (exp + after_exp).astimezone(tz)
+
+        monkeypatch.setattr(motion_router, "datetime", FrozenClock)
+
+        response = await request(motion.id, token)
+        return response, reads
+
+    return _run
+
+
+TOKENS = pytest.mark.parametrize(
+    ("exp_delta", "after_exp", "accepted"),
+    [
+        (timedelta(seconds=-25), timedelta(seconds=29.5), True),
+        (DEFAULT_EXP_DELTA, timedelta(seconds=29.5), True),
+        (DEFAULT_EXP_DELTA, timedelta(seconds=30.5), False),
+    ],
+    ids=["final-window", "late", "expired"],
+)
+
+
+@TOKENS
+async def test_a_first_cast_at_the_post_lock_edge(
+    at_post_lock_clock: AtPostLockClock,
+    client: AsyncClient,
+    exp_delta: timedelta,
+    after_exp: timedelta,
+    accepted: bool,
+):
+    response, reads = await at_post_lock_clock(
+        precast=False,
+        exp_delta=exp_delta,
+        after_exp=after_exp,
+        request=lambda id, tok: client.post(
+            f"/motions/{id}/ballots",
+            json={"choice": "yes", "unit_id": str(FIXTURE_ROSTER[0].unit_id)},
+            headers=bearer(tok),
+        ),
+    )
+    assert reads == 1
+    if accepted:
+        assert response.status_code == status.HTTP_201_CREATED
+    else:
+        assert_invalid_token(response)
+
+
+@TOKENS
+async def test_a_withdrawal_at_the_post_lock_edge(
+    at_post_lock_clock: AtPostLockClock,
+    client: AsyncClient,
+    exp_delta: timedelta,
+    after_exp: timedelta,
+    accepted: bool,
+):
+    response, reads = await at_post_lock_clock(
+        precast=True,
+        exp_delta=exp_delta,
+        after_exp=after_exp,
+        request=lambda id, tok: client.delete(
+            f"/motions/{id}/ballots/{FIXTURE_ROSTER[0].unit_id}",
+            headers=bearer(tok),
+        ),
+    )
+    assert reads == 1
+    if accepted:
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+    else:
+        assert_invalid_token(response)
 
 
 async def test_cast_403s_for_unit_the_caller_does_not_hold(

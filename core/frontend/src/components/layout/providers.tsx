@@ -14,10 +14,18 @@ function createQueryClient() {
         staleTime: 30_000,
         refetchOnWindowFocus: false,
         // A 401/403/404 will not fix itself on retry; anything else might.
-        retry: (failureCount, error) =>
-          error instanceof ApiClientError && error.status >= 400 && error.status < 500
-            ? false
-            : failureCount < 2,
+        //
+        // 501 is the exception on the other side of that line. It is the
+        // backend saying it serves no such route, which no amount of asking
+        // changes — and the bell in the header asks on every page, so retrying
+        // it turned one unbuilt endpoint into three upstream calls per
+        // navigation.
+        retry: (failureCount, error) => {
+          if (!(error instanceof ApiClientError)) return failureCount < 2;
+          if (error.status >= 400 && error.status < 500) return false;
+          if (error.status === 501) return false;
+          return failureCount < 2;
+        },
       },
     },
   });
