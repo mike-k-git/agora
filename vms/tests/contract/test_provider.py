@@ -1,27 +1,50 @@
+import asyncio
 import uuid
 from asyncio import wait_for
 from pathlib import Path
+from typing import NoReturn, cast
 
 import pytest
-from httpx import AsyncClient
+from fastapi import status
+from httpx import AsyncClient, Response
 from pydantic import JsonValue, TypeAdapter
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
 
-from tests.conftest import MakeMotion, MakeTombstone
+from app import chain as real_chain
+from app.config import settings
+from app.main import app
+from app.models import MotionStatus
+from tests.conftest import MakeMotion, MakeTombstone, commit_stub
 from tests.contract.loader import (
     auth_headers,
     case_files,
     case_id,
     load_case,
+    open_body,
     resolve_body,
+    with_motion_id,
 )
 from tests.contract.matcher import mismatch
+from tests.contract.models import Auth, Case
+from tests.contract.paths import FIXTURES
 from tests.contract.states import STATES, Ctx
 
 _RESPONSE_BODY = TypeAdapter(dict[str, JsonValue])
 CASE_FILES = case_files()
+
+
+def _assert_matches(case: Case, response: Response):
+    assert response.status_code == case.response.status, response.text
+    if case.response.body is None:
+        assert response.content == b"", response.text
+    else:
+        found = mismatch(
+            case.response.body,
+            _RESPONSE_BODY.validate_json(response.content),
+        )
+        assert found is None, f"mismatch at {found}: {response.text}"
 
 
 @pytest.mark.parametrize("path", CASE_FILES, ids=[case_id(p) for p in CASE_FILES])
@@ -39,6 +62,7 @@ async def test_case(
     case = load_case(path)
     motion_id = uuid.uuid4()
     body = resolve_body(case, path.parent, motion_id)
+    path_sent = with_motion_id(case.request.path, motion_id)
     ctx = Ctx(
         client=client,
         db_session=db_session,
@@ -48,8 +72,9 @@ async def test_case(
         make_motion=make_motion,
         monkeypatch=monkeypatch,
         motion_id=motion_id,
-        body=body,
-        request_path=case.request.path,
+        body=body or {},
+        open_body=open_body(motion_id),
+        request_path=path_sent,
         make_tombstone=make_tombstone,
     )
 
@@ -57,20 +82,112 @@ async def test_case(
         response = await wait_for(
             client.request(
                 case.request.method,
-                case.request.path,
+                path_sent,
                 json=body,
                 headers=auth_headers(case.request.auth),
             ),
             10,
         )
 
-    assert response.status_code == case.response.status, response.text
+    if body is None:
+        assert response.request.content == b"", response.request.content
 
-    if case.response.body is None:
-        assert response.content == b"", response.text
-    else:
-        found = mismatch(
-            case.response.body,
-            _RESPONSE_BODY.validate_json(response.content),
-        )
-        assert found is None, f"mismatch at {found}: {response.text}"
+    _assert_matches(case, response)
+
+
+@pytest.mark.parametrize(
+    "motion_status",
+    [MotionStatus.sealing, MotionStatus.sealed],
+)
+async def test_409_sealing_holds_for_status(
+    client: AsyncClient,
+    make_motion: MakeMotion,
+    motion_status: MotionStatus,
+):
+    case = load_case(FIXTURES / "motions-cancel/409-sealing.json")
+    motion_id = uuid.uuid4()
+    _ = await make_motion(id=motion_id, motion_status=motion_status)
+    response = await client.request(
+        case.request.method,
+        with_motion_id(case.request.path, motion_id),
+        headers=auth_headers(case.request.auth),
+    )
+    _assert_matches(case, response)
+
+
+async def test_open_retry_that_returns_200_after_an_older_anchor_reaches_the_chain(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    contract: AsyncContract,
+):
+    real_commit: real_chain.Commit = real_chain.commit
+
+    @commit_stub
+    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
+        _ = args
+        _ = kwargs
+        raise RuntimeError("broadcast fails")
+
+    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+
+    motion_id = uuid.uuid4()
+    r = await client.post(
+        "/motions/open", json=open_body(motion_id), headers=auth_headers(Auth.SERVICE)
+    )
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+
+    values: list[bytes] = []
+
+    @commit_stub
+    async def anchor_with_insufficient_funds(
+        w3: AsyncWeb3[AsyncHTTPProvider],
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: real_chain.Kind,
+        value: bytes,
+        key: str,
+        chain_id: int,
+        *,
+        nonce_lock: asyncio.Lock,
+    ) -> NoReturn:
+        _ = w3
+        _ = contract
+        _ = motion_id
+        _ = kind
+        _ = key
+        _ = chain_id
+        _ = nonce_lock
+        values.append(value)
+        raise real_chain.InsufficientFundsError()
+
+    monkeypatch.setattr(real_chain, "commit", anchor_with_insufficient_funds)
+
+    r = await client.post(
+        "/motions/open", json=open_body(motion_id), headers=auth_headers(Auth.SERVICE)
+    )
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert (
+        r.json()["detail"]
+        == "anchor wallet has insufficient funds, motion is in 'anchoring'"
+    )
+    assert len(values) == 1
+
+    receipt = await real_commit(
+        chain,
+        contract,
+        motion_id,
+        real_chain.Kind.ROSTER_ROOT,
+        values[0],
+        settings.anchor_wallet_private_key,
+        settings.chain_id,
+        nonce_lock=cast(asyncio.Lock, app.state.nonce_lock),
+    )
+    tx_a = receipt["transactionHash"].hex()
+
+    r = await client.post(
+        "/motions/open", json=open_body(motion_id), headers=auth_headers(Auth.SERVICE)
+    )
+    assert r.status_code == status.HTTP_200_OK
+    assert tx_a == r.json()["tx_hash"]
