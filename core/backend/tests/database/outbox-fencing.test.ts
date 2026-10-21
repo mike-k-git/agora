@@ -16,6 +16,7 @@ import { createMotionsRepository } from "../../src/modules/motions/repository";
 import { createAccountErasureDeliveryRepository } from "../../src/modules/auth/erasure-delivery-repository";
 import { createErasureDeliveryService } from "../../src/modules/auth/erasure-delivery";
 import { createVmsErasureClient } from "../../src/modules/auth/vms-erasure-client";
+import { createPublicationTestDatabase, publicationDatabaseUrl, publishFixtureMotion } from "../helpers/publication-database";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (databaseUrl === undefined) throw new Error("TEST_DATABASE_URL is required");
@@ -99,7 +100,7 @@ test("erasure dispatch rejects a claim with insufficient database-clock completi
 });
 
 async function withFixture(callback: (fixture: Fixture) => Promise<void>, count = 1): Promise<void> {
-  const database = createDatabaseClient(testDatabaseUrl);
+  const database = await createPublicationTestDatabase();
   const organizationId = randomUUID();
   const items = Array.from({ length: count }, () => ({
     userId: randomUUID(), unitId: randomUUID(), motionId: randomUUID(),
@@ -121,41 +122,12 @@ async function withFixture(callback: (fixture: Fixture) => Promise<void>, count 
       } });
     }
     for (const item of items) {
-      await database.prisma.motion.create({ data: {
-        id: item.motionId, organizationId, status: "PUBLISHED", voteType: "OWNER_VOTING",
-        passingThreshold: "0.5000", quorumThreshold: "0.5000",
-      } });
+      await publishFixtureMotion(database, { motionId: item.motionId, organizationId, actorUserId: item.userId });
       await createMotionsRepository(database.prisma).freezeRosterAndEnqueueOpen({ motionId: item.motionId, frozenAt: initialTime });
       item.commandId = (await database.prisma.motionCommand.findFirstOrThrow({ where: { motionId: item.motionId, type: "OPEN" } })).id;
     }
     await callback({ database, organizationId, items });
   } finally {
-    // Test-only history removal is atomic, so a failed cleanup restores triggers.
-    const protectedTables = [
-      "motion_status_transitions", "motions",
-      "delivery_attempts", "motion_commands", "account_erasure_deliveries",
-      "account_erasure_events", "motion_roster_authorizations", "motion_roster_units",
-      "motion_roster_snapshots",
-    ];
-    const motionIds = items.map((item) => item.motionId);
-    const eventIds = items.map((item) => item.eventId);
-    await database.prisma.$transaction(async (tx) => {
-      for (const table of protectedTables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${table}_immutable`);
-      await tx.motionStatusTransition.deleteMany({ where: { motionId: { in: motionIds } } });
-      await tx.deliveryAttempt.deleteMany({ where: { OR: [{ motionCommand: { motionId: { in: motionIds } } }, { erasureEventId: { in: eventIds } }] } });
-      await tx.motionCommand.deleteMany({ where: { motionId: { in: motionIds } } });
-      await tx.accountErasureDelivery.deleteMany({ where: { eventId: { in: eventIds } } });
-      await tx.accountErasureEvent.deleteMany({ where: { id: { in: eventIds } } });
-      await tx.motionRosterAuthorization.deleteMany({ where: { rosterUnit: { motionId: { in: motionIds } } } });
-      await tx.motionRosterUnit.deleteMany({ where: { motionId: { in: motionIds } } });
-      await tx.motionRosterSnapshot.deleteMany({ where: { motionId: { in: motionIds } } });
-      await tx.motion.deleteMany({ where: { id: { in: motionIds } } });
-      await tx.membership.deleteMany({ where: { organizationId } });
-      await tx.unit.deleteMany({ where: { organizationId } });
-      await tx.organization.deleteMany({ where: { id: organizationId } });
-      await tx.user.deleteMany({ where: { id: { in: items.map((item) => item.userId) } } });
-      for (const table of protectedTables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} ENABLE TRIGGER ${table}_immutable`);
-    });
     await database.disconnect();
   }
 }
@@ -184,7 +156,7 @@ async function row(database: DatabaseClient, kind: Kind, id: string) {
 for (const kind of ["motion", "erasure"] as const) {
   test(`${kind}: concurrent claimers produce one durable attempt and one owner`, async () => {
     await withFixture(async ({ database, items }) => {
-      const other = createDatabaseClient(testDatabaseUrl);
+      const other = createDatabaseClient(publicationDatabaseUrl(database));
       try {
         const batches = await Promise.all([
           createFencedOutbox(database.prisma, kind).claimPending(1, 60),
@@ -208,7 +180,7 @@ for (const kind of ["motion", "erasure"] as const) {
 
   test(`${kind}: a busy first row is skipped without blocking a later job`, async () => {
     await withFixture(async ({ database, items }) => {
-      const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+      const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 });
       const blocker = await pool.connect();
       const { table, key } = identifiers(kind);
       const ids = items.map((item) => jobId(item, kind)).sort();
@@ -302,7 +274,7 @@ for (const kind of ["motion", "erasure"] as const) {
       const [claim] = await outbox.claimPending(1, 60);
       assert.equal(await outbox.heartbeat(claim!.jobId, claim!.leaseToken, 180), true);
       assert.ok((await row(database, kind, claim!.jobId)).leaseExpiresAt!.getTime() > claim!.leaseExpiresAt.getTime());
-      const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+      const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 });
       const blocker = await pool.connect();
       try {
         await blocker.query("BEGIN");
