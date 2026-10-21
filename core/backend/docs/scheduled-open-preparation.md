@@ -9,6 +9,11 @@ now separates current preparation behavior from the pending #192/#223 policy.
 It proposes immutable confirmation/admission evidence, restart discovery and
 audited cancellation fences, with E1–E18 planned regressions. No proof/condition/
 intent schema or late-OPEN completion change is implemented by those documents.
+The [21 October VMS review](https://github.com/mike-k-git/agora/pull/210#pullrequestreview-5606223966)
+accepts the logical confirmation sample/E3, conditional local abort for proven
+never-dispatched preparation, and exact-response post-close recovery predicates.
+Core schema/provenance/dispatch fences and implementation acceptance remain open;
+these are no longer unanswered provider questions. Runtime behavior is unchanged.
 
 ## Candidate behavior
 

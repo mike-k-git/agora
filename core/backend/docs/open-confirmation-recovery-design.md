@@ -1,16 +1,27 @@
 # First OPEN confirmation and never-opened recovery — #189/#192/#210
 
-**Schema/transition proposal, not implemented or approved.** Base: #210
+**Core schema/transition proposal; VMS boundaries reviewed, not implemented.** Base: #210
 `b39ffba`, reconciled with main `1561650`. This changes no production SQL,
 Prisma representation, DTO, dispatch, completion, CLI or runtime registration.
 It does not make the current delivery path safe to activate under the new policy.
 
 Policy references: [#192 owner decisions](https://github.com/mike-k-git/agora/issues/192),
-[#223 shared amendment at 27ae922](https://github.com/mike-k-git/agora/pull/223#issuecomment-6320539821),
+[#223 shared amendment at 7b5c059](https://github.com/mike-k-git/agora/pull/223#issuecomment-6326551963),
 and [#210 provider review](https://github.com/mike-k-git/agora/pull/210#issuecomment-6248862181).
 #223 is proposed shared text, not merged or runtime acceptance. First confirmation
 at/after close means receipt retained, no SEAL/result, explicit operator cancellation.
 Genuine pre-close confirmation replay is not reclassified by later arrival.
+
+### Provider answers received — 21 October, 21:05 UTC
+
+Mikhail's [review of b35d23b](https://github.com/mike-k-git/agora/pull/210#pullrequestreview-5606223966)
+accepts the logical DB acceptance sample (including E3), the local-abort direction
+for proven never-dispatched preparation, and the response-class predicates for
+expired OPEN reconciliation/CANCEL below. VMS needs no change for this design;
+proof/condition/intent/audit representation is Core's schema decision. This is
+explicit **provider-boundary acceptance**, not Core schema/product/consumer or
+deployment approval, and not passing implementation evidence. The remaining
+Core questions are narrowed in section 6 rather than re-requesting these answers.
 
 ## 1. What existing fields prove — and do not prove
 
@@ -51,7 +62,7 @@ not a selected migration or new public API:
 | Admission decision + version | Whether this completion admitted voting, was too late or was suppressed by an existing stop intent. Before-close time alone cannot override CANCEL/SEAL/operator intent. |
 | Receipt binding | Reference the already-immutable command receipt; do not create an independently editable second hash. Receipt/evidence must commit together. |
 
-**Clock decision still requires review.** Core proposes the logical DB acceptance
+**Logical acceptance clock: accepted by VMS; Core review remains.** Core proposes the logical DB acceptance
 point of the fenced completion: one fresh DB time used for both lease/deadline
 admission and immutable evidence, after motion -> command -> relevant attempt/intent
 locks. Confirmation is not the provider's transaction/block time or when JS first
@@ -60,11 +71,15 @@ is late. A rejected/stale callback cannot write this proof or grant admission.
 
 This is not physical commit-time evidence or a guarantee that a user had time to
 read/cast before close. A transaction can commit after its DB acceptance sample.
-If owners require visibility/commit-before-close instead, that needs a different
-reviewed protocol; neither `clock_timestamp()` nor a reconstructed journal row
-proves it. Test delays after the acceptance sample as well as before it, and agree
-the classification explicitly before implementing/activating. Do not silently
-resolve this clock question by backdating or inventing a provider timestamp.
+VMS accepts E3: a valid pre-close acceptance sample followed by commit after
+close stays on the normal closing path, without claiming any usable voting time.
+The existing signer cap and VMS post-motion-lock expiry check prevent a later
+cast from obtaining extra time; #161's provider coverage merged through #232.
+That provider gate is met, while Core signer registration remains inactive.
+Core proposes retaining that interpretation. If a stronger visibility/commit-before-
+close requirement is requested, it needs a different reviewed protocol; neither
+`clock_timestamp()` nor reconstructed history proves it. Test delays both before
+and after the sample. Never backdate evidence or substitute a provider timestamp.
 
 A shared completion primitive must make the acceptance sample, fence and evidence
 atomic. The current several independent clock samples are not already that seam.
@@ -119,11 +134,19 @@ deliberately to list/inspect these classes, without roster/account payloads,
 capability/lease tokens or raw provider errors. CLI cursor/revision is navigation
 and a stale-write fence, never authorisation.
 
-**Prepared but never dispatched is a distinct gap.** It is not “never prepared”,
-and blindly sending CANCEL for an unknown provider motion may yield the accepted
-operator-class 404. Do not silently choose a local shortcut or send OPEN after
-close just to manufacture a cancellable provider motion. Owners must approve its
-specific no-dispatch/legacy-writer evidence and local-abort direction first.
+**Prepared but proven never dispatched: VMS accepts local abort.** VMS creates its
+motion only inside OPEN after roster checks; a CANCEL for a motion it never saw
+returns operator-class 404 and writes nothing. Core must prove under the motion
+lock that **no attempt reached dispatch**, then atomically prevent every later
+dispatch of the existing command. Preserve the frozen artifacts/history; do not
+fabricate provider delivery or create a new OPEN just to make CANCEL possible.
+
+This is stronger than finding no current dispatched attempt or a NULL timestamp:
+prove complete attempt/writer provenance, including legacy/uninstrumented paths,
+and fence already-claimed senders at the final dispatch-authorisation seam. A
+missing proof, including legacy uncertainty, is treated as dispatched/unresolved
+for recovery routing, not granted the local shortcut. Core's persistence/lock/
+dispatch-inhibition implementation and rollout proof still require review/tests.
 
 ## 4. New audited cancellation action, not requeue with a new name
 
@@ -160,6 +183,11 @@ cross-family conflict design; that is another schema decision.
 
 - **Never prepared:** with the under-lock authoritative absence fence, complete
   local cancellation, NULL journal actor proposed, no provider command/roster.
+- **Prepared, proven never dispatched:** locally abort using the provider-accepted
+  predicate above and a durable final-dispatch prohibition. Retain the existing
+  OPEN command/snapshot and audit the abort; no fake successful OPEN/CANCEL
+  acknowledgement or synthetic remote CANCEL command. Exact stop representation
+  and stale-claim fencing remain Core schema/implementation work.
 - **Known late-opened provider:** commit one stable CANCEL intent/command for
   ordinary fenced delivery, preserving OPEN proof. This is intent, not completed
   cancellation. Do not mark CANCEL delivered before its actual provider response.
@@ -167,13 +195,32 @@ cross-family conflict design; that is another schema decision.
   but CANCEL dispatch stays blocked by the accepted older-OPEN ambiguity rule.
   No timeout, BLOCKED state, inspection or later insufficient funds overrides it.
 
-Cancelling remotely requires the provider-specific resolution of the **logical
-OPEN history**, as accepted on #132/#211. An arbitrary non-503 (for example 401)
-does not settle it; operator-class responses remain operator work. Necessary exact
-OPEN reconciliation may continue under a separately audited/fenced purpose after
-close to resolve that existing command. It must not be confused with normal fresh
-opening or create a replacement command/roster. #205/provider timing and accepted
-response/evidence predicates remain prerequisites, not solved by this proposal.
+Cancelling remotely requires resolution of the **logical OPEN history**, not
+assumed physical sender quiescence. VMS explicitly accepts exact OPEN reconciliation
+after close: it may anchor/open remotely, but the signer cutoff/post-lock token
+check leaves no new voting time. Core must retain the same command/roster and use
+a separately audited/fenced reconciliation purpose; no ordinary fresh post-close
+opening, extended deadline or voting promotion. The accepted class predicates are:
+
+| Validated exact OPEN outcome | Recovery handling accepted by VMS |
+| --- | --- |
+| `success` | VMS holds the motion; CANCEL can follow, subject to Core intent/current lifecycle/SEAL fences. Preserve receipt and first-confirmation classification; success is not proof that every network sender has stopped. |
+| `cancelled` | Reconcile existing cancellation; do not send another CANCEL or reopen. |
+| `conflict` / `operator` | Operator inspection, no blind CANCEL; a 401 rejects before reading the motion and settles no older attempt. |
+| `retry` | Still unresolved; no inference of safe CANCEL from a timer/lease/BLOCKED state. |
+| `retry-or-cancel` | CANCEL only when no older attempt remains unresolved. Later insufficient funds settles only that request. |
+
+VMS confirms that a valid CANCEL 204 is terminal for the remote lifecycle even
+against older senders: a cancelled motion never transitions back to open and a
+later OPEN receives 409. An already-in-flight anchor can nevertheless still land;
+an exact later OPEN retry can record that proof row without reopening. Preserve
+this distinction: successful cancellation is not proof of no later chain write,
+and that observation is not permission for an unfenced ordinary OPEN replay.
+
+The provider will align `vms/API.md`'s overbroad “status other than 503” wording
+with these fixture classes; this Core doc does not edit or claim that API change
+has landed. Core's accepted-result evidence/intent linkage, dispatch-purpose
+fencing, #205 recovery and deployment timing remain implementation prerequisites.
 
 Current command-only claiming can remain advisory, but must not itself authorise
 HTTP. A future OPEN-specific dispatch guard needs motion-before-command locking,
@@ -200,33 +247,42 @@ handling under #190/#186. No new public label, status enum or DTO flag is select
 | --- | --- |
 | E1 | First acceptance before/equal/after close, including SQL microsecond boundaries: one correct proof, admission decision, journal and no forbidden SEAL/result. |
 | E2 | Receipt arrives before close but waits behind motion/command/attempt locks past close; classify from the selected post-wait DB acceptance sample. |
-| E3 | Delay after acceptance and before commit: test/document the approved clock interpretation; do not claim commit/usable-voting evidence. |
+| E3 | Valid pre-close acceptance followed by commit after close follows normal closing per VMS acceptance; at/after-close acceptance remains late. Test both without claiming commit/usable-voting evidence. |
 | E4 | Genuine admitted pre-close receipt replay after close/sealing/terminal state preserves proof, original time and normal closing classification. |
 | E5 | Contradictory hash, wrong motion/command/attempt/type, legacy attempt, invalid encoding and expired/taken-over lease cannot grant admission or replace proof. |
 | E6 | Stale success observation is retained if allowed, but cannot produce confirmation authority. Later accepted proof uses its own real time. |
 | E7 | Inject receipt/proof/condition/journal/intent/audit write failures; all coupled changes roll back, including command fence/completion. |
 | E8 | Crash after committed receipt/proof but before response; discovery resumes from durable evidence with no duplicate command, proof or backdated time. |
 | E9 | Expired never-prepared motion is found despite no job; actual concurrent preparation/local cancellation in both lock orders cannot leave partial artifacts or fictitious provider completion. |
-| E10 | Prepared-never-dispatched, unresolved, legacy and delivered-late classes stay distinct; unknown legacy OPEN is neither automatically sealed nor cancelled. |
+| E10 | Proven never-dispatched preparation locally aborts while retaining artifacts and blocking every later dispatch, including already-claimed senders. Missing/legacy proof routes as dispatched/unresolved; unknown historical admission is neither automatically sealed nor cancelled. |
 | E11 | Discovery spans more than one page, busy/invalid rows, equal due times, restart and wrap; no starvation, raw payload disclosure or mutation by inspection. |
 | E12 | Identical concurrent request UUID applies once; conflicting actor/reason/fence/motion/action reuse refuses. Test the chosen cross-family request-ID policy. |
 | E13 | Fresh observation without incremented attempt count invalidates stale inspection fences; a new lease, proof, SEAL/result or changed condition also refuses stale action. |
 | E14 | Admin CANCEL, close, accepted OPEN and operator intent race in both orders; no voting after stop intent and no ordinary admin cancellation at/after close or once SEAL intent exists. |
-| E15 | Older ambiguous OPEN followed by insufficient funds, BLOCKED, lease expiry or generic state read never permits unsafe CANCEL; accepted logical-command reconciliation is tested separately. |
-| E16 | An old sender continues across intent/lease takeover; late callbacks cannot reopen or overwrite newer cancellation/terminal evidence. |
+| E15 | Exercise all five exact OPEN response-class rows above after close. Older ambiguity followed by insufficient funds, BLOCKED, lease expiry, 401 or generic state read never permits unsafe CANCEL; no new command/roster or voting admission. |
+| E16 | An old sender continues across intent/lease takeover/CANCEL 204; no local/remote reopening or overwrite of newer cancellation evidence. An anchor may still land and its later proof recording does not imply resumed voting or safe unfenced dispatch. |
 | E17 | Remote CANCEL 204/replay, 409 sealing/sealed, transport loss, malformed/unknown response and fencing takeover preserve honest intent/completion and immutable admin metadata. |
 | E18 | Recovery/discovery publication/journal candidate guards and D11 remain enabled; no fake admin, erased identity reuse, trigger-disabling cleanup or new electorate rule. |
 
-## 6. Decisions before a SQL prototype / implementation
+## 6. Remaining Core decisions before a SQL prototype / implementation
 
-1. Accept/change the logical DB acceptance clock, including E3, and the separate
-   immutable proof/admission/deadline binding. No physical commit-time promise.
-2. Choose proof/condition/intent/audit representation, same-motion/attempt FKs,
-   immutability, revisions, request-ID namespace and discovery indexes/budgets.
-3. Confirm prepared-but-never-dispatched and unknown-legacy rollout disposition;
-   do not widen local cancellation by analogy without explicit evidence/rules.
-4. Approve exact expired-OPEN reconciliation/dispatch-purpose and safe-CANCEL
-   predicates, preserving #132/#211/#205 provider assumptions and older senders.
+Do not re-request VMS acceptance of the clock/E3, conditional local abort or the
+exact-response recovery table: that provider answer is recorded above. Remaining:
+
+1. Core/product: confirm the proposed adoption of the VMS-accepted logical sample/
+   E3 interpretation as Core policy; preserve exact deadline/admission binding and
+   no physical commit-time promise. Any stronger requirement must be explicit.
+2. Core/schema owner: select proof/condition/intent/audit representation, same-motion/
+   attempt FKs, immutability, revisions, request-ID namespace and discovery budgets.
+   VMS explicitly leaves this representation to Core; it is not schema approval.
+3. Core: specify demonstrable complete no-dispatch provenance, legacy rollout and
+   the durable abort/final-dispatch guard, including already-claimed/old writers.
+   Unknown historical confirmation remains a separate repair/disposition question;
+   no local abort based on missing timestamps alone.
+4. Core: bind accepted exact OPEN outcomes to the audited cancellation intent and
+   frozen command, with current lifecycle/SEAL checks and recovery-purpose fences.
+   Implement/test the provider-accepted predicates rather than substituting
+   “non-503”, generic reads or lease expiry; retain #205/deployment prerequisites.
 
 Then implement isolated upgrade/rollback/race tests against genuine publication,
 followed by Core/BFF/provider/deployment acceptance. The current green preparation/
@@ -245,3 +301,7 @@ Those suites exercise the existing disabled preparation/delivery behavior. No
 first-confirmation/condition/intent schema is installed and E1–E18 are **not**
 implemented. This is not #233 candidate-schema compatibility, a browser/BFF/WAF
 or live VMS/chain test, a deployment capacity result or policy/runtime acceptance.
+
+Provider-answer reconciliation is docs-only. E1–E18 remain planned, not newly
+implemented or passed. This update checks document scope, references, matrix and
+whitespace only; no build, DB/browser/provider rerun or cache recreation is needed.
