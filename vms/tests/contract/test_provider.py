@@ -357,3 +357,21 @@ async def test_a_lock_after_the_sealing_transition_keeps_sealing(
     assert response.json()["detail"] == "lock is not available"
     assert await _status(sessionmaker_factory, motion_id) == MotionStatus.sealing
     assert await _decision(sessionmaker_factory, motion_id) is None
+
+
+async def test_a_replayed_seal_keeps_the_decision(
+    client: AsyncClient,
+    make_ctx: MakeCtx,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    case = load_case(SEAL / "200-replayed.json")
+    motion_id = uuid.uuid4()
+    path = with_motion_id(case.request.path, motion_id)
+    async with STATES[case.state](make_ctx(motion_id, request_path=path)):
+        before = await _decision(sessionmaker_factory, motion_id)
+        response = await _request(client, case, path)
+    _assert_matches(case, response)
+    assert before is not None
+    assert await _decision(sessionmaker_factory, motion_id) == before
+    assert response.json()["tx_hash"] == before[7]
+    assert await _status(sessionmaker_factory, motion_id) == MotionStatus.sealed
