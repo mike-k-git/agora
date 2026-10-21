@@ -30,6 +30,7 @@ This prototype may only hold test data. Use a made-up name and email address (fo
 | Requests to create an organisation: its name and address | To let the platform operator approve them | Kept as the organisation's history, until the person who asked deletes their account |
 | Motions, their status history and results (not active yet) | The building's record of what was decided | Kept as the building's history |
 | Your unit's ballots (see "About your vote") (not active yet) | To count the vote and give your unit a receipt | Kept as the building's history |
+| Who may vote for your unit on a motion: your account number and your unit (not active yet) | To accept your unit's ballot from you | Your account number: until the vote engine removes it after you delete your account (see "Deleting your account"). The unit stays with the motion's record |
 | Technical logs of requests: time, address, URL, response | To keep the service running and secure | 14 days (not active yet); until then, as long as the test environment runs |
 
 We never sell your data, show you advertising, or use analytics or tracking tools.
@@ -38,13 +39,13 @@ We never sell your data, show you advertising, or use analytics or tracking tool
 
 Voting is not active yet; this is how it will work.
 
-- **Votes belong to units, not to people.** A unit's ballot records the unit, the choice, its weight and a random value; it doesn't record which person of the unit cast it. If several people may vote for a unit, the latest ballot counts.
+- **Votes belong to units, not to people.** A unit's ballot records the unit, the choice, its weight, a random value and when it was cast; it doesn't record which person of the unit cast it. If several people may vote for a unit, the latest ballot counts.
 - **Before the seal, nobody sees a tally.** Results appear only after the motion is sealed, and then to every member of the building.
 - **The admin role never shows how a unit voted.** If you are an admin and also an owner or tenant, your owner or tenant role shows your own unit's receipt; your admin role shows nobody's choice.
-- **Nobody else sees whether your unit voted.** After the seal, the result shows only totals, including how many units voted (not active yet).
+- **Nobody is shown another unit's ballot.** The app doesn't show anyone whether another unit voted or how, and shows no totals before the seal. After the seal, the result shows the totals, including how many units voted (not active yet). In a small building, or when no unit or every unit voted, those totals can still let members work out who took part, and sometimes how.
 - **Your receipt** shows your unit's latest ballot and lets anyone on the unit check that it was counted in the final result.
 - **What is public, and permanent.** When a vote opens and when it is sealed, a digital fingerprint (a hash) of the list of eligible units, of the ballots and of the result is written to a public blockchain (a local test chain during development, the Avalanche Fuji test network otherwise). These fingerprints contain no names, emails or choices, and they can't be removed. They let anyone check later that the recorded result wasn't changed.
-- **What we can technically see.** The vote is counted on our server, which stores each unit's choice. The team, who run the server, could technically read it there; nothing in the application shows it to anyone. The blockchain proves that the result wasn't changed after the seal; it doesn't prove that the people running the server behaved honestly before it.
+- **What we can technically see.** The vote is counted on our server, which stores each unit's choice. The team, who run the server, could technically read it there; nothing in the application shows it to anyone outside the unit. The blockchain proves that the result wasn't changed after the seal; it doesn't prove that the people running the server behaved honestly before it.
 
 ## Deleting your account
 
