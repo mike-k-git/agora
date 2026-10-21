@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Info } from "lucide-react";
 
+import { EditBuildingDialog } from "@/components/dashboard/edit-building-dialog";
 import { MotionCard } from "@/components/motions/motion-card";
 import { MotionAdminRow } from "@/components/motions/motion-admin-row";
 import { NotificationItem } from "@/components/notifications/notification-item";
@@ -17,8 +18,9 @@ import { Card } from "@/components/ui/card";
 import { useAuth } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { AdminDashboard, MotionSummary, ResidentDashboard } from "@/lib/api/types";
+import { buildingLabel } from "@/lib/format";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import { fill, t } from "@/lib/i18n";
 
 function StatTile({ label, value }: { label: string; value: number }) {
   return (
@@ -228,6 +230,112 @@ function AdminView({ data }: { data: AdminDashboard }) {
  * names its own building, which is what makes one list across three of them
  * readable without splitting the page into three of everything.
  */
+/**
+ * Where the viewer is standing, in one line.
+ *
+ * A summary and not a list: choosing the unit belongs to the sidebar, which is
+ * where scope is chosen for the building and the panel too. Repeating every
+ * tenure here would answer a question the switcher already answers, and would
+ * make this page about the account rather than about the unit it is scoped to.
+ *
+ * Rendered outside the dashboard query on purpose. Everything else on this page
+ * comes from governance endpoints Core has not built, so when that read fails
+ * there is nothing left on screen — and "where am I?" is the one question this
+ * page should always answer. `GET /auth/me` answered it at sign-in; nothing
+ * here needs a request.
+ */
+function ActiveUnit() {
+  const { session, panel, org } = useAuth();
+
+  // In the admin panel the building on screen is administered, not lived in.
+  if (panel !== "resident" || !org) return null;
+
+  const held =
+    org.units.find((unit) => unit.unitId === session.activeUnitId) ?? org.units[0];
+  if (!held) return null;
+
+  return (
+    <Card className="mt-6">
+      <p className="text-xs text-muted-foreground">{buildingLabel(org)}</p>
+      <p className="mt-1 font-heading text-lg font-semibold">
+        {fill(t.dashboard.myUnitLine, {
+          unit: held.unit ?? t.common.notAvailable,
+          role:
+            held.unitRole === "OWNER"
+              ? t.residents.owner.toLowerCase()
+              : t.residents.tenant.toLowerCase(),
+        })}
+      </p>
+      {org.units.length > 1 ? (
+        <p className="mt-1 text-xs text-muted-foreground">
+          {fill(t.dashboard.myUnitMore, { count: org.units.length - 1 })}
+        </p>
+      ) : null}
+    </Card>
+  );
+}
+
+/**
+ * What the administered buildings look like, counted.
+ *
+ * Its own query, not part of the dashboard read. That one is governance-shaped
+ * and Core answers `501` for all of it; this is assembled from endpoints that
+ * exist, so it renders while the rest of the page is still unbuilt. Two
+ * lifetimes, two queries — folding them together would mean the half that works
+ * disappears whenever the half that does not fails.
+ */
+function Estate() {
+  const { panel } = useAuth();
+  const { data } = useQuery({
+    queryKey: queryKeys.estate,
+    queryFn: api.getEstate,
+    enabled: panel === "admin",
+  });
+
+  if (panel !== "admin" || !data || data.length === 0) return null;
+
+  return (
+    <Section className="mt-8" title={t.dashboard.estateTitle}>
+      <div className="flex flex-col gap-4">
+        {data.map((building) => (
+          <Card key={building.org.id} padding="lg">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-heading text-base font-semibold">{building.org.name}</p>
+                {building.address ? (
+                  <p className="mt-0.5 text-xs text-muted-foreground">{building.address}</p>
+                ) : null}
+              </div>
+              <EditBuildingDialog building={building} />
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
+              <StatTile label={t.dashboard.estateUnits} value={building.units} />
+              <StatTile label={t.dashboard.estateOccupied} value={building.occupiedUnits} />
+              <StatTile label={t.dashboard.estateVacant} value={building.vacantUnits} />
+              <StatTile label={t.dashboard.estateResidents} value={building.residents} />
+              <StatTile label={t.dashboard.estateOwners} value={building.owners} />
+              <StatTile label={t.dashboard.estateTenants} value={building.tenants} />
+            </div>
+
+            {/* Said once, under the tiles, because the two counts overlap and a
+                reader who adds them up gets a number that means nothing. */}
+            <p className="mt-3 text-xs text-muted-foreground">
+              {t.dashboard.estatePeopleNote}
+            </p>
+
+            {building.pendingInvites > 0 ? (
+              <p className="mt-3 text-xs text-muted-foreground">
+                {fill(t.dashboard.estateInvites, { count: building.pendingInvites })}
+              </p>
+            ) : null}
+          </Card>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
 export default function DashboardPage() {
   const { panel } = useAuth();
 
@@ -245,10 +353,16 @@ export default function DashboardPage() {
         }
       />
 
+      <ActiveUnit />
+      <Estate />
+
       {isPending ? <LoadingState className="mt-6" rows={4} /> : null}
 
+      {/* Everything above this line was assembled from endpoints that exist and
+          stays on screen either way. `ErrorState` renders the backend's "not
+          built yet" as a gap rather than a fault. */}
       {isError ? (
-        <ErrorState className="mt-6" message={error.message} onRetry={() => refetch()} />
+        <ErrorState className="mt-8" error={error} onRetry={() => refetch()} />
       ) : null}
 
       {data?.panel === "admin" ? <AdminView data={data} /> : null}

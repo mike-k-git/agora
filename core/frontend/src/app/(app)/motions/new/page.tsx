@@ -389,7 +389,7 @@ export default function NewMotionPage() {
         <PageHeader title={t.motions.form.title} />
         <ErrorState
           className="mt-6"
-          message={source.error.message}
+          error={source.error}
           onRetry={() => source.refetch()}
         />
       </PageContainer>

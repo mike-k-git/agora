@@ -79,7 +79,7 @@ function ProposalList({ status }: { status: Status }) {
   });
 
   if (isPending) return <LoadingState rows={3} />;
-  if (isError) return <ErrorState message={error.message} onRetry={() => refetch()} />;
+  if (isError) return <ErrorState error={error} onRetry={() => refetch()} />;
   if (data.length === 0) {
     return (
       <EmptyState
@@ -109,7 +109,7 @@ function ProposalList({ status }: { status: Status }) {
           }
         />
       ))}
-      {react.isError ? <ErrorState message={react.error.message} /> : null}
+      {react.isError ? <ErrorState error={react.error} /> : null}
     </div>
   );
 }

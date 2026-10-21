@@ -87,7 +87,7 @@ export default function ProposalDetailPage({
 
       {isPending ? <LoadingState className="mt-4" rows={2} /> : null}
       {isError ? (
-        <ErrorState className="mt-4" message={error.message} onRetry={() => refetch()} />
+        <ErrorState className="mt-4" error={error} onRetry={() => refetch()} />
       ) : null}
 
       {data ? (
@@ -143,7 +143,7 @@ export default function ProposalDetailPage({
             ) : null}
           </div>
 
-          {react.isError ? <ErrorState message={react.error.message} /> : null}
+          {react.isError ? <ErrorState error={react.error} /> : null}
 
           {isArchived && data.archiveReason ? (
             <Card variant="subtle">
