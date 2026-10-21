@@ -1,8 +1,9 @@
 import asyncio
 import uuid
 from asyncio import wait_for
+from collections.abc import Mapping
 from pathlib import Path
-from typing import NoReturn, cast
+from typing import NoReturn, Protocol, cast
 
 import pytest
 from fastapi import status
@@ -35,6 +36,51 @@ _RESPONSE_BODY = TypeAdapter(dict[str, JsonValue])
 CASE_FILES = case_files()
 
 
+class MakeCtx(Protocol):
+    def __call__(
+        self,
+        motion_id: uuid.UUID,
+        *,
+        body: Mapping[str, JsonValue] | None = None,
+        request_path: str = "",
+    ) -> Ctx: ...
+
+
+@pytest.fixture
+def make_ctx(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    contract: AsyncContract,
+    make_motion: MakeMotion,
+    monkeypatch: pytest.MonkeyPatch,
+    make_tombstone: MakeTombstone,
+) -> MakeCtx:
+    def _make(
+        motion_id: uuid.UUID,
+        *,
+        body: Mapping[str, JsonValue] | None = None,
+        request_path: str = "",
+    ) -> Ctx:
+        return Ctx(
+            client=client,
+            db_session=db_session,
+            sessionmaker_factory=sessionmaker_factory,
+            chain=chain,
+            contract=contract,
+            make_motion=make_motion,
+            monkeypatch=monkeypatch,
+            motion_id=motion_id,
+            body=body or {},
+            open_body=open_body(motion_id),
+            request_path=request_path,
+            make_tombstone=make_tombstone,
+        )
+
+    return _make
+
+
 def _assert_matches(case: Case, response: Response):
     assert response.status_code == case.response.status, response.text
     if case.response.body is None:
@@ -47,48 +93,36 @@ def _assert_matches(case: Case, response: Response):
         assert found is None, f"mismatch at {found}: {response.text}"
 
 
+async def _request(
+    client: AsyncClient,
+    case: Case,
+    path: str,
+    body: Mapping[str, JsonValue] | None = None,
+) -> Response:
+    return await wait_for(
+        client.request(
+            case.request.method,
+            path,
+            json=body,
+            headers=auth_headers(case.request.auth),
+        ),
+        10,
+    )
+
+
 @pytest.mark.parametrize("path", CASE_FILES, ids=[case_id(p) for p in CASE_FILES])
 async def test_case(
     path: Path,
     client: AsyncClient,
-    db_session: AsyncSession,
-    sessionmaker_factory: async_sessionmaker[AsyncSession],
-    chain: AsyncWeb3[AsyncHTTPProvider],
-    contract: AsyncContract,
-    make_motion: MakeMotion,
-    monkeypatch: pytest.MonkeyPatch,
-    make_tombstone: MakeTombstone,
+    make_ctx: MakeCtx,
 ):
     case = load_case(path)
     motion_id = uuid.uuid4()
     body = resolve_body(case, path.parent, motion_id)
     path_sent = with_motion_id(case.request.path, motion_id)
-    ctx = Ctx(
-        client=client,
-        db_session=db_session,
-        sessionmaker_factory=sessionmaker_factory,
-        chain=chain,
-        contract=contract,
-        make_motion=make_motion,
-        monkeypatch=monkeypatch,
-        motion_id=motion_id,
-        body=body or {},
-        open_body=open_body(motion_id),
-        request_path=path_sent,
-        make_tombstone=make_tombstone,
-    )
-
+    ctx = make_ctx(motion_id, body=body, request_path=path_sent)
     async with STATES[case.state](ctx):
-        response = await wait_for(
-            client.request(
-                case.request.method,
-                path_sent,
-                json=body,
-                headers=auth_headers(case.request.auth),
-            ),
-            10,
-        )
-
+        response = await _request(client, case, path_sent, body)
     if body is None:
         assert response.request.content == b"", response.request.content
 
