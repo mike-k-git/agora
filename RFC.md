@@ -152,28 +152,82 @@ re-argued in future sessions.
 
 **D1 — Motion lifecycle**
 
+**Decided 19/10, not built yet.** Closing and operator recovery below are the
+agreed direction, not existing runtime capabilities (#189/#192/#223).
+
 ```
-DRAFT → IN_PROGRESS → PUBLISHED → OPEN → SEAL_IN_PROGRESS
-                                           ├→ CLOSED_YES
-                                           ├→ CLOSED_NO
-                                           ├→ CANCELLED_NO_QUORUM
-                                           └→ SEAL_FAILED
+DRAFT → PUBLISHED → OPEN → SEAL_IN_PROGRESS
+                              ├→ CLOSED_YES
+                              ├→ CLOSED_NO
+                              ├→ CANCELLED_NO_QUORUM
+                              └→ SEAL_FAILED
 
 PUBLISHED | OPEN → CANCELLED_BY_ADMIN
 ```
 
+The ordinary draft publishes atomically, without a separate `IN_PROGRESS` step
+(#159/#168). That legacy state remains internal/admin-only. OPEN and the normal
+closing path require verified VMS opening; a due timestamp alone does not suffice.
+
 | State | Description |
 |---|---|
 | `DRAFT` | Editable, admin-visible only |
-| `IN_PROGRESS` | Internal preparation is underway before publication. |
-| `PUBLISHED` | Immutable (I3), visible to all eligible residents for reading. No voting yet. Notification sent to all eligible units on transition. |
-| `OPEN` | Voting window active. Scheduler triggers this transition at the configured open timestamp. |
-| `SEAL_IN_PROGRESS` | The close job is checking quorum, tallying, building the Merkle tree, and anchoring the result. |
-| `CLOSED_YES` | Sealing completed and the motion passed. |
-| `CLOSED_NO` | Sealing completed and the motion failed. |
-| `CANCELLED_NO_QUORUM` | The frozen roster did not meet quorum. |
-| `CANCELLED_BY_ADMIN` | Available from `PUBLISHED` or `OPEN`. Produces no result, no Merkle commitment. Notification sent with cancellation reason. |
-| `SEAL_FAILED` | Automated sealing retries were exhausted and admin intervention is required. |
+| `IN_PROGRESS` | Legacy internal preparation; not the ordinary draft/publication path. |
+| `PUBLISHED` | Immutable (I3), visible for reading. No voting yet. Publication stores one notice per eligible membership atomically with status/history; list/read/push follow under #194/#201. |
+| `OPEN` | VMS opening confirmed. Ballots also require a live deadline, active account, frozen-unit authority and no cancellation/closing intent. |
+| `SEAL_IN_PROGRESS` | Voting unavailable. SEAL anchoring or result reconciliation is pending, including validation after an anchor receipt. |
+| `CLOSED_YES` | Retained SEAL receipt and matching validated tally establish a passed result. |
+| `CLOSED_NO` | Retained SEAL receipt and matching validated tally establish a failed result. |
+| `CANCELLED_NO_QUORUM` | Retained SEAL receipt and matching validated tally establish no quorum. Not a result for voting that never opened. |
+| `CANCELLED_BY_ADMIN` | Cancelled with no result. Ordinary admin authority is limited as below; the legacy enum also represents audited operator cancellation. An already-anchored roster is not erased. |
+| `SEAL_FAILED` | Operator-blocked closing or finalisation. Not proof that the anchor failed, and never renewed voting or admin re-seal authority. |
+
+**Window and admission.** The scheduled interval from `opensAt` to `closesAt`
+is at least 30 minutes. Admins may choose longer; opening delays never extend it.
+Publication precedes opening, with no fixed minimum reading delay. Core checks
+the deadline itself, independently of scheduler/status. VMS stores no motion
+deadline: Core uses close-bounded capabilities and VMS checks expiry after its
+motion lock. The signer can stop admission in the fractional-second tail before
+close. This is not a guarantee that a remote commit occurs before `closesAt`.
+
+**Opening delays.** First OPEN confirmation before close uses the remaining
+window. With less than 30 minutes left, warn the admin, who may cancel before
+close/before SEAL intent and create a new motion. Do not reschedule automatically.
+First confirmation **at or after** `closesAt` is an operational error: retain the
+verified receipt but send **no SEAL and publish no result**. Expiry before roster
+preparation follows the same direction, without a fabricated late roster.
+An exact replay of genuine pre-close confirmation does not reclassify the motion
+as never opened. Confirmation-time evidence after lock waits still needs
+implementation review; response/dispatch/replay time cannot substitute for it.
+
+**Cancellation and display.** An admin may cancel only PUBLISHED/OPEN, strictly
+before close and before any SEAL intent. Preserve the immutable request metadata.
+For never-opened operational errors, the infra operator cancels through a new
+audited CLI command: request ID, reason code, expected-state fence and audit.
+Late-opened provider motions use normal fenced CANCEL delivery; never-prepared
+motions cancel locally. Use `CANCELLED_BY_ADMIN`, with no fake admin user or
+rewritten admin request. Core proposes a NULL journal actor with separate trusted
+execution audit; its schema/fences remain to review. These commands are not built.
+
+Before operator cancellation, the frontend cannot distinguish never-opened from
+genuine finalisation and may show "Finalising results". This gap was accepted for
+evaluation on 20/10; cancel promptly under #190/#186 without bypassing safety
+fences. The display never authorises SEAL or a result. Completed cancellation
+uses the ordinary cancelled display, no result, no special label or new DTO field.
+
+**Normal closing.** For genuinely pre-close confirmed OPEN with no CANCEL intent,
+the close transaction journals `OPEN -> SEAL_IN_PROGRESS` and enqueues one SEAL.
+At close, Core refuses ballots even if that transaction is delayed. Retain the
+validated SEAL anchor receipt, then require a matching validated tally before
+atomically persisting immutable result evidence and its terminal transition.
+SEAL 200 alone is not an outcome. See D17 for recovery; the same operation and
+evidence survive retries, crashes and operator intervention.
+
+Retain all roster proofs and older-OPEN attempt safeguards. Lease expiry, a
+BLOCKED command, a later insufficient-funds reply or a generic state read does
+not prove every older sender stopped. No replacement roster or forced CANCEL
+is authorised by these policy changes. Implementation detail and acceptance:
+[`late-open-closing-policy.md`](core/backend/docs/late-open-closing-policy.md).
 
 ---
 
@@ -672,14 +726,31 @@ write operation.
 
 ---
 
-**D17 — Scheduler failure handling**
+**D17 — Closing and delivery failure handling**
 
-If the seal job fails (on-chain anchor timeout, container crash), the
-motion remains in `OPEN` state and the job is retried automatically via
-SAQ's retry mechanism. After N failed retries the motion moves to
-`SEAL_FAILED` and an admin alert notification is generated. The tally is
-recomputable from DB state regardless of on-chain anchor status; the
-admin can manually trigger a re-seal from the dashboard. See R1.
+**Decided 19/10, not built yet.** A scheduler or delivery failure never extends
+voting. At/after the effective deadline, Core refuses cast/withdraw regardless of
+stored status. Closing failure does not make a motion votable again (D1).
+
+SEAL transport uncertainty and documented 503s, including insufficient funds,
+remain pending with bounded backoff. They grant no automatic CANCEL or reopening.
+No fixed retry count establishes remote quiescence. `409 motion is not open`
+stops blind SEAL retry and requires validated lifecycle/history reconciliation.
+401/unknown-motion 404, lost or conflicting roster/anchor, every 500 and malformed
+success require operator review under the provider classifications (#212/#214).
+OPEN replay cannot repair a lost on-chain roster anchor.
+
+SEAL 200 supplies the decision anchor transaction, not the outcome. Persist the
+receipt under the delivery fence; require matching validated tally evidence
+before terminal status. A crash or tally transport failure resumes result
+reconciliation from that receipt, not another logical SEAL command. Integrity
+failure or contradictory evidence blocks finalisation for operator review.
+
+`SEAL_FAILED` means operator-blocked closing/finalisation, even if the anchor
+receipt exists. The infra operator repairs the cause and uses audited, fenced
+recovery to resume the same operation/evidence. Organisation admins cannot
+re-seal, reset history or restore OPEN. Alerts/notifications change no authority.
+The new SEAL/result recovery path is not an existing CLI capability. See R1.
 
 ---
 
@@ -1080,13 +1151,15 @@ _To be added as implementation surfaces new decisions._
 
 ---
 
-**R1 — Seal job failure**
-Trigger: scheduler crashes or on-chain anchor times out at motion close.
-Catch: SAQ automatic retry with exponential backoff. After N retries,
-motion moves to `SEAL_FAILED`, admin alert fires. Tally is always
-recomputable from `ballot_event` rows. Admin can manually trigger
-re-seal from the dashboard. Smart contract rejects duplicate anchors for
-the same `motion_id` (idempotent).
+**R1 — Closing and delivery failure**
+
+**Decided 19/10, not built yet.** Scheduler/provider/chain failure can delay
+sealing or results but never extend voting. Retryable uncertainty keeps the same
+operation/evidence; operator-class failures stop automatic progress for review.
+SEAL receipt without a validated tally is pending finalisation, not a result.
+Recovery is an audited, fenced infra-operator operation, not admin dashboard
+re-seal. A first OPEN confirmation at/after close is a separate never-opened
+operational error: no SEAL/result, then explicit operator cancellation (D1/D17).
 
 ---
 
@@ -1136,7 +1209,7 @@ explicit admin confirmation.
 | **CRUD layer** | Tables owned by the backend team: accounts, parties, units, ownership, occupancy, etc. |
 | **governance layer** | Tables owned by the voting engine: motions, roster entries, ballots, decisions. |
 | **proposal** | A resident-submitted idea or request, subject to community reaction but not formal voting. |
-| **SEAL_FAILED** | Motion state indicating the seal job exhausted all retries without successfully anchoring on-chain. Requires admin intervention. |
+| **SEAL_FAILED** | Decided 19/10, not built yet: operator-blocked closing or result finalisation, not proof of failed anchoring. Voting stays unavailable; audited infra-operator recovery resumes the same operation/evidence. |
 
 ---
 

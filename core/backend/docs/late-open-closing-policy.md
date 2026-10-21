@@ -1,9 +1,11 @@
 # Late OPEN and automatic closing — #192 agreed direction
 
 **Product direction agreed October 19; persistence/recovery and implementation
-acceptance pending.** Baseline main `9e375a5`. This note supersedes the earlier
+acceptance pending.** Original baseline main `9e375a5`; shared RFC patch prepared
+against main `1561650` after #220/#221 merged. This note supersedes the earlier
 proposal to park SEAL for an unresolved OPEN and turn a late first confirmation
-into a result. It changes no runtime, schema, shared RFC or VMS contract.
+into a result. This package now proposes the matching shared RFC D1/D17/R1/glossary
+amendment; it changes no runtime, schema or VMS contract.
 
 ## Authority and boundaries
 
@@ -17,7 +19,8 @@ into a result. It changes no runtime, schema, shared RFC or VMS contract.
 - Accepted response classes on #211/#212/#214; #161 gates runtime user-token
   registration. #205 and deployment timing/clock acceptance remain separate.
 - Eduardo requests matching D1/D17 text under #184; #220 deliberately excludes
-  that amendment. This Core note is not itself a shared RFC change.
+  that amendment. After its merge, #223 now carries the shared RFC patch, marked
+  "decided 19/10, not built yet". It is not runtime acceptance or a merged RFC claim.
 - [Eduardo's October 20 display clarification](https://github.com/mike-k-git/agora/pull/223#issuecomment-6287985325)
   accepts the temporary pre-cancellation display gap for evaluation, with prompt
   operator cancellation under #190/#186 rather than a new public field.
@@ -198,16 +201,19 @@ lock to an existing command-only claim path.
   a person with admin plus resident rights can use their separate frozen-unit
   resident receipt authority. Core/BFF role-context enforcement remains reviewed
   implementation work, not trust in a client-supplied panel flag.
-- No route publishes another unit's participation, before or after seal. Only
-  accepted post-seal aggregate participation is public; personal notifications
-  are recipient-filtered, not broadcast to every organisation subscriber.
+- No per-unit ballot/participation read exposes another unit's record, before or
+  after seal. Organisation-wide post-seal aggregates can still permit inference
+  (D19); no pre-seal tally/turnout. Personal notifications are recipient-filtered,
+  not broadcast to every organisation subscriber.
 - D1/D17, R1 and glossary amendments reviewed with #184/#220; public presentation
   and persistence transitions reviewed before activation. Provider-first fixtures
   #211/#212/#214 and deployment/clock/#205 gates remain.
 
 Eduardo requests landing shared D1/D17/R1 text after #220 merges, marked
 "decided 19/10, not built yet", without waiting for runtime implementation.
-#220 is still unmerged at this update; no shared amendment has landed.
+#220 merged as `ef2cdf8`, followed by #221; #223 is reconciled with main `1561650`
+and now proposes that shared patch. The patch still needs owner review/merge;
+it is not already landed or implemented.
 #224's erased-owner electorate change is deferred beyond evaluation. Existing
 D11 ends memberships; if no active owner remains, the unit is inactive for future
 rosters. An already-frozen electorate and its proofs stay unchanged.

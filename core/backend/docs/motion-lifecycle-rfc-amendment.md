@@ -1,8 +1,10 @@
-# Proposed D1/D17 alignment text — for #184/#192 review
+# D1/D17 alignment text and shared patch — for #184/#192 review
 
-**Decided 19/10, not built yet — draft for the shared RFC after #220 merges.** Read with
+**Decided 19/10, not built yet — shared RFC patch prepared after #220 merged.** Read with
 `late-open-closing-policy.md`. Reflects Eduardo/Mikhail's October 19 decisions.
-#220 deliberately leaves D1/D17 to Core's draft. Runtime acceptance is separate.
+#220 deliberately left D1/D17 to Core's draft. #223 now carries the matching
+`RFC.md` D1/D17/R1/glossary patch against main `1561650`; owner review and merge
+remain outstanding. Runtime acceptance is separate.
 
 ## D1 prose / state descriptions to replace
 
@@ -20,7 +22,7 @@ An OPEN first confirmed before close uses the remaining window. If less than
 30 minutes remain, the admin is warned and may cancel before close/before SEAL
 intent and create another motion. This is not an automatic reschedule/cancel.
 
-An OPEN first confirmed after close is an operational error, not a completed
+An OPEN first confirmed at or after close is an operational error, not a completed
 vote. Core records the verified receipt and sends no SEAL or result. A motion
 expired before roster preparation follows
 the same operational-error direction without inventing a late roster. An audited
@@ -121,7 +123,8 @@ Do not copy this draft into the RFC as a claim that those recovery mechanisms or
 new state transitions already exist. No changes to D11/lost-factor erasure,
 receipt dual-role privacy or shared code are implied by this closing amendment.
 
-#220 must merge before the shared-RFC patch to avoid overlapping edits. Preserve
-the "decided 19/10, not built yet" status in D1/D17/R1 when that patch is submitted.
+#220 merged as `ef2cdf8`; #221 followed, so this branch is reconciled with main
+`1561650` before its shared-RFC patch. D1/D17/R1 and the SEAL_FAILED glossary entry
+retain "decided 19/10, not built yet". Nothing here grants merge or runtime approval.
 #224 is deferred beyond evaluation: this amendment does not change D11 membership
 ending, future roster eligibility or existing frozen electorates/proofs.
