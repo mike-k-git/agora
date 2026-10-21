@@ -1,6 +1,6 @@
 # Atomic publication candidate — #168 / #169
 
-**Inactive, stacked on #159 reconciled with main `6df815c`.** This is executable
+**Inactive, stacked on #159 reconciled with main `1561650`.** This is executable
 Core repository/service/HTTP preparation plus an isolated SQL schema proposal.
 `tests/fixtures/motion-publication-candidate.sql` is NOT in Prisma migrations;
 `schema.prisma`, `buildApp`, `index.ts`, VMS, shared fixtures and infrastructure
@@ -185,11 +185,15 @@ rejection; the unchanged candidate passes. No browser/BFF/WAF, live VMS, product
 migration, notification UI/push or runtime activation acceptance is claimed.
 ## Current preparation follow-up — 21 October
 
-The stack is reconciled with main `6df815c` via #159 `bd60a8f`. Current normal
+The stack is reconciled with main `1561650` via #159 `33fc1d7`. Current normal
 verification is 231 API/unit + 211 DB tests; the candidate-root suite is 211/211,
 no skips. Types/build/12 deployed migrations/validation/no-drift pass. These are
 mixed historical/current-schema counts, not 211 uniformly upgraded databases.
 See [journal coverage and cleanup classification](motion-publication-journal-audit.md)
 and the opt-in [synthetic fanout/lock-budget probe](motion-publication-scale-probe.md).
 The SQL remains test-only; local measurements do not settle schema-owner decisions,
-production migration, concurrency/scale budgets, frontend acceptance or retention.
+production migration, frontend acceptance or retention. The owner-agreed operating
+envelope/profiling deferral is recorded in the scale note, not schema acceptance.
+The concrete [frontend handoff](motion-frontend-handoff.md) asks for contract
+acceptance or named incompatibilities plus adapter/test ownership and F1–F11
+consumer evidence; Core tests are not frontend acceptance.

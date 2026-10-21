@@ -217,3 +217,18 @@ audience identity, commit evidence, exact replay and rollback. It is not part of
 the ordinary suite and does not choose a supported production audience size.
 The earlier statement that scale evidence is absent remains true for deployment
 acceptance; local measurements and their limitations are recorded separately.
+
+### Reconciliation after merged #220/#221
+
+Main `1561650` is reconciled through #159 `33fc1d7`; #233's merge point is
+`6332c45`. No conflicts; inherited changes are product/RFC/privacy/terms documents,
+not new Core runtime behavior. Fresh 231 API/unit + 211 normal DB + 211
+candidate-root DB tests pass, no skips, with both TypeScript checks, build, 12
+deployed migrations, validation and deployed-schema no-drift. #159 independently
+passes 231 API/unit + 179 DB and the same tooling checks. Prior performance results
+remain dated local evidence; the scale matrix was not rerun for these doc merges.
+
+The [frontend handoff](motion-frontend-handoff.md) records exact request/DTO/page/
+publish/replay/error and ambiguous-delivery questions with F1–F11 consumer cases.
+It adds no API, test listener or normal runtime registration. Owner acceptance,
+retained BFF tests and actual frontend-flow evidence remain distinct milestones.
