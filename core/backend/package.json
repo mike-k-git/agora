@@ -20,6 +20,7 @@
     "test": "tsx --test --test-concurrency=1 tests/api/*.test.ts",
     "test:db": "prisma generate && tsx --test --test-concurrency=1 tests/database/*.test.ts",
     "test:db:publication": "prisma generate && tsx tests/publication-compatibility.ts",
+    "probe:publication": "prisma generate && tsx tests/performance/publication.ts",
     "test:erasure-integration": "prisma generate && tsx --test --test-concurrency=1 tests/integration/erasure.test.ts",
     "typecheck": "prisma generate && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit"
   },

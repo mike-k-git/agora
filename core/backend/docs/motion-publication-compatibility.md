@@ -201,3 +201,19 @@ explicit historical-only regressions, not 211 uniformly upgraded databases.
 Production schema/migration, owner agreement, scale/lock budgets, consumer
 acceptance and real-user retention controls remain outstanding. Runtime stays
 inactive; this audit is not deployment or frontend/live-stack flow acceptance.
+
+## Main reconciliation and scale preparation
+
+Reconciled the stack with main `6df815c` (#234 development Server Action
+argument-log suppression) through #159 `bd60a8f`. No conflicts or authored runtime
+change. Fresh combined-tree verification passes 231 API/unit, 211 normal DB and
+211 candidate-root DB tests, no skips, both TypeScript checks, build, all 12
+deployed migrations, Prisma validation and deployed-schema no-drift. Historical
+schema classifications from the journal audit are unchanged.
+
+An opt-in [synthetic fanout/lock-budget probe](motion-publication-scale-probe.md)
+now measures the unchanged repository/SQL under existing budgets and checks
+audience identity, commit evidence, exact replay and rollback. It is not part of
+the ordinary suite and does not choose a supported production audience size.
+The earlier statement that scale evidence is absent remains true for deployment
+acceptance; local measurements and their limitations are recorded separately.
