@@ -21,7 +21,7 @@ from web3.types import TxReceipt
 from app import chain as real_chain
 from app.config import settings
 from app.main import app
-from app.models import Decision, Motion, MotionStatus, Outcome
+from app.models import Decision, Motion, MotionStatus, Outcome, RosterCommitment
 from tests.conftest import MakeMotion, MakeTombstone, commit_stub
 from tests.contract.loader import (
     auth_headers,
@@ -375,3 +375,35 @@ async def test_a_replayed_seal_keeps_the_decision(
     assert await _decision(sessionmaker_factory, motion_id) == before
     assert response.json()["tx_hash"] == before[7]
     assert await _status(sessionmaker_factory, motion_id) == MotionStatus.sealed
+
+
+@pytest.mark.parametrize(
+    ("state", "motion_status"),
+    [("sealing", MotionStatus.sealing), ("sealed", MotionStatus.sealed)],
+)
+async def test_an_exact_open_after_a_seal_returns_the_roster_tx_hash(
+    client: AsyncClient,
+    make_ctx: MakeCtx,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    state: str,
+    motion_status: MotionStatus,
+):
+    motion_id = uuid.uuid4()
+    ctx = make_ctx(motion_id)
+    async with STATES[state](ctx):
+        async with sessionmaker_factory() as reader:
+            stored = await reader.scalar(
+                select(RosterCommitment.anchored_tx).where(
+                    RosterCommitment.motion_id == motion_id
+                )
+            )
+        response = await wait_for(
+            client.post(
+                "/motions/open", json=ctx.open_body, headers=auth_headers(Auth.SERVICE)
+            ),
+            10,
+        )
+    assert response.status_code == status.HTTP_200_OK
+    assert stored is not None
+    assert response.json()["tx_hash"] == stored
+    assert await _status(sessionmaker_factory, motion_id) == motion_status
