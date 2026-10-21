@@ -43,6 +43,15 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: __dirname,
 
   allowedDevOrigins: localNetworkOrigins(),
+
+  /**
+   * `next dev` logs every Server Action call with its arguments, and the login
+   * and register actions take the password as one. The dev container's output
+   * is shipped to Elasticsearch, so without this every password typed into a
+   * form during development ends up in the log store. Development only — a
+   * production build never logs these calls.
+   */
+  logging: { serverFunctions: false },
 };
 
 export default nextConfig;
