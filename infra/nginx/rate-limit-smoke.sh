@@ -2,9 +2,11 @@
 # Checks the Server Action rate limit of nginx (nginx.conf, nginx.prod.conf),
 # with the login and register actions: from one client, 10 calls at once per
 # action pass and the 11th gets 429, on whatever path the action is posted to,
-# while pages and POSTs without a Next-Action header stay unlimited. Run it
-# last: it uses up this client's limit for about a minute, and needs a client
-# that made no login or register attempt in the minute before.
+# while pages and POSTs without a Next-Action header stay unlimited; and that
+# a flood of made-up action ids neither gets through nor resets the login
+# count. Run it from the repository root, last: it uses up this client's limit
+# for about a minute, and needs a client that made no Server Action call in
+# the minute before.
 set -euo pipefail
 
 usage() {
@@ -85,6 +87,17 @@ burst() {
 
 [ $# -eq 1 ] || usage
 base_url="$1"
+
+# The per-IP zone must come before the auth zone in location /: nginx adds a
+# state to each zone it checks until one refuses, so in the other order a
+# flood of made-up action ids fills the auth zone even when refused. The live
+# flood below can't see the swap (the per-IP zone refuses login either way
+# until it refills), so the order is checked in the files themselves.
+for conf in infra/nginx/nginx.conf infra/nginx/nginx.prod.conf; do
+  order=$(grep -o -E 'limit_req zone=(actions|auth) ' "$conf" | tr '\n' ' ')
+  [ "$order" = "limit_req zone=actions  limit_req zone=auth  " ] ||
+    fail "$conf: expected limit_req zone=actions before zone=auth, found: ${order:-none}"
+done
 ca_file=${CURL_CA:-infra/certs/cert.pem}
 checks=0
 tmp=$(mktemp -d)
@@ -120,10 +133,44 @@ pass "GET /login still loads while its POST is refused"
 
 burst /register "$register_id" "$register_body"
 
+# Made-up action ids, 8000 hex characters each so few of them fill the 1 MB
+# auth zone: without the per-IP zone nginx then drops the oldest states, the
+# blocked login one among them, and login passes again. With it, all but the
+# first few are refused before they reach the auth zone.
+start=$SECONDS
+flood_passed=0
+for i in $(seq 1 200); do
+  code=$(attempt / "$(openssl rand -hex 4000)" '[]' flood)
+  [ "$code" = 429 ] || flood_passed=$((flood_passed + 1))
+done
+allowed=$((31 + SECONDS - start + 1))
+[ "$flood_passed" -le "$allowed" ] ||
+  fail "200 made-up action ids: $flood_passed passed, expected at most $allowed (31 at once, then one a second)"
+pass "200 made-up action ids from one client: $flood_passed passed, the rest got 429"
+
+code=$(attempt /login "$login_id" "$login_body" after)
+[ "$code" = 429 ] || fail "POST /login after the flood: $code, expected 429 (the flood must not reset the login count)"
+pass "the flood does not reset the login count"
+
+# The cost of the per-IP zone: every action of one client IP shares it, so
+# right after the flood an action id the auth zone has never seen is refused.
+code=$(attempt / "$(openssl rand -hex 20)" '[]' shared)
+[ "$code" = 429 ] || fail "POST / with a new action id right after the flood: $code, expected 429 (all actions of one IP share one budget)"
+pass "right after the flood, other actions from the same IP are refused too"
+
 for i in $(seq 1 12); do
   code=$(curl --cacert "$ca_file" -s -o /dev/null -w '%{http_code}' -X POST --data x "$base_url/")
   [ "$code" != 429 ] || fail "POST / attempt $i got 429; a POST without a Next-Action header may not be limited"
 done
 pass "12 POSTs to / without a Next-Action header are not limited"
+
+# Next also runs an action posted as a plain multipart form, the no-JavaScript
+# path, with no Next-Action header and so outside the limit above. Its input
+# rides in a field named $ACTION_1:0, and the WAF refuses that colon (CRS rule
+# 922130): if a WAF exclusion ever lets it through, login is unlimited.
+code=$(curl --cacert "$ca_file" -s -o /dev/null -w '%{http_code}' -X POST "$base_url/login" \
+  -F "\$ACTION_REF_1=" -F "\$ACTION_1:0={\"id\":\"$login_id\",\"bound\":$login_body}" || true)
+[ "$code" = 403 ] || fail "login posted as a form without a Next-Action header: $code, expected 403 from the WAF"
+pass "login posted as a form without a Next-Action header is refused by the WAF"
 
 printf 'rate limit: all %s checks passed\n' "$checks"
