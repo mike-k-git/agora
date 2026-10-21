@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { Pool } from "pg";
 
-import { createDatabaseClient, type DatabaseClient } from "../../src/database/prisma";
+import type { DatabaseClient } from "../../src/database/prisma";
 import { createAuthRepository } from "../../src/modules/auth/repository";
 import { createAccessTokenService } from "../../src/modules/auth/access-token";
 import { createPasswordService } from "../../src/modules/auth/password";
@@ -15,12 +15,13 @@ import { InactiveUserError, UserLifecycleTimeoutError } from "../../src/modules/
 import { createMotionCatalogRepository, MotionDraftConflictError } from "../../src/modules/motions/catalog-repository";
 import { InvalidMotionDraftError } from "../../src/modules/motions/draft-input";
 import { buildMotionCatalogTestApp } from "../helpers/motion-catalog-app";
+import { createPublicationTestDatabase, publicationDatabaseUrl } from "../helpers/publication-database";
+import { createMotionPublicationRepository } from "../../src/modules/motions/publication-repository";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl || !decodeURIComponent(new URL(databaseUrl).pathname.slice(1)).endsWith("_test")) {
   throw new Error("Motion catalog tests require TEST_DATABASE_URL ending in _test");
 }
-const testDatabaseUrl = databaseUrl;
 const now = new Date("2026-10-06T12:00:00.000Z");
 const passwordHash = "test-only-password-hash";
 interface Fixture {
@@ -33,6 +34,13 @@ function draft(organizationId: string) {
     voteType: "OWNER_VOTING" as const, quorumThreshold: "0.5000", passingThreshold: "0.6600",
     opensAt: new Date("2026-11-01T12:00:00.000Z"), closesAt: new Date("2026-11-03T12:00:00.000Z"),
   };
+}
+
+function publicationDraft(organizationId: string) {
+  // Real publication uses the database clock, unlike the fixed auth/read clock.
+  // Keep these new publications in the future without changing precision fixtures.
+  const opensAt = new Date(Date.now() + 3_600_000);
+  return { ...draft(organizationId), opensAt, closesAt: new Date(opensAt.getTime() + 1_800_000) };
 }
 
 async function routeContext(database: DatabaseClient) {
@@ -126,27 +134,31 @@ test("existing short-window drafts remain readable and unchanged through real da
 });
 
 test("candidate HTTP reads reject future/ended membership and never open a due published fixture", async () => {
+  const motionId = randomUUID();
   await withFixture(async ({ database, organizationId, adminId, memberId, futureId, endedId, erasedId }) => {
     const context = await routeContext(database);
     const app = buildMotionCatalogTestApp(context.auth, context.repository, { database });
     try {
-      // Test setup only: publication is not implemented by these candidate routes.
-      const created = await context.repository.createDraft(adminId, {
-        ...draft(organizationId), opensAt: new Date("2026-10-01T12:00:00.000Z"), closesAt: new Date("2026-10-02T12:00:00.000Z"),
-      });
-      assert.ok(created !== null);
-      await database.prisma.motion.update({ where: { id: created.id }, data: { status: "PUBLISHED" } });
-      const readable = await app.inject({ method: "GET", url: `/motions/${created.id}`, headers: await context.headers(memberId) });
+      // Genuine due legacy publication, seeded before upgrade; reads never
+      // manufacture missing evidence or perform scheduled opening.
+      const readable = await app.inject({ method: "GET", url: `/motions/${motionId}`, headers: await context.headers(memberId) });
       assert.equal(readable.statusCode, 200);
       assert.equal(readable.json().status, "PUBLISHED");
+      assert.equal(readable.json().publishedAt, null);
       for (const userId of [futureId, endedId]) {
-        assert.equal((await app.inject({ method: "GET", url: `/motions/${created.id}`, headers: await context.headers(userId) })).statusCode, 404);
+        assert.equal((await app.inject({ method: "GET", url: `/motions/${motionId}`, headers: await context.headers(userId) })).statusCode, 404);
       }
-      assert.equal((await app.inject({ method: "GET", url: `/motions/${created.id}`, headers: await context.headers(erasedId) })).statusCode, 401);
-      assert.equal(await database.prisma.motionCommand.count({ where: { motionId: created.id } }), 0);
-      assert.equal(await database.prisma.motionRosterSnapshot.count({ where: { motionId: created.id } }), 0);
-      assert.equal((await database.prisma.motion.findUniqueOrThrow({ where: { id: created.id } })).status, "PUBLISHED");
+      assert.equal((await app.inject({ method: "GET", url: `/motions/${motionId}`, headers: await context.headers(erasedId) })).statusCode, 401);
+      assert.equal(await database.prisma.motionCommand.count({ where: { motionId } }), 0);
+      assert.equal(await database.prisma.motionRosterSnapshot.count({ where: { motionId } }), 0);
+      assert.equal(await database.prisma.motionStatusTransition.count({ where: { motionId } }), 0);
+      assert.equal((await database.prisma.motion.findUniqueOrThrow({ where: { id: motionId } })).status, "PUBLISHED");
     } finally { await app.close(); }
+  }, async ({ database, organizationId, adminId }) => {
+    await database.prisma.motion.create({ data: {
+      id: motionId, ...draft(organizationId), status: "PUBLISHED", createdByUserId: adminId,
+      createdAt: now, updatedAt: now, opensAt: new Date("2026-10-01T12:00:00.000Z"), closesAt: new Date("2026-10-02T12:00:00.000Z"),
+    } });
   });
 });
 
@@ -182,12 +194,15 @@ test("an account erased after HTTP authentication cannot create a draft with sta
     }
   });
 });
-async function withFixture(callback: (fixture: Fixture) => Promise<void>): Promise<void> {
-  const database = createDatabaseClient(testDatabaseUrl);
+async function withFixture(
+  callback: (fixture: Fixture) => Promise<void>,
+  seedLegacy?: (fixture: Fixture) => Promise<void>,
+): Promise<void> {
   const organizationId = randomUUID(), foreignOrganizationId = randomUUID();
   const [adminId, memberId, futureId, endedId, strangerId, erasedId] = Array.from({ length: 6 }, () => randomUUID());
   const userIds = [adminId!, memberId!, futureId!, endedId!, strangerId!, erasedId!];
-  try {
+  const context = (database: DatabaseClient): Fixture => ({ database, organizationId, foreignOrganizationId, adminId: adminId!, memberId: memberId!, futureId: futureId!, endedId: endedId!, strangerId: strangerId!, erasedId: erasedId! });
+  const database = await createPublicationTestDatabase(async (database) => {
     await database.prisma.organization.createMany({ data: [
       { id: organizationId, name: "Motion catalog" }, { id: foreignOrganizationId, name: "Foreign catalog" },
     ] });
@@ -210,36 +225,9 @@ async function withFixture(callback: (fixture: Fixture) => Promise<void>): Promi
       { id: randomUUID(), userId: futureId!, organizationId, unitId, type: "OWNER", validFrom: new Date(now.getTime() + 1) },
       { id: randomUUID(), userId: endedId!, organizationId, unitId, type: "OWNER", validTo: now },
     ] });
-    await callback({ database, organizationId, foreignOrganizationId, adminId: adminId!, memberId: memberId!, futureId: futureId!, endedId: endedId!, strangerId: strangerId!, erasedId: erasedId! });
-  } finally {
-    try {
-      await database.prisma.$transaction(async (tx) => {
-        // Owner-only fixture cleanup: remove journal history before its parent
-        // motions and restore every guard in the same isolated transaction.
-        const protectedTables = [
-          "account_erasure_deliveries", "account_erasure_events",
-          "motion_status_transitions", "motions",
-        ];
-        for (const table of protectedTables) {
-          await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${table}_immutable`);
-        }
-        await tx.accountErasureDelivery.deleteMany({ where: { event: { subjectId: { in: userIds } } } });
-        await tx.accountErasureEvent.deleteMany({ where: { subjectId: { in: userIds } } });
-        await tx.motionStatusTransition.deleteMany({ where: {
-          motion: { organizationId: { in: [organizationId, foreignOrganizationId] } },
-        } });
-        await tx.motion.deleteMany({ where: { organizationId: { in: [organizationId, foreignOrganizationId] } } });
-        await tx.membership.deleteMany({ where: { organizationId } });
-        await tx.organizationAdmin.deleteMany({ where: { organizationId: { in: [organizationId, foreignOrganizationId] } } });
-        await tx.unit.deleteMany({ where: { organizationId } });
-        await tx.organization.deleteMany({ where: { id: { in: [organizationId, foreignOrganizationId] } } });
-        await tx.user.deleteMany({ where: { id: { in: userIds } } });
-        for (const table of protectedTables) {
-          await tx.$executeRawUnsafe(`ALTER TABLE ${table} ENABLE TRIGGER ${table}_immutable`);
-        }
-      });
-    } finally { await database.disconnect(); }
-  }
+    await seedLegacy?.(context(database));
+  });
+  try { await callback(context(database)); } finally { await database.disconnect(); }
 }
 
 test("draft creation persists exact actor/policy metadata without freezing or queuing OPEN", async () => {
@@ -288,14 +276,9 @@ test("invalid draft inputs and failed persistence leave no extra motion or outbo
 });
 
 test("motion reads scope current membership and hide preparation rows even through explicit status filters", async () => {
+  const statuses = ["DRAFT", "IN_PROGRESS", "PUBLISHED", "OPEN", "CLOSED_YES"] as const;
+  const ids = statuses.map(() => randomUUID()), foreignMotionId = randomUUID();
   await withFixture(async ({ database, organizationId, foreignOrganizationId, adminId, memberId, futureId, endedId, strangerId, erasedId }) => {
-    const statuses = ["DRAFT", "IN_PROGRESS", "PUBLISHED", "OPEN", "CLOSED_YES"] as const;
-    const ids = statuses.map(() => randomUUID());
-    for (const [index, status] of statuses.entries()) await database.prisma.motion.create({ data: {
-      id: ids[index]!, ...draft(organizationId), status, createdByUserId: adminId, createdAt: now,
-    } });
-    const foreignMotionId = randomUUID();
-    await database.prisma.motion.create({ data: { id: foreignMotionId, ...draft(foreignOrganizationId), status: "PUBLISHED", createdAt: now } });
     const repository = createMotionCatalogRepository(database.prisma, { now: () => now });
     assert.equal((await repository.listVisible(adminId, organizationId))?.length, 5);
     assert.deepEqual((await repository.listVisible(memberId, organizationId))?.map((row) => row.status).sort(), ["CLOSED_YES", "OPEN", "PUBLISHED"]);
@@ -312,12 +295,19 @@ test("motion reads scope current membership and hide preparation rows even throu
     const first = await repository.listVisible(adminId, organizationId, { limit: 2 });
     assert.deepEqual(first?.map((row) => row.id), [...ids].sort().slice(0, 2));
     await assert.rejects(repository.listVisible(adminId, organizationId, { limit: 101 }));
+  }, async ({ database, organizationId, foreignOrganizationId, adminId }) => {
+    // This read-only matrix explicitly includes genuine unsupported legacy
+    // preparation states; none is inserted into an already-upgraded database.
+    for (const [index, status] of statuses.entries()) await database.prisma.motion.create({ data: {
+      id: ids[index]!, ...draft(organizationId), status, createdByUserId: adminId, createdAt: now,
+    } });
+    await database.prisma.motion.create({ data: { id: foreignMotionId, ...draft(foreignOrganizationId), status: "PUBLISHED", createdAt: now } });
   });
 });
 
 test("draft authorization rechecks an administrator removed while its row lock is held", async () => {
   await withFixture(async ({ database, organizationId, adminId }) => {
-    const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 });
     const blocker = await pool.connect();
     const operations: Promise<unknown>[] = [];
     try {
@@ -348,7 +338,7 @@ test("draft authorization rechecks an administrator removed while its row lock i
 
 test("an erasure ahead of draft creation prevents a stale authorized insert", async () => {
   await withFixture(async ({ database, organizationId, adminId }) => {
-    const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 });
     const blocker = await pool.connect();
     const operations: Promise<unknown>[] = [];
     try {
@@ -392,7 +382,7 @@ test("an erasure ahead of draft creation prevents a stale authorized insert", as
 
 test("bounded draft lock contention rolls back and remains a lifecycle timeout", async () => {
   await withFixture(async ({ database, organizationId, adminId }) => {
-    const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 });
     const blocker = await pool.connect();
     try {
       await blocker.query("BEGIN");
@@ -459,6 +449,8 @@ test("partial saves validate locked merged state, preserve no-op timestamps and 
 });
 
 test("ordinary edits exclude attachment/clause legacy targets, foreign targets and every non-DRAFT lifecycle", async () => {
+  const legacyStatuses = ["IN_PROGRESS", "PUBLISHED", "OPEN", "SEAL_IN_PROGRESS", "SEAL_FAILED", "CLOSED_YES", "CLOSED_NO", "CANCELLED_NO_QUORUM", "CANCELLED_BY_ADMIN"] as const;
+  const legacyIds = legacyStatuses.map(() => randomUUID());
   await withFixture(async ({ database, organizationId, foreignOrganizationId, adminId, memberId, strangerId, erasedId }) => {
     const repository = createMotionCatalogRepository(database.prisma, { now: () => now });
     const created = await repository.createDraft(adminId, draft(organizationId)); assert.ok(created);
@@ -480,10 +472,13 @@ test("ordinary edits exclude attachment/clause legacy targets, foreign targets a
       await database.prisma.motion.update({ where: { id: created.id }, data: { attachmentId: null } });
       await database.prisma.attachment.delete({ where: { id: attachment.id } });
     }
-    for (const status of ["IN_PROGRESS", "PUBLISHED", "OPEN", "SEAL_IN_PROGRESS", "SEAL_FAILED", "CLOSED_YES", "CLOSED_NO", "CANCELLED_NO_QUORUM", "CANCELLED_BY_ADMIN"] as const) {
-      const row = await database.prisma.motion.create({ data: { id: randomUUID(), ...draft(organizationId), status, createdAt: now, updatedAt: now } });
-      await assert.rejects(repository.updateDraft(adminId, row.id, { title: "No" }), MotionDraftConflictError);
-      assert.equal((await database.prisma.motion.findUniqueOrThrow({ where: { id: row.id } })).title, draft(organizationId).title);
+    for (const id of legacyIds) {
+      await assert.rejects(repository.updateDraft(adminId, id, { title: "No" }), MotionDraftConflictError);
+      assert.equal((await database.prisma.motion.findUniqueOrThrow({ where: { id } })).title, draft(organizationId).title);
+    }
+  }, async ({ database, organizationId }) => {
+    for (const [index, status] of legacyStatuses.entries()) {
+      await database.prisma.motion.create({ data: { id: legacyIds[index]!, ...draft(organizationId), status, createdAt: now, updatedAt: now } });
     }
   });
 });
@@ -500,11 +495,12 @@ test("another current administrator may edit without replacing the original crea
 });
 
 test("catalog pagination preserves exact UUID boundaries and publishedAt only for journalled publication", async () => {
+  const legacyId = randomUUID();
   await withFixture(async ({ database, organizationId, adminId, memberId }) => {
     const context = await routeContext(database), app = buildMotionCatalogTestApp(context.auth, context.repository, { database });
     try {
       const ids = Array.from({ length: 5 }, () => randomUUID()).sort();
-      for (const id of ids) await database.prisma.motion.create({ data: { id, ...draft(organizationId), status: "DRAFT", createdAt: now, updatedAt: now } });
+      for (const id of ids) await database.prisma.motion.create({ data: { id, ...publicationDraft(organizationId), status: "DRAFT", createdAt: now, updatedAt: now } });
       let cursor: string | null = null; const seen: string[] = [];
       do {
         const page: { statusCode: number; json(): { items: Array<{ id: string }>; nextCursor: string | null } } =
@@ -513,17 +509,19 @@ test("catalog pagination preserves exact UUID boundaries and publishedAt only fo
         if (seen.length === 2) await database.prisma.motion.delete({ where: { id: ids[1]! } });
       } while (cursor);
       assert.deepEqual(seen, ids);
-      await database.prisma.motion.update({ where: { id: ids[0]! }, data: { status: "PUBLISHED" } });
+      assert.ok(await createMotionPublicationRepository(database.prisma).publish(adminId, ids[0]!));
       const published = await app.inject({ method: "GET", url: `/motions/${ids[0]}`, headers: await context.headers(memberId) });
       const transition = await database.prisma.motionStatusTransition.findFirstOrThrow({ where: { motionId: ids[0]! } });
       assert.equal(published.json().publishedAt, transition.changedAt.toISOString());
-      const legacy = await database.prisma.motion.create({ data: { id: randomUUID(), ...draft(organizationId), status: "PUBLISHED", createdAt: now, updatedAt: now } });
-      assert.equal((await app.inject({ method: "GET", url: `/motions/${legacy.id}`, headers: await context.headers(memberId) })).json().publishedAt, null);
+      assert.equal((await app.inject({ method: "GET", url: `/motions/${legacyId}`, headers: await context.headers(memberId) })).json().publishedAt, null);
+      assert.equal(await database.prisma.motionStatusTransition.count({ where: { motionId: legacyId } }), 0);
       const firstPage = await app.inject({ method: "GET", url: `/motions?organizationId=${organizationId}&scope=drafts&limit=1`, headers: await context.headers(adminId) });
       assert.equal(typeof firstPage.json().nextCursor, "string");
       await database.prisma.organizationAdmin.deleteMany({ where: { userId: adminId, organizationId } });
       assert.equal((await app.inject({ method: "GET", url: `/motions?organizationId=${organizationId}&scope=drafts&cursor=${firstPage.json().nextCursor}`, headers: await context.headers(adminId) })).statusCode, 404);
     } finally { await app.close(); }
+  }, async ({ database, organizationId }) => {
+    await database.prisma.motion.create({ data: { id: legacyId, ...draft(organizationId), status: "PUBLISHED", createdAt: now, updatedAt: now } });
   });
 });
 
@@ -542,28 +540,32 @@ async function waitForBlock(database: DatabaseClient, pid: number, count = 1): P
 
 test("queued PATCH reads committed publication state after waiting and never edits published content", async () => {
   await withFixture(async ({ database, organizationId, adminId }) => {
-    const repository = createMotionCatalogRepository(database.prisma), created = await repository.createDraft(adminId, draft(organizationId)); assert.ok(created);
-    const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 }), blocker = await pool.connect();
-    let updating: Promise<unknown> | undefined;
+    const repository = createMotionCatalogRepository(database.prisma), created = await repository.createDraft(adminId, publicationDraft(organizationId)); assert.ok(created);
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 }), blocker = await pool.connect();
+    const publication = createMotionPublicationRepository(database.prisma);
+    let updating: Promise<unknown> | undefined, publishing: ReturnType<typeof publication.publish> | undefined;
     try {
       await blocker.query("BEGIN");
-      await blocker.query("SELECT id FROM motions WHERE id = $1 FOR UPDATE", [created.id]);
+      await blocker.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [adminId]);
       const pid = (await blocker.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+      publishing = publication.publish(adminId, created.id); void publishing.catch(() => {});
+      await waitForBlock(database, pid); // Real publisher owns motion, waits for actor.
       updating = repository.updateDraft(adminId, created.id, { title: "Cannot win after publication" }); void updating.catch(() => {});
-      await waitForBlock(database, pid);
-      // Simulated future publication transaction, not an implemented publish route.
-      await blocker.query("UPDATE motions SET status = 'PUBLISHED' WHERE id = $1", [created.id]);
+      await waitForBlock(database, pid, 2);
       await blocker.query("COMMIT");
+      assert.equal((await publishing)?.status, "PUBLISHED");
       await assert.rejects(updating, MotionDraftConflictError);
       assert.equal((await database.prisma.motion.findUniqueOrThrow({ where: { id: created.id } })).title, created.title);
-    } finally { await blocker.query("ROLLBACK").catch(() => {}); await updating?.catch(() => {}); blocker.release(); await pool.end(); }
+      assert.equal(await database.prisma.motionStatusTransition.count({ where: { motionId: created.id } }), 1);
+      assert.ok(await database.prisma.notification.count() > 0);
+    } finally { await blocker.query("ROLLBACK").catch(() => {}); await updating?.catch(() => {}); await publishing?.catch(() => {}); blocker.release(); await pool.end(); }
   });
 });
 
 test("serialized overlapping saves are last-write-wins and disjoint saves retain both changes", async () => {
   await withFixture(async ({ database, organizationId, adminId }) => {
     const repository = createMotionCatalogRepository(database.prisma), created = await repository.createDraft(adminId, draft(organizationId)); assert.ok(created);
-    const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 }), blocker = await pool.connect();
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 }), blocker = await pool.connect();
     const pending: Promise<unknown>[] = [];
     try {
       await blocker.query("BEGIN"); await blocker.query("SELECT id FROM motions WHERE id = $1 FOR UPDATE", [created.id]);
@@ -582,7 +584,7 @@ test("serialized overlapping saves are last-write-wins and disjoint saves retain
 test("PATCH rechecks revoked admin authority and erased lifecycle after actual lock waits", async () => {
   for (const kind of ["admin", "erasure"] as const) await withFixture(async ({ database, organizationId, adminId }) => {
     const repository = createMotionCatalogRepository(database.prisma), created = await repository.createDraft(adminId, draft(organizationId)); assert.ok(created);
-    const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 }), blocker = await pool.connect();
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 }), blocker = await pool.connect();
     let updating: Promise<unknown> | undefined;
     try {
       await blocker.query("BEGIN");
@@ -603,7 +605,7 @@ test("PATCH lock contention is bounded and leaves the entire draft unchanged", a
   await withFixture(async ({ database, organizationId, adminId }) => {
     const repository = createMotionCatalogRepository(database.prisma, { lifecycleTimeouts: { lockTimeoutMs: 50, statementTimeoutMs: 500 } });
     const created = await repository.createDraft(adminId, draft(organizationId)); assert.ok(created);
-    const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 }), blocker = await pool.connect();
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 }), blocker = await pool.connect();
     try {
       await blocker.query("BEGIN"); await blocker.query("SELECT id FROM motions WHERE id = $1 FOR UPDATE", [created.id]);
       await assert.rejects(repository.updateDraft(adminId, created.id, { title: "Timeout" }), UserLifecycleTimeoutError);
@@ -614,33 +616,28 @@ test("PATCH lock contention is bounded and leaves the entire draft unchanged", a
 
 test("an edit that wins serialization is the version read by a queued publication", async () => {
   await withFixture(async ({ database, organizationId, adminId }) => {
-    const repository = createMotionCatalogRepository(database.prisma), created = await repository.createDraft(adminId, draft(organizationId)); assert.ok(created);
-    const pool = new Pool({ connectionString: testDatabaseUrl, max: 2 });
-    const blocker = await pool.connect(), publisher = await pool.connect();
-    let updating: Promise<unknown> | undefined, reading: Promise<{ rows: Array<{ title: string }> }> | undefined;
+    const repository = createMotionCatalogRepository(database.prisma), created = await repository.createDraft(adminId, publicationDraft(organizationId)); assert.ok(created);
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 });
+    const blocker = await pool.connect();
+    const publication = createMotionPublicationRepository(database.prisma);
+    let updating: Promise<unknown> | undefined, publishing: ReturnType<typeof publication.publish> | undefined;
     try {
       await blocker.query("BEGIN"); await blocker.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [adminId]);
       const pid = (await blocker.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
       updating = repository.updateDraft(adminId, created.id, { title: "The version to publish" }); void updating.catch(() => {});
       await waitForBlock(database, pid); // PATCH owns motion, waits for actor.
-      await publisher.query("BEGIN");
-      reading = publisher.query<{ title: string }>("SELECT title FROM motions WHERE id = $1 FOR UPDATE", [created.id]); void reading.catch(() => {});
-      for (let attempt = 0; attempt < 100; attempt++) {
-        const rows = await database.prisma.$queryRaw<Array<{ count: number }>>`
-          SELECT count(*)::integer AS count FROM pg_stat_activity WHERE datname = current_database()
-            AND wait_event_type = 'Lock' AND query LIKE '%SELECT title FROM motions%'
-        `;
-        if (rows[0]!.count > 0) break;
-        if (attempt === 99) throw new Error("Publication did not wait for editing");
-        await delay(10);
-      }
+      publishing = publication.publish(adminId, created.id); void publishing.catch(() => {});
+      await waitForBlock(database, pid, 2);
       await blocker.query("COMMIT"); await updating;
-      assert.equal((await reading).rows[0]!.title, "The version to publish");
-      await publisher.query("UPDATE motions SET status = 'PUBLISHED' WHERE id = $1", [created.id]); await publisher.query("COMMIT");
+      const published = await publishing;
+      assert.equal(published?.title, "The version to publish");
+      assert.equal(published?.status, "PUBLISHED");
       await assert.rejects(repository.updateDraft(adminId, created.id, { title: "Too late" }), MotionDraftConflictError);
+      assert.equal(await database.prisma.motionStatusTransition.count({ where: { motionId: created.id } }), 1);
+      assert.ok(await database.prisma.notification.count() > 0);
     } finally {
-      await blocker.query("ROLLBACK").catch(() => {}); await updating?.catch(() => {}); await reading?.catch(() => {});
-      await publisher.query("ROLLBACK").catch(() => {}); blocker.release(); publisher.release(); await pool.end();
+      await blocker.query("ROLLBACK").catch(() => {}); await updating?.catch(() => {}); await publishing?.catch(() => {});
+      blocker.release(); await pool.end();
     }
   });
 });
@@ -648,7 +645,7 @@ test("an edit that wins serialization is the version read by a queued publicatio
 test("actual D11 erasure and PATCH serialize in both lifecycle-lock orders", async () => {
   for (const order of ["edit-first", "erase-first"] as const) await withFixture(async ({ database, organizationId, adminId }) => {
     const repository = createMotionCatalogRepository(database.prisma), created = await repository.createDraft(adminId, draft(organizationId)); assert.ok(created);
-    const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 }), blocker = await pool.connect();
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 }), blocker = await pool.connect();
     const pending: Promise<unknown>[] = [];
     try {
       await blocker.query("BEGIN");

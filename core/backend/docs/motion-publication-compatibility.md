@@ -28,7 +28,7 @@ classified and runtime journal cases adapted separately before claiming complete
 new-schema acceptance. Exact deployed-schema assertions also remain meaningful;
 do not silently accept arbitrary extra columns/FKs to make a probe green.
 
-## Verification for this fixture slice
+## Initial fixture slice verification — `1d564a5`
 
 - Normal commands: **231 API/unit and 208 DB tests pass**, no skips; both TypeScript
   checks, all 12 deployed migrations, build, Prisma validation and deployed-schema
@@ -81,7 +81,7 @@ explicitly assigned to historical upgrade tests, not hidden by test-name filters
 
 ## Remaining work before full-schema acceptance
 
-After this slice, the full probe completes with **200 pass / 8 fail / 208 total**,
+After the initial slice, the full probe completes with **200 pass / 8 fail / 208 total**,
 no skips. All four adapted suites pass against candidate-schema fixtures (including
 their real lock races and worker/recovery code). The added historical malformed-
 policy test accounts for the extra test. Remaining failures are exactly the six
@@ -89,18 +89,48 @@ catalog cases and two strict deployed-schema expectations above. The runner retu
 nonzero; it deliberately does not filter these failures out. This is measurable
 partial progress, **not full-schema acceptance**.
 
-1. Adapt the six catalog cases and their cleanup. Use actual publication for new
-   motions/races. Seed due/unknown legacy publication and unsupported IN_PROGRESS
-   fixtures before upgrade; preserve nullable `publishedAt` and privacy assertions.
-2. Keep the deployed-schema contract strict and add an explicitly reviewed candidate
+The catalog follow-up below resolves item 1 of that initial inventory.
+
+1. Keep the deployed-schema contract strict and add an explicitly reviewed candidate
    schema expectation for its four additive columns, composite FK and indexes.
    This must not imply the schema was accepted by its owners or change Prisma yet.
-3. Separate historical journal migration tests from runtime journal/completion tests.
+2. Separate historical journal migration tests from runtime journal/completion tests.
    Upgrade the latter fixtures, preserving original timing/actor/rollback assertions
    while accounting for genuine publication history instead of deleting it.
-4. Audit remaining fixture cleanup and nested databases, then run the entire
+3. Audit remaining fixture cleanup and nested databases, then run the entire
    compatibility suite without guard-disabling setup/cleanup. A green normal suite
    alone is not sufficient. Production migration/drift representation, scale/lock
    budgets and schema/retention/consumer approval remain later gates.
+
+## Catalog follow-up
+
+All 24 catalog DB tests now run in their own upgraded disposable databases. Their
+extra connection pools target those same fixture databases, and cleanup drops the
+database with guards enabled rather than disabling journal/deletion triggers.
+
+- Due legacy publication, old lifecycle/preparation matrices (including
+  IN_PROGRESS), and publication with unknown time are seeded before upgrade.
+  Reads and edits after upgrade preserve privacy, status/content and unknown
+  publication evidence; no new backdated publication is fabricated.
+- New pagination publication uses the actual publication repository. The test
+  retains UUID paging/deleted-boundary behavior, canonical journal-derived time,
+  nullable legacy `publishedAt`, and authorisation revocation at the next page.
+  New real publications use future schedules relative to the wall clock so they
+  do not expire on a fixed calendar date; historical and precision fixtures keep
+  their deliberate fixed dates and the existing fixed auth/read clock.
+- Both PATCH/publication race orders now call the real publication repository.
+  Real lock waits establish who owns the motion first; publication commits one
+  journal transition and notices. A queued edit cannot change published content;
+  a queued publication sees the edit that committed first. No status-only mock
+  transaction is used.
+
+Focused verification: 24/24 catalog DB tests and both TypeScript checks pass.
+The whole candidate-root probe now reports **206 pass / 2 fail / 208 total**, no
+skips. The two remaining failures are exactly the unchanged deployed-schema
+column/FK assertions; all six catalog failures are resolved. The command still
+returns nonzero. Nested historical journal databases are still not automatically
+upgraded, so this is not complete new-schema or production migration acceptance.
+No runtime code, candidate SQL guard, schema expectation or test-name filter was
+changed by this follow-up. Root-schema and nested journal coverage remain distinct.
 
 No route, worker, signer, retention purge, frontend acceptance or merge is enabled.
