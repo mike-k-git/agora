@@ -1,8 +1,8 @@
 # Late OPEN and automatic closing — #192 agreed direction
 
-**Product direction agreed October 19; persistence/recovery and implementation
-acceptance pending.** Original baseline main `9e375a5`; shared RFC patch prepared
-against main `1561650` after #220/#221 merged. This note supersedes the earlier
+**Product direction agreed October 19, with clock/local-abort decisions adopted
+October 22 on #210; persistence/recovery implementation acceptance pending.**
+This note supersedes the earlier
 proposal to park SEAL for an unresolved OPEN and turn a late first confirmation
 into a result. This package now proposes the matching shared RFC D1/D17/R1/glossary
 amendment; it changes no runtime, schema or VMS contract.
@@ -26,6 +26,11 @@ amendment; it changes no runtime, schema or VMS contract.
 - [Eduardo's October 20 display clarification](https://github.com/mike-k-git/agora/pull/223#issuecomment-6287985325)
   accepts the temporary pre-cancellation display gap for evaluation, with prompt
   operator cancellation under #190/#186 rather than a new public field.
+- [October 22 Core decisions and first slice](https://github.com/mike-k-git/agora/pull/210#issuecomment-6338218766)
+  adopt the post-lock DB acceptance clock/E3, write-once confirmation direction,
+  no-dispatch local abort and motion-targeted audited `cancel-motion`.
+- [October 22 RFC review](https://github.com/mike-k-git/agora/pull/223#issuecomment-6338696690)
+  requests this alignment, cancellation notices and explicit operator monitoring.
 
 Existing authentication and synthetic accounts support the motion critical path.
 Enhanced login #219 is parallel. No OAuth, abstention, bylaw or proposal work is
@@ -71,13 +76,15 @@ introduced. Notifications remain required later under #194/#201.
 The earlier two-update `PUBLISHED -> OPEN -> SEAL_IN_PROGRESS` late-success
 proposal is withdrawn. Do not implement it from the original #192 request.
 
-Eduardo confirms equality is too late: first confirmation at `closesAt` leaves
-no live voting interval. The durable confirmation-time predicate still requires
-implementation review. Use actual
-database-clock evidence after lock waits, not provider response time, a client
-clock, dispatch time or an invented/backdated journal row. Distinguish a genuine
-earlier confirmation from an overdue first observation. Existing fields alone
-must not be assumed to capture every needed distinction.
+The clock predicate is adopted on #210: sample actual database time after the
+required locks and completion checks. A first accepted confirmation strictly
+before `closesAt` is timely; equality or later is late. E3 (timely sample followed
+by commit after close) remains on normal closing. This logical acceptance clock
+does not promise physical commit time or usable voting time. Provider response,
+client, dispatch and replay times cannot replace it; never backdate a journal row.
+Store the first accepted time/classification write-once, separately from mutable
+`completed_at`; two OPEN-command columns are the accepted starting direction,
+not an implemented migration. Preserve a genuine earlier confirmation on replay.
 
 No new public error/status enum is selected here. Persisted operational evidence,
 catalog projection, sweeper discovery and eligible recovery transitions need a
@@ -101,7 +108,9 @@ guard; never use the new operator direction as permission to bypass it.
   competing SEAL. Preserve the write-once reason/request time/actor triple.
 - A SEAL intent prevents later admin CANCEL even before delivery. Operator-blocked
   sealing does not reopen admin cancellation or voting.
-- Preserve never-frozen local cancellation. Prepared/dispatched OPEN retains all
+- Local cancellation requires proof that no OPEN attempt ever reached
+  `dispatching`, not that no roster was prepared. It must block all later sends,
+  including already-claimed workers. Once dispatch may have happened, retain all
   older-attempt ambiguity checks; later insufficient funds settles only itself.
 - CANCEL 204 records actual cancellation; sealing/sealed 409 rejects the command
   and requires lifecycle/result reconciliation, not blind CANCEL retry. Preserve
@@ -122,18 +131,32 @@ Eduardo selected a new audited command in the existing recovery CLI pattern:
 request ID, reason code, expected-state fence and immutable audit record. The
 terminal mapping is existing `CANCELLED_BY_ADMIN` (legacy enum name), with no
 fake admin user, new frontend status or rewriting of admin request fields.
-For a late-opened provider motion, enqueue CANCEL for normal fenced delivery;
-for never-prepared expiry, complete locally. This does not make the current CLI
-or workers capable of either operation yet.
+The new action is `cancel-motion`. Complete locally only when no OPEN attempt
+ever reached `dispatching`, whether jobless or prepared-but-never-sent. Prove this
+under locks and durably inhibit every subsequent send, including an already-claimed
+worker. Missing/legacy evidence is not proof of no dispatch.
+
+Once dispatch may have happened, use the original OPEN/CANCEL history. A verified
+OPEN success permits fenced CANCEL; an already-cancelled outcome reconciles
+without another CANCEL. Conflict/operator outcomes stop for review; retry remains
+unresolved. Retry-or-cancel permits CANCEL only without older unresolved attempts.
+401, lease expiry, BLOCKED and generic state reads prove no sender quiescence.
+The first #210 slice records a CANCEL command for the future sender; it does not
+implement that sender. These are agreed rules, not current CLI capabilities.
 
 Core's proposed journal attribution is explicit NULL for both CLI-local and
 worker-driven completion; the CLI audit carries trusted InfraOperator execution
 identity, reason and request ID. Do not put that identity into the Core-user FK.
 The audit/intent-to-motion link, expected-state contract and commit fences still
 require schema/implementation review under I1/D1.
-Separate never-prepared local completion from remote cancellation. Retain original
+Separate proven no-dispatch local completion from remote cancellation. Retain original
 OPEN proof and attempt history. Contradictory commands/provider sealing require
 inspection/reconciliation, not a forced CANCEL or invented outcome.
+After CANCEL 204, older senders cannot reopen VMS voting. An already-in-flight
+anchor may still land; recording its proof must not reopen Core voting either.
+Residents still require a cancellation notice with the reason under D14/#194.
+Operator attribution/reason comes from its trusted audit, never invented admin
+request metadata. Notice delivery is not implemented by this policy amendment.
 
 ## 4. SEAL evidence and result finalisation (normal opened motions)
 
@@ -177,6 +200,13 @@ not prove anchoring failed. Audited InfraOperator recovery resumes the same SEAL
 result evidence and closing path, never votable OPEN. Organisation admins have
 no re-seal/reset powers. Alerts do not change these safety rules.
 
+Under #190/#186 the infra operator checks the age of motions awaiting SEAL or
+result reconciliation, including retryable insufficient-funds cases. The runbook
+must specify the check cadence and overdue-alert threshold; neither a numeric
+threshold nor automated monitoring is claimed here. A long-running "Finalising
+results" display must trigger operator attention, not a new cancellation or
+re-seal power. Discovery/condition events remain later work than #210's first slice.
+
 Motion-before-command lock ordering, fresh DB clocks after waits, stable unique
 command identities, lease fencing and atomic journal/evidence/command changes
 apply throughout. All signing/HTTP stays outside these transactions. Eligibility
@@ -186,10 +216,14 @@ lock to an existing command-only claim path.
 ## 6. Acceptance / remaining owner gates
 
 - First OPEN success before/at/after close; warning with <30 minutes left; replay
-  of genuinely pre-close confirmation after close; stale/ambiguous completions.
+  of genuinely pre-close confirmation after close; stale/ambiguous completions;
+  E3 timely post-lock sample with post-close commit stays normal-close.
 - Never-prepared and late-confirmed cases produce no SEAL/result; technical-error
   discovery survives restart without starvation; operator cancellation preserves
   immutable reason/actor/proof boundaries and all older-attempt safeguards.
+- Prepared-but-never-dispatched and jobless local aborts block every later send,
+  including claimed workers; any possibly dispatched attempt uses the guarded
+  remote route. Missing provenance never silently authorises local cancellation.
 - Before that cancellation completes, the accepted evaluation display may be
   "Finalising results" despite no legitimate result path. Verify prompt operator
   handling and ordinary cancelled/no-result display after completion. This is
@@ -215,8 +249,9 @@ lock to an existing command-only claim path.
 
 Eduardo requests landing shared D1/D17/R1 text after #220 merges, marked
 "decided 19/10, not built yet", without waiting for runtime implementation.
-#220 merged as `ef2cdf8`, followed by #221; #223 is reconciled with main `1561650`
-and now proposes that shared patch. The patch still needs owner review/merge;
+#220/#221 have merged; #223 proposes that shared patch. The RFC is the canonical
+shared decision text; this note retains evidence details, not a second amendment
+copy. The patch still needs owner review/merge;
 it is not already landed or implemented.
 #224's erased-owner electorate change is deferred beyond evaluation. Existing
 D11 ends memberships; if no active owner remains, the unit is inactive for future

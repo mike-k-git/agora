@@ -179,33 +179,48 @@ closing path require verified VMS opening; a due timestamp alone does not suffic
 | `CLOSED_YES` | Retained SEAL receipt and matching validated tally establish a passed result. |
 | `CLOSED_NO` | Retained SEAL receipt and matching validated tally establish a failed result. |
 | `CANCELLED_NO_QUORUM` | Retained SEAL receipt and matching validated tally establish no quorum. Not a result for voting that never opened. |
-| `CANCELLED_BY_ADMIN` | Cancelled with no result. Ordinary admin authority is limited as below; the legacy enum also represents audited operator cancellation. An already-anchored roster is not erased. |
+| `CANCELLED_BY_ADMIN` | Cancelled with no result. Residents receive a cancellation notice with the reason (D14/#194; delivery not built here). Ordinary admin authority is limited as below; the legacy enum also represents audited operator cancellation. An already-anchored roster is not erased. |
 | `SEAL_FAILED` | Operator-blocked closing or finalisation. Not proof that the anchor failed, and never renewed voting or admin re-seal authority. |
 
 **Window and admission.** The scheduled interval from `opensAt` to `closesAt`
 is at least 30 minutes. Admins may choose longer; opening delays never extend it.
 Publication precedes opening, with no fixed minimum reading delay. Core checks
 the deadline itself, independently of scheduler/status. VMS stores no motion
-deadline: Core uses close-bounded capabilities and VMS checks expiry after its
+deadline: Core issues tokens whose expiry plus VMS's allowance does not exceed
+close, and VMS checks expiry after its
 motion lock. The signer can stop admission in the fractional-second tail before
 close. This is not a guarantee that a remote commit occurs before `closesAt`.
 
-**Opening delays.** First OPEN confirmation before close uses the remaining
-window. With less than 30 minutes left, warn the admin, who may cancel before
-close/before SEAL intent and create a new motion. Do not reschedule automatically.
+**Opening delays.** The confirmation clock is decided on #210 (22/10): Core
+samples its database clock after the required locks and completion checks.
+Strictly before `closesAt` is timely; equality or later is late. A timely sample
+still takes normal closing if the transaction commits after close (E3). This is
+not a promise about physical commit time or usable voting time. The write-once
+storage of that first accepted confirmation remains implementation work.
+
+A timely first OPEN confirmation uses only the remaining window. With less than
+30 minutes left, warn the admin, who may cancel before close and before Core has
+recorded a closing request (SEAL intent), then create a new motion. Do not
+reschedule automatically.
 First confirmation **at or after** `closesAt` is an operational error: retain the
 verified receipt but send **no SEAL and publish no result**. Expiry before roster
 preparation follows the same direction, without a fabricated late roster.
 An exact replay of genuine pre-close confirmation does not reclassify the motion
-as never opened. Confirmation-time evidence after lock waits still needs
-implementation review; response/dispatch/replay time cannot substitute for it.
+as never opened. Response, dispatch and replay times cannot replace the accepted
+database-clock evidence, and missing historical evidence must not be guessed.
 
 **Cancellation and display.** An admin may cancel only PUBLISHED/OPEN, strictly
 before close and before any SEAL intent. Preserve the immutable request metadata.
 For never-opened operational errors, the infra operator cancels through a new
-audited CLI command: request ID, reason code, expected-state fence and audit.
-Late-opened provider motions use normal fenced CANCEL delivery; never-prepared
-motions cancel locally. Use `CANCELLED_BY_ADMIN`, with no fake admin user or
+audited CLI command: request ID, reason code, a check that the inspected state
+has not changed (expected-state fence), and audit.
+Cancel locally only if no OPEN attempt ever reached `dispatching`, including a
+prepared but never-sent motion. The local abort must durably block every later
+send, including an already-claimed worker. Once dispatch may have occurred,
+resolve the original OPEN history before normal fenced CANCEL delivery; a lost
+answer is not proof that VMS received nothing. An already-cancelled response
+reconciles cancellation without another CANCEL. Unresolved older attempts or
+contradictory evidence stop unsafe progress. Use `CANCELLED_BY_ADMIN`, with no fake admin user or
 rewritten admin request. Core proposes a NULL journal actor with separate trusted
 execution audit; its schema/fences remain to review. These commands are not built.
 
@@ -739,6 +754,13 @@ stops blind SEAL retry and requires validated lifecycle/history reconciliation.
 401/unknown-motion 404, lost or conflicting roster/anchor, every 500 and malformed
 success require operator review under the provider classifications (#212/#214).
 OPEN replay cannot repair a lost on-chain roster anchor.
+
+The infra operator checks the age of motions pending SEAL or result reconciliation
+under the #190/#186 runbook, including retryable insufficient-funds cases. They
+must not remain unnoticed as "Finalising results" indefinitely. The check cadence
+and overdue-alert threshold belong to that runbook and remain to be specified;
+monitoring/discovery is not implemented by this amendment. An alert never grants
+extra cancellation or re-seal authority.
 
 SEAL 200 supplies the decision anchor transaction, not the outcome. Persist the
 receipt under the delivery fence; require matching validated tally evidence
