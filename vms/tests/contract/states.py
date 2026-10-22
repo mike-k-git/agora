@@ -33,7 +33,8 @@ from app.models import (
     RosterCommitment,
     RosterEntry,
 )
-from app.schemas import RosterRow
+from app.schemas import CastChoice, RosterRow
+from tests.auth_helpers import bearer, user_token
 from tests.conftest import MakeMotion, MakeTombstone, commit_stub
 from tests.contract.loader import auth_headers
 from tests.contract.models import Auth
@@ -410,6 +411,46 @@ opened_with_a_failing_broadcast = _after_open(broadcast_fails)
 
 _SECOND_CO_OWNER = uuid.UUID("f55b38da-ed80-41f9-9cc1-97def1b88987")
 _SINGLE_UNIT = uuid.UUID("899c4aeb-0d43-45a0-8425-b21ed5ab57c8")
+_SHARED_UNIT = uuid.UUID("674d9051-de44-48a2-970d-b76e506a4567")
+
+
+async def _cast(ctx: Ctx, user: uuid.UUID, choice: CastChoice) -> None:
+    response = await ctx.client.post(
+        f"/motions/{ctx.motion_id}/ballots",
+        json={"unit_id": str(_SHARED_UNIT), "choice": choice},
+        headers=bearer(user_token(user)),
+    )
+    assert response.status_code == status.HTTP_201_CREATED
+
+
+async def _withdraw(ctx: Ctx, user: uuid.UUID) -> None:
+    response = await ctx.client.delete(
+        f"/motions/{ctx.motion_id}/ballots/{_SHARED_UNIT}",
+        headers=bearer(user_token(user)),
+    )
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+
+
+@asynccontextmanager
+async def co_owner_voted_yes(ctx: Ctx) -> AsyncGenerator[None]:
+    await _open(ctx, ctx.open_body)
+    await _cast(ctx, _SECOND_CO_OWNER, CastChoice.yes)
+    yield
+
+
+@asynccontextmanager
+async def co_owner_voted_no(ctx: Ctx) -> AsyncGenerator[None]:
+    await _open(ctx, ctx.open_body)
+    await _cast(ctx, _SECOND_CO_OWNER, CastChoice.no)
+    yield
+
+
+@asynccontextmanager
+async def co_owner_withdrew(ctx: Ctx) -> AsyncGenerator[None]:
+    await _open(ctx, ctx.open_body)
+    await _cast(ctx, _SECOND_CO_OWNER, CastChoice.yes)
+    await _withdraw(ctx, _SECOND_CO_OWNER)
+    yield
 
 
 @asynccontextmanager
@@ -580,4 +621,7 @@ STATES = {
     "decision_row_with_another_digest": decision_row_with_another_digest,
     "roster_anchor_unreadable": roster_anchor_unreadable,
     "roster_commitment_not_on_chain": roster_commitment_not_on_chain,
+    "co_owner_voted_yes": co_owner_voted_yes,
+    "co_owner_voted_no": co_owner_voted_no,
+    "co_owner_withdrew": co_owner_withdrew,
 }

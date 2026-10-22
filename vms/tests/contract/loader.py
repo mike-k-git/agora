@@ -6,7 +6,13 @@ from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec
 from pydantic import JsonValue, TypeAdapter
 
-from tests.auth_helpers import ERASURE_PRIVATE_KEY, SERVICE_PRIVATE_KEY, bearer, mint
+from tests.auth_helpers import (
+    ERASURE_PRIVATE_KEY,
+    SERVICE_PRIVATE_KEY,
+    USER_PRIVATE_KEY,
+    bearer,
+    mint,
+)
 from tests.contract.models import Auth, Case, TokenTemplate
 from tests.contract.paths import FIXTURES
 
@@ -21,6 +27,8 @@ _UNKNOWN_KEY_PEM = (
     )
     .decode()
 )
+
+NOT_ON_ROSTER_SUB = "4f649d2a-6a6c-400c-b9f9-bc8153c59634"
 
 
 def case_files() -> list[Path]:
@@ -78,15 +86,21 @@ def load_token(name: str) -> TokenTemplate:
     )
 
 
-def sign(template: TokenTemplate, private_pem: str, *, iat: bool = False) -> str:
+def sign(
+    template: TokenTemplate,
+    private_pem: str,
+    *,
+    iat: bool = False,
+    sub: str | None = None,
+) -> str:
     return mint(
         private_pem,
         iss=template.claims.iss,
         aud=template.claims.aud,
         typ=template.header.typ,
-        sub=template.claims.sub,
+        sub=template.claims.sub if sub is None else sub,
         exp_delta=template.claims.exp_delta,
-        iat=iat,
+        iat=iat or (template.claims.iat is not None),
     )
 
 
@@ -102,6 +116,14 @@ def auth_headers(auth: Auth) -> dict[str, str]:
             return bearer(sign(load_token("erasure"), ERASURE_PRIVATE_KEY))
         case Auth.ERASURE_UNKNOWN_KEY:
             return bearer(sign(load_token("erasure"), _UNKNOWN_KEY_PEM))
+        case Auth.USER:
+            return bearer(sign(load_token("user"), USER_PRIVATE_KEY))
+        case Auth.USER_UNKNOWN_KEY:
+            return bearer(sign(load_token("user"), _UNKNOWN_KEY_PEM))
+        case Auth.USER_NOT_ON_ROSTER:
+            return bearer(
+                sign(load_token("user"), USER_PRIVATE_KEY, sub=NOT_ON_ROSTER_SUB)
+            )
         case _:
             assert_never(auth)
 
@@ -116,3 +138,9 @@ def with_motion_id(text: str, motion_id: uuid.UUID) -> str:
 def open_body(motion_id: uuid.UUID) -> dict[str, JsonValue]:
     body = _open_request()
     return {**body, "id": str(motion_id)}
+
+
+def expected_body(body: JsonValue, motion_id: uuid.UUID) -> JsonValue:
+    if isinstance(body, dict) and body.get("motion_id") == MOTION_ID:
+        return {**body, "motion_id": str(motion_id)}
+    return body

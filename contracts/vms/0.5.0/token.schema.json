@@ -19,6 +19,12 @@
           "pattern": "^\\+[0-9]+s$",
           "title": "Exp",
           "type": "string"
+        },
+        "iat": {
+          "const": "+0s",
+          "default": null,
+          "title": "Iat",
+          "type": "string"
         }
       },
       "required": [

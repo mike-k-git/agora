@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "403-other-unit",
+  "state": "opened",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/ballots",
+    "auth": "user",
+    "body": { "$ref": "request.json", "unit_id": "899c4aeb-0d43-45a0-8425-b21ed5ab57c8" }
+  },
+  "response": { "status": 403, "body": { "detail": "voter is not authorized for this unit" } },
+  "core": "operator"
+}
