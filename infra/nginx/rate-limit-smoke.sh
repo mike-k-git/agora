@@ -105,6 +105,7 @@ register_id=$(action_id /register register)
 login_body='[{"email":"rate-limit-smoke@example.com","password":"wrong-password-123"}]'
 register_body='[{"email":"not-an-email","password":"x"}]'
 
+login_at=$SECONDS
 burst /login "$login_id" "$login_body"
 
 code=$(attempt "/login?probe=1" "$login_id" "$login_body" q)
@@ -142,15 +143,56 @@ allowed=$((31 + SECONDS - start + 1))
   fail "200 made-up action ids: $flood_passed passed, expected at most $allowed (31 at once, then one a second)"
 pass "200 made-up action ids from one client: $flood_passed passed, the rest got 429"
 
-code=$(attempt /login "$login_id" "$login_body" after)
-[ "$code" = 429 ] || fail "POST /login after the flood: $code, expected 429 (the flood must not reset the login count)"
-pass "the flood does not reset the login count"
+# The checks below send their calls at the same moment and count the 429s:
+# both zones keep refilling (the per-IP one a slot a second, auth one every
+# 6 s), so a single call can pass whenever a slot has just come back.
 
 # The cost of the per-IP zone: every action of one client IP shares it, so
-# right after the flood an action id the auth zone has never seen is refused.
-code=$(attempt / "$(openssl rand -hex 20)" '[]' shared)
-[ "$code" = 429 ] || fail "POST / with a new action id right after the flood: $code, expected 429 (all actions of one IP share one budget)"
-pass "right after the flood, other actions from the same IP are refused too"
+# right after the flood action ids the auth zone has never seen are refused.
+# The zone gives back at most one slot while 3 calls run, so 2 get 429 at
+# least; a call that passes reaches Next with an unknown id (404).
+for i in 1 2 3; do
+  attempt / "$(openssl rand -hex 20)" '[]' "shared.$i" >"$tmp/code.shared.$i" &
+done
+wait
+refused=0
+for i in 1 2 3; do
+  [ "$(cat "$tmp/code.shared.$i")" != 429 ] || refused=$((refused + 1))
+done
+[ "$refused" -ge 2 ] ||
+  fail "3 new action ids at once right after the flood: $refused got 429, expected 2 or more (all actions of one IP share one budget)"
+pass "right after the flood, $refused of 3 new action ids from the same IP got 429"
+
+# The flood must not reset the login count. Right after it, a login is
+# refused by the per-IP zone whatever auth holds, so wait until that zone has
+# 12 slots again, then send 11 logins at once: auth decides them. Kept, its
+# count has refilled one slot per 6 s since the first burst, so a few pass;
+# reset, 10 pass. Past 54 s auth would have refilled fully either way.
+sleep 12
+elapsed=$((SECONDS - login_at))
+[ "$elapsed" -lt 50 ] ||
+  fail "the second login burst started $elapsed s after the first, too late to tell a kept count from a reset one (under 50 s needed); run again on a less loaded machine"
+for i in $(seq 1 11); do
+  attempt /login "$login_id" "$login_body" "again.$i" >"$tmp/code.again.$i" &
+done
+wait
+passed=0
+for i in $(seq 1 11); do
+  case "$(cat "$tmp/code.again.$i")" in
+    429) ;;
+    200)
+      grep -q '"ok":false' "$tmp/body.again.$i" ||
+        fail "POST /login after the flood, attempt $i: 200 without the app's refusal in the body"
+      passed=$((passed + 1))
+      ;;
+    *) fail "POST /login after the flood, attempt $i: unexpected status $(cat "$tmp/code.again.$i")" ;;
+  esac
+done
+[ "$passed" -ge 1 ] ||
+  fail "11 logins 12 s after the flood: all got 429, expected the per-IP zone to have refilled and a few to pass"
+[ "$passed" -lt 10 ] ||
+  fail "11 logins ${elapsed} s after the first burst: $passed passed, expected fewer than 10 (the flood reset the login count)"
+pass "the flood does not reset the login count: $passed of 11 logins passed ${elapsed} s after the first burst"
 
 for i in $(seq 1 12); do
   code=$(curl --cacert "$ca_file" -s -o /dev/null -w '%{http_code}' -X POST --data x "$base_url/")
