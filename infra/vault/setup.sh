@@ -2,6 +2,13 @@
 
 set -eu
 
+i=0
+until [ "$(vault read -field=is_self sys/leader 2>/dev/null)" = true ]; do
+  i=$((i + 1))
+  [ "$i" -ge 30 ] && echo "Vault is not active" >&2 && exit 1
+  sleep 1
+done
+
 trap 'vault token revoke -self >/dev/null' EXIT
 
 vault audit enable file file_path=stdout >/dev/null
