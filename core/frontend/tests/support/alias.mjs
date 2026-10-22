@@ -16,9 +16,16 @@ import { existsSync } from "node:fs";
  * worst way for a threshold to pass.
  */
 const SOURCE = new URL("../../src/", import.meta.url);
+const NEXT_HEADERS = new URL("./next-headers.mjs", import.meta.url);
+const NEXT_SERVER = new URL("./next-server.mjs", import.meta.url);
 
 function fileFor(subpath) {
-  for (const candidate of [`${subpath}.ts`, `${subpath}/index.ts`, subpath]) {
+  for (const candidate of [
+    `${subpath}.ts`,
+    `${subpath}.tsx`,
+    `${subpath}/index.ts`,
+    subpath,
+  ]) {
     const url = new URL(candidate, SOURCE);
     if (existsSync(url)) return url.href;
   }
@@ -27,6 +34,12 @@ function fileFor(subpath) {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "next/headers") {
+      return nextResolve(NEXT_HEADERS.href, context);
+    }
+    if (specifier === "next/server") {
+      return nextResolve(NEXT_SERVER.href, context);
+    }
     if (!specifier.startsWith("@/")) return nextResolve(specifier, context);
 
     const resolved = fileFor(specifier.slice(2));

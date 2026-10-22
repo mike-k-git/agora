@@ -294,6 +294,10 @@ The `methods` mode of the script sends PATCH, PUT and DELETE through the WAF
 and checks that the WAF rejects PROPFIND. `make test-smoke` runs it as
 check 13, and `make test-smoke-prod` runs it as check 9.
 
+**A `429 Too Many Requests` on login or register**
+
+nginx limits Server Action calls (POSTs with a `Next-Action` header, such as login and register) per client IP, twice. First, all actions of one IP share one budget (the `actions` zone): 31 calls at once pass, then one more every second. Second, each action has its own budget per IP (the `auth` zone): 10 calls at once pass, then one more every 6 seconds. The shared budget is checked first, so a flood of made-up action ids is refused before it can push the login count out of the `auth` zone. A refused call shows "The request didn't go through…". The limit follows the action, not the path, because Next runs an action on whatever path it is posted to. Pages, assets and POSTs without that header are never limited, and the dev-only `/api/core/` routes are not limited either. Locally every client shares one IP (Docker's gateway), so a test that logs in more than 10 times in a row, or makes more than 31 action calls in a burst across all browsers, hits the limit: reuse one session or wait a minute. Refusals appear as `429` lines in `make logs-nginx`. The rules are the `actions` and `auth` zones in `infra/nginx/nginx.conf` and `nginx.prod.conf`. `infra/nginx/rate-limit-smoke.sh` proves it: `make test-rate-limit` runs it on dev (also the last step of `make test`), and `make test-smoke-prod` runs it as its last check (10). It uses up the limit for a minute, so it is not part of `make test-smoke`, which CI runs more than once.
+
 **Core migration reports that the database is not empty (`P3005`)**
 
 This can occur only with a disposable Core volume initialized by the earlier

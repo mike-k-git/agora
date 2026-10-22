@@ -5,7 +5,7 @@ import { ArrowLeftRight } from "lucide-react";
 import { useScopeSwitch } from "@/components/sidebar/scope-switch";
 import { useAuth } from "@/context/auth-context";
 import { canUsePanel, type Panel } from "@/lib/api/types";
-import { setPanel } from "@/lib/auth/actions";
+import { setPanel } from "@/lib/auth/client-actions";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 

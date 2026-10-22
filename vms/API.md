@@ -284,10 +284,10 @@ reached the chain and the proof row did not reach the database, `open` writes th
 A cancel before the outcome of `open` is known can leave an anchor on the chain with no proof row.
 An `open` attempt is unresolved after a timeout, a connection failure or
 `503 anchoring did not complete`, because its roster transaction can still reach the chain.
-The caller therefore retries `open` until the engine returns a status other than 503. Only then
-does the caller send `cancel`. A `503 anchor wallet has insufficient funds` proves only that its
-own request did not broadcast. The caller sends `cancel` at once only when no older `open` attempt
-is unresolved.
+The caller therefore retries `open` until the engine returns 200, `409 motion is cancelled` or
+`409 motion was cancelled during anchoring`. Only then does the caller send `cancel`.
+A `503 anchor wallet has insufficient funds` proves only that its own request did not broadcast.
+The caller sends `cancel` at once only when no older `open` attempt is unresolved.
 
 ---
 
@@ -309,7 +309,7 @@ route is idempotent.
 | 401 | `invalid_token` | the service token fails verification |
 | 404 | `unknown motion` | no such `motion_id` |
 | 409 | `motion is not open` | the status is not one of `sealed`, `open`, `sealing` |
-| 409 | `no_roster_commitment` | the on-chain roster anchor is zero, so nobody opened the motion on chain |
+| 409 | `no_roster_commitment` | the chain does not hold the roster anchor of an `open`, `sealing` or `sealed` motion, for example after a chain reset. A retry of `open` does not repair it, because `open` returns the stored hash and does not read the chain. Core handles it as `operator`, a correction to contract v2 ([#212 comment 6248507228](https://github.com/mike-k-git/agora/issues/212#issuecomment-6248507228)) |
 | 409 | `roster_diverged_from_anchor` | the roster rebuilt from the database does not hash to the on-chain anchor. This includes a change to `threshold`, `quorum_basis` or `quorum_threshold` after `open`, because the anchored tree commits to them. |
 | 500 | `roster_weights_disagree` | the stored roster rows for one unit carry different weights |
 | 500 | `no_roster_row` | the chain holds an anchor but the database holds no `RosterCommitment` |

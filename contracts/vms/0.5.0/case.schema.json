@@ -19,7 +19,8 @@
         "conflict",
         "cancelled",
         "operator",
-        "rejected"
+        "rejected",
+        "reconcile"
       ],
       "title": "CoreClass",
       "type": "string"

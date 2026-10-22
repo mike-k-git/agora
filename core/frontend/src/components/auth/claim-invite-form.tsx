@@ -7,7 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 
 import { Button } from "@/components/ui/button";
 import { FormError, FormInput } from "@/components/ui/form-field";
-import { claimInvite } from "@/lib/auth/actions";
+import { claimInvite } from "@/lib/auth/client-actions";
 import { claimInviteSchema, type ClaimInviteInput } from "@/lib/auth/schemas";
 import { routes } from "@/lib/routes";
 import { t } from "@/lib/i18n";

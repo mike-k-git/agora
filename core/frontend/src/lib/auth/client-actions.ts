@@ -1,0 +1,27 @@
+import * as actions from "@/lib/auth/actions";
+import { safe } from "@/lib/auth/safe-action";
+import { t } from "@/lib/i18n";
+
+/**
+ * The Server Actions as the browser should call them: a refusal instead of a
+ * throw when nginx answers 429 or the request does not get through (see
+ * `safe`). Wrapped here once rather than at each call site, so a new screen
+ * cannot forget it; the lint rule in `eslint.config.mjs` keeps screens
+ * importing from this module.
+ */
+const refused: actions.ActionResult = { ok: false, message: t.auth.requestFailed };
+
+export type { ActionResult } from "@/lib/auth/actions";
+
+export const login = safe(actions.login, refused);
+export const register = safe(actions.register, refused);
+export const logout = safe(actions.logout, refused);
+export const claimInvite = safe(actions.claimInvite, refused);
+export const setActiveOrganization = safe(actions.setActiveOrganization, refused);
+export const setActiveUnit = safe(actions.setActiveUnit, refused);
+export const setPanel = safe(actions.setPanel, refused);
+export const refreshAccess = safe(actions.refreshAccess, {
+  ok: false,
+  changed: false,
+  message: t.auth.requestFailed,
+});
