@@ -25,23 +25,17 @@ pass() {
 }
 
 # The id of the Server Action exported as <name>, read from the JS a page
-# loads; it changes with every build. Pages load every action (they import
-# them through one module), and each reference ends with its export name:
-# createServerReference("<id>", callServer, void 0, findSourceMapURL, "login").
-# The prod build chains references with commas, so the JS is cut before each
-# one and only that reference's own arguments, up to its ")", are read.
+# loads (action-id.sh); it changes with every build. Pages load every action:
+# they import them through one module.
 action_id() {
-  local path="$1" name="$2" chunk ids
+  local path="$1" name="$2" chunk id
   : >"$tmp/js"
   for chunk in $(curl --cacert "$ca_file" -sf "$base_url$path" | grep -o '/_next/static/[^"]*\.js' | sort -u); do
     curl --cacert "$ca_file" -sf "$base_url$chunk" >>"$tmp/js"
   done
-  ids=$(awk '{ gsub(/createServerReference/, "\ncreateServerReference"); print }' "$tmp/js" |
-    grep -o -E '^createServerReference[^(]{0,40}\("[0-9a-f]{40,}"[^)]{0,1000}\)' |
-    grep -E "\"$name\"\)\$" | grep -o -E '"[0-9a-f]{40,}"' | tr -d '"' | sort -u || true)
-  [ "$(printf '%s\n' "$ids" | grep -c .)" = 1 ] ||
-    fail "$path: expected one id for the Server Action $name in its JS, found: ${ids:-none}"
-  printf '%s' "$ids"
+  id=$(sh infra/nginx/action-id.sh "$name" "$tmp/js") ||
+    fail "$path: no id for the Server Action $name in its JS (error above)"
+  printf '%s' "$id"
 }
 
 # One attempt, the way the browser's form sends it: prints the status and

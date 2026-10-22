@@ -541,6 +541,7 @@ test-init:
 # this check uses up this client's login and register limit for a minute.
 test-rate-limit:
 	@echo "\033[33m\n-- RUNNING THE LOGIN AND REGISTER RATE LIMIT TEST --\033[0m"
+	@sh infra/nginx/tests/action-id.sh
 	@infra/nginx/rate-limit-smoke.sh $(NGINX_URL)
 	@echo "\033[32m\n ----- Rate limit test complete! -----\033[0m"
 
