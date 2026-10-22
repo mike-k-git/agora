@@ -12,7 +12,7 @@ import pytest
 from fastapi import status
 from httpx import AsyncClient, Response
 from pydantic import JsonValue, TypeAdapter
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
@@ -21,7 +21,14 @@ from web3.types import TxReceipt
 from app import chain as real_chain
 from app.config import settings
 from app.main import app
-from app.models import Decision, Motion, MotionStatus, Outcome, RosterCommitment
+from app.models import (
+    BallotEvent,
+    Decision,
+    Motion,
+    MotionStatus,
+    Outcome,
+    RosterCommitment,
+)
 from tests.conftest import MakeMotion, MakeTombstone, commit_stub
 from tests.contract.loader import (
     auth_headers,
@@ -41,6 +48,24 @@ from tests.contract.states import STATES, Ctx
 _RESPONSE_BODY = TypeAdapter(dict[str, JsonValue])
 CASE_FILES = case_files()
 SEAL = FIXTURES / "motions-seal"
+_EVENTS_ADDED = {
+    "motions-ballots-cast/201-first-cast",
+    "motions-ballots-cast/201-changed-choice",
+    "motions-ballots-withdraw/204-withdrawn",
+}
+
+
+async def _ballot_events(
+    sessionmaker_factory: async_sessionmaker[AsyncSession], motion_id: uuid.UUID
+) -> int:
+    async with sessionmaker_factory() as reader:
+        return (
+            await reader.execute(
+                select(func.count())
+                .select_from(BallotEvent)
+                .where(BallotEvent.motion_id == motion_id)
+            )
+        ).scalar_one()
 
 
 async def _status(
@@ -174,6 +199,7 @@ async def test_case(
     path: Path,
     client: AsyncClient,
     make_ctx: MakeCtx,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
     case = load_case(path)
     motion_id = uuid.uuid4()
@@ -181,11 +207,14 @@ async def test_case(
     path_sent = with_motion_id(case.request.path, motion_id)
     ctx = make_ctx(motion_id, body=body, request_path=path_sent)
     async with STATES[case.state](ctx):
+        before = await _ballot_events(sessionmaker_factory, motion_id)
         response = await _request(client, case, path_sent, body)
+    after = await _ballot_events(sessionmaker_factory, motion_id)
     if body is None:
         assert response.request.content == b"", response.request.content
-
     _assert_matches(case, response, motion_id)
+    expected = 1 if case_id(path) in _EVENTS_ADDED else 0
+    assert after - before == expected
 
 
 @pytest.mark.parametrize(
