@@ -9,7 +9,7 @@ import { CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FormError, FormInput } from "@/components/ui/form-field";
-import { register as registerAccount } from "@/lib/auth/actions";
+import { register as registerAccount } from "@/lib/auth/client-actions";
 import { registerSchema, type RegisterInput } from "@/lib/auth/schemas";
 import { routes } from "@/lib/routes";
 import { t } from "@/lib/i18n";
@@ -43,7 +43,6 @@ export function RegisterForm() {
   async function onSubmit(values: RegisterInput) {
     setFormError(null);
     const result = await registerAccount(values);
-
     if (!result.ok) {
       setFormError(result.message);
       return;

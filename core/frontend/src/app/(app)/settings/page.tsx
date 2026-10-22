@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
-import { refreshAccess } from "@/lib/auth/actions";
+import { refreshAccess } from "@/lib/auth/client-actions";
 import { buildingLabel } from "@/lib/format";
 import { updateProfileSchema, type UpdateProfileValues } from "@/lib/schemas/settings";
 import { fill, t } from "@/lib/i18n";

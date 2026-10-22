@@ -8,7 +8,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FormError, FormInput } from "@/components/ui/form-field";
-import { login } from "@/lib/auth/actions";
+import { login } from "@/lib/auth/client-actions";
 import { safeLoginRedirect } from "@/lib/auth/redirect";
 import { loginSchema, type LoginInput } from "@/lib/auth/schemas";
 import { t } from "@/lib/i18n";
@@ -48,7 +48,6 @@ export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) 
   async function onSubmit(values: LoginInput) {
     setFormError(null);
     const result = await login(values);
-
     if (!result.ok) {
       setFormError(result.message);
       return;
