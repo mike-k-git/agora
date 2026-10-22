@@ -37,6 +37,7 @@ class CoreClass(enum.StrEnum):
     CANCELLED = "cancelled"
     OPERATOR = "operator"
     REJECTED = "rejected"
+    RECONCILE = "reconcile"
 
 
 class Request(_Strict):

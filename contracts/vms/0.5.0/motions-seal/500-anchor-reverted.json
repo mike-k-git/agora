@@ -1,0 +1,15 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "500-anchor-reverted",
+  "state": "opened_with_a_reverting_anchor",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/seal",
+    "auth": "service"
+  },
+  "response": {
+    "status": 500,
+    "body": { "detail": "anchor transaction reverted" }
+  },
+  "core": "operator"
+}

@@ -1,0 +1,12 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "200-replayed",
+  "state": "sealed",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/seal",
+    "auth": "service"
+  },
+  "response": { "status": 200, "body": { "tx_hash": { "$match": "^[0-9a-f]{64}$" } } },
+  "core": "success"
+}

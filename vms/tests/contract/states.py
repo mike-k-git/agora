@@ -1,10 +1,12 @@
 import asyncio
 import secrets
 import uuid
-from collections.abc import AsyncGenerator, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Callable, Mapping
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import PurePosixPath
 from typing import NoReturn, cast
 
@@ -14,7 +16,7 @@ from eth_account.signers.local import LocalAccount
 from fastapi import status
 from httpx import AsyncClient
 from pydantic import JsonValue
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
@@ -23,7 +25,14 @@ from web3.types import TxReceipt
 from app import chain as real_chain
 from app.config import settings
 from app.main import app
-from app.models import Motion, MotionStatus, RosterCommitment, RosterEntry
+from app.models import (
+    Decision,
+    Motion,
+    MotionStatus,
+    Outcome,
+    RosterCommitment,
+    RosterEntry,
+)
 from app.schemas import RosterRow
 from tests.conftest import MakeMotion, MakeTombstone, commit_stub
 from tests.contract.loader import auth_headers
@@ -66,6 +75,26 @@ async def _cancel(ctx: Ctx) -> None:
         headers=auth_headers(Auth.SERVICE),
     )
     assert response.status_code == status.HTTP_204_NO_CONTENT
+
+
+async def _seal(ctx: Ctx) -> None:
+    response = await ctx.client.post(
+        f"/motions/{ctx.motion_id}/seal",
+        headers=auth_headers(Auth.SERVICE),
+    )
+    assert response.status_code == status.HTTP_200_OK
+
+
+def _after_open(
+    state: Callable[[Ctx], AbstractAsyncContextManager[None]],
+) -> Callable[[Ctx], AbstractAsyncContextManager[None]]:
+    @asynccontextmanager
+    async def composed(ctx: Ctx) -> AsyncGenerator[None]:
+        await _open(ctx, ctx.open_body)
+        async with state(ctx):
+            yield
+
+    return composed
 
 
 @asynccontextmanager
@@ -368,6 +397,157 @@ async def anchoring_after_insufficient_funds(ctx: Ctx) -> AsyncGenerator[None]:
     yield
 
 
+@asynccontextmanager
+async def sealed(ctx: Ctx) -> AsyncGenerator[None]:
+    await _open(ctx, ctx.open_body)
+    await _seal(ctx)
+    yield
+
+
+opened_with_a_reverting_anchor = _after_open(anchor_reverts)
+opened_with_a_drained_wallet = _after_open(wallet_drained)
+opened_with_a_failing_broadcast = _after_open(broadcast_fails)
+
+_SECOND_CO_OWNER = uuid.UUID("f55b38da-ed80-41f9-9cc1-97def1b88987")
+_SINGLE_UNIT = uuid.UUID("899c4aeb-0d43-45a0-8425-b21ed5ab57c8")
+
+
+@asynccontextmanager
+async def roster_edited_after_open(ctx: Ctx) -> AsyncGenerator[None]:
+    await _open(ctx, ctx.open_body)
+    async with ctx.sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            update(RosterEntry)
+            .where(
+                RosterEntry.motion_id == ctx.motion_id,
+                RosterEntry.unit_id == _SINGLE_UNIT,
+            )
+            .values(weight=Decimal("2.000"))
+        )
+        await editor.commit()
+    yield
+
+
+@asynccontextmanager
+async def co_owner_weights_disagree(ctx: Ctx) -> AsyncGenerator[None]:
+    await _open(ctx, ctx.open_body)
+    async with ctx.sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            update(RosterEntry)
+            .where(
+                RosterEntry.motion_id == ctx.motion_id,
+                RosterEntry.user_id == _SECOND_CO_OWNER,
+            )
+            .values(weight=Decimal("2.000"))
+        )
+        await editor.commit()
+    yield
+
+
+@asynccontextmanager
+async def another_decision_on_chain(ctx: Ctx) -> AsyncGenerator[None]:
+    await _open(ctx, ctx.open_body)
+    _ = await real_chain.commit(
+        ctx.chain,
+        ctx.contract,
+        ctx.motion_id,
+        real_chain.Kind.SEALED_ROOT,
+        secrets.token_bytes(32),
+        settings.anchor_wallet_private_key,
+        settings.chain_id,
+        nonce_lock=cast(asyncio.Lock, app.state.nonce_lock),
+    )
+    yield
+
+
+@asynccontextmanager
+async def decision_row_with_another_digest(ctx: Ctx) -> AsyncGenerator[None]:
+    await _open(ctx, ctx.open_body)
+    real_commit: real_chain.Commit = real_chain.commit
+
+    @commit_stub
+    async def anchor_then_lose_the_race(
+        w3: AsyncWeb3[AsyncHTTPProvider],
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: real_chain.Kind,
+        value: bytes,
+        key: str,
+        chain_id: int,
+        *,
+        nonce_lock: asyncio.Lock,
+    ) -> TxReceipt:
+        receipt = await real_commit(
+            w3,
+            contract,
+            motion_id,
+            kind,
+            value,
+            key,
+            chain_id,
+            nonce_lock=nonce_lock,
+        )
+        roster_commitment_id = await ctx.db_session.scalar(
+            select(RosterCommitment.id).where(RosterCommitment.motion_id == motion_id)
+        )
+        ctx.db_session.add(
+            Decision(
+                motion_id=motion_id,
+                roster_commitment_id=roster_commitment_id,
+                outcome=Outcome.passed,
+                tally_yes=Decimal("12"),
+                tally_no=Decimal("31"),
+                quorum_met=True,
+                sealed_root=sha256(b"").digest().hex(),
+                anchored_tx=receipt["transactionHash"].hex(),
+                sealed_at=datetime.now(UTC),
+                signature="",
+                preimage_version=1,
+            )
+        )
+        _ = await ctx.db_session.execute(
+            update(Motion)
+            .where(Motion.id == motion_id)
+            .values(motion_status=MotionStatus.sealed)
+        )
+        await ctx.db_session.commit()
+        return receipt
+
+    ctx.monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
+    yield
+
+
+@asynccontextmanager
+async def roster_anchor_unreadable(ctx: Ctx) -> AsyncGenerator[None]:
+    await _open(ctx, ctx.open_body)
+
+    async def unavailable_chain(*args: object, **kwargs: object) -> NoReturn:
+        _ = args
+        _ = kwargs
+        raise real_chain.ChainUnavailableError("roster anchor unreadable")
+
+    ctx.monkeypatch.setattr(real_chain, "read_roster_anchor", unavailable_chain)
+    yield
+
+
+@asynccontextmanager
+async def roster_commitment_not_on_chain(ctx: Ctx) -> AsyncGenerator[None]:
+    _ = await ctx.make_motion(id=ctx.motion_id)
+    async with ctx.sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            insert(RosterCommitment).values(
+                id=uuid.uuid4(),
+                motion_id=ctx.motion_id,
+                merkle_root=secrets.token_hex(32),
+                signature=secrets.token_hex(32),
+                anchored_tx=secrets.token_hex(32),
+                preimage_version=1,
+            )
+        )
+        await editor.commit()
+    yield
+
+
 STATES = {
     "new_motion": new_motion,
     "opened_with_the_same_body": opened_with_the_same_body,
@@ -390,4 +570,14 @@ STATES = {
     "opened": opened,
     "sealing": sealing,
     "anchoring_after_insufficient_funds": anchoring_after_insufficient_funds,
+    "sealed": sealed,
+    "opened_with_a_reverting_anchor": opened_with_a_reverting_anchor,
+    "opened_with_a_drained_wallet": opened_with_a_drained_wallet,
+    "opened_with_a_failing_broadcast": opened_with_a_failing_broadcast,
+    "roster_edited_after_open": roster_edited_after_open,
+    "co_owner_weights_disagree": co_owner_weights_disagree,
+    "another_decision_on_chain": another_decision_on_chain,
+    "decision_row_with_another_digest": decision_row_with_another_digest,
+    "roster_anchor_unreadable": roster_anchor_unreadable,
+    "roster_commitment_not_on_chain": roster_commitment_not_on_chain,
 }
