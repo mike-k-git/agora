@@ -27,6 +27,7 @@ from tests.contract.loader import (
     auth_headers,
     case_files,
     case_id,
+    expected_body,
     load_case,
     open_body,
     resolve_body,
@@ -139,13 +140,13 @@ def make_ctx(
     return _make
 
 
-def _assert_matches(case: Case, response: Response):
+def _assert_matches(case: Case, response: Response, motion_id: uuid.UUID):
     assert response.status_code == case.response.status, response.text
     if case.response.body is None:
         assert response.content == b"", response.text
     else:
         found = mismatch(
-            case.response.body,
+            expected_body(case.response.body, motion_id),
             _RESPONSE_BODY.validate_json(response.content),
         )
         assert found is None, f"mismatch at {found}: {response.text}"
@@ -184,7 +185,7 @@ async def test_case(
     if body is None:
         assert response.request.content == b"", response.request.content
 
-    _assert_matches(case, response)
+    _assert_matches(case, response, motion_id)
 
 
 @pytest.mark.parametrize(
@@ -204,7 +205,7 @@ async def test_409_sealing_holds_for_status(
         with_motion_id(case.request.path, motion_id),
         headers=auth_headers(case.request.auth),
     )
-    _assert_matches(case, response)
+    _assert_matches(case, response, motion_id)
 
 
 async def test_open_retry_that_returns_200_after_an_older_anchor_reaches_the_chain(
@@ -295,7 +296,7 @@ async def test_a_lock_before_the_sealing_transition_keeps_open(
     path = with_motion_id(case.request.path, motion_id)
     async with STATES[case.state](make_ctx(motion_id, request_path=path)):
         response = await _request(client, case, path)
-    _assert_matches(case, response)
+    _assert_matches(case, response, motion_id)
     assert await _status(sessionmaker_factory, motion_id) == MotionStatus.open
     assert await _decision(sessionmaker_factory, motion_id) is None
 
@@ -370,7 +371,7 @@ async def test_a_replayed_seal_keeps_the_decision(
     async with STATES[case.state](make_ctx(motion_id, request_path=path)):
         before = await _decision(sessionmaker_factory, motion_id)
         response = await _request(client, case, path)
-    _assert_matches(case, response)
+    _assert_matches(case, response, motion_id)
     assert before is not None
     assert await _decision(sessionmaker_factory, motion_id) == before
     assert response.json()["tx_hash"] == before[7]

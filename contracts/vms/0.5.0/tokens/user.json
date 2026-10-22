@@ -1,0 +1,11 @@
+{
+  "$schema": "../token.schema.json",
+  "header": { "alg": "ES256", "typ": "voting-user+jwt" },
+  "claims": {
+    "iss": "core",
+    "aud": "cast-withdraw",
+    "sub": "461a84f2-0b04-4ef1-8ecb-1978df7e911a",
+    "exp": "+300s",
+    "iat": "+0s"
+  }
+}
