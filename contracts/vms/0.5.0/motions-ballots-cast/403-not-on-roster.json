@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "403-not-on-roster",
+  "state": "opened",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/ballots",
+    "auth": "user-not-on-roster",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 403, "body": { "detail": "voter is not authorized" } },
+  "core": "operator"
+}

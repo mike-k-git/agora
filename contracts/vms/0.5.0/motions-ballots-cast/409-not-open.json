@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "409-not-open",
+  "state": "sealing",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/ballots",
+    "auth": "user",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 409, "body": { "detail": "motion is not open" } },
+  "core": "rejected"
+}

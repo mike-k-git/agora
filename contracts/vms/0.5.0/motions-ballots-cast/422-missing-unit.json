@@ -1,0 +1,25 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "422-missing-unit",
+  "state": "opened",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/ballots",
+    "auth": "user",
+    "body": { "choice": "yes" }
+  },
+  "response": {
+    "status": 422,
+    "body": {
+      "detail": [
+        {
+          "type": "missing",
+          "loc": ["body", "unit_id"],
+          "msg": "Field required",
+          "input": { "choice": "yes" }
+        }
+      ]
+    }
+  },
+  "core": "operator"
+}

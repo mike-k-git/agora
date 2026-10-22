@@ -1,0 +1,13 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "401-invalid-token",
+  "state": "new_motion",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/ballots",
+    "auth": "user-unknown-key",
+    "body": { "$ref": "request.json" }
+  },
+  "response": { "status": 401, "body": { "detail": "invalid_token" } },
+  "core": "fresh-token"
+}
