@@ -23,7 +23,9 @@ export function SignOutButton() {
   async function onSignOut() {
     setPending(true);
     const result = await logout();
-    // Refused before it reached the app (nginx's 429): still signed in, so stay.
+    // Refused or failed: stay. After nginx's 429 the user is surely still
+    // signed in; after a lost response, logout may already have revoked the
+    // session in Core, so staying is a best guess.
     if (!result.ok) {
       setPending(false);
       return;
