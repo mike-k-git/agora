@@ -78,7 +78,7 @@ async function openFixture(fixture: Fixture, existing?: Awaited<ReturnType<typeo
   const unitId = randomUUID();
   await fixture.database.prisma.unit.create({ data: { id: unitId, organizationId: item.organizationId, number: "J1" } });
   await fixture.database.prisma.membership.create({ data: { id: randomUUID(), userId: item.userId, organizationId: item.organizationId, unitId, type: "OWNER" } });
-  await fixture.database.prisma.motion.update({ where: { id: item.motionId }, data: { voteType: "OWNER_VOTING", passingThreshold: "0.5000", quorumThreshold: "0.5000" } });
+  await fixture.database.prisma.motion.update({ where: { id: item.motionId }, data: { voteType: "OWNER_VOTING", passingThreshold: "0.5000", quorumThreshold: "0.5000", closesAt: new Date(Date.now() + 3_600_000) } });
   await createMotionsRepository(fixture.database.prisma).freezeRosterAndEnqueueOpen({ motionId: item.motionId, frozenAt: new Date() });
   const delivery = createMotionDeliveryRepository(fixture.database.prisma);
   const [claim] = await delivery.claimPending(1, 120);
@@ -88,6 +88,24 @@ async function openFixture(fixture: Fixture, existing?: Awaited<ReturnType<typeo
 }
 
 const code = (expected: string) => (error: unknown) => getPostgresErrorCode(error) === expected;
+
+// Historical journal-upgrade fixtures must not run today's generated command
+// client/outbox against a schema from before their columns/tables existed.
+async function legacyOpenFixture(pool: Pool, existing?: Awaited<ReturnType<typeof seed>>) {
+  const item = existing ?? await seed(pool, "PUBLISHED");
+  const unitId=randomUUID(), rosterUnitId=randomUUID(), commandId=randomUUID();
+  const client=await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("INSERT INTO units(id,organization_id,number) VALUES ($1,$2,'Legacy')",[unitId,item.organizationId]);
+    await client.query("INSERT INTO motion_roster_snapshots(motion_id,organization_id,passing_threshold,quorum_basis,quorum_threshold,frozen_at) VALUES ($1,$2,0.5,'headcount',0.5,clock_timestamp())",[item.motionId,item.organizationId]);
+    await client.query("INSERT INTO motion_roster_units(id,motion_id,unit_id,weight) VALUES ($1,$2,$3,1)",[rosterUnitId,item.motionId,unitId]);
+    await client.query("INSERT INTO motion_roster_authorizations(id,roster_unit_id,user_id) VALUES ($1,$2,$3)",[randomUUID(),rosterUnitId,item.userId]);
+    await client.query("INSERT INTO motion_commands(id,motion_id,type,created_at) VALUES ($1,$2,'open',clock_timestamp())",[commandId,item.motionId]);
+    await client.query("COMMIT");
+  } finally {await client.query("ROLLBACK");client.release();}
+  return {...item,commandId};
+}
 
 test("journal records actual changes, NULL history and one database timestamp without creation/no-op rows", async () => {
   await withDatabase(async ({ pool }) => {
@@ -315,16 +333,20 @@ test("journal migration preserves legacy rows and creates no synthetic transitio
     const { motionId, userId } = legacy;
     const laterFreeze = await seed(pool, "PUBLISHED");
     await pool.query("UPDATE motions SET cancel_reason = 'Legacy intent', cancelled_by_user_id = $2 WHERE id = $1", [motionId, userId]);
-    const opened = await openFixture({ pool, database }, legacy);
+    const opened = await legacyOpenFixture(pool, legacy);
     const before = (await pool.query("SELECT row_to_json(motions) AS row FROM motions WHERE id = $1", [motionId])).rows[0].row;
-    const commandBefore = await database.prisma.motionCommand.findUniqueOrThrow({ where: { id: opened.claim.commandId } });
+    const commandBefore = (await pool.query("SELECT row_to_json(motion_commands) AS row FROM motion_commands WHERE id=$1",[opened.commandId])).rows[0].row;
     const snapshotBefore = await database.prisma.motionRosterSnapshot.findUniqueOrThrow({ where: { motionId } });
     await pool.query(await readFile(journalPath, "utf8"));
     assert.deepEqual((await pool.query("SELECT row_to_json(motions) AS row FROM motions WHERE id = $1", [motionId])).rows[0].row, before);
-    assert.deepEqual(await database.prisma.motionCommand.findUniqueOrThrow({ where: { id: opened.claim.commandId } }), commandBefore);
+    assert.deepEqual((await pool.query("SELECT row_to_json(motion_commands) AS row FROM motion_commands WHERE id=$1",[opened.commandId])).rows[0].row, commandBefore);
     assert.deepEqual(await database.prisma.motionRosterSnapshot.findUniqueOrThrow({ where: { motionId } }), snapshotBefore);
     assert.deepEqual(await events(pool, motionId), []);
-    assert.equal((await opened.delivery.applyResult(opened.claim, { kind: "cancelled", errorCode: "motion_cancelled" }, 1)).applied, true);
+    // Only now upgrade to the current completion schema and run current code.
+    await pool.query(await readFile(resolve(migrationsRoot,"20261022160000_open_confirmation_and_operator_cancel/migration.sql"),"utf8"));
+    const delivery=createMotionDeliveryRepository(database.prisma);
+    const [claim]=await delivery.claimPending(1,120);assert.ok(claim);await delivery.beginDispatch(claim);
+    assert.equal((await delivery.applyResult(claim, { kind: "cancelled", errorCode: "motion_cancelled" }, 1)).applied, true);
     const cancelled = await database.prisma.motion.findUniqueOrThrow({ where: { id: motionId } });
     assert.equal(cancelled.cancelReason, "Legacy intent"); assert.equal(cancelled.cancelledByUserId, userId); assert.equal(cancelled.cancelledAt, null);
     const afterInstall = await openFixture({ pool, database }, laterFreeze);
@@ -432,7 +454,7 @@ test("new history cannot reference a draft and failed writes leave it deletable"
 
 test("legacy invalid draft history is preserved and still restricts deletion and extension", async () => {
   await withDatabase(async (fixture) => {
-    const { motionId, userId, organizationId } = await openFixture(fixture);
+    const { motionId, userId, organizationId } = await legacyOpenFixture(fixture.pool);
     // Before #170 this invalid legacy state was possible. Keep it as evidence,
     // rather than silently deleting history or rewriting its status on upgrade.
     await fixture.pool.query("UPDATE motions SET status = 'DRAFT' WHERE id = $1", [motionId]);

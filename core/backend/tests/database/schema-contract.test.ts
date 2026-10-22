@@ -80,7 +80,9 @@ const expectedColumnSpecs: Record<string, string> = {
     "id:uuid motion_id:uuid type:motion_command_type " +
     "status:motion_command_status next_attempt_at:timestamptz attempt_count:int4 " +
     "last_error_code:varchar created_at:timestamptz completed_at:timestamptz " +
-    "lease_token:uuid lease_expires_at:timestamptz provider_tx_hash:varchar",
+    "lease_token:uuid lease_expires_at:timestamptz provider_tx_hash:varchar first_confirmed_at:timestamptz first_confirmation_timely:bool",
+  motion_cancellation_requests:
+    "id:uuid motion_id:uuid expected_fence:varchar reason_code:varchar actor_uid:int4 actor_gid:int4 route:varchar created_at:timestamptz",
   motion_roster_authorizations: "id:uuid roster_unit_id:uuid user_id:uuid",
   motion_roster_snapshots:
     "motion_id:uuid organization_id:uuid passing_threshold:numeric " +
@@ -181,6 +183,13 @@ const requiredColumns = new Set([
   "motion_commands.next_attempt_at",
   "motion_commands.attempt_count",
   "motion_commands.created_at",
+  "motion_cancellation_requests.motion_id",
+  "motion_cancellation_requests.expected_fence",
+  "motion_cancellation_requests.reason_code",
+  "motion_cancellation_requests.actor_uid",
+  "motion_cancellation_requests.actor_gid",
+  "motion_cancellation_requests.route",
+  "motion_cancellation_requests.created_at",
   "motion_roster_authorizations.roster_unit_id",
   "motion_roster_authorizations.user_id",
   "motion_roster_snapshots.organization_id",
@@ -211,6 +220,7 @@ const expectedColumnDefaults: Record<string, string> = {
   "motion_commands.status": "'pending'::motion_command_status",
   "motion_commands.next_attempt_at": "CURRENT_TIMESTAMP",
   "motion_commands.attempt_count": "0",
+  "motion_cancellation_requests.created_at": "clock_timestamp()",
   "motion_status_transitions.id": "nextval('motion_status_transitions_id_seq'::regclass)",
   "organization_requests.status": "'PENDING'::organization_request_status",
 };
@@ -271,6 +281,9 @@ test("migration matches the approved tables, columns, keys, and types", async ()
         "delivery_recovery_requests.action": 32,
         "delivery_recovery_requests.reason_code": 64,
         "delivery_recovery_requests.previous_status": 16,
+        "motion_cancellation_requests.expected_fence": 64,
+        "motion_cancellation_requests.reason_code": 64,
+        "motion_cancellation_requests.route": 16,
       };
       assert.equal(column.characterMaximumLength, recoveryLengths[columnKey] ?? 255);
     }
@@ -432,6 +445,8 @@ test("migration defines the approved foreign-key relationships", async () => {
       memberships_user_id_fkey:
         "FOREIGN KEY (user_id) REFERENCES users(id)",
       motion_commands_motion_id_fkey:
+        "FOREIGN KEY (motion_id) REFERENCES motions(id)",
+      motion_cancellation_requests_motion_id_fkey:
         "FOREIGN KEY (motion_id) REFERENCES motions(id)",
       motion_roster_authorizations_roster_unit_id_fkey:
         "FOREIGN KEY (roster_unit_id) REFERENCES motion_roster_units(id)",

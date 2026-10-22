@@ -27,7 +27,7 @@ async function withFixture(callback: (fixture: Fixture) => Promise<void>): Promi
     await database.prisma.organization.create({ data: { id: organizationId, name: "OPEN delivery" } });
     await database.prisma.unit.create({ data: { id: unitId, organizationId, number: "1A" } });
     await database.prisma.membership.create({ data: { id: randomUUID(), userId, organizationId, unitId, type: "OWNER", validFrom: null } });
-    await database.prisma.motion.create({ data: { id: motionId, organizationId, status: "PUBLISHED", voteType: "OWNER_VOTING", passingThreshold: "0.5000", quorumThreshold: "0.5000" } });
+    await database.prisma.motion.create({ data: { id: motionId, organizationId, status: "PUBLISHED", voteType: "OWNER_VOTING", passingThreshold: "0.5000", quorumThreshold: "0.5000", closesAt: new Date(Date.now() + 3_600_000) } });
     await createMotionsRepository(database.prisma).freezeRosterAndEnqueueOpen({ motionId, frozenAt: new Date("2026-08-01T12:00:00.000Z") });
     const commandId = (await database.prisma.motionCommand.findFirstOrThrow({ where: { motionId, type: "OPEN" } })).id;
     await callback({ database, motionId, commandId, userId, organizationId, unitId });

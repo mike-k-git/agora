@@ -359,6 +359,7 @@ model Motion {
   createdClauses    Clause[]                 @relation("ClauseCreatedByMotion")
   rosterSnapshot    MotionRosterSnapshot?
   commands          MotionCommand[]
+  operatorCancellation MotionCancellationRequest?
   statusTransitions MotionStatusTransition[]
 
   @@map("motions")
@@ -428,6 +429,8 @@ model MotionCommand {
   createdAt     DateTime            @map("created_at") @db.Timestamptz(6)
   completedAt   DateTime?           @map("completed_at") @db.Timestamptz(6)
   providerTxHash String?            @map("provider_tx_hash") @db.VarChar(255)
+  firstConfirmedAt DateTime?        @map("first_confirmed_at") @db.Timestamptz(6)
+  firstConfirmationTimely Boolean?  @map("first_confirmation_timely")
   leaseToken    String?             @map("lease_token") @db.Uuid
   leaseExpiresAt DateTime?          @map("lease_expires_at") @db.Timestamptz(6)
   motion        Motion              @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_commands_motion_id_fkey")
@@ -476,6 +479,20 @@ model DeliveryRecoveryRequest {
   @@index([motionCommandId, createdAt], map: "delivery_recovery_requests_motion_created_idx")
   @@index([erasureEventId, createdAt], map: "delivery_recovery_requests_erasure_created_idx")
   @@map("delivery_recovery_requests")
+}
+
+model MotionCancellationRequest {
+  id String @id @db.Uuid
+  motionId String @unique(map: "motion_cancellation_requests_motion_id_key") @map("motion_id") @db.Uuid
+  expectedFence String @map("expected_fence") @db.VarChar(64)
+  reasonCode String @map("reason_code") @db.VarChar(64)
+  actorUid Int @map("actor_uid")
+  actorGid Int @map("actor_gid")
+  route String @db.VarChar(16)
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  motion Motion @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_cancellation_requests_motion_id_fkey")
+
+  @@map("motion_cancellation_requests")
 }
 
 model Clause {

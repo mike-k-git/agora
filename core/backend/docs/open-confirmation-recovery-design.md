@@ -1,6 +1,16 @@
 # First OPEN confirmation and never-opened recovery — #189/#192/#210
 
-**Core schema/transition proposal; VMS boundaries reviewed, not implemented.** Base: #210
+**Historical design baseline, superseded for the agreed first slice by
+[open-confirmation-first-slice.md](open-confirmation-first-slice.md).** Core adopted
+the clock/E3, two-column starting direction, no-dispatch abort and linkage on
+[22 October](https://github.com/mike-k-git/agora/pull/210#issuecomment-6338218766).
+The sections below preserve the earlier broader proposal and E1–E18 review matrix;
+their pending-decision/implementation statements describe that earlier baseline,
+not the current first-slice implementation or its test results. In particular,
+condition events/discovery, a separate proof table and real-data legacy rollout
+are not part of this first slice.
+
+Original baseline: #210
 `b39ffba`, reconciled with main `1561650`. This changes no production SQL,
 Prisma representation, DTO, dispatch, completion, CLI or runtime registration.
 It does not make the current delivery path safe to activate under the new policy.

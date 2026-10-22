@@ -4,16 +4,13 @@ Status: Core-internal candidate, not runtime activation. `index.ts`, `buildApp`,
 environment/Compose settings and the VMS contract are unchanged. The service is
 disabled by default. This does not close #189 or imply browser acceptance.
 
-Reconciled with main `1561650`. The [confirmation/recovery design](open-confirmation-recovery-design.md)
-now separates current preparation behavior from the pending #192/#223 policy.
-It proposes immutable confirmation/admission evidence, restart discovery and
-audited cancellation fences, with E1–E18 planned regressions. No proof/condition/
-intent schema or late-OPEN completion change is implemented by those documents.
-The [21 October VMS review](https://github.com/mike-k-git/agora/pull/210#pullrequestreview-5606223966)
-accepts the logical confirmation sample/E3, conditional local abort for proven
-never-dispatched preparation, and exact-response post-close recovery predicates.
-Core schema/provenance/dispatch fences and implementation acceptance remain open;
-these are no longer unanswered provider questions. Runtime behavior is unchanged.
+Reconciled with main `f0041bd`. The
+[first confirmation/cancellation slice](open-confirmation-first-slice.md) now adds
+write-once DB-clock confirmation and audited operator cancellation under the
+[22 October decision](https://github.com/mike-k-git/agora/pull/210#issuecomment-6338218766).
+It implements the first E1–E3/E9–E10/E12 scope, not condition discovery, the CANCEL
+sender or the entire historical E1–E18 design. Review and activation remain
+separate; preparation and delivery are still not started by the application.
 
 ## Candidate behavior
 
@@ -38,8 +35,9 @@ these are no longer unanswered provider questions. Runtime behavior is unchanged
   artifacts. No network I/O, status promotion, fabricated publication history,
   notifications, cancellation or result generation takes place here.
 - A queued cancellation that wins the motion lock prevents preparation. If
-  preparation wins, subsequent cancellation must use the existing durable
-  OPEN/CANCEL uncertainty rules; it cannot assume the command was not sent.
+  preparation wins, subsequent operator cancellation reinspects whether any attempt
+  ever reached dispatching. Proven no-dispatch preparation can abort locally with
+  durable dispatch inhibition; possible dispatch takes the guarded remote route.
 - Invalid rosters and bounded contention are isolated per candidate. Records
   are retried on later sweeps. Restart needs no in-memory timer reconstruction:
   discovery finds overdue, still-live motions without committed artifacts.
@@ -64,14 +62,14 @@ keeps its prior semantics, including caller-supplied time and exact replay.
   the #192/#223 direction: first confirmation at/after close retains receipt but
   produces no SEAL/result; explicit operator cancellation follows. Genuine
   pre-close confirmation replay is preserved. This preparation code does not
-  implement that direction and never extends `closesAt` or promises 30 usable
-  voting minutes after confirmation.
+   itself perform completion/cancellation. The linked first slice implements those
+   guards separately; neither extends `closesAt` or promises 30 usable voting minutes.
 - Before constructing/starting delivery, reassess #205 recovery timing and test
   the owner-confirmed #206 90-second request / 180-second lease profile. A caller
   timeout remains ambiguous; it does not prove non-broadcast or safe cancellation.
-- Current completion can promote PUBLISHED on success without reading closesAt;
-  its timestamp/proof/admission guards still need the linked design/implementation
-  review. Do not activate it merely because preparation tests pass.
+- Current candidate completion uses the post-lock DB acceptance sample and the
+  immutable first-confirmation pair before PUBLISHED promotion, with durable
+  cancellation suppression. Do not activate it merely because these tests pass.
   Frontend/provider/consumer and deployment failure/recovery acceptance are
   still required before activation. No shared defaults or contracts are amended
   by this candidate.
