@@ -14,21 +14,27 @@ and is not an operation.
 ```text
 0.5.0/
   README.md
-  case.schema.json        # the schema of a case file
-  token.schema.json       # the schema of a token template
-  motions-open/           # POST /motions/open
-    request.json          # the canonical request body
-    <status>-<name>.json  # one file for each case
-  account-erasures/       # PUT /internal/v1/account-erasures/{event_id}
+  case.schema.json          # the schema of a case file
+  token.schema.json         # the schema of a token template
+  motions-open/             # POST /motions/open
+    request.json            # the canonical request body
+    <status>-<name>.json    # one file for each case
+  account-erasures/         # PUT /internal/v1/account-erasures/{event_id}
     request.json
     <status>-<name>.json
-  motions-cancel/         # POST /motions/{motion_id}/cancel
-    <status>-<name>.json  # no request.json: cancel does not take a body
-  motions-seal/           # POST /motions/{motion_id}/seal
-    <status>-<name>.json  # no request.json: seal does not take a body
+  motions-cancel/           # POST /motions/{motion_id}/cancel
+    <status>-<name>.json    # no request.json: cancel does not take a body
+  motions-seal/             # POST /motions/{motion_id}/seal
+    <status>-<name>.json    # no request.json: seal does not take a body
+  motions-ballots-cast/     # POST /motions/{motion_id}/ballots
+    request.json            # the canonical cast body
+    <status>-<name>.json
+  motions-ballots-withdraw/ # DELETE /motions/{motion_id}/ballots/{unit_id}
+    <status>-<name>.json    # no request.json: a withdrawal does not take a body
   tokens/
-    service.json          # the service token template
-    erasure.json          # the erasure token template
+    service.json            # the service token template
+    erasure.json            # the erasure token template
+    user.json               # the user token template
 ```
 
 ## Case files
@@ -38,7 +44,7 @@ and is not an operation.
 | `$schema` | `"../case.schema.json"`, required, for editors and validators |
 | `case` | the file name without `.json` |
 | `state` | the provider state, in snake case |
-| `request` | `method` (`POST` or `PUT`), `path`, `auth` and an optional `body` |
+| `request` | `method` (`POST`, `PUT` or `DELETE`), `path`, `auth` and an optional `body` |
 | `response` | `status` and `body` |
 | `core` | the Core handling |
 
@@ -58,18 +64,28 @@ directories can have the same case name.
 | `service-unknown-key` | the claims of `tokens/service.json`, signed with a key that VMS does not have |
 | `erasure` | an erasure token, signed from `tokens/erasure.json` with the test erasure key |
 | `erasure-unknown-key` | the claims of `tokens/erasure.json`, signed with a key that VMS does not have |
+| `user` | a user token, signed from `tokens/user.json` with the test user key |
+| `user-unknown-key` | the claims of `tokens/user.json`, signed with a key that VMS does not have |
+| `user-not-on-roster` | the claims of `tokens/user.json` with the `sub` `4f649d2a-6a6c-400c-b9f9-bc8153c59634`, signed with the test user key. No roster of the fixtures holds that user |
+
+The test user key is `USER_PRIVATE_KEY` in `vms/tests/auth_helpers.py`. A case selects a caller
+without a roster row only through `user-not-on-roster`.
 
 ### `body` and `$ref`
 
-An `open` request and an erasure request have a body. A `cancel` request and a `seal` request
-do not have one. A case without a request body omits `body`. A request `"body": null` fails the
-VMS loader, because a response `"body": null` means zero bytes. The VMS provider tests send zero
-bytes for a request without a body. They do not send `{}` or a JSON `null`.
+An `open` request, an `erasure` request and a `cast` request have a body. A `cancel` request, a
+`seal` request and a `withdraw` request do not have one. A case without a request body omits `body`.
+A request `"body": null` fails the VMS loader, because a response `"body": null` means zero
+bytes. The VMS provider tests send zero bytes for a request without a body. They do not
+send `{}` or a JSON `null`.
 
 A request body is an object. `{"$ref": "request.json"}` takes the body from `request.json` in the
 directory of the case. Every other top-level key of the case body replaces the key of the same
 name. The override is shallow. A `roster` key replaces the whole roster, as in the `open` 422
 cases.
+
+A case body without `$ref` is the whole request body. `422-missing-unit` of
+`motions-ballots-cast` uses that form, because an override cannot remove a key.
 
 ### The motion id
 
@@ -82,11 +98,14 @@ Core consumer tests keep the literal id and compare the path exactly.
 | `motions-open/` | the body key `id`. The path does not hold a motion id |
 | `motions-cancel/` | the literal in the path. The case does not have a body |
 | `motions-seal/` | the literal in the path. The case does not have a body |
+| `motions-ballots-cast/` | the literal in the path and in the top-level `motion_id` of the response body |
+| `motions-ballots-withdraw/` | the literal in the path. The case does not have a body |
 | `account-erasures/` | the case does not hold one. The path holds the event id |
 
 The literal is `b032b3e2-5ed0-4875-9b39-4fea2fa5c86e`, the `id` of `motions-open/request.json`.
-The provider tests replace only that literal in a path. A case therefore does not use `id` as a key
-for another purpose. It also does not use the literal for another value.
+The provider tests replace that literal only in a path and in the top-level `motion_id` of a
+response body. A case therefore does not use `id` as a key for another purpose. It also does not
+use the literal for another value.
 
 ### The event id
 
@@ -95,6 +114,14 @@ The path of every erasure case contains the same lowercase UUID
 keep it, because each test starts with an empty database. The erasure does not write to the chain.
 The provider states read the event id from the path and the subject from the body. A Core consumer
 test compares the path exactly, as the `open` test does.
+
+### The unit id
+
+The path of a withdraw case holds a unit id after the motion id. In every withdraw case except
+`403-other-unit`, it is `674d9051-de44-48a2-970d-b76e506a4567`, the unit of the `sub` of
+`tokens/user.json`. `403-other-unit` holds `899c4aeb-0d43-45a0-8425-b21ed5ab57c8`, the unit of
+another roster user. The provider tests keep the unit id, because each state opens the motion
+with the roster of `motions-open/request.json`. A cast case holds the unit id in its body.
 
 ## Response comparison
 
@@ -110,6 +137,11 @@ A leaf `{"$match": "<regex>"}` compares a string with a full regex match. It sta
 that changes from run to run, such as `tx_hash`. A pattern uses only the syntax that Python `re`
 and JavaScript `RegExp` share. Write `[0-9]`, not `\d`. Python `\d` also matches non-ASCII digits.
 The match covers the whole string, as `re.fullmatch` does.
+
+A cast response holds `motion_id`. A Core consumer test compares the literal motion id exactly.
+A VMS provider test first replaces the literal in the top-level `motion_id` of the expected body
+with the motion id of the case. It does not replace any other value. A response for another
+motion therefore fails.
 
 `"body": null` means that the response has no bytes. Only a 204 case uses it. It is not a JSON
 `null`. The VMS provider tests compare the content with empty bytes and do not parse it. A 422
@@ -128,25 +160,27 @@ A case with an unknown state fails the VMS tests. A registered state without a c
 
 `core` names the Core handling that Core approved. Contract v2 (#132) covers `open`, with the cancel
 rule of #132 comment 5974310789. #145 covers the erasure. #211 comment 6248504099 covers `cancel`.
-\#212 comment 6248507228 covers `seal`. VMS checks only that the value is valid. The Core consumer
-tests assert the handling.
+\#212 comment 6248507228 covers `seal`. #213 comment 6249442236 covers cast and withdraw. VMS
+checks only that the value is valid. The Core consumer tests assert the handling.
 
 | Value | Core handling |
 | --- | --- |
-| `success` | Core records the delivery of the command or event |
-| `retry` | Core delivers the command or event again later |
+| `success` | Core records the delivery of the command or event. For a voter action, Core reports the result to the voter and does not store the ballot |
+| `retry` | Core delivers the command or event again later. For a voter action, the voter can send the action again, and Core then repeats every check and signs a new token. Core does not send the action again by itself. `fresh-token` is the only automatic resend of a voter action |
 | `retry-or-cancel` | Core may retry, or cancel at once when no older `open` attempt is unresolved. This request did not broadcast, but an older attempt can still reach the chain |
 | `conflict` | Core stops the command, because VMS stores the motion with other data |
 | `cancelled` | Core records `CANCELLED_BY_ADMIN` and does not retry |
-| `operator` | Core stops the automatic delivery of this command or event until an operator acts. For the erasure, the stop covers one event |
-| `rejected` | Core stops this attempt of the command and reads the state of the motion. The value ends the attempt. It does not end the motion or record a delivery |
+| `operator` | Core stops the automatic delivery of this command or event until an operator acts. For the erasure, the stop covers one event. For a voter action, Core ends the action, checks the account and the authorization again, and does not block the motion. An operator inspects a mismatch that stays. A 403 can follow an erasure after the check of Core, so it does not prove that the rosters differ. Core does not show the voter which 403 detail VMS returned |
+| `rejected` | Core stops this attempt of the command or voter action and reads the state of the motion. The value ends the attempt. It does not end the motion or record a delivery. Core does not send the ballot again |
 | `reconcile` | Core stops the delivery of this command and reads the state of the motion. Core then handles the state that it reads. The value does not open the voting again |
+| `fresh-token` | Core checks the account, the unit authorization, the confirmed `open` and the deadline again. Core then signs one new user token for the same user, motion, unit and action, and sends the action once more. A second 401 or a failed check ends the action. The value does not move the close of the motion |
 
-A value describes one command or one event. The order of several commands follows contract v2,
-section 2. For `open`, `retry` means that Core retries until VMS returns a `success` or `cancelled`
-response. Core sends `cancel` only after that. An `open` attempt is unresolved after a timeout, a
-connection failure or `503 anchoring did not complete`, until a later `open` returns a `success` or
-`cancelled` response. For `seal`, `retry` does not allow `cancel`.
+A value describes one command, one event or one voter action. The order of several commands follows
+contract v2, section 2. For `open`, `retry` means that Core retries until VMS returns a `success`
+or `cancelled` response. Core sends `cancel` only after a `success`. After `cancelled`, Core does
+not send `cancel`. An `open` attempt is unresolved after a timeout, a connection failure or
+`503 anchoring did not complete`, until a later `open` returns a `success` or `cancelled` response.
+For `seal`, `retry` does not allow `cancel`.
 
 ### Corrections to contract v2
 
@@ -162,13 +196,23 @@ hash and does not read the chain.
 
 ## Token templates
 
-`tokens/service.json` and `tokens/erasure.json` contain the header and the claims of each
-token. A template does not contain a signed token, because a signed token expires. `exp` is
-relative. `+240s` means 240 s after the signing time. Each side signs the template at test time
-with its own test key.
+`tokens/service.json`, `tokens/erasure.json` and `tokens/user.json` contain the header and the
+claims of each token. A template does not contain a signed token, because a signed token expires.
+`exp` and `iat` are relative to the signing time. `+240s` means 240 s after the signing time, and
+`+0s` is the signing time. Each side signs the template at test time with its own test key.
 
 The `auth` value of a case selects the template. The erasure template omits `iat`. Core's signer
-may send it, and VMS accepts it.
+may send it, and VMS accepts it. The user template holds `iat`, because VMS requires `iat` in a
+user token and rejects an `exp` more than 300 s after it.
+
+The `sub` of `tokens/user.json` is `461a84f2-0b04-4ef1-8ecb-1978df7e911a`, a co-owner of unit
+`674d9051-de44-48a2-970d-b76e506a4567` in `motions-open/request.json`. The other co-owner,
+`f55b38da-ed80-41f9-9cc1-97def1b88987`, casts the earlier ballot in the states of
+`201-changed-choice`, `200-same-choice`, `204-withdrawn` and `204-withdrawn-again`.
+
+Both sides take `iat` and `exp` from one `now`, rounded down to whole Unix seconds. Core's
+signer shortens `exp` when the close of the motion is less than 330 s away. The fixtures do not
+cover a shortened `exp`. #161 tests the tokens of the last 30 s before the close in VMS.
 
 ## Version
 
