@@ -7,7 +7,7 @@ import pytest
 from jwt.exceptions import InvalidSignatureError
 from pydantic import JsonValue, ValidationError
 
-from app.auth import verify_token
+from app.auth import Claims, verify_token
 from tests.auth_helpers import ERASURE_PRIVATE_KEY, SERVICE_PRIVATE_KEY, public_key
 from tests.contract.loader import (
     auth_headers,
@@ -44,6 +44,18 @@ def _case(request: dict[str, JsonValue]) -> dict[str, JsonValue]:
         "response": {"status": 204, "body": None},
         "core": "success",
     }
+
+
+def _claims(auth: Auth, name: str, private_pem: str) -> Claims:
+    template = load_token(name)
+    token = auth_headers(auth)["Authorization"].removeprefix("Bearer ")
+    return verify_token(
+        token,
+        public_key(private_pem),
+        audience=template.claims.aud,
+        issuer=template.claims.iss,
+        typ=template.header.typ,
+    )
 
 
 @pytest.mark.parametrize("path", CASE_FILES, ids=[case_id(p) for p in CASE_FILES])
@@ -123,59 +135,25 @@ def test_resolve_body_of_204_erased_does_not_hold_id():
 
 
 def test_service_auth_verifies():
+    claims = _claims(Auth.SERVICE, "service", SERVICE_PRIVATE_KEY)
     template = load_token("service")
-    token = auth_headers(Auth.SERVICE)["Authorization"].removeprefix("Bearer ")
-    claims = verify_token(
-        token,
-        public_key(SERVICE_PRIVATE_KEY),
-        audience=template.claims.aud,
-        issuer=template.claims.iss,
-        typ=template.header.typ,
-    )
     assert claims["sub"] == template.claims.sub
 
 
 def test_erasure_auth_verifies():
+    claims = _claims(Auth.ERASURE, "erasure", ERASURE_PRIVATE_KEY)
     template = load_token("erasure")
-    token = auth_headers(Auth.ERASURE)["Authorization"].removeprefix("Bearer ")
-    claims = verify_token(
-        token,
-        public_key(ERASURE_PRIVATE_KEY),
-        audience=template.claims.aud,
-        issuer=template.claims.iss,
-        typ=template.header.typ,
-    )
     assert claims["sub"] == template.claims.sub
 
 
 def test_unknown_key_service_auth_fails_to_verify():
-    template = load_token("service")
-    token = auth_headers(Auth.SERVICE_UNKNOWN_KEY)["Authorization"].removeprefix(
-        "Bearer "
-    )
     with pytest.raises(InvalidSignatureError):
-        _ = verify_token(
-            token,
-            public_key(SERVICE_PRIVATE_KEY),
-            audience=template.claims.aud,
-            issuer=template.claims.iss,
-            typ=template.header.typ,
-        )
+        _ = _claims(Auth.SERVICE_UNKNOWN_KEY, "service", SERVICE_PRIVATE_KEY)
 
 
 def test_unknown_key_erasure_auth_fails_to_verify():
-    template = load_token("erasure")
-    token = auth_headers(Auth.ERASURE_UNKNOWN_KEY)["Authorization"].removeprefix(
-        "Bearer "
-    )
     with pytest.raises(InvalidSignatureError):
-        _ = verify_token(
-            token,
-            public_key(ERASURE_PRIVATE_KEY),
-            audience=template.claims.aud,
-            issuer=template.claims.iss,
-            typ=template.header.typ,
-        )
+        _ = _claims(Auth.ERASURE_UNKNOWN_KEY, "erasure", ERASURE_PRIVATE_KEY)
 
 
 def test_none_auth_has_no_header():
