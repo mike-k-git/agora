@@ -1,7 +1,10 @@
 # Core delivery recovery: operator runbook (#165)
 
 Use this after repairing the cause of a stuck Core-to-VMS delivery. Recovery
-puts an existing job back in line for its normal worker. It sends nothing itself.
+puts an existing job back in line for its normal worker. The #210 `cancel-motion`
+action can instead complete a proven no-dispatch motion cancellation locally, or
+queue CANCEL intent. It sends nothing itself. The OPEN/CANCEL delivery workers
+remain inactive; this is not deployment or end-to-end cancellation acceptance.
 
 ## Who runs this
 
@@ -61,7 +64,49 @@ sources and does not need a possibly stale/missing `dist` build. Check the helpe
 recovery --help
 ```
 
-Help lists `list`, `inspect`, `requeue` and `replay-erasure`.
+Help lists `list`, `inspect`, `requeue`, `replay-erasure`, `inspect-motion` and
+`cancel-motion` in a release containing the #210 schema/implementation.
+
+## Cancel an expired motion where voting never opened (#210)
+
+This is not ordinary admin cancellation or an automatic cleanup. Use only the
+reviewed synthetic-data release and its new migration; no real-data legacy
+disposition is implemented. Obtain the motion UUID from the operator investigation
+(motion discovery/condition events are deferred):
+
+```sh
+MOTION_ID='paste-motion-uuid-here'
+recovery inspect-motion --id "$MOTION_ID"
+```
+
+Read `status`, `expired`, `confirmation`, `route` and `fence`. Cancellation requires
+expired PUBLISHED with no timely confirmation, conflicting admin/SEAL intent or
+unknown historical receipt. Copy the exact returned SHA-256 fence and create one
+request UUID for this decision:
+
+```sh
+recovery cancel-motion --id "$MOTION_ID" --request-id 'paste-new-request-uuid-here' \
+  --expected-fence 'paste-inspected-fence-here' --reason-code voting_never_opened
+```
+
+Preserve those exact arguments for an uncertain-reply retry. Identical replay is
+deduplicated, including concurrent calls; changed actor/reason/fence/target or
+cross-action reuse of a request ID refuses. `state_changed` means inspect again
+and reconsider the decision, not force it. The fence is never a lease token.
+
+- `route: local` completes cancellation with a NULL Core-user journal actor and
+  trusted operator execution audit. It leaves immutable admin metadata untouched.
+  No OPEN attempt may ever have dispatched; claimed workers are durably stopped.
+- `route: remote` records a pending CANCEL only, not completed cancellation. It
+  preserves OPEN receipt/history and waits for a separately implemented sender
+  with the accepted older-OPEN reconciliation safeguards. No CANCEL sender is
+  activated here. Never clear history, forge a provider acknowledgement or infer
+  safety from lease expiry/BLOCKED/401.
+
+The result contains motion/request IDs, route and `alreadyApplied`, not a result
+or provider receipt. Before completed cancellation the accepted evaluation display
+may remain "Finalising results"; after local completion it is ordinary cancelled
+with no result. See [implementation boundaries](open-confirmation-first-slice.md).
 
 ## Retry a blocked job
 

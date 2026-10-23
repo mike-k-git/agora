@@ -1,5 +1,9 @@
 # Publication migration preparation — #233 / #168
 
+The later local [publication/OPEN integration](core-publication-open-integration.md)
+composes this preparation with #210. Counts below remain the standalone `e2c3682`
+record; see that integration note for combined-tree results and remaining gates.
+
 23 October 2026. Based on #233 `176bab0`, #159 `33fc1d7`, and main
 `2dcc204`. This local preparation adds a production Prisma representation and
 versioned migration. It does **not** deploy them, register any route, enable a
@@ -44,7 +48,8 @@ of application startup, migration deployment, build or verification.
 
 1. Obtain exact-head owner review of the migration/Prisma representation. Coordinate
    the final branch with #159/#210 and any intervening migration changes. This tree
-   does not include #210's confirmation schema or claim combined acceptance.
+   at `e2c3682` did not include #210's confirmation schema or claim combined
+   acceptance. The later local integration is documented separately above.
 2. Use synthetic data only. Keep application routes and workers inactive. Inventory
    actual writers and stop writes for the migration window: new status-only
    DRAFT-to-PUBLISHED writes intentionally fail without attributed complete fanout;
