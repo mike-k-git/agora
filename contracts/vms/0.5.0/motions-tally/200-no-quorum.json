@@ -1,0 +1,35 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "200-no-quorum",
+  "state": "sealed",
+  "request": {
+    "method": "GET",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/tally",
+    "auth": "service"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "motion_id": "b032b3e2-5ed0-4875-9b39-4fea2fa5c86e",
+      "outcome": "no_quorum",
+      "tally_yes": "0.0000",
+      "tally_no": "0.0000",
+      "quorum_met": false,
+      "sealed_root": { "$match": "^[0-9a-f]{64}$" },
+      "anchored_tx": { "$match": "^[0-9a-f]{64}$" },
+      "sealed_at": {
+        "$match": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+      },
+      "signed_decision": {
+        "primitive": { "$match": "^[0-9a-f]{64}$" },
+        "signature": { "$match": "^[0-9a-f]{130}$" },
+        "preimage_version": 1
+      },
+      "roster_root": { "$match": "^[0-9a-f]{64}$" },
+      "threshold": "0.5000",
+      "quorum_basis": "headcount",
+      "quorum_threshold": "0.5000"
+    }
+  },
+  "core": "success"
+}
