@@ -20,6 +20,9 @@ WORKDIR /workspace/core/backend
 
 # Prisma generation only needs a syntactically valid URL during the build.
 RUN DATABASE_URL=postgresql://build:build@localhost:5432/build pnpm build
+# The dev superuser seed (docker-compose.dev.yml) stays out of prod. No -f: if
+# the file moves, the build fails instead of shipping it.
+RUN rm dist/commands/seed-dev-superuser.js
 
 WORKDIR /workspace
 RUN pnpm deploy --filter=@agora/core-backend --prod --legacy /prod

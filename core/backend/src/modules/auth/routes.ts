@@ -17,7 +17,7 @@ import {
   type TokenBundleResult,
 } from "./service";
 
-const emailSchema = z.string().trim().toLowerCase().email().max(255);
+export const emailSchema = z.string().trim().toLowerCase().email().max(255);
 export const passwordSchema = z.string().refine(
   (password) => {
     if (!password.isWellFormed()) {
