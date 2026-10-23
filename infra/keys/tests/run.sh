@@ -218,4 +218,19 @@ printf '#!/bin/sh\ncase " $* " in *" rand "*) exit 1 ;; esac\nexec "%s" "$@"\n' 
 chmod +x "$sb/shim/openssl"
 expect_fail "init when openssl rand fails" "could not generate random bytes" env PATH="$sb/shim:$PATH" sh "$keys_script" init
 
+# 19. check stops `make dev` before anything starts when a superuser value is
+# empty or the id is not a lowercase UUID, and accepts what init wrote
+new_case
+keys init
+if keys check; then pass "check accepts the superuser values init wrote"; else bad "check after init: $(cat "$sb/out")"; fi
+awk '/^DEV_SUPERUSER_PASSWORD=/ { print "DEV_SUPERUSER_PASSWORD="; next } { print }' \
+  "$ENV_FILE" >"$sb/env" && mv "$sb/env" "$ENV_FILE"
+expect_fail "check with an empty superuser password" "DEV_SUPERUSER_PASSWORD is empty or missing" keys check
+new_case
+keys init
+upper=$(value_of SUPERUSER_BOOTSTRAP_ID | tr a-f A-F)
+awk -v id="$upper" '/^SUPERUSER_BOOTSTRAP_ID=/ { print "SUPERUSER_BOOTSTRAP_ID=" id; next } { print }' \
+  "$ENV_FILE" >"$sb/env" && mv "$sb/env" "$ENV_FILE"
+expect_fail "check with a superuser id in capitals" "not a lowercase UUID" keys check
+
 if [ "$fails" -eq 0 ]; then echo "RESULT: all passed"; else echo "RESULT: $fails failed" >&2; exit 1; fi

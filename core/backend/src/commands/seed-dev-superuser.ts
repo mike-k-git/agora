@@ -27,6 +27,12 @@ async function main(): Promise<number> {
       await createPasswordService(),
       { id, email: DEV_SUPERUSER_EMAIL, password },
     );
+    if (result === "erased") {
+      process.stderr.write(
+        `seed-dev-superuser: the superuser account ${id} was deleted and cannot sign in. Empty SUPERUSER_BOOTSTRAP_ID in .env.dev and run 'make init-keys' to create a new one.\n`,
+      );
+      return 1;
+    }
     process.stdout.write(
       result === "created"
         ? `seed-dev-superuser: created ${DEV_SUPERUSER_EMAIL} with id ${id}\n`

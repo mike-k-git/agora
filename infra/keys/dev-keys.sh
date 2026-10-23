@@ -204,6 +204,15 @@ cmd_check() {
     [ "$(env_value "$var")" = "$expected" ] \
       || fail "$var in $ENV_FILE does not match $KEYS_DIR/${name}_priv.pem. Run 'make init' to write it again."
   done
+  # Checked here as well as by the seed: here it stops `make dev` before
+  # anything is built, with this message as its last line.
+  for var in $SUPERUSER_VARS; do
+    [ -n "$(env_value "$var")" ] || fail "$var is empty or missing in $ENV_FILE. Run 'make init-keys'."
+  done
+  # Core compares ids exactly, and the ids in tokens are lowercase.
+  printf '%s\n' "$(env_value SUPERUSER_BOOTSTRAP_ID)" \
+    | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
+    || fail "SUPERUSER_BOOTSTRAP_ID in $ENV_FILE is not a lowercase UUID. Write it in lowercase, or empty it and run 'make init-keys' for a new one."
 }
 
 case ${1:-} in

@@ -84,12 +84,14 @@ test("an email held by another account fails and creates nothing", async () => {
   assert.equal(await database.prisma.user.findUnique({ where: { id: input.id } }), null);
 });
 
-test("an empty password, an empty email or an id that is not a UUID fails and creates nothing", async () => {
+test("an empty or short password, an empty email, or an id that is not a lowercase UUID fails and creates nothing", async () => {
   const cases = [
     { input: { ...newInput(), password: "" }, message: /password is empty/ },
+    { input: { ...newInput(), password: "short" }, message: /8 to 128 characters/ },
     { input: { ...newInput(), email: "  " }, message: /email is empty/ },
     { input: { ...newInput(), id: "not-a-uuid" }, message: /must be a UUID/ },
     { input: { ...newInput(), id: "" }, message: /must be a UUID/ },
+    { input: { ...newInput(), id: randomUUID().toUpperCase() }, message: /in lowercase/ },
   ];
   const countBefore = await database.prisma.user.count();
 
@@ -97,4 +99,15 @@ test("an empty password, an empty email or an id that is not a UUID fails and cr
     await assert.rejects(createSuperuserAccount(database.prisma, passwords, input), message);
   }
   assert.equal(await database.prisma.user.count(), countBefore);
+});
+
+test("a deleted account is reported as erased, not as existing", async () => {
+  const input = newInput();
+  await createSuperuserAccount(database.prisma, passwords, input);
+  await database.prisma.user.update({
+    where: { id: input.id },
+    data: { email: null, passwordHash: null, anonymizedAt: new Date() },
+  });
+
+  assert.equal(await createSuperuserAccount(database.prisma, passwords, input), "erased");
 });
