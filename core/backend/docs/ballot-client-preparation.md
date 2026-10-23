@@ -1,5 +1,9 @@
 # Inactive cast/withdraw client — #191
 
+Later local [database authorization preparation](ballot-db-authorization.md)
+composes this unchanged client with the publication/confirmation integration.
+The scope and counts below remain the standalone `527bdfa` evidence record.
+
 Base: main `84bad66`, including merged #244/#213 ballot fixtures. Implements only
 the internal HTTP client and synchronous action orchestration under the
 [accepted Core qualifications](https://github.com/mike-k-git/agora/issues/213#issuecomment-6249442236).
