@@ -131,7 +131,11 @@ review() {
 list
 while :; do
   printf '\n[l]ist, [a]pprove <n>, [r]eject <n>, [q]uit: '
-  IFS=' ' read -r command number || break
+  IFS= read -r line || break
+  # "a 1" and "a1" both work: drop the spaces, letters first, number after
+  line=$(printf '%s' "$line" | tr -d ' ')
+  command=${line%%[0-9]*}
+  number=${line#"$command"}
   case $command in
     l) list ;;
     a) review "$number" APPROVED ;;
