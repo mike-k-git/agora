@@ -221,6 +221,40 @@ Current `DATA_RETENTION.md` permits synthetic data only; real-personal-data back
 restore controls are not approved. A replay/audit entry does not release restore
 quarantine or substitute for an authoritative erasure journal outside backups.
 
+## Check for motions stuck after close
+
+Residents see "Finalising results" until a motion reaches a final status. Core
+retries a SEAL that VMS answers with 503 (for example insufficient funds) with
+no retry limit and raises no alert, so the operator looks for motions that stay
+unfinished after their closing time (RFC D17, #223).
+
+**When:** before every demo, and once a day while a server runs.
+
+**Stuck means:** status `PUBLISHED`, `OPEN` or `SEAL_IN_PROGRESS` more than 15
+minutes after `closes_at`. A healthy close takes seconds.
+
+```sh
+dc exec -T core-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT id, status, closes_at, now() - closes_at AS overdue
+FROM motions
+WHERE status IN ('PUBLISHED', 'OPEN', 'SEAL_IN_PROGRESS')
+  AND closes_at < now() - interval '15 minutes'
+ORDER BY closes_at;
+SQL
+```
+
+`(0 rows)` means nothing is stuck. For each row:
+
+| Status | Meaning | Action |
+| --- | --- | --- |
+| `PUBLISHED` | Voting never opened | Cancel it promptly through the audited `cancel-motion` command (#210, not built yet) |
+| `OPEN` | Core has not recorded the closing request | Check that `core-backend` runs and read `dc logs --tail 100 core-backend` |
+| `SEAL_IN_PROGRESS` | SEAL sent or retrying | Read `dc logs --tail 100 vms`; repair the cause (fund the anchor wallet, restart VMS). Core's retries then finish the close |
+
+Never cancel, re-seal or change a motion's status by hand: being stuck grants no
+extra power. The recovery tool refuses SEAL jobs. **Core does not send SEAL in
+this release**, so until it does, only `PUBLISHED` and `OPEN` rows can appear.
+
 ## Refusals and failures
 
 Success is one JSON line on stdout with exit 0. Invalid arguments exit 2; other
