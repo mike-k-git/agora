@@ -118,6 +118,12 @@ export const en = {
     },
   },
 
+  legal: {
+    privacyTitle: "Privacy Policy",
+    termsTitle: "Terms of Service",
+    footerLabel: "Legal",
+  },
+
   auth: {
     loginTitle: "Sign in to Agora",
     loginSubtitle: "Use your building account to continue.",
@@ -140,6 +146,11 @@ export const en = {
     inviteCode: "Invitation code",
     inviteCodeOptional: "Optional",
     inviteCodeHint: "If your administrator sent you one. Leave empty otherwise.",
+    acceptLegalBefore: "I accept the ",
+    acceptLegalTerms: "Terms of Service",
+    acceptLegalBetween: " and the ",
+    acceptLegalPrivacy: "Privacy Policy",
+    acceptLegalAfter: ".",
     createAccount: "Create account",
     creatingAccount: "Creating account…",
     /* The action threw instead of answering: nginx's rate limit (429), no

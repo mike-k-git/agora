@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 
 import { ClaimInviteForm } from "@/components/auth/claim-invite-form";
 import { SignOutButton } from "@/components/auth/sign-out-button";
+import { SiteFooter } from "@/components/layout/site-footer";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -34,7 +35,8 @@ export default async function WelcomePage() {
   if (hasBuilding(session)) redirect(routes.dashboard);
 
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-lg flex-col justify-center gap-6 px-4 py-12">
+    <>
+    <div className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center gap-6 px-4 py-12">
       <div>
         <h1 className="font-heading text-2xl font-semibold tracking-tight">
           {t.auth.welcomeTitle}
@@ -92,5 +94,7 @@ export default async function WelcomePage() {
         <SignOutButton />
       </div>
     </div>
+    <SiteFooter />
+    </>
   );
 }

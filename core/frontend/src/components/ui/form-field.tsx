@@ -166,6 +166,55 @@ export function FormSelect({
 }
 
 /**
+ * A native checkbox with its label beside it rather than above.
+ *
+ * Not built on `FormField`: that shell puts the label over the control, and a
+ * checkbox reads as a sentence the box answers. The wiring is the same — one
+ * generated id, `aria-invalid`, and one `aria-describedby` target at a time.
+ */
+export function FormCheckbox({
+  label,
+  error,
+  description,
+  className,
+  ...props
+}: FieldProps & Omit<ComponentProps<"input">, "id" | "type" | "className">) {
+  const id = useId();
+  const errorId = `${id}-error`;
+  const descriptionId = `${id}-description`;
+
+  return (
+    <div className={cn("flex flex-col gap-1.5", className)}>
+      <div className="flex items-start gap-2">
+        <input
+          {...props}
+          type="checkbox"
+          id={id}
+          aria-invalid={Boolean(error)}
+          aria-describedby={
+            error ? errorId : description ? descriptionId : undefined
+          }
+          className="mt-0.5 size-4 shrink-0 accent-primary aria-invalid:outline-2 aria-invalid:outline-destructive"
+        />
+        <label htmlFor={id} className="text-sm text-pretty">
+          {label}
+        </label>
+      </div>
+
+      {error ? (
+        <p id={errorId} role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : description ? (
+        <p id={descriptionId} className="text-xs text-muted-foreground">
+          {description}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
  * "What you just tried did not work."
  *
  * There were three of these: a bordered strip with an icon, a plain line with

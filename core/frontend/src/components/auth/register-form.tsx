@@ -8,7 +8,7 @@ import { CheckCircle2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { FormError, FormInput } from "@/components/ui/form-field";
+import { FormCheckbox, FormError, FormInput } from "@/components/ui/form-field";
 import { register as registerAccount } from "@/lib/auth/client-actions";
 import { registerSchema, type RegisterInput } from "@/lib/auth/schemas";
 import { routes } from "@/lib/routes";
@@ -37,6 +37,7 @@ export function RegisterForm() {
       password: "",
       passwordConfirmation: "",
       inviteCode: "",
+      acceptLegal: false,
     },
   });
 
@@ -117,6 +118,26 @@ export function RegisterForm() {
         description={t.auth.inviteCodeHint}
         error={errors.inviteCode?.message}
         {...register("inviteCode")}
+      />
+
+      <FormCheckbox
+        label={
+          <>
+            {t.auth.acceptLegalBefore}
+            {/* A new tab, so reading the text does not throw away what has
+                been typed into the form. */}
+            <Link href={routes.terms} target="_blank" className="underline underline-offset-2">
+              {t.auth.acceptLegalTerms}
+            </Link>
+            {t.auth.acceptLegalBetween}
+            <Link href={routes.privacy} target="_blank" className="underline underline-offset-2">
+              {t.auth.acceptLegalPrivacy}
+            </Link>
+            {t.auth.acceptLegalAfter}
+          </>
+        }
+        error={errors.acceptLegal?.message}
+        {...register("acceptLegal")}
       />
 
       <FormError>{formError}</FormError>
