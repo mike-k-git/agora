@@ -5,6 +5,11 @@
 #                      private key, base64-encoded, into its line of the env file
 #   dev-keys.sh check  verify everything, change nothing (run by `make dev`)
 #
+# init also fills the dev superuser: a random v4 UUID in SUPERUSER_BOOTSTRAP_ID
+# and a random password in DEV_SUPERUSER_PASSWORD, which the core-seed-dev
+# service turns into an account. A value that is already set is never changed;
+# a line that is missing is added, so an older env file only needs `make init`.
+#
 # A pair is either complete or absent. A half on its own, a pair whose halves
 # do not match, or a key that is not P-256 stops with an error and changes
 # nothing: it means something touched files nothing should touch, and creating
@@ -17,6 +22,7 @@ set -eu
 KEYS_DIR=${KEYS_DIR:-infra/keys}
 ENV_FILE=${ENV_FILE:-.env.dev}
 NAMES="user service erasure"
+SUPERUSER_VARS="SUPERUSER_BOOTSTRAP_ID DEV_SUPERUSER_PASSWORD"
 
 fail() { printf '\033[31m >> %s\033[0m\n' "$*" >&2; exit 1; }
 done_msg() { printf '\033[32m >> %s\033[0m\n' "$*"; }
@@ -68,6 +74,30 @@ encoded() {
 # env_value <var>: the value of the first VAR= line of the env file
 env_value() {
   grep "^$1=" "$ENV_FILE" | head -n 1 | cut -d= -f2-
+}
+
+# new_uuid: a random v4 UUID, from openssl because uuidgen and
+# /proc/sys/kernel/random/uuid are not on every machine
+new_uuid() {
+  hex=$(openssl rand -hex 16) || fail "OpenSSL could not generate random bytes."
+  value=$(printf '%s\n' "$hex" | awk '
+    length($0) == 32 && $0 !~ /[^0-9a-f]/ {
+      digits = "0123456789abcdef"
+      # version 4 in the 13th digit, variant 10xx in the 17th
+      variant = substr(digits, (index(digits, substr($0, 17, 1)) - 1) % 4 + 9, 1)
+      printf "%s-%s-4%s-%s%s-%s", substr($0, 1, 8), substr($0, 9, 4),
+        substr($0, 14, 3), variant, substr($0, 18, 3), substr($0, 21, 12)
+    }')
+  [ -n "$value" ] || fail "Could not build a UUID from OpenSSL's output."
+  printf '%s' "$value"
+}
+
+# new_password: 48 hex digits, so no character needs quoting in the env file,
+# in Compose or in a shell
+new_password() {
+  value=$(openssl rand -hex 24) || fail "OpenSSL could not generate random bytes."
+  [ ${#value} -eq 48 ] || fail "OpenSSL returned a password of the wrong length."
+  printf '%s' "$value"
 }
 
 generate() {
@@ -129,10 +159,35 @@ cmd_init() {
     [ "$(grep "^$var=" "$tmp_env" | head -n 1 | cut -d= -f2-)" = "$value" ] \
       || fail "Writing $var did not take effect; $ENV_FILE is unchanged."
   done
+  written=""
+  for var in $SUPERUSER_VARS; do
+    [ -z "$(grep "^$var=" "$tmp_env" | head -n 1 | cut -d= -f2-)" ] || continue
+    case $var in
+      SUPERUSER_BOOTSTRAP_ID) value=$(new_uuid) ;;
+      DEV_SUPERUSER_PASSWORD) value=$(new_password) ;;
+    esac
+    next=$(mktemp "$ENV_FILE.XXXXXX") || fail "Could not create a temporary file next to $ENV_FILE."
+    # Replaces the first empty VAR= line, or adds one at the end.
+    awk -v var="$var" -v value="$value" '
+      !done && index($0, var "=") == 1 { print var "=" value; done = 1; next }
+      { print }
+      END { if (!done) print var "=" value }
+    ' "$tmp_env" >"$next" || { rm -f "$next"; fail "Could not write $var."; }
+    mv "$next" "$tmp_env"
+    [ "$(grep "^$var=" "$tmp_env" | head -n 1 | cut -d= -f2-)" = "$value" ] \
+      || fail "Writing $var did not take effect; $ENV_FILE is unchanged."
+    written="$written $var"
+  done
   mv "$tmp_env" "$ENV_FILE"
   trap - EXIT
   for name in $NAMES; do
     done_msg "$(var_of "$name") in $ENV_FILE matches $KEYS_DIR/${name}_priv.pem"
+  done
+  for var in $SUPERUSER_VARS; do
+    case " $written " in
+      *" $var "*) done_msg "generated $var in $ENV_FILE" ;;
+      *) note "$var in $ENV_FILE is set, leaving it alone" ;;
+    esac
   done
 }
 

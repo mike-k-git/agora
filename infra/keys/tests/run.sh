@@ -164,4 +164,58 @@ fi
 rm "$sb/infra/certs/key.pem"
 expect_fail "make init-certs with the key missing" "Missing private key" make -s -C "$sb" init-certs
 
+# 15. the dev superuser: fresh init writes a v4 UUID and a 48-digit hex
+# password (case 2 shows a second init keeps them), and two setups differ
+id=$(ENV_FILE="$fresh/.env.dev" value_of SUPERUSER_BOOTSTRAP_ID)
+password=$(ENV_FILE="$fresh/.env.dev" value_of DEV_SUPERUSER_PASSWORD)
+if printf '%s\n' "$id" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' \
+  && printf '%s\n' "$password" | grep -Eq '^[0-9a-f]{48}$'; then
+  pass "fresh init writes a v4 superuser id and a hex password"
+else
+  bad "fresh init superuser values: id '$id', password '$password'"
+fi
+new_case
+keys init
+if [ "$(value_of SUPERUSER_BOOTSTRAP_ID)" != "$id" ] && [ "$(value_of DEV_SUPERUSER_PASSWORD)" != "$password" ]; then
+  pass "two setups get different superuser values"
+else
+  bad "two setups got the same superuser id or password"
+fi
+
+# 16. values set by hand are never changed
+new_case
+awk '/^SUPERUSER_BOOTSTRAP_ID=/ { print "SUPERUSER_BOOTSTRAP_ID=11111111-1111-4111-8111-111111111111"; next }
+  /^DEV_SUPERUSER_PASSWORD=/ { print "DEV_SUPERUSER_PASSWORD=chosen-by-hand"; next } { print }' \
+  "$ENV_FILE" >"$sb/env" && mv "$sb/env" "$ENV_FILE"
+if keys init && [ "$(value_of SUPERUSER_BOOTSTRAP_ID)" = 11111111-1111-4111-8111-111111111111 ] \
+  && [ "$(value_of DEV_SUPERUSER_PASSWORD)" = chosen-by-hand ]; then
+  pass "init keeps superuser values that are set"
+else
+  bad "init changed a set superuser value: $(cat "$sb/out")"
+fi
+
+# 17. an older .env.dev without the two lines, and without a final newline:
+# init adds them, each once, and the last line stays whole
+new_case
+grep -v -e '^SUPERUSER_BOOTSTRAP_ID=' -e '^DEV_SUPERUSER_PASSWORD=' "$ENV_FILE" >"$sb/env"
+printf 'LAST_LINE=kept' >>"$sb/env"
+mv "$sb/env" "$ENV_FILE"
+if keys init && [ "$(grep -c '^SUPERUSER_BOOTSTRAP_ID=.' "$ENV_FILE")" = 1 ] \
+  && [ "$(grep -c '^DEV_SUPERUSER_PASSWORD=.' "$ENV_FILE")" = 1 ] \
+  && [ "$(value_of LAST_LINE)" = kept ]; then
+  pass "init adds missing superuser lines to an older .env.dev"
+else
+  bad "init on an older .env.dev: $(cat "$sb/out")"
+fi
+
+# 18. openssl rand fails: init fails and .env.dev stays as it was
+new_case
+keys init
+awk '/^SUPERUSER_BOOTSTRAP_ID=/ { print "SUPERUSER_BOOTSTRAP_ID="; next } { print }' \
+  "$ENV_FILE" >"$sb/env" && mv "$sb/env" "$ENV_FILE"
+mkdir -p "$sb/shim"
+printf '#!/bin/sh\ncase " $* " in *" rand "*) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" >"$sb/shim/openssl"
+chmod +x "$sb/shim/openssl"
+expect_fail "init when openssl rand fails" "could not generate random bytes" env PATH="$sb/shim:$PATH" sh "$keys_script" init
+
 if [ "$fails" -eq 0 ]; then echo "RESULT: all passed"; else echo "RESULT: $fails failed" >&2; exit 1; fi
