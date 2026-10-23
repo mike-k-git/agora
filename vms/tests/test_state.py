@@ -323,6 +323,14 @@ async def test_sealing_motion_with_nothing_on_chain(
     assert r3.json()["anchored_tx"] is None
     assert r3.json()["on_chain"] is False
 
+    app.dependency_overrides[get_contract] = DeadContract
+
+    r4 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))
+    assert r4.status_code == 200
+    assert r4.json()["motion_status"] == MotionStatus.sealing
+    assert r4.json()["anchored_tx"] is None
+    assert r4.json()["on_chain"] is None
+
 
 @pytest.mark.usefixtures("chain")
 async def test_rpc_raises_during_anchoring(
