@@ -2,12 +2,12 @@
 
 set -eu
 
-i=0
-until [ "$(vault read -field=is_self sys/leader 2>/dev/null)" = true ]; do
-  i=$((i + 1))
-  [ "$i" -ge 30 ] && echo "Vault is not active" >&2 && exit 1
-  sleep 1
-done
+export VAULT_CLIENT_TIMEOUT="10s"
+timeout 30 sh -c 'until [ "$(vault read -field=is_self sys/leader 2>/dev/null)" = true ]; do sleep 1; done' 2>/dev/null ||
+  {
+    echo "Vault is not active" >&2
+    exit 1
+  }
 
 trap 'vault token revoke -self >/dev/null' EXIT
 
