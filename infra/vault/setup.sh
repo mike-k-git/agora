@@ -2,6 +2,13 @@
 
 set -eu
 
+export VAULT_CLIENT_TIMEOUT="10s"
+timeout 30 sh -c 'until [ "$(vault read -field=is_self sys/leader 2>/dev/null)" = true ]; do sleep 1; done' 2>/dev/null ||
+  {
+    echo "Vault is not active" >&2
+    exit 1
+  }
+
 trap 'vault token revoke -self >/dev/null' EXIT
 
 vault audit enable file file_path=stdout >/dev/null
