@@ -25,19 +25,23 @@ for (const voteType of ["OWNER_VOTING", "TENANT_VOTING"] as const) {
       await database.prisma.organizationAdmin.create({ data: { id: randomUUID(), organizationId, userId: admin } });
       const units = Array.from({ length: 8 }, () => randomUUID());
       await database.prisma.unit.createMany({ data: units.map((id, i) => ({ id, organizationId, number: String(i) })) });
-      async function member(unit: number, type: "OWNER" | "TENANT", options: { erased?: boolean; ended?: boolean; future?: boolean; userId?: string } = {}) {
+      async function member(unit: number, type: "OWNER" | "TENANT", options: { erased?: boolean; ended?: boolean; future?: boolean; endsInFuture?: boolean; userId?: string } = {}) {
         const userId = options.userId ?? randomUUID(), id = randomUUID();
         if (!options.userId) await database.prisma.user.create({ data: { id: userId,
           email: options.erased ? null : `${userId}@example.test`, passwordHash: options.erased ? null : "synthetic",
           anonymizedAt: options.erased ? new Date("2020-01-01") : null } });
         await database.prisma.membership.create({ data: { id, userId, unitId: units[unit]!, organizationId, type,
-          validTo: options.ended ? new Date("2000-01-01") : null,
+          validTo: options.ended ? new Date("2000-01-01") : options.endsInFuture ? new Date("2100-01-01") : null,
           validFrom: options.future ? new Date("2100-01-01") : null } });
         return { id, userId, unitId: units[unit]! };
       }
       const coOwner = await member(0, "OWNER"), otherOwner = await member(0, "OWNER");
       const tenant1 = await member(0, "TENANT"), tenant2 = await member(0, "TENANT");
       const fallback = await member(1, "OWNER"); await member(1, "TENANT", { erased: true });
+      // The partial unique index only covers valid_to IS NULL. A second tenure
+      // ending in the future is simultaneously active for this same pair/type.
+      const overlappingOwner = await member(1, "OWNER", { userId: fallback.userId, endsInFuture: true });
+      const overlappingTenant = await member(0, "TENANT", { userId: tenant1.userId, endsInFuture: true });
       await member(2, "TENANT"); // Tenant-only unit is inactive.
       await member(3, "OWNER", { erased: true }); await member(3, "TENANT");
       const temporalFallback = await member(4, "OWNER");
@@ -46,8 +50,8 @@ for (const voteType of ["OWNER_VOTING", "TENANT_VOTING"] as const) {
       // Unit 6 is empty; unit 7 has only a future owner.
       await member(7, "OWNER", { future: true });
       const expected = voteType === "OWNER_VOTING"
-        ? [coOwner, otherOwner, fallback, temporalFallback, multiUnit]
-        : [tenant1, tenant2, fallback, temporalFallback, multiUnit];
+        ? [coOwner, otherOwner, fallback, overlappingOwner, temporalFallback, multiUnit]
+        : [tenant1, overlappingTenant, tenant2, fallback, overlappingOwner, temporalFallback, multiUnit];
       const opensAt = new Date(Date.now() + 3_600_000);
       const motion = await createMotionCatalogRepository(database.prisma).createDraft(admin, {
         organizationId, title: "Shared audience", description: "YES approves; NO retains the current situation.", voteType,
@@ -57,10 +61,12 @@ for (const voteType of ["OWNER_VOTING", "TENANT_VOTING"] as const) {
       assert.equal((await createMotionPublicationRepository(database.prisma).publish(admin, motion.id))?.status, "PUBLISHED");
       const notices = (await pool.query("SELECT recipient_membership_id FROM notifications WHERE publication_motion_id = $1 ORDER BY 1", [motion.id])).rows;
       assert.deepEqual(notices.map((r) => r.recipient_membership_id), expected.map((r) => r.id).sort());
+      assert.equal(notices.length, voteType === "OWNER_VOTING" ? 6 : 7, "notices retain every eligible tenure");
       assert.equal(await createMotionsRepository(database.prisma).freezeRosterAndEnqueueOpen({ motionId: motion.id, frozenAt: opensAt }), "created");
       const roster = (await pool.query(`SELECT u.unit_id, a.user_id, u.weight::text FROM motion_roster_units u
         JOIN motion_roster_authorizations a ON a.roster_unit_id = u.id WHERE u.motion_id = $1 ORDER BY u.unit_id, a.user_id`, [motion.id])).rows;
-      assert.deepEqual(roster.map((r) => `${r.unit_id}/${r.user_id}`), expected.map((r) => `${r.unitId}/${r.userId}`).sort());
+      assert.deepEqual(roster.map((r) => `${r.unit_id}/${r.user_id}`), [...new Set(expected.map((r) => `${r.unitId}/${r.userId}`))].sort());
+      assert.equal(roster.length, 5, "overlapping tenures do not duplicate roster authorization pairs");
       assert.ok(roster.every((r) => Number(r.weight) === 1));
       assert.equal(await createMotionsRepository(database.prisma).freezeRosterAndEnqueueOpen({ motionId: motion.id, frozenAt: new Date("2200-01-01") }), "existing");
     });
