@@ -38,17 +38,19 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT TERM
 
-# call <method> <path> [body file]: prints the HTTP status, body in $work/body
+# call <method> <path> [body file]: prints the HTTP status, body in $work/body;
+# 000 when there was no answer (curl prints its own reason on stderr)
 call() {
   set -- "$1" "$2" "${3:-}"
   if [ -n "$3" ]; then
-    curl -sS --cacert "$cert" -X "$1" -o "$work/body" -w '%{http_code}' \
+    code=$(curl -sS --cacert "$cert" -X "$1" -o "$work/body" -w '%{http_code}' \
       -H @"$work/auth" -H 'Content-Type: application/json' \
-      --data-binary @"$3" "$url$2" || echo 000
+      --data-binary @"$3" "$url$2") || code=000
   else
-    curl -sS --cacert "$cert" -X "$1" -o "$work/body" -w '%{http_code}' \
-      -H @"$work/auth" "$url$2" || echo 000
+    code=$(curl -sS --cacert "$cert" -X "$1" -o "$work/body" -w '%{http_code}' \
+      -H @"$work/auth" "$url$2") || code=000
   fi
+  printf '%s' "$code"
 }
 
 # unexpected <status> <what>: stop with Core's message
