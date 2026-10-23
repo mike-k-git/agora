@@ -1,0 +1,22 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "201-first-cast",
+  "state": "opened",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/ballots",
+    "auth": "user",
+    "body": { "$ref": "request.json" }
+  },
+  "response": {
+    "status": 201,
+    "body": {
+      "motion_id": "b032b3e2-5ed0-4875-9b39-4fea2fa5c86e",
+      "unit_id": "674d9051-de44-48a2-970d-b76e506a4567",
+      "choice": "yes",
+      "salt": { "$match": "^[0-9a-f]{64}$" },
+      "leaf_hash": { "$match": "^[0-9a-f]{64}$" }
+    }
+  },
+  "core": "success"
+}

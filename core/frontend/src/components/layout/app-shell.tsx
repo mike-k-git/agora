@@ -9,6 +9,8 @@ import { Sidebar } from "@/components/sidebar/sidebar";
 import { Button } from "@/components/ui/button";
 import { t } from "@/lib/i18n";
 
+import { SiteFooter } from "@/components/layout/site-footer";
+
 export function AppShell({ children }: { children: ReactNode }) {
   // The drawer closes from the links themselves (`onNavigate`) rather than by
   // watching the pathname, so no effect is needed.
@@ -59,6 +61,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <AppHeader onOpenNav={() => setNavOpen(true)} />
         <main id="main" className="min-h-0 flex-1 overflow-y-auto">
           {children}
+          <SiteFooter />
         </main>
       </div>
     </div>

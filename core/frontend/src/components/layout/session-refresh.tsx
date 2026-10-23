@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { refreshAccess } from "@/lib/auth/actions";
+import { refreshAccess } from "@/lib/auth/client-actions";
 
 /**
  * How long a reading of the account's access is trusted before another is

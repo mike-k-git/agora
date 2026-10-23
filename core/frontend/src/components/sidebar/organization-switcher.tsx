@@ -13,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/context/auth-context";
-import { setActiveOrganization, setActiveUnit } from "@/lib/auth/actions";
+import { setActiveOrganization, setActiveUnit } from "@/lib/auth/client-actions";
 import { ALL_BUILDINGS, type OrgMembership, type UnitMembership } from "@/lib/api/types";
 import { buildingLabel, compareBuildings, tenureLabel } from "@/lib/format";
 import { fill, t } from "@/lib/i18n";

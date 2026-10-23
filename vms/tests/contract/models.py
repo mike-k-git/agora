@@ -27,6 +27,9 @@ class Auth(enum.StrEnum):
     SERVICE_UNKNOWN_KEY = "service-unknown-key"
     ERASURE = "erasure"
     ERASURE_UNKNOWN_KEY = "erasure-unknown-key"
+    USER = "user"
+    USER_UNKNOWN_KEY = "user-unknown-key"
+    USER_NOT_ON_ROSTER = "user-not-on-roster"
 
 
 class CoreClass(enum.StrEnum):
@@ -37,10 +40,12 @@ class CoreClass(enum.StrEnum):
     CANCELLED = "cancelled"
     OPERATOR = "operator"
     REJECTED = "rejected"
+    RECONCILE = "reconcile"
+    FRESH_TOKEN = "fresh-token"
 
 
 class Request(_Strict):
-    method: Literal["POST", "PUT"]
+    method: Literal["POST", "PUT", "DELETE"]
     path: str = Field(pattern=r"^/")
     auth: Auth
     body: dict[str, JsonValue] | SkipJsonSchema[None] = None
@@ -84,6 +89,7 @@ class TokenClaims(_Strict):
     aud: str
     sub: str
     exp: str = Field(pattern=r"^\+[0-9]+s$")
+    iat: Literal["+0s"] | SkipJsonSchema[None] = None
 
     @property
     def exp_delta(self) -> timedelta:

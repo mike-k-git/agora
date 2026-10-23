@@ -8,9 +8,9 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FormError, FormInput } from "@/components/ui/form-field";
-import { login } from "@/lib/auth/actions";
+import { login } from "@/lib/auth/client-actions";
+import { safeLoginRedirect } from "@/lib/auth/redirect";
 import { loginSchema, type LoginInput } from "@/lib/auth/schemas";
-import { routes } from "@/lib/routes";
 import { t } from "@/lib/i18n";
 
 const DEMO_PASSWORD = "demo1234";
@@ -48,15 +48,13 @@ export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) 
   async function onSubmit(values: LoginInput) {
     setFormError(null);
     const result = await login(values);
-
     if (!result.ok) {
       setFormError(result.message);
       return;
     }
 
-    // Only follow an internal path — an absolute URL here would be an open redirect.
     const next = searchParams.get("next");
-    router.replace(next?.startsWith("/") ? next : routes.dashboard);
+    router.replace(safeLoginRedirect(next, window.location.origin));
     router.refresh();
   }
 

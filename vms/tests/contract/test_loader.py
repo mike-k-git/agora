@@ -1,5 +1,6 @@
 import json
 import uuid
+from datetime import timedelta
 from pathlib import Path
 from typing import cast
 
@@ -7,12 +8,21 @@ import pytest
 from jwt.exceptions import InvalidSignatureError
 from pydantic import JsonValue, ValidationError
 
-from app.auth import verify_token
-from tests.auth_helpers import ERASURE_PRIVATE_KEY, SERVICE_PRIVATE_KEY, public_key
+from app.auth import Claims, verify_token
+from app.config import USER_TOKEN_MAX_LIFETIME
+from app.schemas import MotionOpen
+from tests.auth_helpers import (
+    ERASURE_PRIVATE_KEY,
+    SERVICE_PRIVATE_KEY,
+    USER_PRIVATE_KEY,
+    public_key,
+)
 from tests.contract.loader import (
+    NOT_ON_ROSTER_SUB,
     auth_headers,
     case_files,
     case_id,
+    expected_body,
     load_case,
     load_token,
     open_body,
@@ -46,6 +56,28 @@ def _case(request: dict[str, JsonValue]) -> dict[str, JsonValue]:
     }
 
 
+def _open_roster_users() -> set[uuid.UUID]:
+    return {
+        row.user_id
+        for row in MotionOpen.model_validate(open_body(NEW_MOTION_ID)).roster
+    }
+
+
+def _claims(
+    auth: Auth, name: str, private_pem: str, *, max_lifetime: timedelta | None = None
+) -> Claims:
+    template = load_token(name)
+    token = auth_headers(auth)["Authorization"].removeprefix("Bearer ")
+    return verify_token(
+        token,
+        public_key(private_pem),
+        audience=template.claims.aud,
+        issuer=template.claims.iss,
+        typ=template.header.typ,
+        max_lifetime=max_lifetime,
+    )
+
+
 @pytest.mark.parametrize("path", CASE_FILES, ids=[case_id(p) for p in CASE_FILES])
 def test_case_file_parses(path: Path):
     _ = load_case(path)
@@ -57,6 +89,10 @@ def test_service_token_parses():
 
 def test_erasure_token_parses():
     _ = load_token("erasure")
+
+
+def test_user_token_parses():
+    _ = load_token("user")
 
 
 def test_two_scalars_match():
@@ -122,59 +158,61 @@ def test_resolve_body_of_204_erased_does_not_hold_id():
     assert "id" not in body
 
 
-def test_service_auth_verifies():
-    template = load_token("service")
-    token = auth_headers(Auth.SERVICE)["Authorization"].removeprefix("Bearer ")
-    claims = verify_token(
-        token,
-        public_key(SERVICE_PRIVATE_KEY),
-        audience=template.claims.aud,
-        issuer=template.claims.iss,
-        typ=template.header.typ,
+def test_the_user_sub_is_on_the_open_roster():
+    users_on_roster = _open_roster_users()
+    sub = load_token("user").claims.sub
+    assert uuid.UUID(sub) in users_on_roster
+
+
+def test_not_on_roster_auth_holds_a_sub_without_a_roster_row():
+    users_on_roster = _open_roster_users()
+    claims = _claims(
+        Auth.USER_NOT_ON_ROSTER,
+        "user",
+        USER_PRIVATE_KEY,
+        max_lifetime=USER_TOKEN_MAX_LIFETIME,
     )
+    assert uuid.UUID(claims["sub"]) not in users_on_roster
+    assert claims["sub"] == NOT_ON_ROSTER_SUB
+
+
+def test_service_auth_verifies():
+    claims = _claims(Auth.SERVICE, "service", SERVICE_PRIVATE_KEY)
+    template = load_token("service")
     assert claims["sub"] == template.claims.sub
 
 
 def test_erasure_auth_verifies():
+    claims = _claims(Auth.ERASURE, "erasure", ERASURE_PRIVATE_KEY)
     template = load_token("erasure")
-    token = auth_headers(Auth.ERASURE)["Authorization"].removeprefix("Bearer ")
-    claims = verify_token(
-        token,
-        public_key(ERASURE_PRIVATE_KEY),
-        audience=template.claims.aud,
-        issuer=template.claims.iss,
-        typ=template.header.typ,
+    assert claims["sub"] == template.claims.sub
+
+
+def test_user_auth_verifies():
+    claims = _claims(
+        Auth.USER, "user", USER_PRIVATE_KEY, max_lifetime=USER_TOKEN_MAX_LIFETIME
     )
+    template = load_token("user")
     assert claims["sub"] == template.claims.sub
 
 
 def test_unknown_key_service_auth_fails_to_verify():
-    template = load_token("service")
-    token = auth_headers(Auth.SERVICE_UNKNOWN_KEY)["Authorization"].removeprefix(
-        "Bearer "
-    )
     with pytest.raises(InvalidSignatureError):
-        _ = verify_token(
-            token,
-            public_key(SERVICE_PRIVATE_KEY),
-            audience=template.claims.aud,
-            issuer=template.claims.iss,
-            typ=template.header.typ,
-        )
+        _ = _claims(Auth.SERVICE_UNKNOWN_KEY, "service", SERVICE_PRIVATE_KEY)
 
 
 def test_unknown_key_erasure_auth_fails_to_verify():
-    template = load_token("erasure")
-    token = auth_headers(Auth.ERASURE_UNKNOWN_KEY)["Authorization"].removeprefix(
-        "Bearer "
-    )
     with pytest.raises(InvalidSignatureError):
-        _ = verify_token(
-            token,
-            public_key(ERASURE_PRIVATE_KEY),
-            audience=template.claims.aud,
-            issuer=template.claims.iss,
-            typ=template.header.typ,
+        _ = _claims(Auth.ERASURE_UNKNOWN_KEY, "erasure", ERASURE_PRIVATE_KEY)
+
+
+def test_unknown_key_user_auth_fails_to_verify():
+    with pytest.raises(InvalidSignatureError):
+        _ = _claims(
+            Auth.USER_UNKNOWN_KEY,
+            "user",
+            USER_PRIVATE_KEY,
+            max_lifetime=USER_TOKEN_MAX_LIFETIME,
         )
 
 
@@ -185,6 +223,11 @@ def test_none_auth_has_no_header():
 def test_case_without_a_request_body_parses():
     case = Case.model_validate_json(json.dumps(_case(_REQUEST)))
     assert case.request.body is None
+
+
+def test_case_with_a_delete_parses():
+    case = Case.model_validate_json(json.dumps(_case({**_REQUEST, "method": "DELETE"})))
+    assert case.request.method == "DELETE"
 
 
 def test_case_with_a_null_request_body_fails():
@@ -214,3 +257,24 @@ def test_open_body_holds_the_new_id():
         json.loads((FIXTURES / "motions-open/request.json").read_bytes()),
     )
     assert open_body(NEW_MOTION_ID) == {**raw, "id": str(NEW_MOTION_ID)}
+
+
+def test_expected_body_replaces_the_top_level_motion_id():
+    assert expected_body(
+        {
+            "motion_id": FIXTURE_MOTION_ID,
+            "unit_id": FIXTURE_MOTION_ID,
+        },
+        NEW_MOTION_ID,
+    ) == {"motion_id": str(NEW_MOTION_ID), "unit_id": FIXTURE_MOTION_ID}
+
+
+def test_expected_body_keeps_every_other_value():
+    body: JsonValue = {
+        "unit_id": FIXTURE_MOTION_ID,
+        "nested": {"motion_id": FIXTURE_MOTION_ID},
+    }
+    assert expected_body(body, NEW_MOTION_ID) == {
+        "unit_id": FIXTURE_MOTION_ID,
+        "nested": {"motion_id": FIXTURE_MOTION_ID},
+    }
