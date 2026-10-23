@@ -1,6 +1,9 @@
 import { createDatabaseClient } from "../database/prisma";
 import { createPasswordService } from "../modules/auth/password";
-import { createSuperuserAccount } from "../modules/auth/superuser-account";
+import {
+  createSuperuserAccount,
+  resetSuperuserPassword,
+} from "../modules/auth/superuser-account";
 
 // Run by the core-seed-dev service (docker-compose.dev.yml), never in prod.
 const DEV_SUPERUSER_EMAIL = "superuser@agora.local";
@@ -22,20 +25,26 @@ async function main(): Promise<number> {
 
   const database = createDatabaseClient(url);
   try {
-    const result = await createSuperuserAccount(
-      database.prisma,
-      await createPasswordService(),
-      { id, email: DEV_SUPERUSER_EMAIL, password },
-    );
+    const passwords = await createPasswordService();
+    const result = await createSuperuserAccount(database.prisma, passwords, {
+      id,
+      email: DEV_SUPERUSER_EMAIL,
+      password,
+    });
     if (result === "erased") {
       process.stderr.write(
         `seed-dev-superuser: the superuser account ${id} was deleted and cannot sign in. Empty SUPERUSER_BOOTSTRAP_ID in .env.dev and run 'make init-keys' to create a new one.\n`,
       );
       return 1;
     }
+    if (result === "created") {
+      process.stdout.write(`seed-dev-superuser: created ${DEV_SUPERUSER_EMAIL} with id ${id}\n`);
+      return 0;
+    }
+    const passwordResult = await resetSuperuserPassword(database.prisma, passwords, id, password);
     process.stdout.write(
-      result === "created"
-        ? `seed-dev-superuser: created ${DEV_SUPERUSER_EMAIL} with id ${id}\n`
+      passwordResult === "reset"
+        ? `seed-dev-superuser: account ${id} exists; its password did not match, reset to DEV_SUPERUSER_PASSWORD in .env.dev\n`
         : `seed-dev-superuser: account ${id} exists, left alone\n`,
     );
     return 0;

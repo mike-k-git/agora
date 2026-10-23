@@ -75,3 +75,32 @@ export async function createSuperuserAccount(
   });
   return "created";
 }
+
+// Dev only: there .env.dev is the source of truth for the superuser's
+// password, so a value changed there (or written again by `make init-keys`)
+// replaces the stored one instead of leaving a password that cannot sign in.
+// Prod never calls this. Call it after createSuperuserAccount returned "exists".
+export async function resetSuperuserPassword(
+  prisma: PrismaClient,
+  passwords: PasswordService,
+  id: string,
+  password: string,
+  now: Date = new Date(),
+): Promise<"unchanged" | "reset"> {
+  const user = await prisma.user.findUniqueOrThrow({
+    where: { id },
+    select: { passwordHash: true },
+  });
+  if (
+    user.passwordHash !== null &&
+    (await passwords.verify(user.passwordHash, password))
+  ) {
+    return "unchanged";
+  }
+
+  await prisma.user.update({
+    where: { id },
+    data: { passwordHash: await passwords.hash(password), updatedAt: now },
+  });
+  return "reset";
+}

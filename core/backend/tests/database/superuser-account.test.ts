@@ -10,7 +10,10 @@ import {
   createPasswordService,
   type PasswordService,
 } from "../../src/modules/auth/password";
-import { createSuperuserAccount } from "../../src/modules/auth/superuser-account";
+import {
+  createSuperuserAccount,
+  resetSuperuserPassword,
+} from "../../src/modules/auth/superuser-account";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -110,4 +113,26 @@ test("a deleted account is reported as erased, not as existing", async () => {
   });
 
   assert.equal(await createSuperuserAccount(database.prisma, passwords, input), "erased");
+});
+
+test("the dev reset replaces a password that does not match, and leaves a matching one alone", async () => {
+  const input = newInput();
+  await createSuperuserAccount(database.prisma, passwords, input);
+
+  assert.equal(
+    await resetSuperuserPassword(database.prisma, passwords, input.id, "new-dev-password"),
+    "reset",
+  );
+  const afterReset = await database.prisma.user.findUniqueOrThrow({ where: { id: input.id } });
+  assert.equal(await passwords.verify(afterReset.passwordHash ?? "", "new-dev-password"), true);
+  assert.equal(await passwords.verify(afterReset.passwordHash ?? "", input.password), false);
+
+  assert.equal(
+    await resetSuperuserPassword(database.prisma, passwords, input.id, "new-dev-password"),
+    "unchanged",
+  );
+  assert.deepEqual(
+    await database.prisma.user.findUniqueOrThrow({ where: { id: input.id } }),
+    afterReset,
+  );
 });
