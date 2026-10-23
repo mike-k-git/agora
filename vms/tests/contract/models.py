@@ -45,7 +45,7 @@ class CoreClass(enum.StrEnum):
 
 
 class Request(_Strict):
-    method: Literal["POST", "PUT", "DELETE"]
+    method: Literal["POST", "PUT", "DELETE", "GET"]
     path: str = Field(pattern=r"^/")
     auth: Auth
     body: dict[str, JsonValue] | SkipJsonSchema[None] = None
