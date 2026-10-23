@@ -50,6 +50,7 @@ async function withHistoricalDatabase(
     const entries = await readdir(migrationsRoot, { withFileTypes: true });
     for (const entry of entries.filter((entry) => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
       if (!install && entry.name >= journalMigration) continue;
+      if (entry.name > journalMigration) continue;
       await pool.query(await readFile(resolve(migrationsRoot, entry.name, "migration.sql"), "utf8"));
     }
     await callback({ pool, database });

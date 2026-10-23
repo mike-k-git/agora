@@ -1,17 +1,18 @@
 # Atomic publication candidate — #168 / #169
 
-**Inactive, stacked on #159 reconciled with main `1561650`.** This is executable
-Core repository/service/HTTP preparation plus an isolated SQL schema proposal.
-`tests/fixtures/motion-publication-candidate.sql` is NOT in Prisma migrations;
-`schema.prisma`, `buildApp`, `index.ts`, VMS, shared fixtures and infrastructure
-are unchanged. No runtime route, worker, signer or deployment is enabled.
+**Inactive, stacked on #159, now reconciled with main `2dcc204`.** The 23 October
+local follow-up adds a versioned publication migration and Prisma representation;
+see [migration preparation](motion-publication-migration.md) for exact scope,
+static SQL generation/parity, rollout and remaining gates. `buildApp`, `index.ts`,
+VMS, shared fixtures and infrastructure are unchanged. No runtime route, worker,
+signer or deployment is enabled. Earlier counts below are historical evidence.
 
 Schema status correction: [Mikhail accepted the four schema points](https://github.com/mike-k-git/agora/pull/233#pullrequestreview-5600696777),
 conditional on one eligibility definition for notices and freeze before migration.
-The current extraction uses `src/modules/motions/eligibility.ts` for both. The SQL
-fixture is rendered through `tests/helpers/publication-sql.ts`; it is no longer
-a standalone script. See `motion-publication-schema-review.md` for the exact
-remaining re-review, production representation, retention and consumer gates.
+Mikhail subsequently accepted the extraction using `src/modules/motions/eligibility.ts`
+for both. The production artifact is rendered by `prisma/publication-migration.ts`;
+the test loader now reads that static migration verbatim. Retention, exact-head
+migration review and actual consumer/composition acceptance remain separate.
 
 ## Candidate contract
 
@@ -22,7 +23,8 @@ strict JSON `{}`, 200 common #159 metadata including nullable `publishedAt` and
 404 `The motion was not found.` for missing/inaccessible/non-admin targets,
 409 `The motion cannot be published in its current state.` for authorised
 unsupported state/content/window, 503 bounded contention, and sanitized 500 for
-unexpected storage failures. These Core defaults are not frontend acceptance.
+unexpected storage failures. The frontend accepted this boundary; actual adapter
+and flow acceptance remains separate.
 
 New publication requires an ordinary complete DRAFT. Partial PATCH remains a
 separate #159 operation. Publication validates stored text/ratios/schedule and

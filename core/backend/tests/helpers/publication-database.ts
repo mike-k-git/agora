@@ -6,10 +6,11 @@ import { Pool } from "pg";
 import { createDatabaseClient, type DatabaseClient } from "../../src/database/prisma";
 import { createMotionPublicationRepository } from "../../src/modules/motions/publication-repository";
 import { publicationCandidateSql } from "./publication-sql";
+import { PUBLICATION_MIGRATION } from "../../prisma/publication-migration";
 
 const urls = new WeakMap<DatabaseClient, string>();
 
-/** Test-only isolation: deployed migrations + proposed SQL; never disables guards.
+/** Test-only isolation: historical baseline, optional legacy seed, actual migration.
  * Dropping the generated disposable database replaces deletion of immutable history.
  */
 export async function createPublicationTestDatabase(beforeUpgrade?: (database: DatabaseClient) => Promise<void>): Promise<DatabaseClient> {
@@ -28,14 +29,18 @@ export async function createPublicationTestDatabase(beforeUpgrade?: (database: D
     pool = new Pool({ connectionString: url.toString() });
     const root = resolve(__dirname, "../../prisma/migrations");
     for (const entry of (await readdir(root, { withFileTypes: true })).filter((item) => item.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name >= PUBLICATION_MIGRATION) continue;
       await pool.query(await readFile(resolve(root, entry.name, "migration.sql"), "utf8"));
     }
     database = createDatabaseClient(url.toString());
     urls.set(database, url.toString());
-    // Genuine historical exceptions are seeded while only the deployed schema
+    // Genuine historical exceptions are seeded while only the old schema
     // exists. This callback cannot bypass a guard in an already-upgraded DB.
     await beforeUpgrade?.(database);
     await pool.query(await publicationCandidateSql());
+    for (const entry of (await readdir(root, { withFileTypes: true })).filter((item) => item.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name > PUBLICATION_MIGRATION) await pool.query(await readFile(resolve(root, entry.name, "migration.sql"), "utf8"));
+    }
     const client = database, inspection = pool;
     const wrapped: DatabaseClient = {
       ...client,

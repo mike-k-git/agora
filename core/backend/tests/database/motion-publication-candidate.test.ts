@@ -21,9 +21,10 @@ import { createMotionsRepository } from "../../src/modules/motions/repository";
 import { createMembershipsRepository } from "../../src/modules/memberships/repository";
 import { buildMotionCatalogTestApp } from "../helpers/motion-catalog-app";
 import { publicationCandidateSql } from "../helpers/publication-sql";
+import { PUBLICATION_MIGRATION } from "../../prisma/publication-migration";
 
-// The 12 deployed migrations plus the SQL proposal run in a NEW database per
-// case. The ordinary DB suite never loads these extra columns/triggers.
+// The pre-publication baseline is seeded before the actual production migration
+// in a NEW database per case. Upgrade failures must not alter that old schema.
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !decodeURIComponent(new URL(url).pathname.slice(1)).endsWith("_test")) throw new Error("Publication candidate requires a test database");
 const testUrl = url;
@@ -44,6 +45,7 @@ async function fixture(callback: (f: Fixture) => Promise<void>, installCandidate
     pool = new Pool({ connectionString: databaseUrl.toString() });
     const migrations = resolve(__dirname, "../../prisma/migrations");
     for (const entry of (await readdir(migrations, { withFileTypes: true })).filter((entry) => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name >= PUBLICATION_MIGRATION) continue;
       await pool.query(await readFile(resolve(migrations, entry.name, "migration.sql"), "utf8"));
     }
     database = createDatabaseClient(databaseUrl.toString());
@@ -61,7 +63,7 @@ async function fixture(callback: (f: Fixture) => Promise<void>, installCandidate
       await database.prisma.motion.create({ data: { id, ...fields(organization), status, createdAt: new Date(), updatedAt: new Date() } });
     }
     await database.prisma.motion.update({ where: { id: journalOnly }, data: { status: "PUBLISHED" } });
-    await database.prisma.notification.create({ data: { id: randomUUID(), type: "LEGACY_TEST", recipientMembershipId: ownerMembership, title: "Retained legacy notice", payload: { legacy: true } } });
+    await database.prisma.notification.create({ data: { id: randomUUID(), type: "LEGACY_TEST", recipientMembershipId: ownerMembership, title: "Retained legacy notice", payload: { legacy: true } }, select: { id: true } });
     if (installCandidate) await pool.query(await publicationSql());
     await callback({ pool, database, admin, owner, tenant, other, organization, unit, ownerMembership, tenantMembership, legacy, journalOnly });
   } finally {
@@ -523,7 +525,7 @@ test("candidate upgrade DDL failure rolls back all schema, trigger-function and 
       await client.query("SELECT set_config('agora.motion_status_actor', $1, true)", [f.admin]);
       await client.query("UPDATE motions SET status = 'PUBLISHED' WHERE id = $1", [row.id]);
       await client.query("COMMIT");
-      assert.equal((await f.database.prisma.motionStatusTransition.findFirstOrThrow({ where: { motionId: row.id } })).actorUserId, f.admin);
+      assert.equal((await f.database.prisma.motionStatusTransition.findFirstOrThrow({ where: { motionId: row.id }, select: { actorUserId: true } })).actorUserId, f.admin);
       // A fresh attempt succeeds without a guard bypass or fabricated backfill.
       await client.query(sql);
       assert.ok(await createMotionPublicationRepository(f.database.prisma).publish(f.admin, (await draft(f)).id));
@@ -577,6 +579,53 @@ test("candidate upgrade waits for temporary contention and preserves legacy valu
       await blocker.query("ROLLBACK").catch(() => {}); await upgrading?.catch(() => {});
       await migration.query("ROLLBACK").catch(() => {}); blocker.release(); migration.release();
     }
+  }, false);
+});
+
+test("publication migration preserves a populated journal/notice history and adds no invented publication evidence", async () => {
+  await fixture(async (f) => {
+    await f.pool.query(`INSERT INTO motions(id,organization_id,status,title,created_at,updated_at)
+      SELECT gen_random_uuid(), $1, 'DRAFT', 'Legacy bulk', now(), now() FROM generate_series(1,1000)`, [f.organization]);
+    await f.pool.query("UPDATE motions SET status = 'PUBLISHED' WHERE title = 'Legacy bulk'");
+    await f.pool.query(`INSERT INTO notifications(id,recipient_membership_id,type,payload,created_at)
+      SELECT gen_random_uuid(), $1, 'LEGACY_BULK', jsonb_build_object('ordinal', n), now()
+      FROM generate_series(1,1000) n`, [f.ownerMembership]);
+    async function history() {
+      const result = await f.pool.query(`
+        SELECT 'motions' kind, count(*)::integer count, md5(string_agg(to_jsonb(m)::text, ',' ORDER BY id)) digest FROM motions m
+        UNION ALL SELECT 'journal', count(*)::integer,
+          md5(string_agg((to_jsonb(j) - 'publication_format' - 'publication_fence')::text, ',' ORDER BY id)) FROM motion_status_transitions j
+        UNION ALL SELECT 'notices', count(*)::integer,
+          md5(string_agg((to_jsonb(n) - 'publication_transition_id' - 'publication_motion_id')::text, ',' ORDER BY id)) FROM notifications n
+        ORDER BY 1`);
+      return result.rows;
+    }
+    const before = await history();
+    await f.pool.query(await publicationSql());
+    assert.deepEqual(await history(), before);
+    assert.equal((await f.pool.query("SELECT count(*)::integer count FROM motion_status_transitions WHERE publication_format IS NOT NULL OR publication_fence IS NOT NULL")).rows[0]!.count, 0);
+    assert.equal((await f.pool.query("SELECT count(*)::integer count FROM notifications WHERE publication_transition_id IS NOT NULL OR publication_motion_id IS NOT NULL")).rows[0]!.count, 0);
+    assert.ok(await createMotionPublicationRepository(f.database.prisma).publish(f.admin, (await draft(f)).id));
+  }, false);
+});
+
+test("publication migration statement timeout rolls back late DDL and permits a clean retry", async () => {
+  await fixture(async (f) => {
+    const before = await schemaSnapshot(f.pool), legacy = await legacySnapshot(f);
+    const client = await f.pool.connect();
+    try {
+      const sql = await publicationSql();
+      const started = Date.now();
+      await assert.rejects(client.query(sql.replace("COMMIT;", "SELECT pg_sleep(6);\nCOMMIT;")),
+        (error: unknown) => (error as { code: string }).code === "57014");
+      assert.ok(Date.now() - started < 10_000, "four-second SQL statement budget must bound late DDL work");
+      await client.query("ROLLBACK");
+      assert.deepEqual(await schemaSnapshot(f.pool), before);
+      assert.deepEqual(await legacySnapshot(f), legacy);
+      assert.equal((await f.pool.query("SELECT to_regnamespace('publication_candidate') name")).rows[0]!.name, null);
+      await client.query(sql);
+      assert.ok(await createMotionPublicationRepository(f.database.prisma).publish(f.admin, (await draft(f)).id));
+    } finally { await client.query("ROLLBACK").catch(() => {}); client.release(); }
   }, false);
 });
 

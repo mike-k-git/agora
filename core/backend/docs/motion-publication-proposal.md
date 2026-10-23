@@ -1,10 +1,11 @@
 # Legacy Core motion publication proposal — #168 / #132
 
-**21 October implementation follow-up:** `motion-publication-candidate.md`
-describes the separately reviewed inactive repository/HTTP and test-only SQL
-candidate stacked on reconciled #159. It records Core HTTP defaults, additive
-schema proposals and legacy journal-only replay handling; no production migration
-or frontend acceptance is implied. The following proposal retains decision history.
+**23 October implementation follow-up:** `motion-publication-candidate.md`
+describes the inactive repository/HTTP candidate stacked on #159; the local
+`motion-publication-migration.md` follow-up adds production migration preparation.
+The #159/#169 frontend boundaries and shared eligibility are accepted; actual
+adapter/flow, deployment and exact-head migration acceptance remain outstanding.
+The following proposal retains decision history, not the current approval status.
 
 **Status: proposal for interface/lifecycle review, not an accepted contract or
 implementation.** Core accepts the direction below. Mikhail confirmed D1's

@@ -1,9 +1,9 @@
 # Publication schema review — #233 / #168 / #169
 
-21 October; reviewed implementation baseline `a3e31da`, main `fdd8c4a`.
-This is an author-side engineering assessment, **not independent approval or
-permission to deploy**. The follow-up changes only Core documentation and the
-test-only SQL/acceptance suite. No production Prisma migration or runtime wiring.
+Historical assessment: 21 October baseline `a3e31da`, main `fdd8c4a`.
+This is an author-side engineering assessment, **not permission to deploy**.
+The 23 October [migration preparation](motion-publication-migration.md) supersedes
+the former test-only schema status; normal runtime composition remains unchanged.
 
 ## Owner response and current prerequisite — 21 October
 
@@ -17,11 +17,11 @@ approval of later heads, production promotion or consumer/privacy acceptance.
 The one requested prerequisite before migration is **one eligibility definition
 for publication and roster freeze**. The follow-up extracts membership-level
 `src/modules/motions/eligibility.ts`. Freeze executes that parameterised SQL;
-`tests/helpers/publication-sql.ts` renders the SAME definition into the candidate
-recipient function using fixed internal identifiers. The `.sql` fixture is now
-a template, not a standalone install script; all test upgrade paths use the
-renderer. No runtime filesystem read or new DB function dependency is added to
-freeze. Existing candidate recipient guards/locks call that rendered function.
+the production migration renderer now emits the SAME definition into a static
+recipient function using fixed internal identifiers. Test upgrade paths read the
+versioned artifact, and verification checks rendering and installed-body parity.
+No runtime filesystem read or new DB function dependency is added to freeze.
+Existing recipient guards/locks call the installed function.
 
 Notices keep one row per eligible membership, while freeze projects distinct
 unit/account pairs in stable order. Sampling is still caller-owned: actual
@@ -30,12 +30,12 @@ SQL start-inclusive/end-exclusive boundaries. Shared policy does not mean the
 audiences at two different times must match. #224 remains deferred; it must
 change this common rule rather than only one consumer.
 
-This is an author implementation of the prerequisite for re-review, not an
-assertion that Mikhail reviewed the new extraction. Production representation
-must preserve the single source and verify any emitted migration/function body
-against it; do not promote the template verbatim or introduce an independently
-maintained SQL copy. Retention stays with Eduardo/#204; legacy 409/actual consumer
-acceptance stays with Oleksandr. Profiling remains deferred to the accepted
+Mikhail reviewed and accepted the extraction at `176bab0` on 22 October, requesting
+the overlapping-tenure regression now included. That acceptance is not review of
+this later migration/Prisma representation. It preserves the single source and
+checks the emitted artifact/function; no independently maintained policy is added.
+Retention stays with Eduardo/#204; actual consumer acceptance stays with Oleksandr.
+Profiling remains deferred to the accepted
 envelope/host trigger; the review points to repeated whole-audience per-notice
 validation as the first place to investigate then, not permission to drop it.
 

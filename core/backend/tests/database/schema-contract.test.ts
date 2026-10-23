@@ -18,13 +18,7 @@ if (!databaseName.endsWith("_test")) {
 
 const pool = new Pool({ connectionString: databaseUrl });
 
-// Explicit test expectation, not schema discovery or a production feature flag.
-// A candidate DB without this profile must still fail deployed-schema assertions.
-const schemaProfile = process.env.CORE_TEST_SCHEMA_PROFILE ?? "deployed";
-if (schemaProfile !== "deployed" && schemaProfile !== "publication-candidate") {
-  throw new Error("Unknown Core test schema profile");
-}
-const publicationCandidate = schemaProfile === "publication-candidate";
+// One exact expectation for the current migrated schema; no opt-in profile.
 
 function isDatabaseError(
   error: unknown,
@@ -143,12 +137,12 @@ const expectedColumns = Object.entries(expectedColumnSpecs)
   .flatMap(([table, columns]) =>
     columns.split(" ").map((column) => `${table}.${column}`),
   )
-  .concat(publicationCandidate ? [
+  .concat([
     "motion_status_transitions.publication_format:int2",
     "motion_status_transitions.publication_fence:uuid",
     "notifications.publication_transition_id:int8",
     "notifications.publication_motion_id:uuid",
-  ] : [])
+  ])
   .sort();
 
 const expectedPrimaryKeys: Record<string, string> = Object.fromEntries(
@@ -229,7 +223,7 @@ const expectedColumnDefaults: Record<string, string> = {
   "organization_requests.status": "'PENDING'::organization_request_status",
 };
 
-test(`${schemaProfile} schema matches exact tables, columns, keys, types, defaults and nullability`, async () => {
+test("migrated schema matches exact tables, columns, keys, types, defaults and nullability", async () => {
   const columns = await pool.query<{
     characterMaximumLength: number | null;
     columnDefault: string | null;
@@ -395,7 +389,7 @@ test("migration defines the required enum values", async () => {
   });
 });
 
-test(`${schemaProfile} schema defines exact foreign-key relationships`, async () => {
+test("migrated schema defines exact foreign-key relationships", async () => {
   const result = await pool.query<{
     definition: string;
     name: string;
@@ -497,15 +491,13 @@ test(`${schemaProfile} schema defines exact foreign-key relationships`, async ()
         "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
       units_organization_id_fkey:
         "FOREIGN KEY (organization_id) REFERENCES organizations(id)",
-      ...(publicationCandidate ? {
-        publication_notice_same_motion:
-          "FOREIGN KEY (publication_transition_id, publication_motion_id) REFERENCES motion_status_transitions(id, motion_id)",
-      } : {}),
+      publication_notice_same_motion:
+        "FOREIGN KEY (publication_transition_id, publication_motion_id) REFERENCES motion_status_transitions(id, motion_id)",
     },
   );
 });
 
-test(`${schemaProfile} schema has exactly its expected publication indexes`, async () => {
+test("migrated schema has exactly its expected publication indexes", async () => {
   const result = await pool.query(`
     SELECT index_class.relname AS name, table_class.relname AS table_name,
       access_method.amname AS method, i.indisunique AS unique,
@@ -526,15 +518,15 @@ test(`${schemaProfile} schema has exactly its expected publication indexes`, asy
     name, table_name, columns, unique, predicate, method: "btree", valid: true,
     ready: true, key_count: columns.length, attribute_count: columns.length,
   });
-  assert.deepEqual(result.rows, publicationCandidate ? [
+  assert.deepEqual(result.rows, [
     index("publication_notice_membership_identity", "notifications", ["recipient_membership_id"], false, "(publication_transition_id IS NOT NULL)"),
     index("publication_notice_recipient_once", "notifications", ["publication_transition_id", "recipient_membership_id"], true, "(publication_transition_id IS NOT NULL)"),
     index("publication_transition_identity", "motion_status_transitions", ["id", "motion_id"], true, null),
     index("publication_transition_once", "motion_status_transitions", ["motion_id"], true, "(publication_format = 1)"),
-  ] : []);
+  ]);
 });
 
-test(`${schemaProfile} schema preserves publication FK and unique-constraint enforcement modes`, async () => {
+test("migrated schema preserves publication FK and unique-constraint enforcement modes", async () => {
   const result = await pool.query(`
     SELECT conname AS name, convalidated AS validated, condeferrable AS deferrable,
       condeferred AS deferred, confupdtype::text AS update_action,
@@ -544,13 +536,13 @@ test(`${schemaProfile} schema preserves publication FK and unique-constraint enf
       AND contype IN ('f', 'u') AND starts_with(conname, 'publication_')
     ORDER BY conname
   `);
-  assert.deepEqual(result.rows, publicationCandidate ? [
+  assert.deepEqual(result.rows, [
     { name: "publication_notice_same_motion", validated: true, deferrable: false, deferred: false,
       update_action: "a", delete_action: "a", match_type: "s",
       definition: "FOREIGN KEY (publication_transition_id, publication_motion_id) REFERENCES motion_status_transitions(id, motion_id)" },
     { name: "publication_transition_identity", validated: true, deferrable: false, deferred: false,
       update_action: " ", delete_action: " ", match_type: " ", definition: "UNIQUE (id, motion_id)" },
-  ] : []);
+  ]);
 });
 
 test("migration defines the authentication lookup indexes", async () => {

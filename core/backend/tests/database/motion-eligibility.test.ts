@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { renderPublicationMigration } from "../../prisma/publication-migration";
 import { Pool } from "pg";
 
 import { Prisma } from "../../src/generated/prisma/client";
@@ -15,6 +16,17 @@ async function fixture(run: (database: Awaited<ReturnType<typeof createPublicati
   const pool = new Pool({ connectionString: publicationDatabaseUrl(database) });
   try { await run(database, pool); } finally { await pool.end(); await database.disconnect(); }
 }
+
+test("Prisma-deployed publication function contains the exact emitted shared-rule body", async () => {
+  const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  try {
+    const sql = await renderPublicationMigration();
+    const expected = /CREATE FUNCTION publication_candidate\.recipients[\s\S]*?AS \$\$([\s\S]*?)\$\$;/u.exec(sql)?.[1];
+    assert.ok(expected);
+    const installed = await pool.query("SELECT prosrc FROM pg_proc WHERE oid = 'publication_candidate.recipients(uuid,timestamptz)'::regprocedure");
+    assert.equal(installed.rows[0]?.prosrc, expected);
+  } finally { await pool.end(); }
+});
 
 for (const voteType of ["OWNER_VOTING", "TENANT_VOTING"] as const) {
   test(`shared eligibility: ${voteType} publication notices and real roster freeze retain the same characterised rule`, async () => {

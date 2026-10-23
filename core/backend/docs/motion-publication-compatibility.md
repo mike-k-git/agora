@@ -1,15 +1,16 @@
 # Publication full-schema compatibility work — #233
 
-This is test preparation, not schema-owner approval or production migration
-promotion. Baseline reviewed: `efa4f9d`, main `fdd8c4a`. No production source,
-Prisma schema/migration, frontend or runtime composition is changed here.
+Historical baseline: `efa4f9d`, main `fdd8c4a`. The 23 October follow-up now includes
+a production migration/Prisma representation, without deployment or normal runtime
+composition changes. See [migration preparation](motion-publication-migration.md)
+for current verification, owner review and rollout gates.
 
 Current status supersedes that original baseline: Mikhail's four schema points
 were conditionally accepted at 13:44 on 21 October, with shared eligibility as
 the pre-migration prerequisite (see `motion-publication-schema-review.md`). The
-shared-rule follow-up refactors inactive roster source as well as test SQL;
-Prisma/migrations/normal composition remain unchanged. Historical evidence below
-must not be read as a continuing blanket absence of schema-owner response.
+shared-rule extraction was accepted at `176bab0`; overlapping tenures now have
+explicit notice-versus-roster coverage. Historical evidence below must not be read
+as a continuing blanket absence of schema-owner response or current migration counts.
 
 ## Reproducible full-suite probe
 
@@ -20,19 +21,18 @@ pnpm test:db:publication
 ```
 
 The runner creates a uniquely named disposable database, applies all deployed
-migrations plus `tests/fixtures/motion-publication-candidate.sql` rendered through
-`tests/helpers/publication-sql.ts` from the shared eligibility definition, runs every
+migrations, including the actual static publication artifact (not freshly rendered
+substitute SQL), runs every
 existing `tests/database/*.test.ts` file with that database URL, propagates the
 test process's exit status, checks for disabled guards and drops its own database.
 It does not run Prisma migration deployment against a supplied persistent database.
 The runner needs CREATE/DROP DATABASE privileges, like the existing isolated
 publication/journal tests. It must only use disposable test infrastructure.
 
-The runner explicitly sets `CORE_TEST_SCHEMA_PROFILE=publication-candidate` for
-its child tests. Only test code reads this setting; it selects an exact assertion
-set, not application behavior or a guard bypass. Ordinary commands default to
-`deployed`. Unknown profile values fail immediately. Schema shape is never used
-to automatically relax expectations or infer which additions have been approved.
+There is now one exact migrated-schema assertion set in ordinary and isolated-root
+runs. The former candidate/deployed profile switch has been removed, rather than
+used to bypass new guards or relax unexpected schema differences. Historical
+migration probes still seed and test their explicitly named old schemas.
 
 Important: some tests create their own old-version databases/schemas to test
 historical migrations. The root candidate database does not automatically upgrade

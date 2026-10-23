@@ -16,7 +16,7 @@ async function main() {
     const url = publicationDatabaseUrl(database);
     process.exitCode = await new Promise<number>((done, reject) => {
       const child = spawn(process.execPath, ["--import", "tsx", "--test", "--test-concurrency=1", ...files], {
-        env: { ...process.env, DATABASE_URL: url, TEST_DATABASE_URL: url, CORE_TEST_SCHEMA_PROFILE: "publication-candidate" }, stdio: "inherit",
+        env: { ...process.env, DATABASE_URL: url, TEST_DATABASE_URL: url }, stdio: "inherit",
       });
       child.once("error", reject);
       child.once("exit", (code) => done(code ?? 1));

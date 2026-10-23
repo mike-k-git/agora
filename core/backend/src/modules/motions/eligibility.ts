@@ -3,7 +3,7 @@ import { Prisma } from "../../generated/prisma/client";
 /** One membership-level rule for notice recipients and roster authorisations.
  * Callers retain their own sampling time/locks. Notices retain tenure identity;
  * rosters separately deduplicate unit/account pairs. #224 is not implemented.
- * SQL fragments are internal identifiers for the test-only function renderer,
+ * SQL fragments are internal identifiers for the static migration renderer,
  * never caller-controlled SQL. Ordinary runtime values remain bound parameters.
  */
 export function eligibleMotionMemberships(input: {

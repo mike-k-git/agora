@@ -275,15 +275,18 @@ model Membership {
 }
 
 model Notification {
-  id                    String      @id @db.Uuid
-  recipientMembershipId String?     @map("recipient_membership_id") @db.Uuid
-  type                  String?     @db.VarChar(255)
-  title                 String?     @db.VarChar(255)
-  message               String?     @db.Text
-  payload               Json?
-  readAt                DateTime?   @map("read_at") @db.Timestamptz(6)
-  createdAt             DateTime?   @map("created_at") @db.Timestamptz(6)
-  recipientMembership   Membership? @relation(fields: [recipientMembershipId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notifications_recipient_membership_id_fkey")
+  id                      String                  @id @db.Uuid
+  recipientMembershipId   String?                 @map("recipient_membership_id") @db.Uuid
+  type                    String?                 @db.VarChar(255)
+  title                   String?                 @db.VarChar(255)
+  message                 String?                 @db.Text
+  payload                 Json?
+  readAt                  DateTime?               @map("read_at") @db.Timestamptz(6)
+  createdAt               DateTime?               @map("created_at") @db.Timestamptz(6)
+  recipientMembership     Membership?             @relation(fields: [recipientMembershipId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notifications_recipient_membership_id_fkey")
+  publicationTransitionId BigInt?                 @map("publication_transition_id")
+  publicationMotionId     String?                 @map("publication_motion_id") @db.Uuid
+  publicationTransition   MotionStatusTransition? @relation(fields: [publicationTransitionId, publicationMotionId], references: [id, motionId], onDelete: NoAction, onUpdate: NoAction, map: "publication_notice_same_motion")
 
   @@map("notifications")
 }
@@ -365,15 +368,19 @@ model Motion {
 }
 
 model MotionStatusTransition {
-  id             BigInt        @id @default(autoincrement())
-  motionId       String        @map("motion_id") @db.Uuid
-  previousStatus MotionStatus? @map("previous_status")
-  newStatus      MotionStatus? @map("new_status")
-  actorUserId    String?       @map("actor_user_id") @db.Uuid
-  changedAt      DateTime      @map("changed_at") @db.Timestamptz(6)
-  motion         Motion        @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_status_transitions_motion_id_fkey")
-  actor          User?         @relation(fields: [actorUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_status_transitions_actor_user_id_fkey")
+  id                 BigInt         @id @default(autoincrement())
+  motionId           String         @map("motion_id") @db.Uuid
+  previousStatus     MotionStatus?  @map("previous_status")
+  newStatus          MotionStatus?  @map("new_status")
+  actorUserId        String?        @map("actor_user_id") @db.Uuid
+  changedAt          DateTime       @map("changed_at") @db.Timestamptz(6)
+  publicationFormat  Int?           @map("publication_format") @db.SmallInt
+  publicationFence   String?        @map("publication_fence") @db.Uuid
+  motion             Motion         @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_status_transitions_motion_id_fkey")
+  actor              User?          @relation(fields: [actorUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_status_transitions_actor_user_id_fkey")
+  publicationNotices Notification[]
 
+  @@unique([id, motionId], map: "publication_transition_identity")
   @@index([motionId, id], map: "motion_status_transitions_motion_id_id_idx")
   @@map("motion_status_transitions")
 }

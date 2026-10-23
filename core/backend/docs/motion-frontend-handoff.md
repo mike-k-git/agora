@@ -1,10 +1,11 @@
 # Frontend handoff: draft/edit/read/page and publication
 
-21 October 2026 — #157/#159 and #168/#169/#233. Core implementation defaults are
-executable but **frontend acceptance is outstanding**. This is a concrete review
-and adapter-test checklist, not a request to register routes or activate voting.
-The stack is reconciled with main `1561650`; head-specific verification is linked
-in the PR comments. #235 redirect/test acceptance is unrelated to this contract.
+23 October 2026 — #157/#159 and #168/#169/#233. The request/metadata/replay/error
+and per-membership notice boundaries have frontend acceptance; **actual BFF mapping,
+screens and flow acceptance remain outstanding**. This checklist does not request
+route registration or voting activation. The local migration-preparation stack is
+reconciled with main `2dcc204`; see `motion-publication-migration.md` for current
+scope. #235 redirect/test acceptance is unrelated to this contract.
 
 ## 1. Boundary to accept or change
 
