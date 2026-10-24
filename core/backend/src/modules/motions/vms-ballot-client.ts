@@ -84,7 +84,12 @@ export function createVmsBallotClient({ baseUrl, requestTimeoutMs, fetch: send =
       }
 
       const status = response.status;
-      if ([403, 404, 422].includes(status) || (status >= 500 && status !== 503)) {
+      // A server error can follow a committed ballot (lost acknowledgement or
+      // post-commit refresh). Only the documented lock 503 proves no write.
+      if (status >= 500 && status <= 599 && status !== 503) {
+        return { kind: "unknown", errorCode: `http_${status}` };
+      }
+      if ([403, 404, 422].includes(status)) {
         return { kind: "operator", errorCode: `http_${status}` };
       }
       if (![200, 201, 204, 401, 409, 503].includes(status)) {
@@ -115,7 +120,7 @@ export function createVmsBallotClient({ baseUrl, requestTimeoutMs, fetch: send =
         return { kind: "unknown", errorCode: "ballot_response_transport_failure" };
       }
       const invalid = (): VmsBallotResult => ({
-        kind: status >= 200 && status < 300 ? "unknown" : "operator", errorCode: "invalid_ballot_response",
+        kind: status >= 200 && status < 300 || status === 503 ? "unknown" : "operator", errorCode: "invalid_ballot_response",
       });
       if (operation === "withdraw" && status === 204) {
         return responseBytes === 0 ? { kind: "success", operation, status } : invalid();

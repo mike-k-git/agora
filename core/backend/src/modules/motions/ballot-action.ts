@@ -78,7 +78,13 @@ export function createBallotActionService({ client, signer, authorize, now = () 
       if (result.kind === "operator" && result.errorCode === "http_403") {
         // Erasure can race the first authorization. Return a safe lost-access
         // refusal when explained; otherwise leave a terminal operator mismatch.
-        try { await check(); } catch (error) { return failure(error); }
+        // Close/cancellation can race this recheck but cannot explain VMS's
+        // pre-lock authority refusal. Keep the original mismatch unless the
+        // recheck establishes lost access specifically.
+        try { await check(); } catch (error) {
+          const recheck = failure(error);
+          if (recheck.kind === "refused" && recheck.errorCode === "access_refused") return recheck;
+        }
       }
       return result;
     }
