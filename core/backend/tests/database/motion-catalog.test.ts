@@ -55,6 +55,34 @@ async function routeContext(database: DatabaseClient) {
   };
 }
 
+test("motion NUL validation returns HTTP 400 and domain refusal without partial database changes", async () => {
+  await withFixture(async ({ database, organizationId, adminId }) => {
+    const context = await routeContext(database);
+    const fields = draft(organizationId);
+    const existing = await context.repository.createDraft(adminId, fields); assert.ok(existing);
+    const before = await database.prisma.motion.findMany({ orderBy: { id: "asc" } });
+    const app = buildMotionCatalogTestApp(context.auth, context.repository, { database });
+    try {
+      for (const field of ["title", "description"] as const) {
+        const value = "private\u0000text";
+        await assert.rejects(context.repository.createDraft(adminId, { ...fields, [field]: value }), InvalidMotionDraftError);
+        await assert.rejects(context.repository.updateDraft(adminId, existing.id, { [field]: value }), InvalidMotionDraftError);
+        for (const method of ["POST", "PATCH"] as const) {
+          const response: { statusCode: number; body: string } = await app.inject({ method, url: method === "POST" ? "/motions" : `/motions/${existing.id}`,
+            headers: await context.headers(adminId), payload: method === "POST"
+              ? { ...fields, opensAt: fields.opensAt.toISOString(), closesAt: fields.closesAt.toISOString(), [field]: value }
+              : { [field]: value } });
+          assert.equal(response.statusCode, 400);
+          assert.ok(!response.body.includes("private"));
+        }
+      }
+      assert.deepEqual(await database.prisma.motion.findMany({ orderBy: { id: "asc" } }), before);
+      assert.equal(await database.prisma.motionCommand.count(), 0);
+      assert.equal(await database.prisma.motionStatusTransition.count(), 0);
+    } finally { await app.close(); }
+  });
+});
+
 test("candidate HTTP routes create a real draft and enforce scoped reads through real Core auth", async () => {
   await withFixture(async ({ database, organizationId, adminId, memberId, strangerId }) => {
     const context = await routeContext(database);

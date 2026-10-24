@@ -1,12 +1,13 @@
 import { z } from "zod";
 
 import { hasMinimumVotingWindow } from "./voting-window";
+import { motionDraftTitle, motionDraftDescription } from "./draft-text";
 
 const ratio = z.string().length(6).regex(/^(?:0\.[0-9]{4}|1\.0000)$/u);
 const draft = z.object({
   organizationId: z.uuid().transform((id) => id.toLowerCase()),
-  title: z.string().trim().min(1).max(255),
-  description: z.string().trim().min(1),
+  title: motionDraftTitle,
+  description: motionDraftDescription,
   voteType: z.enum(["OWNER_VOTING", "TENANT_VOTING"]),
   quorumThreshold: ratio,
   passingThreshold: ratio.refine((value) => value !== "0.0000"),
@@ -23,8 +24,8 @@ export type ValidatedDraftMotionInput = z.output<typeof draft>;
 // Keep HTTP fractional tails until the locked merged-window check. Direct
 // domain callers may supply Dates; neither variant accepts null/extra fields.
 const patch = z.object({
-  title: z.string().trim().min(1).max(255).optional(),
-  description: z.string().trim().min(1).optional(),
+  title: motionDraftTitle.optional(),
+  description: motionDraftDescription.optional(),
   voteType: z.enum(["OWNER_VOTING", "TENANT_VOTING"]).optional(),
   quorumThreshold: ratio.optional(),
   passingThreshold: ratio.refine((value) => value !== "0.0000").optional(),

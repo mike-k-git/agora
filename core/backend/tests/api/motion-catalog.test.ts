@@ -88,6 +88,22 @@ async function withApp(callback: (context: {
   } finally { await app.close(); }
 }
 
+test("motion POST/PATCH reject embedded NUL before repository access, without echoing invalid text", async () => {
+  await withApp(async ({ app, calls, headers }) => {
+    for (const field of ["title", "description"] as const) for (const value of ["\u0000private", "private\u0000text", "private\u0000"]) {
+      for (const method of ["POST", "PATCH"] as const) {
+        const response = await app.inject({ method, url: method === "POST" ? "/motions" : `/motions/${randomUUID()}`,
+          headers: await headers(), payload: method === "POST" ? { ...input, [field]: value } : { [field]: value } });
+        assert.equal(response.statusCode, 400);
+        assert.deepEqual(Object.keys(response.json()), ["detail"]);
+        assert.ok(!response.body.includes("private"));
+        assert.equal(response.headers["cache-control"], "no-store");
+      }
+    }
+    assert.equal(calls.length, 0);
+  });
+});
+
 test("candidate motion routes are absent from normal application composition and its OpenAPI", async () => {
   await withApp(async ({ app, calls, headers }) => {
     const response = await app.inject({ method: "GET", url: `/motions?organizationId=${organizationId}`, headers: await headers() });
