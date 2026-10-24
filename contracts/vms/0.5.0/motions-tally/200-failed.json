@@ -16,6 +16,7 @@
       "tally_no": "1.0000",
       "quorum_met": true,
       "sealed_root": { "$match": "^[0-9a-f]{64}$" },
+      "leaf_count": 1,
       "anchored_tx": { "$match": "^[0-9a-f]{64}$" },
       "sealed_at": {
         "$match": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"

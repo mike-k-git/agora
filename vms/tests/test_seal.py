@@ -595,6 +595,7 @@ async def test_full_flow(client: AsyncClient, db_session: AsyncSession):
         "tally_no",
         "quorum_met",
         "sealed_root",
+        "leaf_count",
         "anchored_tx",
         "sealed_at",
         "signed_decision",
@@ -603,6 +604,15 @@ async def test_full_flow(client: AsyncClient, db_session: AsyncSession):
         "quorum_basis",
         "quorum_threshold",
     }
+
+    assert tally_data["leaf_count"] == 3
+    for unit in {SHARED_UNIT, SINGLE_UNIT_C, SINGLE_UNIT_D}:
+        receipt = await client.get(
+            f"/motions/{motion_id}/receipt/{unit}",
+            headers=bearer(service_token()),
+        )
+        assert receipt.status_code == status.HTTP_200_OK
+        assert receipt.json()["leaf_count"] == tally_data["leaf_count"]
 
     no_receipt = await client.get(
         f"/motions/{motion_id}/receipt/{SILENT_UNIT}",

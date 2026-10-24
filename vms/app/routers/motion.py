@@ -803,6 +803,15 @@ async def published_tally(
             detail="could not verify decision digest signature",
         )
 
+    live_ballots = await get_live_ballots(motion_id, session)
+    leaves = [leaf_of(ballot) for ballot in live_ballots]
+
+    if not verify_root(leaves, decision.sealed_root):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="rebuilt and provided root do not match",
+        )
+
     return TallyResponse(
         motion_id=motion_id,
         outcome=decision.outcome,
@@ -810,6 +819,7 @@ async def published_tally(
         tally_no=decision.tally_no,
         quorum_met=decision.quorum_met,
         sealed_root=decision.sealed_root,
+        leaf_count=len(leaves),
         anchored_tx=decision.anchored_tx,
         sealed_at=decision.sealed_at,
         signed_decision=SignedDecision(
