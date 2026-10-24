@@ -173,3 +173,28 @@ provider, BFF/browser, hosted-CI or deployment checks ran for this correction.
 Previous database counts are historical evidence, not a run of these changes.
 No schema, shared fixture, authentication policy, public route, worker, signer
 registration or runtime activation changes. Hosted smoke remains disabled.
+
+### Subsequent Docker/PostgreSQL rerun at `29389ba`
+
+After Docker became available, the exact correction head was rerun locally using
+the repository `Dockerfile.tools` (Node 24.18.0 / pnpm 10.14.0, Alpine 3.24) and
+PostgreSQL 18.6 on an isolated Docker network with tmpfs database storage, no host
+ports and synthetic credentials. All 261 tracked backend/fixture/workspace-input
+files in the image matched the read-only source worktree byte-for-byte.
+
+- Focused client/action + DB authorization: **74/74** (48 API/unit + 26 DB).
+- Full API/unit suite: **289/289**.
+- Normal DB suite: **281/281**; isolated publication-root DB suite: **281/281**.
+  Historical migration probes still use their explicitly named older baselines.
+- Parsed all four result summaries: zero failures, cancellations, skips or TODOs;
+  the full runner exited 0.
+- All **14/14** migrations successfully recorded on the fresh root database.
+- Typecheck/static migration parity, build and Prisma validation pass. Schema/DB
+  drift checks before and after the suites both report no difference.
+
+This supplements the native checks, rather than claiming their earlier missing
+DB runs occurred then. Disposable containers/network and the dedicated tools and
+PostgreSQL image tags are removed after recording the results. No live VMS lock-
+contention, provider, BFF/browser, hosted-CI or deployment acceptance is claimed;
+the documented activation timeout bound/margin still needs runtime enforcement
+and contention acceptance. No routes, workers or signers were activated.
