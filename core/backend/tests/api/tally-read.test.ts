@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
+import { z } from "zod";
 
 import { parseVmsTallyRead } from "../../src/modules/motions/tally-read";
 
@@ -10,9 +11,27 @@ const directory = resolve(__dirname, "../../../../contracts/vms/0.5.0/motions-ta
 const motionId = "b032b3e2-5ed0-4875-9b39-4fea2fa5c86e";
 const context = { motionId, frozenUnitCount: 2 };
 const invalid = { kind: "operator", errorCode: "invalid_tally_response" };
-type Fixture = { response: { status: number; body: Record<string, unknown> }; core: string };
+const caseSchema = z.strictObject({
+  $schema: z.literal("../case.schema.json"), case: z.string(), state: z.string(),
+  request: z.strictObject({ method: z.literal("GET"), path: z.string(), auth: z.enum(["service", "none", "service-unknown-key"]) }),
+  response: z.strictObject({ status: z.number().int(), body: z.record(z.string(), z.unknown()) }),
+  core: z.enum(["success", "rejected", "operator"]),
+});
+const successCases = ["200-passed", "200-failed", "200-no-quorum"];
+const errorCases = ["401-no-header", "401-invalid-token", "404-unknown-motion", "409-not-sealed",
+  "500-no-decision", "500-no-roster-root", "500-signature", "500-root-mismatch"];
+const caseNames = [...successCases, ...errorCases].sort();
+assert.deepEqual(readdirSync(directory).filter((name) => /^[1-5][0-9][0-9]-.*\.json$/u.test(name)).sort(),
+  caseNames.map((name) => `${name}.json`),
+  "Requires the reviewed #255 tally amendment (11 cases): compose/rebase onto it; do not synthesize or skip missing fixtures");
+
+type Fixture = z.infer<typeof caseSchema>;
 function fixture(name: string): Fixture {
-  return JSON.parse(readFileSync(resolve(directory, `${name}.json`), "utf8")) as Fixture;
+  const value = caseSchema.parse(JSON.parse(readFileSync(resolve(directory, `${name}.json`), "utf8")));
+  assert.equal(value.case, name);
+  assert.equal(value.response.status, Number(name.slice(0, 3)));
+  assert.equal(value.request.path, `/motions/${motionId}/tally`);
+  return value;
 }
 function materialize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(materialize);
@@ -28,19 +47,20 @@ function materialize(value: unknown): unknown {
   }
   return value;
 }
-// Consumer-only proposal examples. These are NOT amended shared fixtures or
-// provider acceptance. Remove this augmentation when #231's actual cases land.
-function proposedBody(name = "200-passed"): Record<string, unknown> {
+// Read actual #255 success counts unchanged. Materialize only documented string
+// proof/time matchers; never add/default/coerce a provider count or error detail.
+function providerBody(name = "200-passed"): Record<string, unknown> {
   const body = materialize(fixture(name).response.body) as Record<string, unknown>;
-  assert.equal(Object.hasOwn(body, "leaf_count"), false, "#231 fixtures changed: review/consume the real provider amendment instead");
-  return { ...body, leaf_count: name === "200-no-quorum" ? 0 : 1 };
+  assert.equal(Object.hasOwn(body, "leaf_count"), true);
+  return body;
 }
 
-for (const name of ["200-passed", "200-failed", "200-no-quorum"]) {
-  test(`proposal only: ${name} preserves exact count, decimals and proof metadata without verifying a decision`, () => {
-    const body = proposedBody(name);
+for (const name of successCases) {
+  test(`Core consumes shared tally ${name} with exact count, decimals and proof metadata without verifying a decision`, () => {
+    const input = fixture(name);
+    const body = providerBody(name);
     const result = parseVmsTallyRead(context, 200, body);
-    assert.equal(result.kind, "parsed");
+    assert.equal(result.kind === "parsed" ? "success" : result.kind, input.core);
     if (result.kind !== "parsed") return;
     assert.deepEqual(result.tally, body);
     assert.equal(result.tally.leaf_count, name === "200-no-quorum" ? 0 : 1);
@@ -48,13 +68,15 @@ for (const name of ["200-passed", "200-failed", "200-no-quorum"]) {
     assert.equal(result.tally.sealed_at, "2026-10-24T10:00:00.123456Z");
     assert.notEqual(result.tally, body, "the parser must not return the input object by reference");
   });
-  test(`current provider ${name}: missing leaf_count is refused, not silently assumed or fabricated`, () => {
-    assert.deepEqual(parseVmsTallyRead(context, 200, materialize(fixture(name).response.body)), invalid);
+  test(`shared tally ${name}: deleting leaf_count is refused, not silently assumed or fabricated`, () => {
+    const body = providerBody(name);
+    delete body.leaf_count;
+    assert.deepEqual(parseVmsTallyRead(context, 200, body), invalid);
   });
 }
 
-for (const name of ["401-no-header", "401-invalid-token", "404-unknown-motion", "409-not-sealed", "500-no-decision", "500-no-roster-root", "500-signature"]) {
-  test(`merged read error fixture ${name} retains its accepted class`, () => {
+for (const name of errorCases) {
+  test(`Core consumes shared tally ${name} with its accepted class`, () => {
     const input = fixture(name);
     const result = parseVmsTallyRead(context, input.response.status, input.response.body);
     assert.equal(result.kind, input.core);
@@ -65,22 +87,22 @@ for (const name of ["401-no-header", "401-invalid-token", "404-unknown-motion", 
 }
 
 test("count boundary rejects missing/null/coerced/negative/fractional/unsafe numbers", () => {
-  const original = proposedBody();
+  const original = providerBody();
   for (const leaf_count of [undefined, null, "1", true, false, -1, 0.1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, 1n, {}, []]) {
     assert.deepEqual(parseVmsTallyRead(context, 200, { ...original, leaf_count }), invalid);
   }
 });
 
 test("zero is explicit and allowed; a count cannot exceed DISTINCT frozen units", () => {
-  assert.equal(parseVmsTallyRead(context, 200, proposedBody("200-no-quorum")).kind, "parsed");
-  const body = proposedBody();
+  assert.equal(parseVmsTallyRead(context, 200, providerBody("200-no-quorum")).kind, "parsed");
+  const body = providerBody();
   assert.equal(parseVmsTallyRead(context, 200, { ...body, leaf_count: 2 }).kind, "parsed");
   assert.deepEqual(parseVmsTallyRead(context, 200, { ...body, leaf_count: 3 }), invalid);
   assert.equal(parseVmsTallyRead({ motionId, frozenUnitCount: 5001 }, 200, { ...body, leaf_count: 5001 }).kind, "parsed", "no hard-coded publication capacity cap");
 });
 
 test("decimal weights remain strings; they are never summed or reinterpreted as a unit count", () => {
-  const body = { ...proposedBody(), tally_yes: "9007199254740993.0000", leaf_count: 1 };
+  const body = { ...providerBody(), tally_yes: "9007199254740993.0000", leaf_count: 1 };
   const result = parseVmsTallyRead(context, 200, body);
   assert.equal(result.kind, "parsed");
   if (result.kind === "parsed") assert.equal(result.tally.tally_yes, body.tally_yes);
@@ -90,7 +112,7 @@ test("decimal weights remain strings; they are never summed or reinterpreted as 
 });
 
 test("wrong motion, malformed proof fields, unsupported version and extra fields fail closed", () => {
-  const body = proposedBody();
+  const body = providerBody();
   for (const change of [
     { motion_id: randomUUID() }, { motion_id: "invalid" }, { anchored_tx: null },
     { sealed_root: "0x" + "ab".repeat(32) }, { roster_root: "AB".repeat(32) },
@@ -107,12 +129,11 @@ test("bad trusted context is sanitized, with no unit count inferred from provide
     { ...context, motionId: "bad" }, { ...context, frozenUnitCount: -1 },
     { ...context, frozenUnitCount: 1.5 }, { ...context, frozenUnitCount: Infinity },
     { ...context, frozenUnitCount: Number.MAX_SAFE_INTEGER + 1 },
-  ]) assert.deepEqual(parseVmsTallyRead(target, 200, proposedBody()), { kind: "operator", errorCode: "invalid_tally_context" });
+  ]) assert.deepEqual(parseVmsTallyRead(target, 200, providerBody()), { kind: "operator", errorCode: "invalid_tally_context" });
 });
 
-test("proposed root-mismatch and every 5xx stay operator-required even with malformed/non-JSON bodies", () => {
-  // Proposed #231 error detail only; no shared provider case exists yet.
-  const bodies = [{ detail: "rebuilt and provided root do not match" }, "private upstream text", null, {}, proposedBody()];
+test("shared root-mismatch and every 5xx stay operator-required even with malformed/non-JSON bodies", () => {
+  const bodies = [fixture("500-root-mismatch").response.body, "private upstream text", null, {}, providerBody()];
   for (const status of [500, 502, 503, 599]) for (const body of bodies) {
     assert.deepEqual(parseVmsTallyRead(context, status, body), { kind: "operator", errorCode: "tally_upstream_failure" });
   }
@@ -120,7 +141,7 @@ test("proposed root-mismatch and every 5xx stay operator-required even with malf
 
 test("unknown lifecycle errors/statuses never yield a tally, replay instruction or invented zero", () => {
   for (const status of [204, 201, 302, 400, 409, 429, 600, NaN]) {
-    assert.deepEqual(parseVmsTallyRead(context, status, proposedBody()), invalid);
+    assert.deepEqual(parseVmsTallyRead(context, status, providerBody()), invalid);
   }
   for (const body of [null, [], "not JSON", { detail: "motion is not sealed", private: "secret" }]) {
     assert.deepEqual(parseVmsTallyRead(context, 409, body), invalid);

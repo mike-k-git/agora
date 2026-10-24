@@ -1,7 +1,7 @@
 # Inactive tally/count parsing preparation — #231
 
-24 October 2026. Based on main `ab61e8f` (merged #254 read fixtures), not the
-unreviewed publication/ballot stack. Core-only local preparation under
+Updated 25 October 2026. Based on main `ab61e8f` (merged #254 read fixtures), not
+the unreviewed publication/ballot stack. Core-only local preparation under
 [#231 agreement](https://github.com/mike-k-git/agora/issues/231#issuecomment-6382964589)
 and [#214 read qualifications](https://github.com/mike-k-git/agora/issues/214#issuecomment-6251047389).
 
@@ -39,26 +39,35 @@ preimage/version unchanged. Trust in its relation to the sealed leaves still
 requires the provider's reviewed root-rebuild behavior and acceptance tests;
 range checks and valid-looking hashes/signatures do not supply that proof.
 
-## Fixture distinction — provider amendment still pending
+## Direct amended-fixture consumption — #255
 
-At this base the real merged tally directory has 10 cases. Its three 200 bodies
-have **no `leaf_count`**. Tests explicitly assert that those unamended bodies are
-refused by this future-only parser rather than guessing a value.
+Core approved the actual provider amendment at
+[`98274b4c6244807a37322130c1b7c1297a7a4319`](https://github.com/mike-k-git/agora/pull/255#pullrequestreview-5640482019).
+The retained consumer tests now require and directly read **all 11** real tally
+case files. The three success counts remain the provider's literal integers
+(1/1/0); the eighth error case is `500-root-mismatch`, class `operator`. No count
+or error body is augmented, synthesized, defaulted or coerced. Only documented
+nondeterministic proof/time string matchers become dummy values for syntax tests,
+not valid cryptographic evidence.
 
-The proposal examples start from those literal provider bodies, materialize only
-documented nondeterministic matchers, and add a clearly named **consumer-only**
-count (1/1/0). Dummy proof strings exercise encodings, not cryptography. The
-root-mismatch 500 example is also consumer-only until #231 supplies its real case.
-No shared case file, schema, API document or VMS source is edited or copied into
-a competing fixture set.
+The tests strictly validate case metadata, GET/path/no-body, filename/status and
+the shared class, and require the exact reviewed case inventory. Missing or new
+cases fail collection rather than being ignored. Missing-count regressions now
+delete the field from each actual success body and require rejection. Existing
+non-negative/safe-integer, motion/unit bound, decimal, proof and error controls
+remain; count-to-weight consistency and signature verification are not supplied.
 
-An explicit assertion fails if `leaf_count` appears in the shared success cases:
-review the actual provider amendment and replace augmentation with direct fixture
-consumption, including the new eleventh error case. Do not simply remove the
-assertion or silently accept changed shared artifacts. Current tests consume the
-seven existing error fixtures directly and retain their agreed classifications.
+**Dependency/rollout:** #255 is still open when this update is prepared. This
+branch's `ab61e8f` base still has the old 10-case set. An ordinary test run on that
+base intentionally fails the explicit fixture-inventory prerequisite. Do not copy
+provider files into this branch, skip tests or reintroduce synthetic values to make
+it green. Verification composes the unchanged Core implementation and retained
+tests with exact reviewed #255 fixtures in a disposable runner; no tracked shared
+artifact or VMS file changes. After the provider owner merges #255, rebase this
+Core-only branch onto the actual merge and rerun the normal suite before publishing
+or using the consumer. This test dependency is not permission to merge #255.
 
-## Verification and handoff
+## Original preparation verification — historical `84a7686`
 
 Native macOS verification on Node 24.18.0 / pnpm 10.14.0:
 
@@ -76,11 +85,38 @@ Native macOS verification on Node 24.18.0 / pnpm 10.14.0:
 
 Docker was unavailable at verification time. No DB tests, schema/database drift,
 provider/live-VMS, BFF/browser, hosted-CI or deployment checks ran for this pure
-parser slice. No DB/schema change needs a migration. #231 provider content/tests
-are not yet available; this is not acceptance of the amended success/error cases.
+parser slice. No DB/schema change needed a migration. These historical runs used
+the clearly separated synthetic proposal examples before provider content existed;
+they must not be described as the later direct amended-fixture acceptance.
 
-Before runtime: exact-head review of the actual #231 API/fixture/provider amendment,
-direct consumer acceptance, bounded authenticated read transport, scoped Core
+## Retained amended-fixture verification and handoff
+
+Retained-test verification on Node 24.18.0 / pnpm 10.14.0 in the repository tools
+image, composed with byte-exact shared artifacts from #255 `98274b4`:
+
+- **21/21** focused tests and **235/235** full API/unit tests pass, no skips.
+- Source/test types, build and Prisma validation pass.
+- Six independent disposable-container controls fail at their intended assertions:
+  missing-count default, numeric coercion, lost motion binding, lost distinct-unit
+  bound, unsupported preimage version and softened root-mismatch handling.
+- A separate run overlays the unamended 10-case source-base fixtures and **fails
+  as expected** at the explicit #255 prerequisite. This is a dependency guard,
+  not a passing ordinary run on the current branch base. No fixtures are skipped.
+- Core source/tests match the tested copy; exported shared artifacts match the
+  reviewed provider commit byte-for-byte. Dependencies/generated/build/control
+  artifacts stay in disposable copies/containers and are removed after verification.
+
+The earlier #255 review-only adaptation also passed 21 focused / 235 full API/unit
+tests, types, build and Prisma validation with parser `84a7686`. That review ran
+161 focused / 689 full VMS tests against PostgreSQL/Anvil with zero failures/errors/
+skips and separate provider controls. Those are review results, not a new provider
+run for this Core-only test update. No DB/migration/drift, live-VMS, BFF/browser,
+hosted-CI or deployment checks ran for this retained-test-only update. Parser
+behavior is unchanged (only its inactive-status comment is updated); no schema,
+wire shape, shared fixture, route, worker, signer or authentication changes.
+
+Before runtime: provider merge/base update and retained consumer rerun, independent
+Core review, bounded authenticated read transport, scoped Core
 authorization, matched policy/receipt/decision integrity, #214 lifecycle and unknown-
 outcome reconciliation, #192 result publication and #193 verifier/download envelope,
 BFF/no-store/privacy and cross-service acceptance remain separate gates. A state

@@ -28,7 +28,8 @@ const bodySchema = z.strictObject({
 
 /** Parsed wire data only: NOT a verified decision, signature or ballot count.
  * No transport, authority check, persistence, logging or lifecycle transition.
- * Inactive until amended #231 provider fixtures/acceptance are available.
+ * Inactive: reviewed #255 fixtures are consumer-tested; authenticated transport,
+ * decision integrity and lifecycle/consumer activation acceptance remain gates.
  */
 export type ParsedVmsTally = z.infer<typeof bodySchema>;
 export type TallyReadResult =
