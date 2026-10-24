@@ -119,6 +119,50 @@ test("deadline equality and fractional-second cutoff refuse before signing; expi
   assert.deepEqual(f.counts(), { checks: 2, signs: 1, sends: 1 });
 });
 
+for (const action of [cast, withdraw]) test(`${action.operation}: only lost access explains a 403; every other recheck preserves http_403`, async () => {
+  for (const mode of ["access_refused", "motion_unavailable", "deadline_reached", "clock", "changed-close", "invalid-close", "unexpected", "getter", "unchanged"] as const) {
+    let clock = now;
+    const f = fixture([403, 201], { now: () => clock,
+      onSend: () => { if (mode === "clock") clock = new Date(now.getTime() + 600_000); },
+      authorize: async (attempt) => {
+        if (attempt === 2) {
+          if (mode === "access_refused" || mode === "motion_unavailable" || mode === "deadline_reached") throw new BallotActionRefusedError(mode);
+          if (mode === "unexpected") throw new Error("SECRET_RECHECK");
+          if (mode === "getter") {
+            const error = new BallotActionRefusedError("access_refused");
+            Object.defineProperty(error, "errorCode", { get() { throw new Error("SECRET_GETTER"); } });
+            throw error;
+          }
+          if (mode === "invalid-close") return { closesAt: new Date(NaN) };
+          if (mode === "changed-close") return { closesAt: new Date(now.getTime() + 700_000) };
+        }
+        return { closesAt: new Date(now.getTime() + 600_000) };
+      },
+    });
+    assert.deepEqual(await f.service.act(action), mode === "access_refused"
+      ? { kind: "refused", errorCode: "access_refused" } : { kind: "operator", errorCode: "http_403" });
+    assert.deepEqual(f.counts(), { checks: 2, signs: 1, sends: 1 });
+  }
+});
+
+test("cast and withdraw ambiguous server outcomes never recheck, sign again or resend", async () => {
+  for (const action of [cast, withdraw]) for (const status of [500, 502, 503, 504]) {
+    let sends = 0, checks = 0, signs = 0;
+    const signer = createVmsUserTokenSigner({ privateKeyBase64, now: () => now });
+    const service = createBallotActionService({ now: () => now,
+      authorize: async () => { checks += 1; return { closesAt: new Date(now.getTime() + 600_000) }; },
+      signer: { async issueForMotion(input) { signs += 1; return signer.issueForMotion(input); } },
+      client: createVmsBallotClient({ baseUrl: "http://vms:8000", requestTimeoutMs: 100,
+        fetch: async () => { sends += 1; return Response.json({ detail: "SECRET_SERVER_DETAIL" }, { status }); },
+      }),
+    });
+    const result = await service.act(action);
+    assert.equal(result.kind, "unknown");
+    assert.ok(!JSON.stringify(result).includes("SECRET_SERVER_DETAIL"));
+    assert.deepEqual({ checks, signs, sends }, { checks: 1, signs: 1, sends: 1 });
+  }
+});
+
 test("fresh token in the final 30 seconds can have exp before iat but never extends the original close", async () => {
   let clock = now;
   const f = fixture([401, 201], { now: () => clock,

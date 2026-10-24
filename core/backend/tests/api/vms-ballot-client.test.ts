@@ -111,15 +111,42 @@ test("withdraw 204 requires zero bytes; wrong success statuses are not confirmat
 });
 
 test("unexpected/malformed refusals, every server error and raw provider details never authorize a retry", async () => {
-  for (const status of [400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504]) {
+  for (const status of [400, 401, 403, 404, 409, 422, 429]) {
     const result = await client(async () => Response.json({ detail: "SECRET_PROVIDER_VALUE" }, { status })).cast(input);
     assert.equal(result.kind, "operator");
     assert.ok(!JSON.stringify(result).includes("SECRET_PROVIDER_VALUE"));
   }
-  for (const status of [401, 409, 503]) {
+  for (const status of [401, 409]) {
     assert.equal((await client(async () => new Response("not-json", { status })).cast(input)).kind, "operator");
   }
   assert.equal((await client(async () => Response.json({ detail: "invalid_token", extra: true }, { status: 401 })).cast(input)).kind, "operator");
+});
+
+test("cast and withdraw server errors stay unknown unless 503 is the exact documented lock refusal", async () => {
+  for (const operation of ["cast", "withdraw"] as const) {
+    for (const status of [500, 502, 503, 504, 599]) {
+      for (const body of ["not-json SECRET_PROVIDER_VALUE", "", "null", "[]", "{}",
+        JSON.stringify({ detail: "SECRET_PROVIDER_VALUE" }),
+        JSON.stringify({ detail: "lock is not available", extra: true }),
+        JSON.stringify({ detail: "lock is not available" })]) {
+        let calls = 0;
+        const sender = client(async () => { calls += 1; return new Response(body, { status }); });
+        const result = operation === "cast" ? await sender.cast(input)
+          : await sender.withdraw({ motionId, unitId: input.unitId, token: input.token });
+        const lock = status === 503 && body === JSON.stringify({ detail: "lock is not available" });
+        assert.deepEqual(result, lock ? { kind: "retry", errorCode: "lock_unavailable" }
+          : { kind: "unknown", errorCode: status === 503 ? "invalid_ballot_response" : `http_${status}` });
+        assert.equal(calls, 1);
+        assert.ok(!JSON.stringify(result).includes("SECRET_PROVIDER_VALUE"));
+      }
+    }
+    for (const body of [new ReadableStream<Uint8Array>({ start(c) { c.error(new Error("SECRET_BODY")); } }), "x".repeat(16_385)]) {
+      const sender = client(async () => new Response(body, { status: 503 }));
+      const result = operation === "cast" ? await sender.cast(input)
+        : await sender.withdraw({ motionId, unitId: input.unitId, token: input.token });
+      assert.equal(result.kind, "unknown");
+    }
+  }
 });
 
 test("transport/body failures and oversized successful replies stay unknown without exposing errors", async () => {
