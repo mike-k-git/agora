@@ -1,0 +1,12 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "500-root-mismatch",
+  "state": "roster_edited_after_open",
+  "request": {
+    "method": "GET",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/roster",
+    "auth": "service"
+  },
+  "response": { "status": 500, "body": { "detail": "rebuilt and provided root do not match" } },
+  "core": "operator"
+}

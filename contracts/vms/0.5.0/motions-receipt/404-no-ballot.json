@@ -1,0 +1,12 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "404-no-ballot",
+  "state": "sealed_with_one_ballot",
+  "request": {
+    "method": "GET",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/receipt/899c4aeb-0d43-45a0-8425-b21ed5ab57c8",
+    "auth": "service"
+  },
+  "response": { "status": 404, "body": { "detail": "unit never voted or withdrew" } },
+  "core": "rejected"
+}

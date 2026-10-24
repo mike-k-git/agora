@@ -16,7 +16,7 @@ from eth_account.signers.local import LocalAccount
 from fastapi import status
 from httpx import AsyncClient
 from pydantic import JsonValue
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import CursorResult, Delete, Update, delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
@@ -24,6 +24,7 @@ from web3.types import TxReceipt
 
 from app import chain as real_chain
 from app.config import settings
+from app.deps import get_contract
 from app.main import app
 from app.models import (
     Decision,
@@ -35,7 +36,7 @@ from app.models import (
 )
 from app.schemas import CastChoice, RosterRow
 from tests.auth_helpers import bearer, user_token
-from tests.conftest import MakeMotion, MakeTombstone, commit_stub
+from tests.conftest import DeadContract, MakeMotion, MakeTombstone, commit_stub
 from tests.contract.loader import auth_headers
 from tests.contract.models import Auth
 
@@ -96,6 +97,13 @@ def _after_open(
             yield
 
     return composed
+
+
+async def _edit_one_row(ctx: Ctx, statement: Update | Delete) -> None:
+    async with ctx.sessionmaker_factory() as editor:
+        rows = cast(CursorResult[tuple[()]], await editor.execute(statement))
+        assert rows.rowcount == 1, rows.rowcount
+        await editor.commit()
 
 
 @asynccontextmanager
@@ -589,6 +597,128 @@ async def roster_commitment_not_on_chain(ctx: Ctx) -> AsyncGenerator[None]:
     yield
 
 
+@asynccontextmanager
+async def sealed_with_one_ballot(ctx: Ctx) -> AsyncGenerator[None]:
+    async with co_owner_voted_yes(ctx):
+        await _seal(ctx)
+        yield
+
+
+@asynccontextmanager
+async def sealed_with_one_no(ctx: Ctx) -> AsyncGenerator[None]:
+    async with co_owner_voted_no(ctx):
+        await _seal(ctx)
+        yield
+
+
+@asynccontextmanager
+async def sealed_after_a_withdrawal(ctx: Ctx) -> AsyncGenerator[None]:
+    async with co_owner_withdrew(ctx):
+        await _seal(ctx)
+        yield
+
+
+@asynccontextmanager
+async def sealed_without_a_decision(ctx: Ctx) -> AsyncGenerator[None]:
+    async with sealed_with_one_ballot(ctx):
+        await _edit_one_row(
+            ctx, delete(Decision).where(Decision.motion_id == ctx.motion_id)
+        )
+        yield
+
+
+@asynccontextmanager
+async def sealed_with_another_sealed_root(ctx: Ctx) -> AsyncGenerator[None]:
+    async with sealed_with_one_ballot(ctx):
+        await _edit_one_row(
+            ctx,
+            update(Decision)
+            .where(Decision.motion_id == ctx.motion_id)
+            .values(sealed_root=secrets.token_hex(32)),
+        )
+        yield
+
+
+@asynccontextmanager
+async def sealed_with_an_empty_roster_root(ctx: Ctx) -> AsyncGenerator[None]:
+    async with sealed_with_one_ballot(ctx):
+        await _edit_one_row(
+            ctx,
+            update(RosterCommitment)
+            .where(RosterCommitment.motion_id == ctx.motion_id)
+            .values(merkle_root=""),
+        )
+        yield
+
+
+@asynccontextmanager
+async def sealed_with_another_signature(ctx: Ctx) -> AsyncGenerator[None]:
+    async with sealed_with_one_ballot(ctx):
+        await _edit_one_row(
+            ctx,
+            update(Decision)
+            .where(Decision.motion_id == ctx.motion_id)
+            .values(signature=bytes(65).hex()),
+        )
+        yield
+
+
+@asynccontextmanager
+async def cancelled_after_insufficient_funds(ctx: Ctx) -> AsyncGenerator[None]:
+    async with anchoring_after_insufficient_funds(ctx):
+        await _cancel(ctx)
+        yield
+
+
+@asynccontextmanager
+async def opened_without_a_commitment(ctx: Ctx) -> AsyncGenerator[None]:
+    async with opened(ctx):
+        await _edit_one_row(
+            ctx,
+            delete(RosterCommitment).where(RosterCommitment.motion_id == ctx.motion_id),
+        )
+        yield
+
+
+@asynccontextmanager
+async def opened_with_another_signature(ctx: Ctx) -> AsyncGenerator[None]:
+    async with opened(ctx):
+        await _edit_one_row(
+            ctx,
+            update(RosterCommitment)
+            .where(RosterCommitment.motion_id == ctx.motion_id)
+            .values(signature=bytes(65).hex()),
+        )
+        yield
+
+
+@asynccontextmanager
+async def anchoring_with_a_root_on_chain(ctx: Ctx) -> AsyncGenerator[None]:
+    async with anchoring_after_insufficient_funds(ctx), another_root_on_chain(ctx):
+        yield
+
+
+@asynccontextmanager
+async def anchoring_with_an_unreadable_chain(ctx: Ctx) -> AsyncGenerator[None]:
+    async with anchoring_after_insufficient_funds(ctx):
+        ctx.monkeypatch.setitem(app.dependency_overrides, get_contract, DeadContract)
+        yield
+
+
+@asynccontextmanager
+async def sealing_after_a_failed_broadcast(ctx: Ctx) -> AsyncGenerator[None]:
+    async with opened_with_a_failing_broadcast(ctx):
+        response = await ctx.client.post(
+            f"/motions/{ctx.motion_id}/seal", headers=auth_headers(Auth.SERVICE)
+        )
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert (
+            response.json()["detail"]
+            == "anchoring did not complete, motion is in 'sealing'"
+        )
+        yield
+
+
 STATES = {
     "new_motion": new_motion,
     "opened_with_the_same_body": opened_with_the_same_body,
@@ -624,4 +754,17 @@ STATES = {
     "co_owner_voted_yes": co_owner_voted_yes,
     "co_owner_voted_no": co_owner_voted_no,
     "co_owner_withdrew": co_owner_withdrew,
+    "sealed_with_one_ballot": sealed_with_one_ballot,
+    "sealed_with_one_no": sealed_with_one_no,
+    "sealed_after_a_withdrawal": sealed_after_a_withdrawal,
+    "sealed_without_a_decision": sealed_without_a_decision,
+    "sealed_with_another_sealed_root": sealed_with_another_sealed_root,
+    "sealed_with_an_empty_roster_root": sealed_with_an_empty_roster_root,
+    "sealed_with_another_signature": sealed_with_another_signature,
+    "cancelled_after_insufficient_funds": cancelled_after_insufficient_funds,
+    "opened_without_a_commitment": opened_without_a_commitment,
+    "opened_with_another_signature": opened_with_another_signature,
+    "anchoring_with_a_root_on_chain": anchoring_with_a_root_on_chain,
+    "anchoring_with_an_unreadable_chain": anchoring_with_an_unreadable_chain,
+    "sealing_after_a_failed_broadcast": sealing_after_a_failed_broadcast,
 }
