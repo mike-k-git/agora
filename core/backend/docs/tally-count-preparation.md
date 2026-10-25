@@ -1,7 +1,7 @@
 # Inactive tally/count parsing preparation — #231
 
 Updated 25 October 2026. Rebased onto main `0ae5bb0` (merged #255 tally amendment), not
-the unreviewed publication/ballot stack. Core-only local preparation under
+the unreviewed publication/ballot stack. Core-only inactive preparation under
 [#231 agreement](https://github.com/mike-k-git/agora/issues/231#issuecomment-6382964589)
 and [#214 read qualifications](https://github.com/mike-k-git/agora/issues/214#issuecomment-6251047389).
 
@@ -144,4 +144,5 @@ outcome reconciliation, #192 result publication and #193 verifier/download envel
 BFF/no-store/privacy and cross-service acceptance remain separate gates. A state
 200 or SEAL receipt alone cannot finalize results. No new electorate/retention
 policy, OAuth dependency, real-user launch or route/worker/signer activation.
-Hosted smoke remains disabled. This task does not authorize push, merge or deploy.
+Hosted smoke remains disabled. Publication is for review only; it authorizes no
+merge, deployment or runtime activation.
