@@ -1,6 +1,6 @@
 # Inactive tally/count parsing preparation — #231
 
-Updated 25 October 2026. Based on main `ab61e8f` (merged #254 read fixtures), not
+Updated 25 October 2026. Rebased onto main `0ae5bb0` (merged #255 tally amendment), not
 the unreviewed publication/ballot stack. Core-only local preparation under
 [#231 agreement](https://github.com/mike-k-git/agora/issues/231#issuecomment-6382964589)
 and [#214 read qualifications](https://github.com/mike-k-git/agora/issues/214#issuecomment-6251047389).
@@ -57,15 +57,15 @@ delete the field from each actual success body and require rejection. Existing
 non-negative/safe-integer, motion/unit bound, decimal, proof and error controls
 remain; count-to-weight consistency and signature verification are not supplied.
 
-**Dependency/rollout:** #255 is still open when this update is prepared. This
-branch's `ab61e8f` base still has the old 10-case set. An ordinary test run on that
-base intentionally fails the explicit fixture-inventory prerequisite. Do not copy
-provider files into this branch, skip tests or reintroduce synthetic values to make
-it green. Verification composes the unchanged Core implementation and retained
-tests with exact reviewed #255 fixtures in a disposable runner; no tracked shared
-artifact or VMS file changes. After the provider owner merges #255, rebase this
-Core-only branch onto the actual merge and rerun the normal suite before publishing
-or using the consumer. This test dependency is not permission to merge #255.
+**Dependency/rollout:** #255 merged as main
+`0ae5bb0f6277fb888173772f061cad5719c606b8` on 25 October. This branch is now rebased
+onto that merge; its ordinary checkout contains the actual 11-case provider set.
+No fixture overlay/copy, skipped case or synthesized count is needed or permitted.
+The parser and retained tests are unchanged by the rebase. Provider/shared artifacts
+remain byte-identical to merged main and the approved #255 head. The historical
+unamended-base failure below remains dependency-guard evidence, not the current
+branch's readiness. Merge/base alignment does not supply independent Core review,
+transport, cryptographic verification or runtime-use authorization.
 
 ## Original preparation verification — historical `84a7686`
 
@@ -89,7 +89,7 @@ parser slice. No DB/schema change needed a migration. These historical runs used
 the clearly separated synthetic proposal examples before provider content existed;
 they must not be described as the later direct amended-fixture acceptance.
 
-## Retained amended-fixture verification and handoff
+## Retained amended-fixture verification — historical `497a717`
 
 Retained-test verification on Node 24.18.0 / pnpm 10.14.0 in the repository tools
 image, composed with byte-exact shared artifacts from #255 `98274b4`:
@@ -101,7 +101,7 @@ image, composed with byte-exact shared artifacts from #255 `98274b4`:
   bound, unsupported preimage version and softened root-mismatch handling.
 - A separate run overlays the unamended 10-case source-base fixtures and **fails
   as expected** at the explicit #255 prerequisite. This is a dependency guard,
-  not a passing ordinary run on the current branch base. No fixtures are skipped.
+   not a passing ordinary run on that historical branch base. No fixtures are skipped.
 - Core source/tests match the tested copy; exported shared artifacts match the
   reviewed provider commit byte-for-byte. Dependencies/generated/build/control
   artifacts stay in disposable copies/containers and are removed after verification.
@@ -115,8 +115,30 @@ hosted-CI or deployment checks ran for this retained-test-only update. Parser
 behavior is unchanged (only its inactive-status comment is updated); no schema,
 wire shape, shared fixture, route, worker, signer or authentication changes.
 
-Before runtime: provider merge/base update and retained consumer rerun, independent
-Core review, bounded authenticated read transport, scoped Core
+## Ordinary merged-base verification — 25 October 2026
+
+Rebased the two local preparation commits onto actual merged main
+`0ae5bb0f6277fb888173772f061cad5719c606b8` as `b1a8f09` / `b2576b2`.
+The parser and retained tests match historical `497a717` byte-for-byte. The only
+follow-up edit refreshes this document; no provider/shared artifacts changed.
+
+Native macOS, Node 24.18.0 / pnpm 10.14.0, disposable checkout with frozen-lockfile
+dependencies and generated/build output kept outside source worktrees:
+
+- **21/21 focused tally consumer tests and 235/235 full API/unit tests pass**,
+  zero failures/skips, against the ordinary rebased tree. All 11 actual fixture
+  files match merged main and approved provider head `98274b4` byte-for-byte;
+  the three literal success counts remain 1/1/0. No fixture overlay or augmentation.
+- Source/test typechecks, build and Prisma validation pass. No DB connection is
+  required by these checks; no DB/migration/drift, live-provider/chain, BFF/browser,
+  hosted-CI or deployment acceptance was executed. Historical negative controls
+  above were not rerun for this rebase and are not new evidence here.
+- Scope/whitespace and absent runtime-import checks pass. Tested parser/tests
+  match retained source; disposable dependencies/generated/build/log artifacts
+  are removed after verification. No Docker resources are created.
+
+Provider merge/base alignment and the ordinary retained-consumer rerun are now
+complete. Before runtime: independent Core review, bounded authenticated read transport, scoped Core
 authorization, matched policy/receipt/decision integrity, #214 lifecycle and unknown-
 outcome reconciliation, #192 result publication and #193 verifier/download envelope,
 BFF/no-store/privacy and cross-service acceptance remain separate gates. A state
