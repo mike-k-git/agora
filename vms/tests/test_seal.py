@@ -31,6 +31,8 @@ from app.deps import get_contract
 from app.main import app
 from app.merkle import merkle_root
 from app.models import (
+    BallotEvent,
+    Choice,
     Decision,
     Motion,
     MotionStatus,
@@ -1976,3 +1978,132 @@ async def test_the_read_on_the_anchor_path_fails(
             select(Decision).where(Decision.motion_id == motion)
         )
         assert decision is None
+
+
+@pytest.mark.usefixtures("chain")
+@pytest.mark.parametrize(
+    ("unit_id", "weight"),
+    [(SINGLE_UNIT_C, Decimal("2.0000")), (uuid.uuid4(), Decimal("1.0000"))],
+)
+async def test_seal_refuses_a_ballot_weight_off_the_roster(
+    client: AsyncClient,
+    contract: AsyncContract,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    unit_id: uuid.UUID,
+    weight: Decimal,
+) -> None:
+    motion_id = uuid.uuid4()
+    await _open(client=client, motion_id=motion_id)
+
+    response = await _cast(
+        client=client,
+        motion_id=motion_id,
+        user_id=USER_C,
+        choice=CastChoice.yes,
+        unit_id=SINGLE_UNIT_C,
+    )
+    assert response.status_code == status.HTTP_201_CREATED
+
+    async with sessionmaker_factory() as editor:
+        ballot_event = BallotEvent(
+            motion_id=motion_id,
+            unit_id=unit_id,
+            choice=Choice.yes,
+            weight=weight,
+            salt=secrets.token_hex(32),
+            leaf_hash="hash",
+        )
+        editor.add(ballot_event)
+        await editor.commit()
+
+    response = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert response.json()["detail"] == "ballot_weight_disagrees"
+    await _assert_still_open(sessionmaker_factory, motion_id)
+    logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
+    assert len(logs) == 1
+    assert logs[0]["args"]["kind"] == real_chain.Kind.ROSTER_ROOT
+
+
+@pytest.mark.usefixtures("chain")
+async def test_seal_ignores_the_weight_of_a_superseded_ballot(
+    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    motion_id = uuid.uuid4()
+    await _open(client=client, motion_id=motion_id)
+
+    response = await _cast(
+        client=client,
+        motion_id=motion_id,
+        user_id=USER_C,
+        choice=CastChoice.yes,
+        unit_id=SINGLE_UNIT_C,
+    )
+    assert response.status_code == status.HTTP_201_CREATED
+
+    response = await _cast(
+        client=client,
+        motion_id=motion_id,
+        user_id=USER_C,
+        choice=CastChoice.no,
+        unit_id=SINGLE_UNIT_C,
+    )
+    assert response.status_code == status.HTTP_201_CREATED
+
+    async with sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            update(BallotEvent)
+            .where(
+                BallotEvent.motion_id == motion_id,
+                BallotEvent.unit_id == SINGLE_UNIT_C,
+                BallotEvent.choice == CastChoice.yes,
+            )
+            .values(weight=Decimal("2.0000"))
+        )
+        await editor.commit()
+
+    response = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert response.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.usefixtures("chain")
+async def test_sealed_replay_keeps_its_hash_after_a_weight_edit(
+    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    motion_id = uuid.uuid4()
+    await _open(client=client, motion_id=motion_id)
+
+    response = await _cast(
+        client=client,
+        motion_id=motion_id,
+        user_id=USER_C,
+        choice=CastChoice.yes,
+        unit_id=SINGLE_UNIT_C,
+    )
+    assert response.status_code == status.HTTP_201_CREATED
+
+    response = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert response.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            update(BallotEvent)
+            .where(
+                BallotEvent.motion_id == motion_id,
+                BallotEvent.unit_id == SINGLE_UNIT_C,
+            )
+            .values(weight=Decimal("2.0000"))
+        )
+        await editor.commit()
+
+    replay = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert replay.status_code == status.HTTP_200_OK
+    assert response.json()["tx_hash"] == replay.json()["tx_hash"]
