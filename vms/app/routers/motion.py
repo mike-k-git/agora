@@ -469,7 +469,7 @@ async def withdraw(
     return
 
 
-# Voting closes when a motion is sealed. An admin starts the seal by hand.
+# Voting closes when a motion is sealed. Core's close job sends the seal.
 
 
 @router.post(
