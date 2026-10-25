@@ -27,6 +27,7 @@ from app.config import settings
 from app.deps import get_contract
 from app.main import app
 from app.models import (
+    BallotEvent,
     Decision,
     Motion,
     MotionStatus,
@@ -664,6 +665,19 @@ async def sealed_with_another_signature(ctx: Ctx) -> AsyncGenerator[None]:
 
 
 @asynccontextmanager
+async def sealed_with_a_deleted_ballot(ctx: Ctx) -> AsyncGenerator[None]:
+    async with sealed_with_one_ballot(ctx):
+        await _edit_one_row(
+            ctx,
+            delete(BallotEvent).where(
+                BallotEvent.motion_id == ctx.motion_id,
+                BallotEvent.unit_id == _SHARED_UNIT,
+            ),
+        )
+        yield
+
+
+@asynccontextmanager
 async def cancelled_after_insufficient_funds(ctx: Ctx) -> AsyncGenerator[None]:
     async with anchoring_after_insufficient_funds(ctx):
         await _cancel(ctx)
@@ -767,4 +781,5 @@ STATES = {
     "anchoring_with_a_root_on_chain": anchoring_with_a_root_on_chain,
     "anchoring_with_an_unreadable_chain": anchoring_with_an_unreadable_chain,
     "sealing_after_a_failed_broadcast": sealing_after_a_failed_broadcast,
+    "sealed_with_a_deleted_ballot": sealed_with_a_deleted_ballot,
 }
