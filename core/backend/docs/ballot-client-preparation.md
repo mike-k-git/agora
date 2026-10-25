@@ -75,13 +75,19 @@ redirects are errors, not followed with the capability.
 
 ### Required activation timeout floor
 
-VMS can wait up to 3 seconds on **each** roster row belonging to the voter,
-then up to 3 seconds on the motion row (`vms/API.md`, lock policy;
+VMS sets a 3-second `lock_timeout` per lock acquisition and locks every roster
+row belonging to the voter before the motion row (`vms/API.md`, lock policy;
 `vms/app/queries.py`, voter/motion lock order). For `R` voter roster rows across
-the motion, the request budget must be **strictly greater than
+the motion, the request budget must exceed the **minimum floor of
 `3_000 * (R + 1)` ms**, plus an explicit network/processing/response-read margin.
 Count all rows VMS locks for that voter, not just the selected unit. For example,
-one row needs more than 6 seconds plus margin; two need more than 9 seconds.
+one row requires more than 6 seconds plus margin; two require more than 9 seconds.
+These are lower bounds, not worst-case row or route durations. Pool acquisition
+precedes the locks; a queued row lock can require both a tuple-lock acquisition
+and a wait for the holder's transaction, each subject to `lock_timeout`. A lock
+503 can therefore arrive after the arithmetic floor. Activation contention tests
+must establish the additional margin, including pool, network, processing and
+response-read time; these examples do not establish an adequate deployed budget.
 Choose a trusted supported upper bound for `R` when configuring a shared client;
 do not use a browser-supplied count or silently shorten the floor.
 
