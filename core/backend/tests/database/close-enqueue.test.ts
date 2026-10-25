@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { Pool, type PoolClient } from "pg";
 
+import { createDatabaseClient } from "../../src/database/prisma";
 import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
 import { BallotActionRefusedError } from "../../src/modules/motions/ballot-action";
 import { createBallotAuthorizationRepository } from "../../src/modules/motions/ballot-authorization";
@@ -158,6 +159,58 @@ test("close enqueue: E3 timely acceptance followed by post-close commit remains 
   }, { confirm: false });
 });
 
+test("close enqueue: OPEN requeued during a command wait is rechecked before admission", async () => {
+  await fixture(async (f) => {
+    await f.expire();
+    await locked(f, "motion_commands", f.commandId, async (blocker) => {
+      const pending = f.repository.prepareScheduledClose(f.motionId);
+      await waiting(f.pool, blocker);
+      // Models the existing command-only recovery writer, while close already
+      // owns the motion. Neither the receipt nor first confirmation is rewritten.
+      await blocker.query("UPDATE motion_commands SET status='pending',completed_at=NULL WHERE id=$1", [f.commandId]);
+      await blocker.query("COMMIT");
+      assert.deepEqual(await pending, invalidEvidence);
+    });
+    const after = await state(f);
+    assert.equal(after.motion.status, "OPEN");
+    assert.equal(after.commands.length, 1);
+    assert.equal(after.commands[0].status, "pending");
+    assert.equal(after.commands[0].provider_tx_hash, hash);
+    assert.equal(after.commands[0].first_confirmation_timely, true);
+    assert.equal(after.journal.length, 1);
+  });
+});
+
+for (const phase of ["claimed", "dispatching", "unresolved"] as const) test(`close enqueue: fresh-client re-entry preserves a leased ${phase} SEAL attempt`, async () => {
+  await fixture(async (f) => {
+    await f.expire();
+    const result = await f.repository.prepareScheduledClose(f.motionId);
+    assert.equal(result.kind, "created"); if (result.kind !== "created") return;
+    const token = randomUUID();
+    // Explicit future-sender fixture, not an implemented SEAL claim/dispatch
+    // path. All lease/attempt/history guards stay enabled; no HTTP is performed.
+    await f.pool.query(`WITH lease_time AS MATERIALIZED (SELECT clock_timestamp() AS now), leased AS (
+      UPDATE motion_commands SET lease_token=$2,lease_expires_at=lease_time.now+interval '2 minutes',
+        attempt_count=1,last_error_code='synthetic_retained_retry',next_attempt_at=lease_time.now+interval '1 minute'
+      FROM lease_time WHERE id=$1 RETURNING id,lease_expires_at
+    ) INSERT INTO delivery_attempts(id,motion_command_id,state,created_at,initial_lease_expires_at,dispatch_started_at)
+      SELECT $2,leased.id,$3::delivery_attempt_state,lease_time.now,leased.lease_expires_at,
+        CASE WHEN $3='claimed' THEN NULL ELSE lease_time.now END FROM leased CROSS JOIN lease_time`,
+    [result.commandId, token, phase]);
+    const before = await state(f);
+    const attempts = await f.pool.query("SELECT to_jsonb(a) AS evidence FROM delivery_attempts a WHERE motion_command_id=$1 ORDER BY id", [result.commandId]);
+    const fresh = createDatabaseClient(publicationDatabaseUrl(f.database));
+    try {
+      const restarted = createScheduledCloseRepository(fresh.prisma);
+      assert.deepEqual(await restarted.listDueCloseCandidates(100), []);
+      assert.deepEqual(await restarted.prepareScheduledClose(f.motionId), { kind: "existing", commandId: result.commandId });
+    } finally { await fresh.disconnect(); }
+    assert.deepEqual(await state(f), before, "re-entry cannot reset lease, generation, retry schedule, error or journal");
+    assert.deepEqual((await f.pool.query("SELECT to_jsonb(a) AS evidence FROM delivery_attempts a WHERE motion_command_id=$1 ORDER BY id", [result.commandId])).rows, attempts.rows);
+    assert.deepEqual(await f.delivery.claimPending(10, 120), [], "generic OPEN claimant cannot take over SEAL");
+  });
+});
+
 for (const evidence of ["unknown", "late", "equality", "before-freeze", "requeued"] as const) test(`close enqueue: ${evidence} confirmation cannot be inferred from OPEN status`, async () => {
   await fixture(async (f) => {
     if (evidence === "requeued") await f.delivery.requeueTerminal(f.commandId);
@@ -255,11 +308,11 @@ test("close enqueue: insert failure and journal failure roll back all close-side
   });
 });
 
-test("close enqueue: bounded lock timeout leaves no command or transition", async () => {
+for (const table of ["motions", "motion_commands"] as const) test(`close enqueue: bounded ${table} lock timeout leaves no command or transition`, async () => {
   await fixture(async (f) => {
     await f.expire(); const before = await state(f);
     const repository = createScheduledCloseRepository(f.database.prisma, { lifecycleTimeouts: { lockTimeoutMs: 50, statementTimeoutMs: 100 } });
-    await locked(f, "motions", f.motionId, async () => {
+    await locked(f, table, table === "motions" ? f.motionId : f.commandId, async () => {
       await assert.rejects(repository.prepareScheduledClose(f.motionId), UserLifecycleTimeoutError);
     });
     assert.deepEqual(await state(f), before);
