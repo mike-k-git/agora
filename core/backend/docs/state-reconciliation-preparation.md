@@ -2,6 +2,9 @@
 
 Based on main `ab61e8f`, including merged #254 state-read fixtures. Implements
 only a pure wire parser and requirement planner in `state-reconciliation.ts`.
+Later inactive transport preparation is documented separately in
+[state-read-transport-preparation.md](state-read-transport-preparation.md); the
+original parser-only scope/evidence below is retained, not retroactively expanded.
 Uses the accepted [#212 reconciliation qualifications](https://github.com/mike-k-git/agora/issues/212#issuecomment-6248507228)
 and `vms/API.md`'s state-read contract; no VMS internals define wire behavior.
 
