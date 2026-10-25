@@ -114,6 +114,9 @@ No DB/schema/migration/drift,
 live VMS/chain, BFF/browser, restricted-role, hosted-CI or deployment checks are
 claimed. No sender storage/claims/leases or runtime activation is supplied. Existing
 auth and synthetic accounts remain unchanged; real-user launch is not authorized.
-Hosted smoke stays disabled. New transport implementation remains local pending
-independent review/publication authorization; publishing #265 did not authorize
-merging it or pushing this new implementation.
+Hosted smoke stays disabled. The transport candidate is published as draft
+[#266](https://github.com/mike-k-git/agora/pull/266) and awaits independent review;
+publication authorizes neither merge nor durable sender composition/activation.
+[#265](https://github.com/mike-k-git/agora/pull/265) remains the detailed sender-design
+proposal; [#267](https://github.com/mike-k-git/agora/pull/267) supplies integration
+acceptance and the owner handoff, not another transport implementation.
