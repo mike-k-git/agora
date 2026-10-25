@@ -7,28 +7,48 @@ import { z } from "zod";
 import { classifyClosingResponse, closingCommandRequest } from "../../src/modules/motions/closing-response";
 
 const id = "b032b3e2-5ed0-4875-9b39-4fea2fa5c86e";
-const directory = resolve(__dirname, "../../../../contracts/vms/0.5.0/motions-cancel");
+const directory = resolve(__dirname, "../../../../contracts/vms/0.5.0");
 const schema = z.object({
   $schema: z.literal("../case.schema.json"), case: z.string(), state: z.string(),
-  request: z.object({ method: z.literal("POST"), path: z.literal(`/motions/${id}/cancel`), auth: z.enum(["service", "none", "service-unknown-key"]) }).strict(),
-  response: z.object({ status: z.number().int(), body: z.union([z.null(), z.object({ detail: z.string() }).strict()]) }).strict(),
-  core: z.enum(["success", "operator", "rejected", "retry"]),
+  request: z.object({ method: z.literal("POST"), path: z.string(), auth: z.enum(["service", "none", "service-unknown-key"]) }).strict(),
+  response: z.object({ status: z.number().int(), body: z.union([z.null(), z.record(z.string(), z.unknown())]) }).strict(),
+  core: z.enum(["success", "operator", "rejected", "retry", "reconcile"]),
 }).strict();
-const files = readdirSync(directory).filter((name) => /^\d{3}-.*\.json$/u.test(name)).sort();
-assert.equal(files.length, 8, "Accepted CANCEL cases must not be replaced by synthetic copies");
-for (const file of files) {
-  const row = schema.parse(JSON.parse(readFileSync(resolve(directory, file), "utf8")));
-  assert.equal(row.case, file.slice(0, -5)); assert.equal(row.response.status, Number(file.slice(0, 3)));
-  test(`inactive CANCEL response matches shared provider case ${row.case}`, () => {
-    assert.deepEqual(closingCommandRequest("cancel", id), { method: row.request.method, path: row.request.path });
-    const result = classifyClosingResponse("cancel", row.response.status, row.response.body === null ? "" : JSON.stringify(row.response.body));
-    assert.equal(result.kind, row.core);
-    assert.equal("body" in closingCommandRequest("cancel", id), false);
-  });
+const inventory = {
+  cancel: ["204-cancelled-from-anchoring", "204-cancelled", "204-replayed", "401-invalid-token", "401-no-header",
+    "404-unknown-motion", "409-sealing", "503-lock"],
+  seal: ["200-replayed", "200-sealed", "401-invalid-token", "401-no-header", "404-unknown-motion",
+    "409-chain-mismatch", "409-no-roster-commitment", "409-not-open", "409-proof-row-mismatch", "409-roster-diverged",
+    "500-anchor-reverted", "500-roster-weights-disagree", "503-anchoring-incomplete", "503-chain-unavailable",
+    "503-insufficient-funds", "503-lock"],
+};
+for (const operation of ["cancel", "seal"] as const) {
+  const path = resolve(directory, `motions-${operation}`);
+  const files = readdirSync(path).filter((name) => /^\d{3}-.*\.json$/u.test(name)).sort();
+  assert.deepEqual(files, inventory[operation].map((name) => `${name}.json`).sort(),
+    "Consume the exact accepted provider inventory; review amendments, never silently skip or synthesize cases");
+  for (const file of files) {
+    const row = schema.parse(JSON.parse(readFileSync(resolve(path, file), "utf8")));
+    assert.equal(row.case, file.slice(0, -5)); assert.equal(row.response.status, Number(file.slice(0, 3)));
+    assert.equal(row.request.path, `/motions/${id}/${operation}`);
+    test(`inactive ${operation.toUpperCase()} response matches shared provider case ${row.case}`, () => {
+      assert.deepEqual(closingCommandRequest(operation, id), { method: row.request.method, path: row.request.path });
+      let body = row.response.body;
+      if (operation === "seal" && row.response.status === 200) {
+        const receipt = z.strictObject({ tx_hash: z.strictObject({ $match: z.string() }) }).parse(body);
+        assert.equal(receipt.tx_hash.$match, "^[0-9a-f]{64}$");
+        body = { tx_hash: "ab".repeat(32) }; // Only the documented nondeterministic hash matcher.
+      }
+      const result = classifyClosingResponse(operation, row.response.status, body === null ? "" : JSON.stringify(body));
+      assert.equal(result.kind, row.core);
+      if (result.kind === "success") assert.deepEqual(result, operation === "seal"
+        ? { kind: "success", operation, txHash: "ab".repeat(32) } : { kind: "success", operation });
+      assert.equal("body" in closingCommandRequest(operation, id), false);
+    });
+  }
 }
 
-// SEAL response vectors below are consumer-owned, source/accepted-class derived.
-// They do not replace the still-pending #212 provider fixtures or test a provider.
+// Additional malformed/unknown-response regressions supplement the real cases.
 test("inactive SEAL success retains only an anchor receipt, never a result/outcome", () => {
   assert.deepEqual(closingCommandRequest("seal", id), { method: "POST", path: `/motions/${id}/seal` });
   assert.deepEqual(classifyClosingResponse("seal", 200, JSON.stringify({ tx_hash: "ab".repeat(32) })), { kind: "success", operation: "seal", txHash: "ab".repeat(32) });

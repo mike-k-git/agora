@@ -1,6 +1,7 @@
 # Inactive closing response classification — #192
 
-This is a pure response/parser preparation on main `1561650`, not a closing
+Updated 25 October 2026 on main `ab61e8f`, composing unchanged #238 classifier
+`1a4312b` with merged #240 SEAL fixtures. This is pure response preparation, not a closing
 worker/client or acceptance of #210 evidence/schema questions. Nothing imports
 it in runtime composition. It sends no HTTP, signs no token and changes no DB,
 route, environment, provider contract or result DTO.
@@ -10,9 +11,12 @@ responses. The eight **merged** #211/#229 CANCEL fixtures are loaded directly,
 with strict case/request/body-omission validation and literal UUIDs. No altered
 or consumer-owned CANCEL fixture substitutes for the provider artifacts.
 
-SEAL vectors are separately labelled **consumer-owned**, from accepted #212
-classes and current API source. #212 shared fixtures/provider review are still
-pending: these tests are not that evidence. All documented SEAL 503s retry;
+All **16 actual merged SEAL cases** are now consumed directly, alongside all eight
+CANCEL cases. Exact filename inventories, strict metadata, method/path/status and
+body omission are checked; no cases are copied or synthesized. Only the documented
+nondeterministic transaction-hash matcher is materialized. Additional malformed
+response regressions supplement the real cases, not replace them. This is Core
+consumer evidence, not a new provider execution. All documented SEAL 503s retry;
 motion-not-open reconciles; unknown/malformed success, missing roster anchor,
 integrity 409s, 401/404 and all 500s stop for operator review. Status classification
 precedes parsing, including plain-text, empty and malformed 500s. No raw error
@@ -25,19 +29,45 @@ and tally validation remain #214/#231 prerequisites. No generic state observatio
 or parser class proves that old OPEN senders are quiescent.
 
 Still required before any runtime use: HTTP deadline/body-read/redirect tests,
-service signing/client integration, #212 shared fixture consumer tests, durable
+service signing/client integration, durable
 first-confirmation/admission and audited cancellation fences, older-OPEN safety,
 close discovery/leases/outbox completion, genuine migration/rollback/race tests,
 state/tally/receipt/privacy consumers and cross-service deployment acceptance.
 The future HTTP client must not replace an interrupted body read with a fabricated
 empty 204. Transport failures remain ambiguous; this parser never schedules or
-automatically replays anything. #191 ballot preparation remains postponed for
-its own provider prerequisites; no ballot PR or signer registration is added.
+automatically replays anything. #191's separately published inactive ballot
+preparation is not composed here; no signer registration is added.
+
+## Pending #256 amendment
+
+Core agreed the proposed additive `500 ballot_weight_disagrees` / operator shape
+on [#256](https://github.com/mike-k-git/agora/issues/256#issuecomment-6391116246),
+not unimplemented provider content. The classifier already fails every SEAL 500
+closed. Once VMS publishes the actual 17th case/API amendment after #255, review
+the exact artifacts and update the strict inventory to consume it. Until then,
+the current 16-case set is authoritative; do not add a competing shared case or
+claim the proposed case/provider implementation has passed. No change to API
+0.5.0, preimages, grants, schemas or lifecycle is made here.
 
 Run after generating Prisma: `pnpm exec tsx --test tests/api/closing-response.test.ts`.
 
-Verification (21 October, Node 24.18.0): both TypeScript checks, all 225 API/unit
+Historical verification (21 October, Node 24.18.0): both TypeScript checks, all 225 API/unit
 tests (11 new parser cases, no skips), build and Prisma validation pass. No DB,
 browser/BFF, live VMS/chain or deployment test was run for this pure-parser slice.
 The complete existing OPEN/erasure consumer suites still pass; their shared files
 are unchanged. These checks do not implement #210's E1–E18 recovery matrix.
+
+## Direct-fixture verification — 25 October 2026
+
+Repository tools image, Node 24.18.0 / pnpm 10.14.0: **27/27 focused** and
+**241/241 full API/unit tests**, no skips/failures. Source/test types, build and
+Prisma validation pass. Four independent disposable-container classifier controls
+fail at their intended assertions: softened SEAL lifecycle 409, lost funding 503
+retry, 500 changed to retry, fabricated outcome on anchor receipt. Deleting a real
+SEAL case separately fails the strict inventory assertion. Tested classifier/tests
+match the retained source; no behavior in the classifier changed from #238.
+
+No DB/schema/migration/drift, live VMS/chain, BFF/browser, hosted-CI or deployment
+checks ran for this pure-consumer update. All shared/provider files remain
+unchanged. The branch composes #238 on current main without modifying the
+published PR; independent review/rebase and publication remain separate steps.
