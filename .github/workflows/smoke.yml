@@ -47,6 +47,10 @@ jobs:
           echo "Services never became healthy"
           exit 1
 
+      # make test-superuser drives the password prompt on a pseudo-terminal
+      - name: Install expect
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends expect
+
       - name: Run full test suite
         run: make test
 

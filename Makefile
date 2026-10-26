@@ -556,6 +556,11 @@ test-init:
 	@sh infra/keys/tests/run.sh
 	@echo "\033[32m\n ----- Setup tests complete! -----\033[0m"
 
+test-superuser:
+	@echo "\033[33m\n-- RUNNING THE SUPERUSER PASSWORD PROMPT TEST --\033[0m"
+	@sh infra/superuser/tests/prompt.sh
+	@echo "\033[32m\n ----- Superuser prompt test complete! -----\033[0m"
+
 # Not part of test-smoke: CI and `make test` run test-smoke more than once, and
 # this check uses up this client's login and register limit for a minute.
 test-rate-limit:
@@ -616,10 +621,11 @@ test-ci:
 	@$(MAKE) --no-print-directory test-vms
 	@$(MAKE) --no-print-directory test-logs
 	@$(MAKE) --no-print-directory test-init
+	@$(MAKE) --no-print-directory test-superuser
 	@$(MAKE) --no-print-directory test-rate-limit
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init test-rate-limit
+test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init test-superuser test-rate-limit
 
 ############## TEST TARGETS ##############
 
@@ -703,6 +709,7 @@ help:
 	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
 	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate)"
 	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
+	@echo "  \033[32mtest-superuser\033[0m    Test that the superuser password prompt never shows the password"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
@@ -758,7 +765,7 @@ hooks:
 				logs-vms-db logs-nginx logs-elk logs-blockchain \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
-				test test-ci test-core test-core-db test-vms test-logs test-init test-rate-limit lint-vms typecheck-vms \
+				test test-ci test-core test-core-db test-vms test-logs test-init test-superuser test-rate-limit lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod schemas-vms constraints-vms \
 				abi abi-check test-contracts \
 				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset superuser

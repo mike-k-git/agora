@@ -65,8 +65,9 @@ unexpected() {
 : >"$work/auth"
 printf 'Email: '
 IFS= read -r email || fail "no email given"
-printf 'Password: '
+# Echo off before the prompt: a reply typed right after it is not shown.
 if [ -t 0 ]; then stty -echo; echo_off=yes; fi
+printf 'Password: '
 IFS= read -r password || fail "no password given"
 if [ "$echo_off" = yes ]; then stty echo; echo_off=no; echo; fi
 
