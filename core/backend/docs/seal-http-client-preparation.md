@@ -1,6 +1,6 @@
 # Inactive one-send SEAL transport — #192 / #212
 
-25 October 2026. Based on #262 `6f2f3c7`, including its unchanged closing-response
+27 October 2026. Rebased on #262's 17-case adoption on main `1373e88`, including its unchanged closing-response
 classifier and real provider fixture consumers, **not** the publication/ballot/
 close-enqueue stack. Core-only implementation under `core/backend/**`. No DB,
 outbox, migration/schema, shared fixture, VMS, frontend or infrastructure change.
@@ -80,12 +80,13 @@ literal `500 ballot_weight_disagrees` body and sanitized `operator-required` /
 `http_500` result; the one-send/no-retry assertions still apply. No classifier or
 transport implementation change is needed.
 
-#269 is approved but not merged at preparation time. Land this follow-up only
-after its real fixture is available, and reverify if the provider artifacts change.
-The strict inventory intentionally fails without it; do not skip/synthesize a case
-or copy a competing fixture into this Core-only branch. Integration verification
-uses the exact #269 fixture in a disposable copy. #255 tally and receipt/finalization
-work remain separate; no fixture/preimage/API/auth change is made here.
+#269 merged as main `1373e88` on 26 October; this stack now consumes all 17 cases
+from the real merged tree without an overlay. Every error case checks the exact
+sanitized code as well as the class, including all integrity 409s, so a typo
+cannot hide behind generic operator classification. The strict inventory still
+fails on missing/extra cases; do not skip/synthesize provider cases. #255 tally
+and receipt/finalization work remain separate; no fixture/preimage/API/auth change
+is made here.
 
 ## Acceptance and verification
 
@@ -141,3 +142,15 @@ strict inventories reject the missing fixture. Both classifier and transport
 implementations remain byte-identical to the published heads. Only Core tests/docs
 change; the shared fixture is not committed. No DB, live provider/chain,
 browser/BFF, hosted-CI or deployment checks ran; runtime gates remain inactive.
+
+## Merged-tree verification — 27 October 2026
+
+Rebased #262/#266 stack on actual main `1373e88`: **61/61 focused** and **275/275
+API/unit**, zero failures, cancellations or skips; source/test types, build and
+Prisma generation/validation pass (native Node 24.18.0 / pnpm 10.14.0). Actual
+merged fixtures are read directly, with exact diagnostics checked for every error.
+A disposable control misspelled all four integrity keys: four classifier and four
+HTTP-client assertions failed as intended, despite unchanged operator class.
+Source was restored byte-identically and the final 61-case focused run passed.
+Classifier/client implementation unchanged; no DB/schema/migration, live provider,
+chain/browser, hosted-CI, shared contract or runtime activation change.

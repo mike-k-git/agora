@@ -40,6 +40,15 @@ const schema = z.strictObject({
 const names = ["200-replayed", "200-sealed", "401-invalid-token", "401-no-header", "404-unknown-motion",
   "409-chain-mismatch", "409-no-roster-commitment", "409-not-open", "409-proof-row-mismatch", "409-roster-diverged",
   "500-anchor-reverted", "500-ballot-weight-disagrees", "500-roster-weights-disagree", "503-anchoring-incomplete", "503-chain-unavailable", "503-insufficient-funds", "503-lock"];
+const errors: Record<string, string> = {
+  "401-invalid-token": "http_401", "401-no-header": "http_401", "404-unknown-motion": "http_404",
+  "409-chain-mismatch": "chain_commitment_mismatch", "409-no-roster-commitment": "no_roster_commitment",
+  "409-not-open": "motion_not_open", "409-proof-row-mismatch": "proof_commitment_mismatch",
+  "409-roster-diverged": "roster_diverged_from_anchor",
+  "500-anchor-reverted": "http_500", "500-ballot-weight-disagrees": "http_500", "500-roster-weights-disagree": "http_500",
+  "503-anchoring-incomplete": "anchoring_incomplete", "503-chain-unavailable": "chain_unavailable",
+  "503-insufficient-funds": "anchor_insufficient_funds", "503-lock": "lock_unavailable",
+};
 assert.deepEqual(readdirSync(directory).filter((name) => /^\d{3}-.*\.json$/u.test(name)).sort(), names.map((name) => `${name}.json`).sort(),
   "Review actual provider amendments; do not skip or synthesize SEAL cases");
 const service = z.strictObject({
@@ -61,6 +70,7 @@ for (const name of names) test(`SEAL client consumes shared ${name} with one aut
   const result = await c.send(request);
   const classes = { success: "anchor-receipt", retry: "documented-retry", reconcile: "reconcile-required", operator: "operator-required" };
   assert.equal(result.kind, classes[fixture.core]);
+  if (fixture.core !== "success") assert.deepEqual(result, { kind: classes[fixture.core], errorCode: errors[name] });
   if (name === "500-ballot-weight-disagrees") {
     assert.deepEqual(fixture.response, { status: 500, body: { detail: "ballot_weight_disagrees" } });
     assert.equal(fixture.core, "operator");
