@@ -90,3 +90,14 @@ on the missing real fixture as intended. The classifier implementation remains
 byte-identical to published #262; only Core tests/docs change. The provider fixture
 is not committed here. No DB, live provider/chain, browser/BFF, hosted-CI or
 deployment checks ran, and no runtime gate was activated.
+
+## Merged-tree verification — 27 October 2026
+
+Rebased onto actual main `1373e88`: all 17 SEAL and 8 CANCEL cases are present
+without overlays. Native Node 24.18.0 / pnpm 10.14.0: **28/28 focused**, **242/242
+API/unit**, zero failures, cancellations or skips; source/test types, build and
+Prisma generation/validation pass. Exact-code assertions cover every real SEAL
+error. A disposable control misspelled all four integrity keys and failed at all
+four intended diagnostic assertions; restored source passes the final focused run.
+Classifier source is byte-identical to prior #262. No shared fixture, executable
+behavior, DB/schema/migration, provider/chain, browser, hosted-CI or runtime change.
