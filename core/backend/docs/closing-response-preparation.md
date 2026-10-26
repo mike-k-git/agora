@@ -1,7 +1,7 @@
 # Inactive closing response classification — #192
 
-Updated 25 October 2026 on main `ab61e8f`, composing unchanged #238 classifier
-`1a4312b` with merged #240 SEAL fixtures. This is pure response preparation, not a closing
+Updated 27 October 2026 on main `1373e88`, including merged #269, composing the
+unchanged #238 classifier `1a4312b` with actual provider fixtures. This is pure response preparation, not a closing
 worker/client or acceptance of #210 evidence/schema questions. Nothing imports
 it in runtime composition. It sends no HTTP, signs no token and changes no DB,
 route, environment, provider contract or result DTO.
@@ -11,7 +11,7 @@ responses. The eight **merged** #211/#229 CANCEL fixtures are loaded directly,
 with strict case/request/body-omission validation and literal UUIDs. No altered
 or consumer-owned CANCEL fixture substitutes for the provider artifacts.
 
-All **17 actual SEAL cases**, including the reviewed #269 amendment, are required directly, alongside all eight
+All **17 actual merged SEAL cases**, including #269, are required directly, alongside all eight
 CANCEL cases. Exact filename inventories, strict metadata, method/path/status and
 body omission are checked; no cases are copied or synthesized. Only the documented
 nondeterministic transaction-hash matcher is materialized. Additional malformed
@@ -38,7 +38,7 @@ empty 204. Transport failures remain ambiguous; this parser never schedules or
 automatically replays anything. #191's separately published inactive ballot
 preparation is not composed here; no signer registration is added.
 
-## Reviewed #256 / #269 amendment — 26 October 2026
+## Merged #256 / #269 amendment
 
 Core agreed the additive `500 ballot_weight_disagrees` / operator shape on
 [#256](https://github.com/mike-k-git/agora/issues/256#issuecomment-6391116246).
@@ -49,13 +49,13 @@ real `500-ballot-weight-disagrees.json`; the test pins its literal status/body,
 operator class and sanitized `http_500` result. The classifier is unchanged:
 every SEAL 500 remains an operator stop, never automatic retry or cancellation.
 
-#269 is approved but not merged at preparation time. This Core-only follow-up
-must land after that provider amendment (or be reverified against its eventual
-merged artifacts). Without the real fixture, the strict inventory intentionally
-fails. Do not copy/synthesize a competing shared case into this branch or weaken
-the inventory. Integration checks use the exact provider fixture in a disposable
-copy only; they are consumer evidence, not a new provider execution. No API,
-preimage, grant, schema, lifecycle or runtime change is made here.
+#269 merged as main `1373e88` on 26 October. This branch is now based on that real
+provider set; no overlay, copied case or weakened inventory is needed. The strict
+inventory intentionally fails if any case disappears. Every real SEAL error pins
+its exact sanitized diagnostic as well as its class, so an integrity-key typo
+cannot silently fall back to generic operator handling. This remains consumer
+evidence, not new provider execution. No API, preimage, grant, schema, lifecycle
+or runtime change is made here.
 
 Run after generating Prisma: `pnpm exec tsx --test tests/api/closing-response.test.ts`.
 

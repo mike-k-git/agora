@@ -22,6 +22,15 @@ const inventory = {
     "500-anchor-reverted", "500-ballot-weight-disagrees", "500-roster-weights-disagree", "503-anchoring-incomplete", "503-chain-unavailable",
     "503-insufficient-funds", "503-lock"],
 };
+const sealErrors: Record<string, string> = {
+  "401-invalid-token": "http_401", "401-no-header": "http_401", "404-unknown-motion": "http_404",
+  "409-chain-mismatch": "chain_commitment_mismatch", "409-no-roster-commitment": "no_roster_commitment",
+  "409-not-open": "motion_not_open", "409-proof-row-mismatch": "proof_commitment_mismatch",
+  "409-roster-diverged": "roster_diverged_from_anchor",
+  "500-anchor-reverted": "http_500", "500-ballot-weight-disagrees": "http_500", "500-roster-weights-disagree": "http_500",
+  "503-anchoring-incomplete": "anchoring_incomplete", "503-chain-unavailable": "chain_unavailable",
+  "503-insufficient-funds": "anchor_insufficient_funds", "503-lock": "lock_unavailable",
+};
 for (const operation of ["cancel", "seal"] as const) {
   const path = resolve(directory, `motions-${operation}`);
   const files = readdirSync(path).filter((name) => /^\d{3}-.*\.json$/u.test(name)).sort();
@@ -41,6 +50,9 @@ for (const operation of ["cancel", "seal"] as const) {
       }
       const result = classifyClosingResponse(operation, row.response.status, body === null ? "" : JSON.stringify(body));
       assert.equal(result.kind, row.core);
+      if (operation === "seal" && row.core !== "success") {
+        assert.deepEqual(result, { kind: row.core, errorCode: sealErrors[row.case] });
+      }
       if (row.case === "500-ballot-weight-disagrees") {
         assert.deepEqual(row.response, { status: 500, body: { detail: "ballot_weight_disagrees" } });
         assert.equal(row.core, "operator");
