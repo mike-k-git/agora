@@ -469,7 +469,7 @@ async def withdraw(
     return
 
 
-# Voting closes when a motion is sealed. An admin starts the seal by hand.
+# Voting closes when a motion is sealed. Core's close job sends the seal.
 
 
 @router.post(
@@ -526,13 +526,17 @@ async def seal(
     if motion.motion_status not in (MotionStatus.open, MotionStatus.sealing):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
 
+    # The ballot read and the weight comparison run under the lock, before the
+    # status write. A cast waits for the lock, then reads `sealing` and gets 409.
+    live_ballots = await get_live_ballots(motion_id, session)
+    if any(collapsed_units.get(b.unit_id) != b.weight for b in live_ballots):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="ballot_weight_disagrees"
+        )
+
     motion.motion_status = MotionStatus.sealing
 
-    # get_live_ballots runs after the release of the lock. This is safe.
-    # The status transition is the boundary, and the read is not. A later cast
-    # takes the lock, reads `sealing` again, and is refused.
     await session.commit()
-    live_ballots = await get_live_ballots(motion_id, session)
     leaves = [leaf_of(ballot) for ballot in live_ballots]
     root = merkle_root(leaves)
     yes, no = tally(live_ballots)
@@ -803,6 +807,15 @@ async def published_tally(
             detail="could not verify decision digest signature",
         )
 
+    live_ballots = await get_live_ballots(motion_id, session)
+    leaves = [leaf_of(ballot) for ballot in live_ballots]
+
+    if not verify_root(leaves, decision.sealed_root):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="rebuilt and provided root do not match",
+        )
+
     return TallyResponse(
         motion_id=motion_id,
         outcome=decision.outcome,
@@ -810,6 +823,7 @@ async def published_tally(
         tally_no=decision.tally_no,
         quorum_met=decision.quorum_met,
         sealed_root=decision.sealed_root,
+        leaf_count=len(leaves),
         anchored_tx=decision.anchored_tx,
         sealed_at=decision.sealed_at,
         signed_decision=SignedDecision(

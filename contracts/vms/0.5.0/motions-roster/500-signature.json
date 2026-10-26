@@ -1,0 +1,15 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "500-signature",
+  "state": "opened_with_another_signature",
+  "request": {
+    "method": "GET",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/roster",
+    "auth": "service"
+  },
+  "response": {
+    "status": 500,
+    "body": { "detail": "could not verify roster digest signature" }
+  },
+  "core": "operator"
+}
