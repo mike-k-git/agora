@@ -73,14 +73,23 @@ on #192/#265, and does not make that composition safe by itself.
   signer registration, public DTO or configuration is added. A short injected test
   timeout is not a deployed recommendation. No ballot retry semantics are changed.
 
-The shared 16-case inventory is required literally. Actual #256's 17th provider
-case/API amendment must be reviewed and consumed when published; no synthetic
-replacement or skipped case makes this branch appear compatible. #255 tally and
-receipt/finalization work remain separate; no fixture/preimage/API/auth change.
+The shared 17-case inventory is required literally, including the actual #256
+provider amendment reviewed and approved in [#269](https://github.com/mike-k-git/agora/pull/269)
+at `8cb5cb2919df9d439775cf568ea938b642f7287d`. The test pins the new fixture's
+literal `500 ballot_weight_disagrees` body and sanitized `operator-required` /
+`http_500` result; the one-send/no-retry assertions still apply. No classifier or
+transport implementation change is needed.
+
+#269 is approved but not merged at preparation time. Land this follow-up only
+after its real fixture is available, and reverify if the provider artifacts change.
+The strict inventory intentionally fails without it; do not skip/synthesize a case
+or copy a competing fixture into this Core-only branch. Integration verification
+uses the exact #269 fixture in a disposable copy. #255 tally and receipt/finalization
+work remain separate; no fixture/preimage/API/auth change is made here.
 
 ## Acceptance and verification
 
-Tests read all 16 real SEAL cases directly through the client, strictly check
+Tests require all 17 real SEAL cases directly through the client, strictly check
 metadata/body omission and verify minted service claims/header with a generated
 synthetic public key. Only the documented nondeterministic transaction-hash matcher
 is materialized. Provider invalid-auth setup does not cause Core to intentionally
@@ -93,7 +102,8 @@ JSON/chunked/invalid UTF-8; malformed hash/response shape; stalled error/header/
 ignored abort/late headers, real local HTTP body/path/redirect and absent runtime
 composition. These are consumer/local HTTP tests, not live VMS or durable delivery.
 
-Repository tools image, Node 24.18.0 / pnpm 10.14.0:
+Historical verification before the #269 adoption (repository tools image,
+Node 24.18.0 / pnpm 10.14.0):
 
 - **59/59 focused** (32 transport + 27 unchanged classifier) and **273/273 full
   API/unit tests**, no failures/skips. Source/test types, build and Prisma validation
@@ -120,3 +130,14 @@ publication authorizes neither merge nor durable sender composition/activation.
 [#265](https://github.com/mike-k-git/agora/pull/265) remains the detailed sender-design
 proposal; [#267](https://github.com/mike-k-git/agora/pull/267) supplies integration
 acceptance and the owner handoff, not another transport implementation.
+
+## Amendment adoption verification — 26 October 2026
+
+Native Node 24.18.0 / pnpm 10.14.0, disposable copy of the local #262/#266 follow-up
+stack with only #269's exact provider fixture overlaid: **61/61 focused** and
+**275/275 API/unit**, zero failures, cancellations or skips. Prisma generation,
+source/test types, build and Prisma validation pass. Without the overlay, the
+strict inventories reject the missing fixture. Both classifier and transport
+implementations remain byte-identical to the published heads. Only Core tests/docs
+change; the shared fixture is not committed. No DB, live provider/chain,
+browser/BFF, hosted-CI or deployment checks ran; runtime gates remain inactive.
