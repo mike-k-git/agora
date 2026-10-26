@@ -19,7 +19,7 @@ const inventory = {
     "404-unknown-motion", "409-sealing", "503-lock"],
   seal: ["200-replayed", "200-sealed", "401-invalid-token", "401-no-header", "404-unknown-motion",
     "409-chain-mismatch", "409-no-roster-commitment", "409-not-open", "409-proof-row-mismatch", "409-roster-diverged",
-    "500-anchor-reverted", "500-roster-weights-disagree", "503-anchoring-incomplete", "503-chain-unavailable",
+    "500-anchor-reverted", "500-ballot-weight-disagrees", "500-roster-weights-disagree", "503-anchoring-incomplete", "503-chain-unavailable",
     "503-insufficient-funds", "503-lock"],
 };
 for (const operation of ["cancel", "seal"] as const) {
@@ -41,6 +41,11 @@ for (const operation of ["cancel", "seal"] as const) {
       }
       const result = classifyClosingResponse(operation, row.response.status, body === null ? "" : JSON.stringify(body));
       assert.equal(result.kind, row.core);
+      if (row.case === "500-ballot-weight-disagrees") {
+        assert.deepEqual(row.response, { status: 500, body: { detail: "ballot_weight_disagrees" } });
+        assert.equal(row.core, "operator");
+        assert.deepEqual(result, { kind: "operator", errorCode: "http_500" });
+      }
       if (result.kind === "success") assert.deepEqual(result, operation === "seal"
         ? { kind: "success", operation, txHash: "ab".repeat(32) } : { kind: "success", operation });
       assert.equal("body" in closingCommandRequest(operation, id), false);
