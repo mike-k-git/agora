@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -84,7 +85,7 @@ async def get_live_ballots(
     live = await session.scalars(
         select(BallotEvent)
         .where(BallotEvent.motion_id == motion_id)
-        .distinct(BallotEvent.unit_id)
+        .ext(distinct_on(BallotEvent.unit_id))
         .order_by(BallotEvent.unit_id, *LATEST_FIRST)
     )
 
