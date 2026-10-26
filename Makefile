@@ -554,6 +554,24 @@ test-rate-limit:
 	@infra/nginx/rate-limit-smoke.sh $(NGINX_URL)
 	@echo "\033[32m\n ----- Rate limit test complete! -----\033[0m"
 
+# Not part of test or test-ci: the flow tests run on their own throwaway stack
+# (stop the dev stack first) and reset its database before every check.
+.PHONY: e2e-up e2e-down test-e2e test-e2e-flow
+
+e2e-up:
+	@sh tests/e2e/stack.sh up
+
+e2e-down:
+	@sh tests/e2e/stack.sh down
+
+test-e2e:
+	@echo "\033[33m\n-- RUNNING THE END-TO-END FLOW TESTS (CORE LEVEL) --\033[0m"
+	@sh tests/e2e/run.sh
+
+test-e2e-flow:
+	@echo "\033[33m\n-- RUNNING THE JOURNEY TEST --\033[0m"
+	@sh tests/e2e/run.sh flow
+
 test-logs:
 	@echo "\033[33m\n-- RUNNING LOG PIPELINE TESTS --\033[0m"
 	@sh infra/elk/tests/run.sh
@@ -694,6 +712,10 @@ help:
 	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
+	@echo "  \033[32me2e-up\033[0m            Start the throwaway stack for the flow tests (dev stack stopped)"
+	@echo "  \033[32mtest-e2e\033[0m          Run every case check on it, then the journey"
+	@echo "  \033[32mtest-e2e-flow\033[0m     Run only the journey (steps 1–3 in one run)"
+	@echo "  \033[32me2e-down\033[0m          Remove the throwaway stack, its volumes and its clone"
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
 	@echo "  \033[32mtypecheck-vms\033[0m     Run VMS type-checking"
 	@echo "  \033[32mschemas-vms\033[0m       Write the VMS contract schemas"
