@@ -79,3 +79,14 @@ No DB/schema/migration/drift, live VMS/chain, BFF/browser, hosted-CI or deployme
 checks ran for this pure-consumer update. All shared/provider files remain
 unchanged. The branch composes #238 on current main without modifying the
 published PR; independent review/rebase and publication remain separate steps.
+
+## Amendment adoption verification — 26 October 2026
+
+Native Node 24.18.0 / pnpm 10.14.0, disposable copy of this Core follow-up with
+only #269's exact provider fixture overlaid: **28/28 focused**, **242/242 API/unit**,
+zero failures, cancellations or skips. Prisma generation, source/test types,
+build and Prisma validation pass. Without the overlay, the strict inventory fails
+on the missing real fixture as intended. The classifier implementation remains
+byte-identical to published #262; only Core tests/docs change. The provider fixture
+is not committed here. No DB, live provider/chain, browser/BFF, hosted-CI or
+deployment checks ran, and no runtime gate was activated.
