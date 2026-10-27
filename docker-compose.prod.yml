@@ -17,6 +17,9 @@ services:
     environment:
       - NODE_ENV=production
       - API_DOCUMENTATION_ENABLED=false
+      # The evaluation runs on one machine, served at https://localhost; set
+      # PUBLIC_APP_ORIGIN in .env.prod for any other host (mail links use it).
+      - PUBLIC_APP_ORIGIN=${PUBLIC_APP_ORIGIN:-https://localhost}
     restart: unless-stopped
     deploy:
       resources:
@@ -79,6 +82,11 @@ services:
       resources:
         limits:
           memory: 2g
+    restart: unless-stopped
+
+  mailpit:
+    ports:
+      - "127.0.0.1:8025:8025"      # Mailpit web page, on this machine only
     restart: unless-stopped
 
   vault:

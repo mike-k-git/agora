@@ -56,6 +56,10 @@ services:
     ports:
       - "127.0.0.1:3000:3000"      # Next.js dev server direct access
 
+  mailpit:
+    ports:
+      - "127.0.0.1:8025:8025"      # Mailpit web page: the mails Core sent
+
   vms:
     build:
       dockerfile: Dockerfile.dev
