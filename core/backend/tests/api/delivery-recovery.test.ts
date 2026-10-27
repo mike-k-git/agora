@@ -17,6 +17,19 @@ test("inspection error codes use an allowlist rather than permitting identifier-
   for (const value of [null, "secret_account_name", "error_for_subject_1234", "secret@example.test", "http_500_private"]) assert.equal(sanitizeRecoveryErrorCode(value), null);
   for (const value of ["http_500", "http_409", "transport_failure", "open_receipt_conflict", "erasure_signing_failure"]) assert.equal(sanitizeRecoveryErrorCode(value), value);
 });
+test("SEAL diagnostic visibility adds fixed names, not arbitrary identifiers or raw client failures", () => {
+  for (const code of ["chain_unavailable", "seal_reconcile", "no_roster_commitment", "roster_diverged_from_anchor",
+    "chain_commitment_mismatch", "proof_commitment_mismatch", "invalid_seal_response",
+    "anchor_insufficient_funds", "anchoring_incomplete", "lock_unavailable", "transport_failure", "response_transport_failure",
+    "invalid_seal_target", "invalid_seal_clock", "invalid_seal_preparation", "seal_signing_failure", "seal_deadline_reached", "seal_credential_expired"]) {
+    assert.equal(sanitizeRecoveryErrorCode(code), code);
+  }
+  for (const code of ["seal_transport_failure", "seal_response_transport_failure", "seal_private_account_name", "seal_reconcile_private",
+    "invalid_seal_response\nprivate@example.test", "http_500 private-token", "http_500\n", "http_500\r\n",
+    "http_500\u2028", "http_500\u2029", "postgresql://user:password@db/private"]) {
+    assert.equal(sanitizeRecoveryErrorCode(code), null);
+  }
+});
 function repository(overrides: Partial<RecoveryRepository> = {}): RecoveryRepository {
   return {
     list: async () => ({ items: [], nextCursor: null }),
@@ -43,6 +56,25 @@ async function cli(input: string[], repo = repository(), options: { actor?: Reco
   });
   return { exit, stdout: stdout.join(""), stderr: stderr.join(""), connects, disconnects, contexts };
 }
+
+test("SEAL diagnostics do not enable CLI inspection/listing/requeue or become recovery reasons", async () => {
+  for (const input of [
+    ["list", "--kind", "seal"], ["inspect", "--kind", "seal", "--id", request.jobId],
+    args().map((value) => value === "open" ? "seal" : value),
+    args().map((value) => value === "provider_recovered" ? "seal_reconcile" : value),
+    args().map((value) => value === "provider_recovered" ? "chain_unavailable" : value),
+  ]) {
+    const result = await cli(input);
+    assert.equal(result.exit, 2); assert.equal(result.connects, 0); assert.equal(result.contexts, 0);
+    assert.equal(result.stdout, ""); assert.equal(result.stderr, '{"ok":false,"error":"invalid_arguments"}\n');
+  }
+  let calls = 0;
+  const service = createRecoveryService(repository({ recover: async () => { calls++; throw new Error("must not mutate"); } }));
+  for (const reasonCode of ["provider_recovered", "seal_reconcile", "chain_unavailable"]) {
+    assert.throws(() => service.recover({ ...request, kind: "seal", reasonCode }, actor), InvalidRecoveryInputError);
+  }
+  assert.equal(calls, 0);
+});
 
 test("recovery service restricts actions and reason codes before repository access", async () => {
   let calls = 0;
