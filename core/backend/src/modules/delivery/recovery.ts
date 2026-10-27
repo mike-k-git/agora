@@ -69,6 +69,7 @@ const deliveryErrorCodes = new Set([
   "invalid_erasure_response", "invalid_erasure_event", "erasure_signing_failure",
   "invalid_open_response", "invalid_open_claim", "invalid_open_motion_state",
   "missing_open_snapshot", "open_delivery_failure", "open_receipt_conflict", "open_lifecycle_conflict",
+  "seal_receipt_conflict",
   "unknown_open_confirmation",
   "different_parameters", "different_roster", "motion_cancelled", "cancelled_during_anchoring",
   "chain_commitment_mismatch", "proof_commitment_mismatch", "anchoring_incomplete", "anchor_insufficient_funds",
