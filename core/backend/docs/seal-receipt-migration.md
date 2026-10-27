@@ -42,6 +42,20 @@ before retrying; do not edit a deployed migration/checksum or blindly rerun a
 failed deployment. The injected SQL-failure test checks database rollback, not
 automatic recovery of Prisma's failed-migration bookkeeping.
 
+Eduardo's independent #251/#272 review confirms the current Compose rollout
+removes the old Core backend before `core-migrate`: a migration failure leaves
+**Core down** until operator resolution and another successful `up`. Prisma may
+show only "current transaction is aborted" and leave the failed ledger row's
+`logs` empty, because this artifact opens its own transaction. Inspect the original
+cause privately in `docker compose logs core-db`, with the same project, files
+and environment as the failed deployment; do not publish raw logs/SQL/credentials.
+Only after proving schema/data rollback and fixing the cause, use the configured
+equivalent of `docker compose run --rm core-migrate pnpm prisma migrate resolve
+--rolled-back 20261027100000_allow_seal_delivery_receipt`, rerun the reviewed
+deployment and check backend health. Do not remove the SQL transaction, edit
+applied checksums or mark a partially applied migration successful. This records
+the independent Linux/WSL2 review; it is not a new failure-path execution here.
+
 The old constraint is valid until the transaction commits. Failure after DDL or
 lock timeout rolls it back with all old data/guards intact. Tests use a dedicated
 test-only barrier to observe a concurrent writer waiting for the schema commit;
