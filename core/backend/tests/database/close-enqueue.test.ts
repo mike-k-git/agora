@@ -207,7 +207,8 @@ for (const phase of ["claimed", "dispatching", "unresolved"] as const) test(`clo
     } finally { await fresh.disconnect(); }
     assert.deepEqual(await state(f), before, "re-entry cannot reset lease, generation, retry schedule, error or journal");
     assert.deepEqual((await f.pool.query("SELECT to_jsonb(a) AS evidence FROM delivery_attempts a WHERE motion_command_id=$1 ORDER BY id", [result.commandId])).rows, attempts.rows);
-    assert.deepEqual(await f.delivery.claimPending(10, 120), [], "generic OPEN claimant cannot take over SEAL");
+    // Claim exclusion is tested above with a due, unleased SEAL. This fixture's
+    // live lease/future retry time independently exclude it, regardless of type.
   });
 });
 
