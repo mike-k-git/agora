@@ -107,3 +107,23 @@ Final retained-byte focused checks pass (1 API / 14 DB). Both disposable runners
 the task-owned container and newly pulled image were removed; existing container/
 image inventories were preserved. Docker Desktop was left running. No normal
 Agora stack, sender, signer or chain execution was started.
+
+## Current-main composition follow-up — 28 October 2026
+
+The repository now inherits #272's documentation-only runbook correction
+`3421d35`; executable source, tests and migrations are unchanged from `a5f7e45`.
+Before draft publication, a separate **local-only** composition at
+`50fc62fb2c61c38a4cc07bedc7a1a3e0b29eb88c` included current main `eb079ef` (#248/#247),
+the canonical #251/#252/#253/#264/#262/#266/#263/#268/#271/#272 components and
+rebased #257 `9f64645`. The repository source/tests match that tested tree.
+
+Fresh native macOS/PostgreSQL 18.6 execution passed **433 API/unit, 336 DB and
+the same 336 publication-compatibility** tests, zero failures/cancellations/skips;
+types/artifact parity, build, Prisma generation/validation, fresh 15-migration
+deployment and no-drift also passed. No compatibility source fix was required.
+The larger totals belong to that composed source, **not** this standalone branch's
+inventory or independent review. The composed candidate is not a published mega-PR;
+it excludes unmerged #250/#273 and changes only Core relative to main.
+
+This follow-up adds evidence wording only; no unchanged suite rerun is claimed
+for the wording commit. All earlier limitations and activation gates remain.
