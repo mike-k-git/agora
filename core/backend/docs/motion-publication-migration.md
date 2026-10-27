@@ -69,6 +69,23 @@ of application startup, migration deployment, build or verification.
    failed migration record only after confirming the schema/data match the baseline,
    then retry deliberately after resolving contention/capacity. SQL rollback tests
    are not acceptance of automatically repairing Prisma's migration ledger.
+   Eduardo's independent #251 deployment rehearsal at `e2c3682` established that
+   Compose removes the old Core backend before running `core-migrate`. On failure,
+   **Core stays down**: the replacement backend does not start, and another `up`
+   stops at Prisma `P3009` until the failed ledger entry is explicitly resolved.
+   Because the migration has its own `BEGIN`, Prisma can report only "current
+   transaction is aborted" and leave `_prisma_migrations.logs` empty; an empty
+   logs column does not mean there was no underlying failure. Privately inspect
+   `docker compose logs core-db` using the same Compose files/project/environment
+   as the failed deployment; the original PostgreSQL cause is in that server log.
+   Do not copy raw logs, SQL or credentials into routine reports.
+   After verifying exact rollback and resolving the cause, run the operator's
+   configured equivalent of `docker compose run --rm core-migrate pnpm prisma
+   migrate resolve --rolled-back 20261023100000_add_motion_publication`, then
+   explicitly repeat the reviewed `up`/deployment and verify backend health.
+   Do not mark a partial migration applied, edit checksums/applied SQL, or remove
+   `BEGIN`/`COMMIT` merely to improve error output. This note records Eduardo's
+   Linux/WSL2 evidence, not a new deployment-host or macOS rehearsal.
 5. Verify all migrations applied, exact schema/guards, installed-function parity,
    no drift, D11 and supported publication/replay/freeze behavior. Existing legacy
    rows keep their content/history and NULL completion links: no fabricated actor,
