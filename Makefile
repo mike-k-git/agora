@@ -38,7 +38,9 @@ check_vault_key = \
 	@[ -f infra/vault/unseal.key ] && [ -s infra/vault/unseal.key ] \
 	|| { echo "\033[31m >> Missing or empty unseal key. Run 'make vault-init'\033[0m"; exit 1; }; \
 	[ -f infra/vault/setup.done ] \
-	|| { echo "\033[31m >> The dev Vault setup did not finish. Run 'make vault-reset', then 'make vault-init'\033[0m"; exit 1; }
+	|| { echo "\033[31m >> The dev Vault setup did not finish. Run 'make vault-reset', then 'make vault-init'\033[0m"; exit 1; }; \
+	[ -s infra/vault/operator.pw ] \
+	|| { echo "\033[31m >> infra/vault/operator.pw is missing: this dev Vault was set up before the operator login existed. Run 'make vault-reset', then 'make vault-init'\033[0m"; exit 1; }
 
 wait_vault_status = \
 	$(1) exec -T vault sh -c 'set -e; \
@@ -48,6 +50,27 @@ wait_vault_status = \
 			[ $$i -ge 30 ] && echo "Vault listener did not become available" >&2 && exit 1; \
 			sleep 1; \
 		done;'
+
+# Waits until Vault answers unsealed (vault status exits 0)
+wait_vault_unsealed = \
+	i=0; \
+	until $(1) exec -T vault vault status >/dev/null 2>&1; do \
+		i=$$((i + 1)); \
+		[ $$i -ge 30 ] && { echo "Vault is not unsealed after 30 s" >&2; exit 1; }; \
+		sleep 1; \
+	done
+
+# Writes the services' secrets into Vault and issues each agent a fresh,
+# single-use login (infra/vault/operator.sh). Runs after the images are built:
+# a login expires 10 minutes after it is issued.
+vault_operator = \
+	VAULT_CONTAINER="$$($(1) ps -q vault)" sh infra/vault/operator.sh $(2)
+
+# Dev: start and unseal Vault, then vault_operator
+vault_dev_ready = \
+	$(DC_DEV) up -d vault vault-unseal; \
+	$(call wait_vault_unsealed,$(DC_DEV)); \
+	$(call vault_operator,$(DC_DEV),dev)
 
 check_certs = \
 	@sh infra/certs/check-certs.sh
@@ -73,7 +96,8 @@ remove_dev_vault = \
 		echo "\033[31m >> The volume $$name still exists. The key stays.\033[0m" >&2; exit 1; \
 	fi; \
 	rm -rf infra/vault/unseal.key; \
-	rm -f infra/vault/setup.done
+	rm -f infra/vault/setup.done infra/vault/operator.pw; \
+	rm -rf infra/vault/run
 
 ############## HELPER FUNCTIONS ##############
 
@@ -124,10 +148,10 @@ vault-init:
 			exit 1; \
 		fi; \
 		if $(DC_DEV) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null; then \
-			if [ -f infra/vault/unseal.key ] && [ -f infra/vault/setup.done ]; then \
+			if [ -f infra/vault/unseal.key ] && [ -f infra/vault/setup.done ] && [ -s infra/vault/operator.pw ]; then \
 				echo "\033[34m >> Vault is already initialized\033[0m" >&2; exit 0; \
 			else \
-				echo "\033[31m >> The dev Vault is initialized, but its key or its setup marker is missing. Run 'make vault-reset', then 'make vault-init'.\033[0m" >&2; exit 1; \
+				echo "\033[31m >> The dev Vault is initialized, but its key, its setup marker or its operator password is missing. Run 'make vault-reset', then 'make vault-init'.\033[0m" >&2; exit 1; \
 			fi \
 		fi; \
 		umask 077; touch infra/vault/unseal.key; \
@@ -136,10 +160,13 @@ vault-init:
 		key=$$(echo "$$init" | jq -er '.unseal_keys_b64[0]'); \
 		printf '%s\n' "$$key" > infra/vault/unseal.key; \
 		$(DC_DEV) exec -T vault vault operator unseal "$$key" >/dev/null; \
-		VAULT_TOKEN="$$(echo "$$init" | jq -er .root_token)" \
-			$(DC_DEV) exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh; \
+		password=$$(openssl rand -hex 24); \
+		[ $${#password} -eq 48 ] || { echo "OpenSSL could not generate the operator password" >&2; exit 1; }; \
+		printf '%s\n' "$$password" > infra/vault/operator.pw; \
+		VAULT_TOKEN="$$(echo "$$init" | jq -er .root_token)" OPERATOR_PASSWORD="$$password" \
+			$(DC_DEV) exec -T -e VAULT_TOKEN -e OPERATOR_PASSWORD vault sh < infra/vault/setup.sh; \
 		touch infra/vault/setup.done; \
-		echo "\033[32m\n ----- Dev Vault is initialized! The unseal key is in infra/vault/unseal.key -----\033[0m"
+		echo "\033[32m\n ----- Dev Vault is initialized! The unseal key is in infra/vault/unseal.key, the operator password in infra/vault/operator.pw -----\033[0m"
 
 vault-init-prod:
 	$(check_jq)
@@ -152,12 +179,16 @@ vault-init-prod:
 		echo "Vault is already initialized" >&2; exit 1; fi
 	@set -e; init=$$($(DC_PROD) exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json); \
 	key=$$(echo "$$init" | jq -er '.unseal_keys_b64[0]'); \
-	echo "===== Store the key outside this machine ====="; \
-	printf '%s\n' "$$key"; \
+	password=$$(openssl rand -hex 24); \
+	[ $${#password} -eq 48 ] || { echo "OpenSSL could not generate the operator password" >&2; exit 1; }; \
+	echo "===== Store both outside this machine: 'make prod' asks for them at every start ====="; \
+	printf 'Unseal key:        %s\n' "$$key"; \
+	printf 'Operator password: %s\n' "$$password"; \
 	$(call unseal_prompt,$(DC_PROD)); \
-	VAULT_TOKEN="$$(echo "$$init" | jq -er .root_token)" \
-		$(DC_PROD) exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh
-	@echo "\033[32m\n ----- Prod Vault is initialized! -----\033[0m"
+	VAULT_TOKEN="$$(echo "$$init" | jq -er .root_token)" OPERATOR_PASSWORD="$$password" \
+		$(DC_PROD) exec -T -e VAULT_TOKEN -e OPERATOR_PASSWORD vault sh < infra/vault/setup.sh; \
+	OPERATOR_PASSWORD="$$password" $(call vault_operator,$(DC_PROD),prod)
+	@echo "\033[32m\n ----- Prod Vault is initialized, with the service secrets generated inside it! -----\033[0m"
 
 vault-unseal-prod:
 	$(call check_env,$(ENV_PROD))
@@ -191,7 +222,9 @@ dev:
 	$(check_certs)
 	$(check_vault_key)
 	@echo "\033[33m\n-- BUILDING AND STARTING DEV ENVIRONMENT --\033[0m"
-	@$(DC_DEV) up --build --force-recreate
+	@$(DC_DEV) build
+	@set -e; $(vault_dev_ready)
+	@$(DC_DEV) up --force-recreate
 	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
 
 dev-detach:
@@ -200,14 +233,19 @@ dev-detach:
 	$(check_certs)
 	$(check_vault_key)
 	@echo "\033[33m\n-- STARTING DEV ENVIRONMENT (detached) --\033[0m"
-	@$(DC_DEV) up --build -d
+	@$(DC_DEV) build
+	@set -e; $(vault_dev_ready)
+	@$(DC_DEV) up -d
 	@echo "\033[32m\n ----- Dev environment running in background -----\033[0m"
 
 dev-vms:
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
+	@$(MAKE) --no-print-directory vault-init
 	@echo "\033[33m\n-- STARTING VMS SUBGRAPH (detached) --\033[0m"
-	@$(DC_DEV) up --build -d --wait --wait-timeout 60 vms
+	@$(DC_DEV) build --with-dependencies vms
+	@set -e; $(vault_dev_ready)
+	@$(DC_DEV) up -d --wait --wait-timeout 60 vms
 	@echo "\033[32m\n ----- vms, vms-db, anvil and anvil-deployer running in background -----\033[0m"
 ############## DEV TARGETS ##############
 
@@ -215,9 +253,11 @@ dev-vms:
 prod: init-prod
 	$(call check_env,$(ENV_PROD))
 	$(check_certs)
-	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
-	@$(DC_PROD) up --build -d
 	@$(MAKE) --no-print-directory vault-unseal-prod
+	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
+	@$(DC_PROD) build
+	@set -e; $(call vault_operator,$(DC_PROD),prod)
+	@$(DC_PROD) up -d
 	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
 
 # Prod, on the server: the superuser account under SUPERUSER_BOOTSTRAP_ID
@@ -227,8 +267,11 @@ superuser-create:
 
 prod-vms:
 	$(call check_env,$(ENV_PROD))
+	@$(MAKE) --no-print-directory vault-unseal-prod
 	@echo "\033[33m\n-- STARTING PROD VMS SUBGRAPH (detached) --\033[0m"
-	@$(DC_PROD) up --build -d --wait --wait-timeout 60 vms
+	@$(DC_PROD) build --with-dependencies vms
+	@set -e; $(call vault_operator,$(DC_PROD),prod)
+	@$(DC_PROD) up -d --wait --wait-timeout 60 vms
 	@echo "\033[32m\n ----- vms and vms-db running in background -----\033[0m"
 ############## PROD TARGETS ##############
 
@@ -292,14 +335,18 @@ migrate-core:
 
 migrate-vms:
 	@echo "\033[33m\n-- RUNNING VMS MIGRATIONS --\033[0m"
-	@$(DC_DEV) run --build --rm vms-migrate
+	@$(DC_DEV) build vms-migrate
+	@set -e; $(vault_dev_ready)
+	@$(DC_DEV) run --rm vms-migrate
 	@echo "\033[32m\n ----- VMS migrations complete! -----\033[0m"
 
 migrate-check-vms:
 	@echo "\033[33m\n-- CHECKING VMS MIGRATION --\033[0m"
-	@$(DC_DEV) run --build --rm vms-migrate sh -c 'set -e; \
+	@$(DC_DEV) build vms-migrate
+	@set -e; $(vault_dev_ready)
+	@$(DC_DEV) run --rm vms-migrate sh -c 'set -e; \
 		case "$$CHECK_DATABASE_URL" in \
-			"") echo "CHECK_DATABASE_URL is unset: add VMS_CHECK_DATABASE_URL to .env.dev" >&2; exit 1 ;; \
+			"") echo "CHECK_DATABASE_URL is unset: the dev Vault agent vms-migrate-vault renders it (VMS_DEV_DATABASES in docker-compose.dev.yml)" >&2; exit 1 ;; \
 			*_check) ;; \
 			*) echo "refusing: CHECK_DATABASE_URL must name a database ending in _check" >&2; exit 1 ;; \
 		esac; \
@@ -362,7 +409,7 @@ shell-frontend:
 
 shell-vms:
 	@echo "\033[33m\n-- OPENING SHELL IN VMS --\033[0m"
-	@$(DC_DEV) exec vms bash
+	@$(DC_DEV) exec vms sh /usr/local/bin/with-secrets.sh bash
 
 psql-core:
 	@echo "\033[33m\n-- OPENING PSQL ON CORE DB --\033[0m"
@@ -579,6 +626,12 @@ test-superuser:
 
 # Not part of test-smoke: CI and `make test` run test-smoke more than once, and
 # this check uses up this client's login and register limit for a minute.
+test-vault:
+	@echo "\033[33m\n-- CHECKING THAT THE VMS DATABASE PASSWORDS COME FROM VAULT --\033[0m"
+	@sh infra/vault/tests/prompt.sh
+	@sh infra/vault/tests/delivery.sh
+	@echo "\033[32m\n ----- Vault delivery test complete! -----\033[0m"
+
 test-rate-limit:
 	@echo "\033[33m\n-- RUNNING THE LOGIN AND REGISTER RATE LIMIT TEST --\033[0m"
 	@sh infra/nginx/tests/action-id.sh
@@ -598,7 +651,7 @@ test-logs:
 
 test-vms:
 	@echo "\033[33m\n-- RUNNING VMS TESTS --\033[0m"
-	@$(DC_DEV) exec vms pytest
+	@$(DC_DEV) exec vms sh /usr/local/bin/with-secrets.sh pytest
 	@echo "\033[32m\n ----- VMS tests complete! -----\033[0m"
 
 lint-vms:
@@ -613,9 +666,9 @@ typecheck-vms:
 schemas-vms:
 	@echo "\033[33m\n-- WRITING VMS SCHEMAS --\033[0m"
 	@set -e; \
-		version=$$($(DC_DEV) exec -T vms python -c "from app.main import app;print(app.version)"); \
+		version=$$($(DC_DEV) exec -T vms sh /usr/local/bin/with-secrets.sh python -c "from app.main import app;print(app.version)"); \
 		tmp=$$($(DC_DEV) exec -T vms mktemp -d); \
-		$(DC_DEV) exec -T vms python -m tests.contract.models $$tmp; \
+		$(DC_DEV) exec -T vms sh /usr/local/bin/with-secrets.sh python -m tests.contract.models $$tmp; \
 		$(DC_DEV) cp vms:$$tmp/. contracts/vms/$$version/; \
 		$(DC_DEV) exec -T vms rm -r $$tmp
 	@echo "\033[32m\n ----- VMS schemas are written! -----\033[0m"
@@ -645,9 +698,10 @@ test-ci:
 	@$(MAKE) --no-print-directory test-superuser
 	@$(MAKE) --no-print-directory test-mail
 	@$(MAKE) --no-print-directory test-rate-limit
+	@$(MAKE) --no-print-directory test-vault
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init test-superuser test-mail test-rate-limit
+test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault
 
 ############## TEST TARGETS ##############
 
@@ -733,6 +787,7 @@ help:
 	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
 	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate, Vault wait)"
 	@echo "  \033[32mtest-mail\033[0m         Send one mail of each kind to Mailpit and check links and logs"
+	@echo "  \033[32mtest-vault\033[0m        Check the prod operator prompt, and on the running dev stack that the VMS database passwords come from Vault only"
 	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
 	@echo "  \033[32mtest-superuser\033[0m    Test that the superuser password prompt never shows the password"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
@@ -790,7 +845,7 @@ hooks:
 				logs-vms-db logs-nginx logs-elk logs-blockchain \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
-				test test-ci test-core test-core-db test-vms test-logs test-init test-superuser test-mail test-rate-limit lint-vms typecheck-vms \
+				test test-ci test-core test-core-db test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod schemas-vms constraints-vms \
 				abi abi-check test-contracts \
 				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset superuser

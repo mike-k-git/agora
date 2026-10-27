@@ -118,10 +118,17 @@ through `docker compose exec vault`.
 ### Dev
 
 Run `make vault-init` once for each new volume. The target initializes Vault,
-writes the unseal key to `infra/vault/unseal.key` and creates an AppRole for
-each service. It writes the key immediately after `vault operator init`. It
-writes the marker `infra/vault/setup.done` after it creates the AppRoles. On
-an initialized Vault with both files, the target does not change anything.
+writes the unseal key to `infra/vault/unseal.key`, creates an AppRole for
+each service and the operator login, whose password it writes to
+`infra/vault/operator.pw`. It writes the key immediately after `vault operator
+init`. It writes the marker `infra/vault/setup.done` after it creates the
+AppRoles. On an initialized Vault with all three files, the target does not
+change anything.
+
+A dev Vault set up before the operator login existed has no
+`infra/vault/operator.pw`; `make dev` then stops and says so. Run
+`make vault-reset`, then `make vault-init`, once. The dev Vault holds nothing
+that `make dev` does not write again.
 
 The key file lies beside the Vault data, on the same disk. A key beside the
 data is acceptable only in dev. The `vault-unseal` service reads the key file
@@ -134,22 +141,73 @@ container uses that volume, the target stops and keeps the key.
 
 ### Prod
 
-`make vault-init-prod` prints the unseal key once. Store the key outside this
-machine before you continue.
+`make vault-init-prod` prints the unseal key and the operator password once.
+Store both outside this machine before you continue.
 
 Run `make vault-init-prod` once for each new volume, on the machine that runs
-the stack. The target does not write the key to a file. The target then asks
-for the key. That prompt shows that the operator stored the key. `make prod`
-asks for the key on every start. `make vault-unseal-prod` asks for the key
-again after a Vault restart.
+the stack. The target writes neither to a file. The target then asks for the
+key. That prompt shows that the operator stored the key. It then generates the
+services' secrets inside Vault: they are never in `.env.prod`. `make prod`
+asks for the key, then for the operator password, on every start.
+`make vault-unseal-prod` asks for the key again after a Vault restart.
 
 ### The root token
 
-`setup.sh` revokes the root token after it creates the AppRoles. The operator
-needs a new root token to change a policy or a role. Do not remove the volume
-to get one, because that also removes every secret. Create the token with
-`vault operator generate-root` and the unseal key. Keep the unseal key for this
-step.
+`setup.sh` revokes the root token after it creates the AppRoles and the
+operator login. The operator login writes secrets and issues logins; it cannot
+change a policy, a role or the audit log. Changing those needs a new root
+token. Vault 2.1.1 refuses `vault operator generate-root` by default (403,
+even with the unseal key); it accepts it only with
+`enable_unauthenticated_access = ["generate-root"]` in `infra/vault/config.hcl`,
+which this repository does not set. Without it, a policy change means a new
+Vault: `make vault-reset` and `make vault-init` in dev. In prod that also
+loses the generated database passwords, so plan it with the volume of the
+databases.
+
+### Secrets delivered by Vault
+
+Today Vault delivers the VMS database passwords to `vms-db`, `vms-migrate`
+and `vms`. The other secrets still come from `.env.dev` / `.env.prod` through
+Compose until their own step of #108.
+
+On every start (`make dev`, `make dev-detach`, `make dev-vms`, `make prod`,
+`make prod-vms`, `make migrate-vms`, `make migrate-check-vms`):
+
+1. The images are built.
+2. `infra/vault/operator.sh` logs in as the operator and writes the secrets
+   to `secret/<service>/db`. Dev takes them from `.env.dev` (`make init`
+   generates them); prod generates them inside Vault. A value already in
+   Vault is never changed; a different one stops the start with an error.
+3. It issues each service's agent a role_id and a fresh secret_id under
+   `infra/vault/run/<service>/` (git-ignored, owner-only). A secret_id logs
+   in once, within 10 minutes.
+4. The agent `<service>-vault` logs in with that service's own AppRole and
+   renders `/run/vault/env` into a tmpfs volume that only it and its service
+   mount. Its policy reads `secret/<service>/*` and nothing else.
+5. The service starts through `infra/vault/with-secrets.sh`, which loads that
+   file. The values are in no Compose file and in no `docker inspect` output.
+
+A crashed agent cannot log in again with its spent secret_id: run the same
+`make` target again. A service that restarts while its agent runs reads the
+file again.
+
+To see it: after `make dev-detach`,
+
+```bash
+# no password or database URL in the configuration of vms
+docker inspect agora-vms-1 --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -c -E 'PASSWORD|DATABASE_URL'
+# 0
+docker logs agora-vms-vault-1 2>&1 | grep rendered
+# ... (runner) rendered "/vault/agent/env.ctmpl" => "/run/vault/env"
+docker logs agora-vault-1 2>&1 | grep '"path":"secret/data/vms/db"' | grep '"type":"response"' \
+  | grep -m1 '"display_name":"approle"' | jq -c '{policies: .auth.policies, values: .response.data.data}'
+# {"policies":["default","vms"],"values":{"app_password":"hmac-sha256:...", ...}}
+# the agent's read, logged in as vms; Vault logs each value as a hash only
+make test-vault
+# RESULT: all passed
+```
+
+In Kibana the same audit lines are under the container `agora-vault-1`.
 
 ---
 
@@ -167,7 +225,7 @@ step.
 | Core DB | localhost:5434 | PostgreSQL (Core) |
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
 | Blockchain | localhost:8545 | Local Anvil node (dev only) |
-| Vault | not published | Secret store, with one AppRole for each service |
+| Vault | not published | Secret store, with one AppRole for each service; delivers the VMS database passwords |
 
 Every dev port binds to `127.0.0.1`.
 

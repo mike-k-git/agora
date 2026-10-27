@@ -12,7 +12,9 @@
 #
 # init also fills the dev superuser: a random v4 UUID in SUPERUSER_BOOTSTRAP_ID
 # and a random password in DEV_SUPERUSER_PASSWORD, which the core-seed-dev
-# service turns into an account. A value that is already set is never changed;
+# service turns into an account; and the two VMS database passwords,
+# VMS_DB_PASSWORD and VMS_APP_DB_PASSWORD, which infra/vault/operator.sh
+# writes into the dev Vault. A value that is already set is never changed;
 # a line that is missing is added, so an older env file only needs `make init`.
 #
 # A pair is either complete or absent. A half on its own, a pair whose halves
@@ -28,6 +30,7 @@ KEYS_DIR=${KEYS_DIR:-infra/keys}
 ENV_FILE=${ENV_FILE:-.env.dev}
 NAMES="user service erasure"
 SUPERUSER_VARS="SUPERUSER_BOOTSTRAP_ID DEV_SUPERUSER_PASSWORD"
+GENERATED_VARS="$SUPERUSER_VARS VMS_DB_PASSWORD VMS_APP_DB_PASSWORD"
 
 fail() { printf '\033[31m >> %s\033[0m\n' "$*" >&2; exit 1; }
 done_msg() { printf '\033[32m >> %s\033[0m\n' "$*"; }
@@ -219,11 +222,11 @@ cmd_init() {
       || fail "Writing $var did not take effect; $ENV_FILE is unchanged."
   done
   written=""
-  for var in $SUPERUSER_VARS; do
+  for var in $GENERATED_VARS; do
     [ -z "$(grep "^$var=" "$tmp_env" | head -n 1 | cut -d= -f2-)" ] || continue
     case $var in
       SUPERUSER_BOOTSTRAP_ID) value=$(new_uuid) ;;
-      DEV_SUPERUSER_PASSWORD) value=$(new_password) ;;
+      *) value=$(new_password) ;;
     esac
     set_var "$tmp_env" "$var" "$value"
     written="$written $var"
@@ -233,7 +236,7 @@ cmd_init() {
   for name in $NAMES; do
     done_msg "$(var_of "$name") in $ENV_FILE matches $KEYS_DIR/${name}_priv.pem"
   done
-  for var in $SUPERUSER_VARS; do
+  for var in $GENERATED_VARS; do
     case " $written " in
       *" $var "*) done_msg "generated $var in $ENV_FILE" ;;
       *) note "$var in $ENV_FILE is set, leaving it alone" ;;
@@ -256,7 +259,7 @@ cmd_check() {
   done
   # Checked here as well as by the seed: here it stops `make dev` before
   # anything is built, with this message as its last line.
-  for var in $SUPERUSER_VARS; do
+  for var in $GENERATED_VARS; do
     [ -n "$(env_value "$var")" ] || fail "$var is empty or missing in $ENV_FILE. Run 'make init-keys'."
   done
   check_id_line
