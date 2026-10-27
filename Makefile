@@ -585,6 +585,11 @@ test-rate-limit:
 	@infra/nginx/rate-limit-smoke.sh $(NGINX_URL)
 	@echo "\033[32m\n ----- Rate limit test complete! -----\033[0m"
 
+test-mail:
+	@echo "\033[33m\n-- RUNNING THE MAIL SERVICE TEST --\033[0m"
+	@sh infra/mail/tests/mail-smoke.sh "$(DC_DEV)" $(NGINX_URL)
+	@echo "\033[32m\n ----- Mail test complete! -----\033[0m"
+
 test-logs:
 	@echo "\033[33m\n-- RUNNING LOG PIPELINE TESTS --\033[0m"
 	@sh infra/elk/tests/run.sh
@@ -638,10 +643,11 @@ test-ci:
 	@$(MAKE) --no-print-directory test-logs
 	@$(MAKE) --no-print-directory test-init
 	@$(MAKE) --no-print-directory test-superuser
+	@$(MAKE) --no-print-directory test-mail
 	@$(MAKE) --no-print-directory test-rate-limit
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init test-superuser test-rate-limit
+test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init test-superuser test-mail test-rate-limit
 
 ############## TEST TARGETS ##############
 
@@ -726,6 +732,7 @@ help:
 	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
 	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
 	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate, Vault wait)"
+	@echo "  \033[32mtest-mail\033[0m         Send one mail of each kind to Mailpit and check links and logs"
 	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
 	@echo "  \033[32mtest-superuser\033[0m    Test that the superuser password prompt never shows the password"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
@@ -783,7 +790,7 @@ hooks:
 				logs-vms-db logs-nginx logs-elk logs-blockchain \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
-				test test-ci test-core test-core-db test-vms test-logs test-init test-superuser test-rate-limit lint-vms typecheck-vms \
+				test test-ci test-core test-core-db test-vms test-logs test-init test-superuser test-mail test-rate-limit lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod schemas-vms constraints-vms \
 				abi abi-check test-contracts \
 				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset superuser
