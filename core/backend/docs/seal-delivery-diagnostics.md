@@ -29,6 +29,9 @@ or inference of the particular 500 cause. Malformed/undocumented 503 never becom
 ordinary retry. The mapper's recognized HTTP statuses are narrower than the
 terminal's existing historical 100–599 display rule. Both require a literal
 eight-character `http_NNN`, rejecting newline/Unicode-line-ending suffixes.
+The explicit length check is defense in depth: the existing non-multiline
+JavaScript regex already rejects those suffixes. This is not a newly fixed
+newline-acceptance bug or a widening of recovery authority.
 
 Local codes are `invalid_seal_target`, `invalid_seal_clock`,
 `invalid_seal_preparation`, `seal_signing_failure`, `seal_deadline_reached` and
