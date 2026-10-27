@@ -7,6 +7,10 @@ import {
   USER_LIFECYCLE_TRANSACTION_OPTIONS, validateUserLifecycleTimeouts, type UserLifecycleTimeouts,
 } from "../auth/user-lifecycle";
 import { createFencedOutbox } from "../delivery/outbox";
+import {
+  sealFailureDiagnosticSchema, sealLocalFailureSchema,
+  type SealFailureDiagnostic, type SealLocalFailure,
+} from "./seal-delivery-disposition";
 
 const id = z.uuid().transform((value) => value.toLowerCase());
 const targetSchema = z.strictObject({ commandId: id, motionId: id });
@@ -35,8 +39,8 @@ function identity(input: Readonly<SealDeliveryClaim>) {
   return parse(z.object(claimIdentity.shape), input);
 }
 
-/** Inactive persistence only. No HTTP/signing, timers, heartbeat, recovery, retry
- * disposition or result finalization. The caller must supply reviewed allowances;
+/** Inactive persistence only. No HTTP/signing, timers, heartbeat, recovery,
+ * orchestration or result finalization. The caller must supply reviewed allowances;
  * no deployment timeout/lease profile is selected here.
  */
 export function createSealDeliveryRepository(prisma: PrismaClient, options: {
@@ -102,6 +106,15 @@ export function createSealDeliveryRepository(prisma: PrismaClient, options: {
               AND o.first_confirmed_at<=observed.now AND open_confirmation_is_timely(o.first_confirmed_at,m.closes_at))) AS "domainReady"
       FROM motion_commands c JOIN motions m ON m.id=c.motion_id CROSS JOIN observed
       WHERE c.id=${target.commandId}::uuid AND c.motion_id=${target.motionId}::uuid AND c.type='seal'
+    `)[0];
+  }
+  async function attemptProof(tx: Prisma.TransactionClient, claim: ReturnType<typeof identity>) {
+    return (await tx.$queryRaw<Array<{
+      state: string; observed: boolean; outcome: string | null; errorCode: string | null; legacy: boolean;
+    }>>`
+      SELECT state::text AS state,observed_at IS NOT NULL AS observed,outcome,error_code AS "errorCode",legacy
+      FROM delivery_attempts WHERE id=${claim.leaseToken}::uuid AND motion_command_id=${claim.commandId}::uuid
+        AND erasure_event_id IS NULL
     `)[0];
   }
 
@@ -212,6 +225,80 @@ export function createSealDeliveryRepository(prisma: PrismaClient, options: {
             if (changed !== 1) throw new Error("SEAL receipt persistence refused");
           });
         return { kind: applied ? conflict ? "conflict" : "recorded" : "stale-owner", applied };
+      });
+    },
+    async recordFailure(input: Readonly<SealDeliveryClaim>, inputDiagnostic: Readonly<SealFailureDiagnostic>): Promise<SealReceiptCompletion> {
+      const claim = identity(input), diagnostic = parse(sealFailureDiagnosticSchema, inputDiagnostic);
+      const retry = diagnostic.kind === "documented-retry" || diagnostic.kind === "transport-unknown";
+      const outcome = retry ? "retry" : "blocked";
+      return transaction(async (tx) => {
+        if (!await lock(tx, claim, claim.leaseToken)) return { kind: "refused", applied: false };
+        const state = await proof(tx, claim), attempt = await attemptProof(tx, claim);
+        if (!state || !attempt || attempt.legacy || claim.attemptCount > state.attemptCount
+          || (state.leaseToken === claim.leaseToken && state.attemptCount !== claim.attemptCount)) {
+          return { kind: "refused", applied: false };
+        }
+        if (attempt.observed) {
+          // Replay concerns only this attempt's immutable observation, never
+          // current command authority. A different callback cannot replace it.
+          return { kind: attempt.outcome === outcome && attempt.errorCode === diagnostic.errorCode
+            ? "already-recorded" : "conflict", applied: false };
+        }
+        if (!["dispatching", "unresolved"].includes(attempt.state)) return { kind: "refused", applied: false };
+        const owned = state.status === "pending" && state.leaseToken === claim.leaseToken
+          && state.attemptCount === claim.attemptCount && !state.leaseAvailable;
+        const admissible = owned && state.domainReady === true && state.historyReady && state.receipt === null;
+        // Even a stale dispatched sender may retain its own permitted observation;
+        // only the separately fenced command update below can apply disposition.
+        const observed = await tx.$executeRaw`
+          UPDATE delivery_attempts SET state=${retry ? "unresolved" : "responded"}::delivery_attempt_state,
+            observed_at=clock_timestamp(),outcome=${outcome},error_code=${diagnostic.errorCode}
+          WHERE id=${claim.leaseToken}::uuid AND motion_command_id=${claim.commandId}::uuid
+            AND state IN ('dispatching','unresolved') AND observed_at IS NULL AND NOT legacy
+        `;
+        if (observed !== 1) return { kind: "refused", applied: false };
+        if (!admissible) return { kind: owned ? "refused" : "stale-owner", applied: false };
+        // Observe first, sample acceptance afterwards: an observation-trigger wait
+        // may exhaust the lease. Preserve a later existing deadline, including its
+        // native submillisecond precision; do not replace it with a JS Date.
+        const applied = await tx.$executeRaw`
+          WITH acceptance AS MATERIALIZED (SELECT clock_timestamp() AS now)
+          UPDATE motion_commands SET status=${retry ? "pending" : "blocked"}::motion_command_status,
+            last_error_code=${diagnostic.errorCode},lease_token=NULL,lease_expires_at=NULL,
+            completed_at=${retry ? Prisma.sql`NULL` : Prisma.sql`acceptance.now`},
+            next_attempt_at=${retry ? Prisma.sql`GREATEST(next_attempt_at,acceptance.now+${retryGapSeconds}*interval '1 second')` : Prisma.sql`next_attempt_at`}
+          FROM acceptance WHERE id=${claim.commandId}::uuid AND motion_id=${claim.motionId}::uuid
+            AND type='seal' AND status='pending' AND provider_tx_hash IS NULL
+            AND lease_token=${claim.leaseToken}::uuid AND attempt_count=${claim.attemptCount}
+            AND lease_expires_at>acceptance.now
+        ` === 1;
+        return { kind: applied ? "recorded" : "stale-owner", applied };
+      });
+    },
+    async finishLocalFailure(input: Readonly<SealDeliveryClaim>, inputFailure: Readonly<SealLocalFailure>): Promise<SealReceiptCompletion> {
+      const claim = identity(input), failure = parse(sealLocalFailureSchema, inputFailure);
+      return transaction(async (tx) => {
+        if (!await lock(tx, claim, claim.leaseToken)) return { kind: "refused", applied: false };
+        const state = await proof(tx, claim), attempt = await attemptProof(tx, claim);
+        if (!state || !attempt || attempt.legacy || claim.attemptCount > state.attemptCount
+          || (state.leaseToken === claim.leaseToken && state.attemptCount !== claim.attemptCount)
+          || attempt.observed || attempt.state !== failure.phase) return { kind: "refused", applied: false };
+        const owned = state.status === "pending" && state.leaseToken === claim.leaseToken
+          && state.attemptCount === claim.attemptCount && !state.leaseAvailable;
+        if (!owned) return { kind: "stale-owner", applied: false };
+        if (state.domainReady !== true || !state.historyReady || state.receipt !== null) return { kind: "refused", applied: false };
+        // No attempt UPDATE: neither claimed nor dispatching means a remote
+        // failure occurred. Keep actual phase/permission, without fake observation.
+        const applied = await tx.$executeRaw`
+          WITH disposition AS MATERIALIZED (SELECT clock_timestamp() AS now)
+          UPDATE motion_commands SET last_error_code=${failure.errorCode},lease_token=NULL,lease_expires_at=NULL,
+            next_attempt_at=GREATEST(next_attempt_at,disposition.now+${retryGapSeconds}*interval '1 second')
+          FROM disposition WHERE id=${claim.commandId}::uuid AND motion_id=${claim.motionId}::uuid
+            AND type='seal' AND status='pending' AND provider_tx_hash IS NULL
+            AND lease_token=${claim.leaseToken}::uuid AND attempt_count=${claim.attemptCount}
+            AND lease_expires_at>disposition.now
+        ` === 1;
+        return { kind: applied ? "recorded" : "stale-owner", applied };
       });
     },
   };

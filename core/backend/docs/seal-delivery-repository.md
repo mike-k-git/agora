@@ -1,5 +1,10 @@
 # Inactive SEAL claim/dispatch/acknowledgement persistence — #192 / #265
 
+This note records the #274 acknowledgement-only snapshot. The subsequent inactive
+C02 increment adds failure/local-disposition persistence as described in
+[`seal-delivery-dispositions.md`](seal-delivery-dispositions.md); historical
+non-goals and verification totals below remain attributed to #274, not that increment.
+
 Based on receipt migration #272 (`3002058`) and its canonical Core parents.
 Core-only persistence increment, implementing part of the selected C01/C03
 direction in [#265](https://github.com/mike-k-git/agora/pull/265). No wire contract,
