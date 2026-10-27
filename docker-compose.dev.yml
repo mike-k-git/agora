@@ -18,6 +18,29 @@ services:
       - NODE_ENV=development
       - API_DOCUMENTATION_ENABLED=true
     command: pnpm dev
+    depends_on:
+      core-seed-dev:
+        condition: service_completed_successfully
+
+  # Dev only: creates the superuser account from SUPERUSER_BOOTSTRAP_ID and
+  # DEV_SUPERUSER_PASSWORD (written by `make init-keys`), or leaves it alone
+  # if it exists. Prod never stores a superuser password.
+  core-seed-dev:
+    # Filebeat reads the files of this driver (see docker-compose.base.yml)
+    logging:
+      driver: json-file
+    build:
+      context: .
+      dockerfile: core/backend/Dockerfile.tools
+    environment:
+      - DATABASE_URL=${CORE_DATABASE_URL}
+      - SUPERUSER_BOOTSTRAP_ID=${SUPERUSER_BOOTSTRAP_ID:-}
+      - DEV_SUPERUSER_PASSWORD=${DEV_SUPERUSER_PASSWORD:-}
+    command: ["sh", "-c", "pnpm prisma:generate && pnpm seed:dev-superuser"]
+    depends_on:
+      core-migrate:
+        condition: service_completed_successfully
+    restart: "no"
 
   core-frontend:
     build:

@@ -18,7 +18,7 @@ import {
 } from "./service";
 
 const emailSchema = z.string().trim().toLowerCase().email().max(255);
-const passwordSchema = z.string().refine(
+export const passwordSchema = z.string().refine(
   (password) => {
     if (!password.isWellFormed()) {
       return false;
