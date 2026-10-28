@@ -19,9 +19,11 @@ import {
 import {
   EmailAlreadyExistsError,
   type AuthRepository,
+  type AccountErasureCredentials,
   type CreateRefreshSessionInput,
   type CredentialUser,
   type EraseAccountInput,
+  type EraseAccountResult,
   type PublicUser,
   type RevokeRefreshFamilyInput,
   type RotateRefreshSessionInput,
@@ -200,16 +202,16 @@ class MemoryAuthRepository implements AuthRepository {
 
   async findAccountErasureCredentials(
     userId: string,
-  ): Promise<CredentialUser | null> {
+  ): Promise<AccountErasureCredentials | null> {
     const user = this.users.get(userId);
     return user === undefined || user.anonymizedAt !== null
       ? null
-      : { id: user.id, passwordHash: user.passwordHash };
+      : { id: user.id, passwordHash: user.passwordHash, email: user.email };
   }
 
   async eraseAccount(
     input: EraseAccountInput,
-  ): Promise<"erased" | "not-authorized"> {
+  ): Promise<EraseAccountResult> {
     const user = this.users.get(input.userId);
 
     if (
@@ -220,14 +222,15 @@ class MemoryAuthRepository implements AuthRepository {
       return "not-authorized";
     }
 
+    const erasedAt = this.now();
     this.users.set(input.userId, {
       ...user,
       email: null,
       passwordHash: null,
-      anonymizedAt: this.now(),
+      anonymizedAt: erasedAt,
     });
     this.deleteRefreshSessions(input.userId);
-    return "erased";
+    return { kind: "erased", recipient: user.email, erasedAt };
   }
 
   async findPublicUserById(userId: string): Promise<PublicUser | null> {

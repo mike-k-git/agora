@@ -168,7 +168,10 @@ test("journal attribution survives actual Core account erasure", async () => {
     const { motionId, userId } = await seed(pool);
     await database.prisma.$transaction((tx) => withMotionStatusActor(tx, userId, () => tx.$executeRaw`UPDATE motions SET status = 'PUBLISHED' WHERE id = ${motionId}::uuid`));
     const before = await events(pool, motionId);
-    assert.equal(await createAuthRepository(database.prisma).eraseAccount({ userId, eventId: randomUUID(), passwordHash: "journal-hash" }), "erased");
+    const erased = await createAuthRepository(database.prisma).eraseAccount({ userId, eventId: randomUUID(), passwordHash: "journal-hash" });
+    assert.notEqual(erased, "not-authorized");
+    if (erased === "not-authorized") throw new Error("Synthetic erasure refused");
+    assert.equal(erased.kind, "erased");
     const user = await database.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     assert.equal(user.email, null); assert.equal(user.passwordHash, null); assert.ok(user.anonymizedAt !== null);
     assert.deepEqual(await events(pool, motionId), before);

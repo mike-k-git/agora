@@ -54,7 +54,18 @@ export interface EraseAccountInput {
   userId: string;
 }
 
-export type EraseAccountResult = "erased" | "not-authorized";
+export interface AccountErasureCredentials extends CredentialUser {
+  email: string | null;
+}
+
+// Ephemeral return value after commit, never stored in the event/outbox or
+// serialized by the HTTP route. Capture the actual locked recipient and time.
+export interface ErasedAccountNoticeContext {
+  kind: "erased";
+  recipient: string | null;
+  erasedAt: Date;
+}
+export type EraseAccountResult = ErasedAccountNoticeContext | "not-authorized";
 
 export interface CreateRefreshSessionInput {
   id: string;
@@ -144,7 +155,7 @@ export interface AuthRepository extends AccountErasureRepository {
 
 export interface AccountErasureRepository {
   eraseAccount(input: EraseAccountInput): Promise<EraseAccountResult>;
-  findAccountErasureCredentials(userId: string): Promise<CredentialUser | null>;
+  findAccountErasureCredentials(userId: string): Promise<AccountErasureCredentials | null>;
 }
 
 export class EmailAlreadyExistsError extends Error {
@@ -749,7 +760,7 @@ export function createAuthRepository(
     findAccountErasureCredentials(userId) {
       return prisma.user.findFirst({
         where: { id: userId, anonymizedAt: null },
-        select: { id: true, passwordHash: true },
+        select: { id: true, passwordHash: true, email: true },
       });
     },
     async eraseAccount(input) {
@@ -824,7 +835,7 @@ export function createAuthRepository(
               },
             });
 
-            return "erased";
+            return { kind: "erased", recipient: user.email, erasedAt };
           },
           USER_LIFECYCLE_TRANSACTION_OPTIONS,
         );

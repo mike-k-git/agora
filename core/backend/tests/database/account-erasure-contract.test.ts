@@ -393,13 +393,13 @@ test("account erasure atomically pseudonymizes Core and queues one immutable eve
   let replacementUserId: string | undefined;
 
   try {
-    assert.equal(
+    assert.deepEqual(
       await repository.eraseAccount({
         eventId: fixture.eventId,
         passwordHash: fixture.passwordHash,
         userId: fixture.userId,
       }),
-      "erased",
+      { kind: "erased", recipient: fixture.email, erasedAt },
     );
 
     const user = await database.prisma.user.findUniqueOrThrow({
@@ -730,7 +730,12 @@ test("concurrent account erasures produce one event and one generic loser", asyn
       }),
     ]);
 
-    assert.deepEqual(results.sort(), ["erased", "not-authorized"]);
+    assert.equal(results.filter((result) => result === "not-authorized").length, 1);
+    const winner = results.find((result) => result !== "not-authorized");
+    assert.ok(winner);
+    assert.equal(winner.kind, "erased");
+    assert.equal(winner.recipient, fixture.email);
+    assert.ok(Number.isFinite(winner.erasedAt.getTime()));
     assert.equal(
       await database.prisma.accountErasureEvent.count({
         where: { subjectId: fixture.userId },
@@ -821,7 +826,10 @@ test("production erasure prevents waiting login and refresh from recreating cred
     });
 
     heldPause.release();
-    assert.equal(await erasure, "erased");
+    const erased = await erasure;
+    assert.ok(erased && erased !== "not-authorized");
+    assert.equal(erased.kind, "erased");
+    assert.equal(erased.recipient, fixture.email);
     const [loginResult, refreshResult] = await Promise.all([
       login,
       refresh,
@@ -918,7 +926,7 @@ test("production erasure waits for rotation and deletes its successor", async ()
 
     heldFamily.release();
     assert.equal((await rotation).kind, "rotated");
-    assert.equal(await erasure, "erased");
+    assert.deepEqual(await erasure, { kind: "erased", recipient: fixture.email, erasedAt: operationAt });
     await heldFamily.done;
     assert.equal(
       await database.prisma.refreshToken.count({
