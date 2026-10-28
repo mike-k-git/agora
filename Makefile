@@ -86,6 +86,16 @@ init-keys:
 	@echo "\033[33m\n-- DEVELOPMENT SIGNING KEYS --\033[0m"
 	@ENV_FILE=$(ENV_DEV) sh infra/keys/dev-keys.sh init
 
+# Declared here, not in the list at the end: other branches add to that list.
+.PHONY: init-prod superuser-create
+
+# Prod: the superuser's id, so Core lists it from its first start and
+# `make superuser-create` can create the account later without a restart
+init-prod:
+	$(call check_env,$(ENV_PROD))
+	@echo "\033[33m\n-- PROD SUPERUSER ID --\033[0m"
+	@ENV_FILE=$(ENV_PROD) sh infra/keys/dev-keys.sh prod-id
+
 init-certs:
 	@if [ ! -e infra/certs/cert.pem ] && [ ! -e infra/certs/key.pem ]; then \
 		$(MAKE) --no-print-directory certs; \
@@ -202,13 +212,18 @@ dev-vms:
 ############## DEV TARGETS ##############
 
 ############## PROD TARGETS ##############
-prod:
+prod: init-prod
 	$(call check_env,$(ENV_PROD))
 	$(check_certs)
 	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
 	@$(DC_PROD) up --build -d
 	@$(MAKE) --no-print-directory vault-unseal-prod
 	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
+
+# Prod, on the server: the superuser account under SUPERUSER_BOOTSTRAP_ID
+superuser-create:
+	$(call check_env,$(ENV_PROD))
+	@ENV_FILE=$(ENV_PROD) sh infra/superuser/create.sh
 
 prod-vms:
 	$(call check_env,$(ENV_PROD))
@@ -641,6 +656,7 @@ help:
 	@echo "  \033[32minit-certs\033[0m        Create the certificate only if it is missing, then check it"
 	@echo "  \033[32mcerts\033[0m             Generate certificate (CERT_SAN=... adds names)"
 	@echo "  \033[32mvault-init\033[0m        Initialize the dev Vault and write its unseal key"
+	@echo "  \033[32minit-prod\033[0m         Write the prod superuser id into $(ENV_PROD) if empty (run by prod)"
 	@echo "  \033[32mvault-init-prod\033[0m   Initialize the prod Vault and print its unseal key once"
 	@echo "  \033[32mvault-unseal-prod\033[0m Ask for the key and unseal the prod Vault"
 	@echo "  \033[32mvault-reset\033[0m       Remove the dev Vault, its data and its key"
@@ -653,6 +669,7 @@ help:
 	@echo ""
 	@echo "\033[33mProd:\033[0m"
 	@echo "  \033[32mprod\033[0m              Build and start prod environment (background)"
+	@echo "  \033[32msuperuser-create\033[0m  Create the prod superuser account (asks for email and password)"
 	@echo "  \033[32mprod-vms\033[0m          Build and start vms and vms-db (background)"
 	@echo ""
 	@echo "\033[33mRebuild:\033[0m"
