@@ -84,6 +84,8 @@ All 13 checks should pass. If anything fails, see Troubleshooting below.
 ```bash
 make dev          # start everything (attached, shows logs)
 make dev-detach   # start everything (background)
+make seed         # add demo buildings and an account per role (password 12345678)
+make seed-reset   # empty Core's dev database, then seed again
 make migrate-core # reapply pending Core Prisma migrations
 make migrate-vms  # reapply pending VMS Alembic migrations
 make down         # stop without removing containers
