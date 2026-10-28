@@ -1,0 +1,38 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "200-live-ballot",
+  "state": "sealed_with_one_ballot",
+  "request": {
+    "method": "GET",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/receipt/674d9051-de44-48a2-970d-b76e506a4567",
+    "auth": "service"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "motion_id": "b032b3e2-5ed0-4875-9b39-4fea2fa5c86e",
+      "unit_id": "674d9051-de44-48a2-970d-b76e506a4567",
+      "choice": "yes",
+      "weight": "1.0000",
+      "salt": { "$match": "^[0-9a-f]{64}$" },
+      "leaf_index": 0,
+      "leaf_count": 1,
+      "merkle_path": [],
+      "signed_decision": {
+        "primitive": { "$match": "^[0-9a-f]{64}$" },
+        "signature": { "$match": "^[0-9a-f]{130}$" },
+        "preimage_version": 1
+      },
+      "sealed_root": { "$match": "^[0-9a-f]{64}$" },
+      "roster_root": { "$match": "^[0-9a-f]{64}$" },
+      "threshold": "0.5000",
+      "quorum_basis": "headcount",
+      "quorum_threshold": "0.5000",
+      "tally_yes": "1.0000",
+      "tally_no": "0.0000",
+      "quorum_met": true,
+      "outcome": "passed"
+    }
+  },
+  "core": "success"
+}

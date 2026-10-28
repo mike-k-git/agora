@@ -388,6 +388,14 @@ async def test_a_lock_after_the_sealing_transition_keeps_sealing(
     assert await _status(sessionmaker_factory, motion_id) == MotionStatus.sealing
     assert await _decision(sessionmaker_factory, motion_id) is None
 
+    response = await client.get(
+        f"/motions/{motion_id}", headers=auth_headers(Auth.SERVICE)
+    )
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["motion_status"] == MotionStatus.sealing
+    assert response.json()["anchored_tx"] is None
+    assert response.json()["on_chain"] is True
+
 
 async def test_a_replayed_seal_keeps_the_decision(
     client: AsyncClient,

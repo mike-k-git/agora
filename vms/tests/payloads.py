@@ -64,6 +64,7 @@ class TallyResponseBody(TypedDict):
     tally_no: str
     quorum_met: bool
     sealed_root: str
+    leaf_count: int
     anchored_tx: str
     sealed_at: str
     signed_decision: SignedDecisionResponseBody

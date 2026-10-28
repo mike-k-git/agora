@@ -37,7 +37,8 @@
           "enum": [
             "POST",
             "PUT",
-            "DELETE"
+            "DELETE",
+            "GET"
           ],
           "title": "Method",
           "type": "string"

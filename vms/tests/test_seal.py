@@ -31,6 +31,8 @@ from app.deps import get_contract
 from app.main import app
 from app.merkle import merkle_root
 from app.models import (
+    BallotEvent,
+    Choice,
     Decision,
     Motion,
     MotionStatus,
@@ -72,6 +74,70 @@ USER_D = uuid.UUID("57496bfd-e18a-44b5-b6a8-b42c7dbe0b0a")
 SILENT_UNIT = uuid.UUID("79dfa874-b2ef-4bfa-aa96-ee2504d5023d")
 SILENT_USER = uuid.UUID("5642877f-1a37-4a2c-a9ba-5c3c6502eefa")
 
+ROSTER: list[RosterEntryPayload] = [
+    {
+        "user_id": str(COOWNER_A),
+        "unit_id": str(SHARED_UNIT),
+        "weight": "2.5",
+    },
+    {
+        "user_id": str(COOWNER_B),
+        "unit_id": str(SHARED_UNIT),
+        "weight": "2.5",
+    },
+    {
+        "user_id": str(USER_C),
+        "unit_id": str(SINGLE_UNIT_C),
+        "weight": "1.0",
+    },
+    {
+        "user_id": str(USER_D),
+        "unit_id": str(SINGLE_UNIT_D),
+        "weight": "1.0",
+    },
+    {
+        "user_id": str(SILENT_USER),
+        "unit_id": str(SILENT_UNIT),
+        "weight": "1.0",
+    },
+]
+
+
+async def _open(
+    *,
+    client: AsyncClient,
+    motion_id: uuid.UUID,
+    quorum_basis: QuorumBasis = QuorumBasis.headcount,
+    quorum_threshold: Decimal = DEFAULT_QUORUM_THRESHOLD,
+    threshold: Decimal = DEFAULT_THRESHOLD,
+    roster: list[RosterEntryPayload] = ROSTER,
+) -> None:
+    payload: MotionPayload = {
+        "id": str(motion_id),
+        "quorum_basis": quorum_basis,
+        "quorum_threshold": str(quorum_threshold),
+        "threshold": str(threshold),
+        "roster": roster,
+    }
+    response = await client.post(
+        "/motions/open",
+        json=payload,
+        headers=bearer(service_token()),
+    )
+    assert response.status_code == status.HTTP_200_OK
+
+
+async def _assert_still_open(
+    sessionmaker_factory: async_sessionmaker[AsyncSession], motion: uuid.UUID
+) -> None:
+    async with sessionmaker_factory() as checker:
+        m = await checker.scalar(select(Motion).where(Motion.id == motion))
+        assert m is not None
+        assert m.motion_status == MotionStatus.open
+
+        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
+        assert d is None
+
 
 @needs_shell
 async def test_receipt_verifier_with_shell_oracle(
@@ -79,44 +145,7 @@ async def test_receipt_verifier_with_shell_oracle(
 ):
     _ = chain
     motion_id = uuid.uuid4()
-
-    payload = {
-        "id": f"{motion_id}",
-        "quorum_basis": "headcount",
-        "quorum_threshold": "0.7",
-        "threshold": "0.5",
-        "roster": [
-            {
-                "user_id": str(COOWNER_A),
-                "unit_id": str(SHARED_UNIT),
-                "weight": "2.5",
-            },
-            {
-                "user_id": str(COOWNER_B),
-                "unit_id": str(SHARED_UNIT),
-                "weight": "2.5",
-            },
-            {
-                "user_id": str(USER_C),
-                "unit_id": str(SINGLE_UNIT_C),
-                "weight": "1.0",
-            },
-            {
-                "user_id": str(USER_D),
-                "unit_id": str(SINGLE_UNIT_D),
-                "weight": "1.0",
-            },
-            {
-                "user_id": str(SILENT_USER),
-                "unit_id": str(SILENT_UNIT),
-                "weight": "1.0",
-            },
-        ],
-    }
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion_id, quorum_threshold=Decimal("0.7"))
 
     casts_coowner_a = await client.post(
         f"/motions/{motion_id}/ballots",
@@ -264,44 +293,7 @@ async def test_receipt_verifier_with_python_oracle(
 ):
     _ = chain
     motion_id = uuid.uuid4()
-
-    payload = {
-        "id": f"{motion_id}",
-        "quorum_basis": "headcount",
-        "quorum_threshold": "0.7",
-        "threshold": "0.5",
-        "roster": [
-            {
-                "user_id": str(COOWNER_A),
-                "unit_id": str(SHARED_UNIT),
-                "weight": "2.5",
-            },
-            {
-                "user_id": str(COOWNER_B),
-                "unit_id": str(SHARED_UNIT),
-                "weight": "2.5",
-            },
-            {
-                "user_id": str(USER_C),
-                "unit_id": str(SINGLE_UNIT_C),
-                "weight": "1.0",
-            },
-            {
-                "user_id": str(USER_D),
-                "unit_id": str(SINGLE_UNIT_D),
-                "weight": "1.0",
-            },
-            {
-                "user_id": str(SILENT_USER),
-                "unit_id": str(SILENT_UNIT),
-                "weight": "1.0",
-            },
-        ],
-    }
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion_id, quorum_threshold=Decimal("0.7"))
 
     casts_coowner_a = await client.post(
         f"/motions/{motion_id}/ballots",
@@ -479,46 +471,7 @@ async def test_receipt_verifier_with_python_oracle(
 @pytest.mark.usefixtures("chain")
 async def test_full_flow(client: AsyncClient, db_session: AsyncSession):
     motion_id = uuid.uuid4()
-
-    payload: MotionPayload = {
-        "id": f"{motion_id}",
-        "quorum_basis": QuorumBasis.headcount,
-        "quorum_threshold": "0.7",
-        "threshold": "0.5",
-        "roster": [
-            {
-                "user_id": str(COOWNER_A),
-                "unit_id": str(SHARED_UNIT),
-                "weight": "2.5",
-            },
-            {
-                "user_id": str(COOWNER_B),
-                "unit_id": str(SHARED_UNIT),
-                "weight": "2.5",
-            },
-            {
-                "user_id": str(USER_C),
-                "unit_id": str(SINGLE_UNIT_C),
-                "weight": "1.0",
-            },
-            {
-                "user_id": str(USER_D),
-                "unit_id": str(SINGLE_UNIT_D),
-                "weight": "1.0",
-            },
-            {
-                "user_id": str(SILENT_USER),
-                "unit_id": str(SILENT_UNIT),
-                "weight": "1.0",
-            },
-        ],
-    }
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion_id, quorum_threshold=Decimal("0.7"))
 
     casts_coowner_a = await client.post(
         f"/motions/{motion_id}/ballots",
@@ -595,6 +548,7 @@ async def test_full_flow(client: AsyncClient, db_session: AsyncSession):
         "tally_no",
         "quorum_met",
         "sealed_root",
+        "leaf_count",
         "anchored_tx",
         "sealed_at",
         "signed_decision",
@@ -603,6 +557,15 @@ async def test_full_flow(client: AsyncClient, db_session: AsyncSession):
         "quorum_basis",
         "quorum_threshold",
     }
+
+    assert tally_data["leaf_count"] == 3
+    for unit in {SHARED_UNIT, SINGLE_UNIT_C, SINGLE_UNIT_D}:
+        receipt = await client.get(
+            f"/motions/{motion_id}/receipt/{unit}",
+            headers=bearer(service_token()),
+        )
+        assert receipt.status_code == status.HTTP_200_OK
+        assert receipt.json()["leaf_count"] == tally_data["leaf_count"]
 
     no_receipt = await client.get(
         f"/motions/{motion_id}/receipt/{SILENT_UNIT}",
@@ -638,46 +601,7 @@ async def test_interleave_seal(
     db_session: AsyncSession,
 ):
     motion_id = uuid.uuid4()
-
-    payload: MotionPayload = {
-        "id": f"{motion_id}",
-        "quorum_basis": QuorumBasis.headcount,
-        "quorum_threshold": "0.7",
-        "threshold": "0.5",
-        "roster": [
-            {
-                "user_id": str(COOWNER_A),
-                "unit_id": str(SHARED_UNIT),
-                "weight": "2.5",
-            },
-            {
-                "user_id": str(COOWNER_B),
-                "unit_id": str(SHARED_UNIT),
-                "weight": "2.5",
-            },
-            {
-                "user_id": str(USER_C),
-                "unit_id": str(SINGLE_UNIT_C),
-                "weight": "1.0",
-            },
-            {
-                "user_id": str(USER_D),
-                "unit_id": str(SINGLE_UNIT_D),
-                "weight": "1.0",
-            },
-            {
-                "user_id": str(SILENT_USER),
-                "unit_id": str(SILENT_UNIT),
-                "weight": "1.0",
-            },
-        ],
-    }
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion_id, quorum_threshold=Decimal("0.7"))
 
     casts_coowner_a = await client.post(
         f"/motions/{motion_id}/ballots",
@@ -759,30 +683,18 @@ async def test_seal_twice(client: AsyncClient, contract: AsyncContract):
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload: MotionPayload = {
-        "id": f"{motion_id}",
-        "quorum_basis": QuorumBasis.headcount,
-        "quorum_threshold": "0.5",
-        "threshold": "0.5",
-        "roster": [
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id}",
-                "weight": "2.5",
-            },
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id2}",
-                "weight": "1.0000",
-            },
+    await _open(
+        client=client,
+        motion_id=motion_id,
+        roster=[
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id), weight="2.5"
+            ),
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id2), weight="1.0000"
+            ),
         ],
-    }
-
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
     )
-
-    assert r.status_code == status.HTTP_200_OK
 
     r2 = await client.post(
         f"/motions/{motion_id}/seal", headers=bearer(service_token())
@@ -810,30 +722,18 @@ async def test_crash_between_sealing_and_anchor(
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload: MotionPayload = {
-        "id": f"{motion_id}",
-        "quorum_basis": QuorumBasis.headcount,
-        "quorum_threshold": "0.5",
-        "threshold": "0.5",
-        "roster": [
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id}",
-                "weight": "2.5",
-            },
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id2}",
-                "weight": "1.0000",
-            },
+    await _open(
+        client=client,
+        motion_id=motion_id,
+        roster=[
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id), weight="2.5"
+            ),
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id2), weight="1.0000"
+            ),
         ],
-    }
-
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
     )
-
-    assert r.status_code == status.HTTP_200_OK
 
     _ = await db_session.execute(
         update(Motion)
@@ -890,30 +790,18 @@ async def test_anchor_succeeds_but_receipt_is_lost(
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload: MotionPayload = {
-        "id": f"{motion_id}",
-        "quorum_basis": QuorumBasis.headcount,
-        "quorum_threshold": "0.5",
-        "threshold": "0.5",
-        "roster": [
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id}",
-                "weight": "2.5",
-            },
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id2}",
-                "weight": "1.0000",
-            },
+    await _open(
+        client=client,
+        motion_id=motion_id,
+        roster=[
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id), weight="2.5"
+            ),
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id2), weight="1.0000"
+            ),
         ],
-    }
-
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
     )
-
-    assert r.status_code == status.HTTP_200_OK
 
     monkeypatch.setattr(real_chain, "commit", anchor_then_die)
 
@@ -953,30 +841,18 @@ async def test_broadcast_fails_then_retry_succeeds(
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload: MotionPayload = {
-        "id": f"{motion_id}",
-        "quorum_basis": QuorumBasis.headcount,
-        "quorum_threshold": "0.5",
-        "threshold": "0.5",
-        "roster": [
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id}",
-                "weight": "2.5",
-            },
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id2}",
-                "weight": "1.0000",
-            },
+    await _open(
+        client=client,
+        motion_id=motion_id,
+        roster=[
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id), weight="2.5"
+            ),
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id2), weight="1.0000"
+            ),
         ],
-    }
-
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
     )
-
-    assert r.status_code == status.HTTP_200_OK
 
     monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
 
@@ -1074,30 +950,18 @@ async def test_proof_row_conflict(
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload: MotionPayload = {
-        "id": f"{motion_id}",
-        "quorum_basis": QuorumBasis.headcount,
-        "quorum_threshold": "0.5",
-        "threshold": "0.5",
-        "roster": [
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id}",
-                "weight": "2.5",
-            },
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id2}",
-                "weight": "1.0000",
-            },
+    await _open(
+        client=client,
+        motion_id=motion_id,
+        roster=[
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id), weight="2.5"
+            ),
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id2), weight="1.0000"
+            ),
         ],
-    }
-
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
     )
-
-    assert r.status_code == status.HTTP_200_OK
 
     monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
 
@@ -1188,30 +1052,18 @@ async def test_disagreeing_proof_row_conflict_rejected(
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload: MotionPayload = {
-        "id": f"{motion_id}",
-        "quorum_basis": QuorumBasis.headcount,
-        "quorum_threshold": "0.5",
-        "threshold": "0.5",
-        "roster": [
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id}",
-                "weight": "2.5",
-            },
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id2}",
-                "weight": "1.0000",
-            },
+    await _open(
+        client=client,
+        motion_id=motion_id,
+        roster=[
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id), weight="2.5"
+            ),
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id2), weight="1.0000"
+            ),
         ],
-    }
-
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
     )
-
-    assert r.status_code == status.HTTP_200_OK
 
     monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
 
@@ -1232,29 +1084,18 @@ async def test_concurrent_seals_anchor_once(
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
-    payload: MotionPayload = {
-        "id": f"{motion_id}",
-        "quorum_basis": QuorumBasis.headcount,
-        "quorum_threshold": "0.5",
-        "threshold": "0.5",
-        "roster": [
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id}",
-                "weight": "2.5",
-            },
-            {
-                "user_id": f"{uuid.uuid4()}",
-                "unit_id": f"{unit_id2}",
-                "weight": "1.0000",
-            },
+    await _open(
+        client=client,
+        motion_id=motion_id,
+        roster=[
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id), weight="2.5"
+            ),
+            RosterEntryPayload(
+                user_id=str(uuid.uuid4()), unit_id=str(unit_id2), weight="1.0000"
+            ),
         ],
-    }
-
-    r1 = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
     )
-    assert r1.status_code == status.HTTP_200_OK
 
     r2, r3 = await asyncio.gather(
         client.post(f"/motions/{motion_id}/seal", headers=bearer(service_token())),
@@ -1296,29 +1137,6 @@ async def _cast(
     )
 
 
-async def _open(
-    *,
-    client: AsyncClient,
-    motion_id: uuid.UUID,
-    quorum_basis: QuorumBasis = QuorumBasis.headcount,
-    quorum_threshold: Decimal = DEFAULT_QUORUM_THRESHOLD,
-    threshold: Decimal = DEFAULT_THRESHOLD,
-    roster: list[RosterEntryPayload],
-) -> httpx.Response:
-    payload: MotionPayload = {
-        "id": str(motion_id),
-        "quorum_basis": quorum_basis,
-        "quorum_threshold": str(quorum_threshold),
-        "threshold": str(threshold),
-        "roster": roster,
-    }
-    return await client.post(
-        "/motions/open",
-        json=payload,
-        headers=bearer(service_token()),
-    )
-
-
 @pytest.mark.usefixtures("chain")
 async def test_seal_refuses_a_roster_edited_after_open(
     client: AsyncClient,
@@ -1326,37 +1144,7 @@ async def test_seal_refuses_a_roster_edited_after_open(
     sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     cast_coowner_a_vote = await _cast(
         client=client,
@@ -1399,17 +1187,10 @@ async def test_seal_refuses_a_roster_edited_after_open(
     assert seal.status_code == status.HTTP_409_CONFLICT
     assert seal.json()["detail"] == "roster_diverged_from_anchor"
 
-    async with sessionmaker_factory() as checker:
-        m = await checker.scalar(select(Motion).where(Motion.id == motion))
-        assert m is not None
-        assert m.motion_status == MotionStatus.open
-
-        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
-        assert d is None
-
-        logs = await real_chain.committed_logs(contract, motion, from_block=0)
-        assert len(logs) == 1
-        assert logs[0]["args"]["kind"] == real_chain.Kind.ROSTER_ROOT
+    await _assert_still_open(sessionmaker_factory, motion)
+    logs = await real_chain.committed_logs(contract, motion, from_block=0)
+    assert len(logs) == 1
+    assert logs[0]["args"]["kind"] == real_chain.Kind.ROSTER_ROOT
 
 
 @pytest.mark.usefixtures("chain")
@@ -1417,37 +1198,7 @@ async def test_seal_refuses_disagreeing_co_owner_weights(
     client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     cast_coowner_a_vote = await _cast(
         client=client,
@@ -1488,13 +1239,7 @@ async def test_seal_refuses_disagreeing_co_owner_weights(
     assert seal.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert seal.json()["detail"] == "roster_weights_disagree"
 
-    async with sessionmaker_factory() as checker:
-        m = await checker.scalar(select(Motion).where(Motion.id == motion))
-        assert m is not None
-        assert m.motion_status == MotionStatus.open
-
-        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
-        assert d is None
+    await _assert_still_open(sessionmaker_factory, motion)
 
 
 @pytest.mark.usefixtures("chain")
@@ -1502,37 +1247,7 @@ async def test_seal_unchanged_for_a_roster_matching_its_anchor(
     client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     cast_coowner_a_vote = await _cast(
         client=client,
@@ -1627,37 +1342,7 @@ async def test_seal_refuses_disagreeing_stored_anchor(
     sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     async with sessionmaker_factory() as editor:
         _ = await editor.execute(
@@ -1671,13 +1356,7 @@ async def test_seal_refuses_disagreeing_stored_anchor(
     assert seal.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert seal.json()["detail"] == "stored_anchor_disagrees"
 
-    async with sessionmaker_factory() as checker:
-        m = await checker.scalar(select(Motion).where(Motion.id == motion))
-        assert m is not None
-        assert m.motion_status == MotionStatus.open
-
-        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
-        assert d is None
+    await _assert_still_open(sessionmaker_factory, motion)
 
 
 @pytest.mark.usefixtures("chain")
@@ -1685,37 +1364,7 @@ async def test_a_bumped_preimage_version_no_longer_verifies(
     client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     cast_coowner_a = await client.post(
         f"/motions/{motion}/ballots",
@@ -1753,37 +1402,7 @@ async def test_tampered_signature_no_longer_verifies(
     client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     cast_coowner_a = await client.post(
         f"/motions/{motion}/ballots",
@@ -1821,37 +1440,7 @@ async def test_seal_refuses_tampered_roster(
     client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     entries = await client.get(
         f"/motions/{motion}/roster", headers=bearer(service_token())
@@ -1893,13 +1482,7 @@ async def test_seal_refuses_tampered_roster(
     assert seal.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert seal.json()["detail"] == "stored_anchor_disagrees"
 
-    async with sessionmaker_factory() as checker:
-        m = await checker.scalar(select(Motion).where(Motion.id == motion))
-        assert m is not None
-        assert m.motion_status == MotionStatus.open
-
-        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
-        assert d is None
+    await _assert_still_open(sessionmaker_factory, motion)
 
 
 @pytest.mark.usefixtures("chain")
@@ -1907,37 +1490,7 @@ async def test_seal_refuses_missing_commitment_row(
     client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     async with sessionmaker_factory() as editor:
         _ = await editor.execute(
@@ -1949,13 +1502,7 @@ async def test_seal_refuses_missing_commitment_row(
     assert seal.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert seal.json()["detail"] == "no_roster_row"
 
-    async with sessionmaker_factory() as checker:
-        m = await checker.scalar(select(Motion).where(Motion.id == motion))
-        assert m is not None
-        assert m.motion_status == MotionStatus.open
-
-        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
-        assert d is None
+    await _assert_still_open(sessionmaker_factory, motion)
 
 
 @pytest.mark.usefixtures("chain")
@@ -1963,37 +1510,7 @@ async def test_seal_refuses_motion_mid_open_broadcast(
     client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     async with sessionmaker_factory() as editor:
         _ = await editor.execute(
@@ -2042,15 +1559,7 @@ async def test_seal_refuses_missing_anchor_on_chain(
     assert seal.status_code == status.HTTP_409_CONFLICT
     assert seal.json()["detail"] == "no_roster_commitment"
 
-    async with sessionmaker_factory() as checker:
-        m = await checker.scalar(select(Motion).where(Motion.id == motion.id))
-        assert m is not None
-        assert m.motion_status == MotionStatus.open
-
-        d = await checker.scalar(
-            select(Decision).where(Decision.motion_id == motion.id)
-        )
-        assert d is None
+    await _assert_still_open(sessionmaker_factory, motion.id)
 
 
 @pytest.mark.usefixtures("chain")
@@ -2060,37 +1569,7 @@ async def test_seal_refuses_unreachable_node(
     monkeypatch: pytest.MonkeyPatch,
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     async def unavailable_chain(*args: object, **kwargs: object) -> NoReturn:
         _ = args
@@ -2103,13 +1582,7 @@ async def test_seal_refuses_unreachable_node(
     assert seal.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert seal.json()["detail"] == "chain_unavailable"
 
-    async with sessionmaker_factory() as checker:
-        m = await checker.scalar(select(Motion).where(Motion.id == motion))
-        assert m is not None
-        assert m.motion_status == MotionStatus.open
-
-        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
-        assert d is None
+    await _assert_still_open(sessionmaker_factory, motion)
 
 
 async def test_seal_refuses_provider_error(
@@ -2120,37 +1593,7 @@ async def test_seal_refuses_provider_error(
     monkeypatch: pytest.MonkeyPatch,
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     no_code_address = chain.eth.contract(
         address=to_checksum_address("0x70997970C51812dc3A010C7d01b50e0d17dc79C8"),
@@ -2166,13 +1609,7 @@ async def test_seal_refuses_provider_error(
             f"/motions/{motion}/seal", headers=bearer(service_token())
         )
 
-    async with sessionmaker_factory() as checker:
-        m = await checker.scalar(select(Motion).where(Motion.id == motion))
-        assert m is not None
-        assert m.motion_status == MotionStatus.open
-
-        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
-        assert d is None
+    await _assert_still_open(sessionmaker_factory, motion)
 
 
 async def test_seal_anchor_read_does_not_hold_motion_lock(
@@ -2182,37 +1619,7 @@ async def test_seal_anchor_read_does_not_hold_motion_lock(
     sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     started = asyncio.Event()
     release = asyncio.Event()
@@ -2257,37 +1664,7 @@ async def test_seal_returns_503_when_anchor_read_exceeds_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     async def hanging_read_roster_anchor(*args: object, **kwargs: object):
         _ = args
@@ -2303,11 +1680,7 @@ async def test_seal_returns_503_when_anchor_read_exceeds_timeout(
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert elapsed < ANCHOR_READ_TIMEOUT_SECONDS + 1
 
-    async with sessionmaker_factory() as checker:
-        m = await checker.scalar(select(Motion).where(Motion.id == motion))
-        assert m is not None and m.motion_status == MotionStatus.open
-        d = await checker.scalar(select(Decision).where(Decision.motion_id == motion))
-        assert d is None
+    await _assert_still_open(sessionmaker_factory, motion)
 
 
 @pytest.mark.usefixtures("chain")
@@ -2316,37 +1689,7 @@ async def test_seal_replay_answers_503_when_chain_unreachable(
     monkeypatch: pytest.MonkeyPatch,
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
     assert seal.status_code == status.HTTP_200_OK
@@ -2370,37 +1713,7 @@ async def test_anchor_under_seal_root_equals_digest_recomputed_from_stored_decis
     contract: AsyncContract,
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     casts_coowner_a = await client.post(
         f"/motions/{motion}/ballots",
@@ -2457,37 +1770,7 @@ async def test_direct_mutation_after_seal_makes_digest_differ_from_anchor(
     contract: AsyncContract,
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     casts_coowner_a = await client.post(
         f"/motions/{motion}/ballots",
@@ -2590,37 +1873,7 @@ async def test_seal_fails_with_wrong_signature(
         return sign(primitive, OTHER_KEY)
 
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     casts_coowner_a = await client.post(
         f"/motions/{motion}/ballots",
@@ -2652,37 +1905,7 @@ async def test_post_open_edit_to_motion_policy_is_rejected(
     client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
 ):
     motion = uuid.uuid4()
-
-    roster: list[RosterEntryPayload] = [
-        {
-            "user_id": str(COOWNER_A),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(COOWNER_B),
-            "unit_id": str(SHARED_UNIT),
-            "weight": "2.5",
-        },
-        {
-            "user_id": str(USER_C),
-            "unit_id": str(SINGLE_UNIT_C),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(USER_D),
-            "unit_id": str(SINGLE_UNIT_D),
-            "weight": "1.0",
-        },
-        {
-            "user_id": str(SILENT_USER),
-            "unit_id": str(SILENT_UNIT),
-            "weight": "1.0",
-        },
-    ]
-
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion)
 
     casts_coowner_a = await client.post(
         f"/motions/{motion}/ballots",
@@ -2726,8 +1949,7 @@ async def test_the_read_on_the_anchor_path_fails(
         }
     ]
 
-    open_motion = await _open(client=client, motion_id=motion, roster=roster)
-    assert open_motion.status_code == status.HTTP_200_OK
+    await _open(client=client, motion_id=motion, roster=roster)
 
     roster_anchor = await real_chain.read_roster_anchor(contract, motion_id=motion)
 
@@ -2756,3 +1978,132 @@ async def test_the_read_on_the_anchor_path_fails(
             select(Decision).where(Decision.motion_id == motion)
         )
         assert decision is None
+
+
+@pytest.mark.usefixtures("chain")
+@pytest.mark.parametrize(
+    ("unit_id", "weight"),
+    [(SINGLE_UNIT_C, Decimal("2.0000")), (uuid.uuid4(), Decimal("1.0000"))],
+)
+async def test_seal_refuses_a_ballot_weight_off_the_roster(
+    client: AsyncClient,
+    contract: AsyncContract,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    unit_id: uuid.UUID,
+    weight: Decimal,
+) -> None:
+    motion_id = uuid.uuid4()
+    await _open(client=client, motion_id=motion_id)
+
+    response = await _cast(
+        client=client,
+        motion_id=motion_id,
+        user_id=USER_C,
+        choice=CastChoice.yes,
+        unit_id=SINGLE_UNIT_C,
+    )
+    assert response.status_code == status.HTTP_201_CREATED
+
+    async with sessionmaker_factory() as editor:
+        ballot_event = BallotEvent(
+            motion_id=motion_id,
+            unit_id=unit_id,
+            choice=Choice.yes,
+            weight=weight,
+            salt=secrets.token_hex(32),
+            leaf_hash="hash",
+        )
+        editor.add(ballot_event)
+        await editor.commit()
+
+    response = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert response.json()["detail"] == "ballot_weight_disagrees"
+    await _assert_still_open(sessionmaker_factory, motion_id)
+    logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
+    assert len(logs) == 1
+    assert logs[0]["args"]["kind"] == real_chain.Kind.ROSTER_ROOT
+
+
+@pytest.mark.usefixtures("chain")
+async def test_seal_ignores_the_weight_of_a_superseded_ballot(
+    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    motion_id = uuid.uuid4()
+    await _open(client=client, motion_id=motion_id)
+
+    response = await _cast(
+        client=client,
+        motion_id=motion_id,
+        user_id=USER_C,
+        choice=CastChoice.yes,
+        unit_id=SINGLE_UNIT_C,
+    )
+    assert response.status_code == status.HTTP_201_CREATED
+
+    response = await _cast(
+        client=client,
+        motion_id=motion_id,
+        user_id=USER_C,
+        choice=CastChoice.no,
+        unit_id=SINGLE_UNIT_C,
+    )
+    assert response.status_code == status.HTTP_201_CREATED
+
+    async with sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            update(BallotEvent)
+            .where(
+                BallotEvent.motion_id == motion_id,
+                BallotEvent.unit_id == SINGLE_UNIT_C,
+                BallotEvent.choice == CastChoice.yes,
+            )
+            .values(weight=Decimal("2.0000"))
+        )
+        await editor.commit()
+
+    response = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert response.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.usefixtures("chain")
+async def test_sealed_replay_keeps_its_hash_after_a_weight_edit(
+    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    motion_id = uuid.uuid4()
+    await _open(client=client, motion_id=motion_id)
+
+    response = await _cast(
+        client=client,
+        motion_id=motion_id,
+        user_id=USER_C,
+        choice=CastChoice.yes,
+        unit_id=SINGLE_UNIT_C,
+    )
+    assert response.status_code == status.HTTP_201_CREATED
+
+    response = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert response.status_code == status.HTTP_200_OK
+
+    async with sessionmaker_factory() as editor:
+        _ = await editor.execute(
+            update(BallotEvent)
+            .where(
+                BallotEvent.motion_id == motion_id,
+                BallotEvent.unit_id == SINGLE_UNIT_C,
+            )
+            .values(weight=Decimal("2.0000"))
+        )
+        await editor.commit()
+
+    replay = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert replay.status_code == status.HTTP_200_OK
+    assert response.json()["tx_hash"] == replay.json()["tx_hash"]

@@ -230,6 +230,11 @@ def test_case_with_a_delete_parses():
     assert case.request.method == "DELETE"
 
 
+def test_case_with_a_get_parses():
+    case = Case.model_validate_json(json.dumps(_case({**_REQUEST, "method": "GET"})))
+    assert case.request.method == "GET"
+
+
 def test_case_with_a_null_request_body_fails():
     mapping = _case({**_REQUEST, "body": None})
     with pytest.raises(ValidationError, match="omit body instead of null"):
