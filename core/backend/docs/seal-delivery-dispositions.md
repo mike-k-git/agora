@@ -1,5 +1,10 @@
 # Inactive SEAL failure and local disposition persistence — #192 / #265 C02
 
+This note records the published #275 persistence snapshot. The subsequent local
+manual composition is documented in [`seal-delivery-orchestration.md`](seal-delivery-orchestration.md);
+its added orchestration and verification do not retroactively change #275's scope
+or transfer approvals between heads.
+
 28 October 2026. Stacked on #274 `429e9a6`. Core-only persistence increment,
 implementing the selected [#265 C02/C03 direction](https://github.com/mike-k-git/agora/pull/265).
 No new remote retry semantics, SQL/migration/schema, provider/shared artifact,
