@@ -49,7 +49,21 @@ services:
       - REFRESH_CLEANUP_ENABLED=${REFRESH_CLEANUP_ENABLED:-true}
       - REFRESH_CLEANUP_INTERVAL_SECONDS=${REFRESH_CLEANUP_INTERVAL_SECONDS:-3600}
       - REFRESH_CLEANUP_BATCH_SIZE=${REFRESH_CLEANUP_BATCH_SIZE:-100}
+      # Mail (#183): Mailpit below by default; core/backend/docs/mail-service.md
+      - SMTP_HOST=${SMTP_HOST:-mailpit}
+      - SMTP_PORT=${SMTP_PORT:-1025}
+      - SMTP_SECURE=${SMTP_SECURE:-false}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - MAIL_FROM=${MAIL_FROM:-Agora <no-reply@agora.localhost>}
+      - PUBLIC_APP_ORIGIN=${PUBLIC_APP_ORIGIN:-https://localhost:8443}
+      - MAIL_SEND_TIMEOUT_MS=${MAIL_SEND_TIMEOUT_MS:-10000}
+      - MAIL_RETRY_DELAYS_MS=${MAIL_RETRY_DELAYS_MS:-2000,5000}
+      - MAIL_ADDRESS_LIMIT=${MAIL_ADDRESS_LIMIT:-3}
+      - MAIL_ADDRESS_WINDOW_SECONDS=${MAIL_ADDRESS_WINDOW_SECONDS:-900}
     depends_on:
+      mailpit:
+        condition: service_healthy
       core-db:
         condition: service_healthy
       core-migrate:
@@ -120,6 +134,22 @@ services:
       - AGORA_API_URL=http://core-backend:3000
     depends_on:
       - core-backend
+
+  # Mail catcher (#183): takes every mail Core sends and shows it on a web
+  # page instead of delivering it. SMTP (1025) is reachable only inside the
+  # stack; the page (8025) is published on 127.0.0.1 by the dev and prod files.
+  # Mails live in a temporary database inside the container, at most 200, and
+  # are gone when it is recreated. Quiet: it logs errors only, so no address
+  # reaches the log pipeline. No update check, no reverse DNS lookups.
+  mailpit:
+    logging: *json-file-logging
+    image: axllent/mailpit:v1.31.4
+    command: ["--max", "200", "--quiet", "--disable-version-check", "--smtp-disable-rdns"]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
   core-db:
     logging: *json-file-logging
