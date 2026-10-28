@@ -18,6 +18,7 @@
     "prisma:check-publication": "prisma generate && tsx prisma/publication-migration.ts --check",
     "start": "node dist/index.js",
     "recovery": "node dist/commands/outbox-recovery.js",
+    "seed:dev-superuser": "tsx src/commands/seed-dev-superuser.ts",
     "test": "tsx --test --test-concurrency=1 tests/api/*.test.ts",
     "test:db": "prisma generate && tsx --test --test-concurrency=1 tests/database/*.test.ts",
     "test:db:publication": "prisma generate && tsx tests/publication-compatibility.ts",

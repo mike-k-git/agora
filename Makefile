@@ -12,6 +12,8 @@ NGINX_URL       = https://localhost:8443
 CURL_TLS        = curl --cacert infra/certs/cert.pem
 CERT_SAN        ?= DNS:localhost,IP:127.0.0.1
 PROD_URL        = https://localhost
+SUPERUSER_PORT  = https://127.0.0.1:9443
+SUPERUSER_URL   ?= $(SUPERUSER_PORT)/api/core
 SMOKE_RUN       := $(shell date +%s)
 ############## DECLARATIONS ##############
 
@@ -165,6 +167,10 @@ vault-reset:
 	@$(DC_DEV) rm -sf vault vault-unseal
 	@$(remove_dev_vault); \
 		echo "\033[32m\n ----- Dev Vault is reset! -----\033[0m"
+
+# The superuser's session (docs/OPERATIONS.md); prod port by default
+superuser:
+	@sh infra/superuser/superuser.sh $(SUPERUSER_URL)
 
 ############## SETUP TARGETS ##############
 
@@ -450,67 +456,72 @@ test-smoke:
 test-smoke-prod:
 	@echo "\033[33m\n-- RUNNING PROD SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/11] Frontend over HTTPS...\033[0m"
+	@echo "\n\033[33m[1/12] Frontend over HTTPS...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/); \
 		[ "$$code" = 200 ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/11] Plaintext redirect...\033[0m"
+	@echo "\n\033[33m[2/12] Plaintext redirect...\033[0m"
 	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" = "301 $(PROD_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port 80 does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/11] Closed API routes...\033[0m"
+	@echo "\n\033[33m[3/12] Closed API routes...\033[0m"
 	@core=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/core/health); \
 		vms=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/vms/health); \
 		[ "$$core" = 404 ] && [ "$$vms" = 404 ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return codes $$core and $$vms\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/11] HSTS header...\033[0m"
+	@echo "\n\033[33m[4/12] HSTS header...\033[0m"
 	@$(CURL_TLS) -sI $(PROD_URL)/ | grep -qi '^strict-transport-security:' \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — no HSTS header\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/11] Unknown host rejected...\033[0m"
+	@echo "\n\033[33m[5/12] Unknown host rejected...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' -H 'Host: attacker.example' $(PROD_URL)/); \
 		case "$$code" in \
 			000|421) echo "\033[32m  PASS\033[0m" ;; \
 			*) echo "\033[31m  FAIL — return code $$code\033[0m"; exit 1 ;; \
 		esac
 
-	@echo "\n\033[33m[6/11] Vault unsealed...\033[0m"
+	@echo "\n\033[33m[6/12] Vault unsealed...\033[0m"
 	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[7/11] SQL injection blocked...\033[0m"
+	@echo "\n\033[33m[7/12] SQL injection blocked...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' "$(PROD_URL)/?id=1%27%20OR%20%271%27%3D%271"); \
 		[ "$$code" = "403" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
-	@echo "\n\033[33m[8/11] Credentials do not leak...\033[0m"
+	@echo "\n\033[33m[8/12] Credentials do not leak...\033[0m"
 	@infra/nginx/waf-smoke.sh leaks $(PROD_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
-	@echo "\n\033[33m[9/11] Methods pass the WAF...\033[0m"
+	@echo "\n\033[33m[9/12] Methods pass the WAF...\033[0m"
 	@infra/nginx/waf-smoke.sh methods $(PROD_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
 	@# Compared byte for byte, so an error page sent with 200 still fails.
-	@echo "\n\033[33m[10/11] Favicon served...\033[0m"
+	@echo "\n\033[33m[10/12] Favicon served...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/favicon.ico); \
 		[ "$$code" = 200 ] \
 		&& $(CURL_TLS) -s $(PROD_URL)/favicon.ico | cmp -s - core/frontend/public/favicon.ico \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return code $$code, or the body is not core/frontend/public/favicon.ico\033[0m" && exit 1)
 
+	@echo "\n\033[33m[11/12] Superuser port on loopback only...\033[0m"
+	@infra/nginx/superuser-port-smoke.sh $(SUPERUSER_PORT) \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
+
 	@# Last on purpose: it uses up this client's login and register limit for a minute.
-	@echo "\n\033[33m[11/11] Login and register rate limit...\033[0m"
+	@echo "\n\033[33m[12/12] Login and register rate limit...\033[0m"
 	@infra/nginx/rate-limit-smoke.sh $(PROD_URL) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
@@ -545,6 +556,11 @@ test-init:
 	@sh infra/keys/tests/run.sh
 	@sh infra/vault/tests/wait.sh
 	@echo "\033[32m\n ----- Setup tests complete! -----\033[0m"
+
+test-superuser:
+	@echo "\033[33m\n-- RUNNING THE SUPERUSER PASSWORD PROMPT TEST --\033[0m"
+	@sh infra/superuser/tests/prompt.sh
+	@echo "\033[32m\n ----- Superuser prompt test complete! -----\033[0m"
 
 # Not part of test-smoke: CI and `make test` run test-smoke more than once, and
 # this check uses up this client's login and register limit for a minute.
@@ -606,10 +622,11 @@ test-ci:
 	@$(MAKE) --no-print-directory test-vms
 	@$(MAKE) --no-print-directory test-logs
 	@$(MAKE) --no-print-directory test-init
+	@$(MAKE) --no-print-directory test-superuser
 	@$(MAKE) --no-print-directory test-rate-limit
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init test-rate-limit
+test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init test-superuser test-rate-limit
 
 ############## TEST TARGETS ##############
 
@@ -627,6 +644,7 @@ help:
 	@echo "  \033[32mvault-init-prod\033[0m   Initialize the prod Vault and print its unseal key once"
 	@echo "  \033[32mvault-unseal-prod\033[0m Ask for the key and unseal the prod Vault"
 	@echo "  \033[32mvault-reset\033[0m       Remove the dev Vault, its data and its key"
+	@echo "  \033[32msuperuser\033[0m         Review organisation requests as the superuser (SUPERUSER_URL=... for dev)"
 	@echo ""
 	@echo "\033[33mDev:\033[0m"
 	@echo "  \033[32mdev\033[0m               Build and start dev environment (attached)"
@@ -692,6 +710,7 @@ help:
 	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
 	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate, Vault wait)"
 	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
+	@echo "  \033[32mtest-superuser\033[0m    Test that the superuser password prompt never shows the password"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
@@ -747,7 +766,7 @@ hooks:
 				logs-vms-db logs-nginx logs-elk logs-blockchain \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
-				test test-ci test-core test-core-db test-vms test-logs test-init test-rate-limit lint-vms typecheck-vms \
+				test test-ci test-core test-core-db test-vms test-logs test-init test-superuser test-rate-limit lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod schemas-vms constraints-vms \
 				abi abi-check test-contracts \
-				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset
+				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset superuser
