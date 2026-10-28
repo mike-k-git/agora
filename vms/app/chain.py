@@ -253,6 +253,7 @@ def connect(
             },
         )
     )
+    w3.middleware_onion.remove("validation")
     abi = cast(ABI, json.loads(abi_path.read_text())["abi"])
     contract = w3.eth.contract(address=contract_address, abi=abi)
     return w3, contract

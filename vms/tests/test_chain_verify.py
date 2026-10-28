@@ -7,6 +7,7 @@ from eth_typing import ABI, ChecksumAddress
 from web3 import AsyncWeb3, Web3
 from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
+from web3.types import RPCEndpoint, RPCResponse
 
 from app import main as app_main
 from app.chain import ChainVerificationError, connect, verify, writer_address
@@ -136,3 +137,25 @@ async def test_verify_redacts_endpoint_on_unreachable_v6_rpc(
         ChainVerificationError, match=r"RPC unreachable at https://\[::1\]:8545$"
     ):
         await verify(w3, contract, settings.chain_id, WRITER)
+
+
+async def test_one_call_sends_one_request(
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    await chain.provider.disconnect()
+    methods: list[str] = []
+    w3, contract = connect(
+        settings.rpc_url,
+        settings.anchor_contract_address,
+        Path(app_main.__file__).parent / "Anchors.abi.json",
+    )
+    original = chain.provider.make_request
+
+    async def spy(method: RPCEndpoint, params: object) -> RPCResponse:
+        methods.append(method)
+        return await original(method, params)
+
+    monkeypatch.setattr(w3.provider, "make_request", spy)
+    await contract.functions.writer().call()
+    assert methods == ["eth_call"]
