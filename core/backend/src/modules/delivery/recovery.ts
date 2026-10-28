@@ -76,9 +76,6 @@ const deliveryErrorCodes = new Set([
   "unknown_open_confirmation",
   "different_parameters", "different_roster", "motion_cancelled", "cancelled_during_anchoring",
   "chain_commitment_mismatch", "proof_commitment_mismatch", "anchoring_incomplete", "anchor_insufficient_funds",
-  "chain_unavailable", "seal_reconcile", "no_roster_commitment", "roster_diverged_from_anchor", "invalid_seal_response",
-  "invalid_seal_target", "invalid_seal_clock", "invalid_seal_preparation",
-  "seal_signing_failure", "seal_deadline_reached", "seal_credential_expired",
 ]);
 
 export function sanitizeRecoveryErrorCode(code: string | null): string | null {
