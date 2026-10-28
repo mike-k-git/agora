@@ -85,3 +85,68 @@ all guards and actual scheduled OPEN preparation/delivery and close enqueue. The
 are lower-level synthetic tests, not the new >=30-minute demonstration, real
 provider observations, a deployed sender, browser acceptance or chain evidence.
 The parent acknowledgement/claim/dispatch regressions remain in the inventory.
+
+Five disposable-copy negative controls fail at the intended PostgreSQL assertions:
+reconciliation hold softened to retry; local claimed history given a fabricated
+dispatch permission; expired ownership admitted after observation wait; active
+generation checks removed; and an existing later local retry deadline shortened.
+The retained implementation was not mutated by these controls; the restored five
+control-target DB checks pass. Exact-equality clock injection, deployment-role
+acceptance, live provider/Fuji and a composed HTTP-to-DB sender remain unclaimed.
+
+## Retained standalone author verification
+
+Native macOS Node 24.18.0 / pnpm 10.14.0, task-owned PostgreSQL 18.6. Exact tested
+implementation/source/tests: `6defa60ee82716891b197958a8342c8e8100164b`.
+
+- **3/3 focused API + 42/42 focused DB** (including the parent's 14 cases).
+- **296/296 API/unit, 357/357 ordinary DB, then the same 357/357 publication
+  compatibility** inventory. Zero failures, cancellations or skips. These are
+  two DB executions, not 714 distinct tests; historical upgrade fixtures retain
+  their selected old schemas.
+- Source/test types, static publication artifact parity, build, Prisma generation/
+  validation, actual fresh 15-migration deployment and Prisma-model no-drift pass.
+  Native commands were used instead of the normal Compose-backed Make wrappers.
+- The five negative controls above were restored and their five selected DB
+  assertions pass. No production implementation fix or guard weakening was needed
+  after the initial focused run. Evidence wording is added after these checks;
+  no unchanged suite rerun is claimed for wording-only commits.
+
+Covered: every selected retry/unknown code; reconciliation and representative
+operator holds; both actual local phases; local/remote replay; wrong/future active
+generation, token and target; stale own observations; stop intent; retained receipt
+and contradictory history; command/attempt waits crossing expiry; expiry during
+observation persistence; exact native later-deadline preservation; local/remote
+rollback; concurrent completion once; input mutation; restart and same-command
+retry without fabricated CANCEL, reopening or final result. This is author-side
+evidence, not an independent approval of this new increment or its parent #274.
+
+## Separate local composition verification
+
+Exact composed source `ebb6e511868556278ca59554c0e581c1d5fe36aa` combines this
+implementation with the prior current-main candidate `aa67368` (main `eb079ef`,
+the canonical prerequisite stack and rebased #257). It adds 19 author-side input
+compatibility probes: all 17 actual merged SEAL fixtures through the existing
+client/mapper, both mapped transport-unknown causes, and all local codes with a
+separately supplied durable phase. Success receipts stay separate; no fixture is
+replaced or made into a result. This validates the persistence input boundary,
+not a running HTTP-to-DB orchestration service.
+
+That composed tree passes **19/19 compatibility probes, 454/454 API/unit,
+364/364 DB and the same 364/364 publication compatibility**, zero failures,
+cancellations or skips; types/artifact parity/build/generation/validation/fresh
+15-migration deploy/no-drift pass. These larger inventories are composed-tree
+evidence, not this standalone branch's totals or independent approval.
+Repository/schema/test bytes match the standalone implementation. The overlapping
+#271 recovery display allowlist additions were deduplicated in the local composed
+Set without changing its recognized members. An initially redundant unreachable
+type branch in the author probe was removed; no production compatibility fix was
+required. The composition and its extra probe are local-only, not a published
+mega-PR or runtime integration. No frontend, infrastructure or provider edits.
+
+After byte-parity/result verification, both disposable runners, the separate
+control copies, synthetic PostgreSQL databases/container and newly pulled image
+were removed. Container/image/volume inventories match the pre-task baseline;
+Docker Desktop remains running and existing credentials/resources are untouched.
+The implementation and composed probe remain committed locally only. No push,
+merge, normal-stack startup, deployed settings or runtime activation occurred.
