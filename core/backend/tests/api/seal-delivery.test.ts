@@ -187,6 +187,12 @@ test("SEAL orchestration does not count stale observations as applied acknowledg
   assert.deepEqual(await f.service().runOnce(), { ...zero, scanned: 1, claimed: 1, notApplied: 1 });
 });
 
+test("SEAL orchestration counts an applied receipt conflict as a hold, not an acknowledgement", async () => {
+  const f = fixture(); f.repository.recordAcknowledgement = async () => ({ kind: "conflict", applied: true });
+  assert.deepEqual(await f.service().runOnce(), { ...zero, scanned: 1, claimed: 1, held: 1 });
+  assert.deepEqual(f.failureCalls, [], "the fenced receipt writer already applied the conflict hold");
+});
+
 for (const stage of ["discovery", "claim", "prepare", "permission"] as const) test(`SEAL shutdown during ${stage} stops new sends without fabricated disposition`, async () => {
   const f = fixture(2), entered = deferred<void>(), release = deferred<void>();
   if (stage === "discovery") {

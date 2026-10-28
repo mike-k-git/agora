@@ -106,7 +106,8 @@ export function createSealDeliveryService({ repository, client, logger, enabled 
       catch { observation = { kind: "transport-unknown", errorCode: "seal_transport_failure" }; }
       if (observation.kind === "anchor-receipt") {
         const completion = await repository.recordAcknowledgement(claim, observation.txHash);
-        if (completion.applied) summary.acknowledged++;
+        if (completion.applied && completion.kind === "recorded") summary.acknowledged++;
+        else if (completion.applied && completion.kind === "conflict") summary.held++;
         else summary.notApplied++;
       } else if (observation.kind === "not-sent") {
         await local(claim, "dispatching", observation, summary);

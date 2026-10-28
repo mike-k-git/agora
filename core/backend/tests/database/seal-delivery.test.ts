@@ -247,3 +247,21 @@ test("SEAL composed late response cannot complete a newer generation after a com
     assert.equal(after.command.provider_tx_hash, null);
   });
 });
+
+test("SEAL composed receipt conflict preserves the retained hash and counts a hold rather than acknowledgement", async () => {
+  await fixture(async (f) => {
+    const retainedHash = "cd".repeat(32);
+    const client = f.client(async () => {
+      // Competing completion/requeue storage fixture; retain every guard and the
+      // original matching attempt. Not a public/generic SEAL recovery operation.
+      const token = (await f.snapshot()).command.lease_token;
+      await f.pool.query("UPDATE motion_commands SET status='delivered',completed_at=clock_timestamp(),provider_tx_hash=$2,lease_token=NULL,lease_expires_at=NULL WHERE id=$1", [f.targets[0]!.commandId, retainedHash]);
+      await f.pool.query("UPDATE motion_commands SET status='pending',completed_at=NULL,lease_token=$2,lease_expires_at=clock_timestamp()+interval '120 seconds' WHERE id=$1", [f.targets[0]!.commandId, token]);
+      return Response.json({ tx_hash: hash });
+    });
+    const summary = await f.service(client).runOnce(); assert.equal(summary.held, 1); assert.equal(summary.acknowledged, 0);
+    const stored = await f.snapshot(); assert.equal(stored.command.provider_tx_hash, retainedHash);
+    assert.equal(stored.command.status, "blocked"); assert.equal(stored.command.last_error_code, "seal_receipt_conflict");
+    assert.equal(stored.attempts[0].outcome, "blocked");
+  });
+});
