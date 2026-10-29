@@ -648,3 +648,85 @@ async def test_the_missing_log_names_the_deploy_block(
         == "local commitment matches on-chain commitment but no Committed log found"
     )
     assert f"motion {motion_id}, ANCHOR_DEPLOY_BLOCK: {tip + 1}" in caplog.text
+
+
+def _kill_the_finality_read(monkeypatch: pytest.MonkeyPatch):
+    real_wait = real_chain.wait_until_final
+
+    async def wait_on_a_dead_node(
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: real_chain.Kind,
+        commitment: bytes,
+    ) -> bool:
+        _ = contract
+        return await real_wait(
+            cast(AsyncContract, cast(object, DeadContract())),
+            motion_id,
+            kind,
+            commitment,
+        )
+
+    monkeypatch.setattr(real_chain, "wait_until_final", wait_on_a_dead_node)
+
+
+async def test_open_a_failed_finality_read_returns_503(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    await _wait_like_fuji(monkeypatch, chain)
+    _kill_the_finality_read(monkeypatch)
+
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r1.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert "not final after" not in caplog.text
+    assert (
+        f"anchoring did not complete, motion {motion_id} is in 'anchoring'"
+        in caplog.text
+    )
+
+    roster_commitment = await db_session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    assert roster_commitment is None
+
+
+async def test_seal_a_failed_finality_read_returns_503(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == status.HTTP_200_OK
+
+    await _wait_like_fuji(monkeypatch, chain)
+    _kill_the_finality_read(monkeypatch)
+
+    r2 = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert r2.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r2.json()["detail"] == "chain_unavailable"
+    assert "not final after" not in caplog.text
+    assert (
+        f"anchoring did not complete, motion {motion_id} is in 'sealing'" in caplog.text
+    )
+
+    decision = await db_session.scalar(
+        select(Decision).where(Decision.motion_id == motion_id)
+    )
+    assert decision is None

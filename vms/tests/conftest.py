@@ -7,6 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import NoReturn, Protocol, cast, final
 
+import aiohttp
 import pytest
 import pytest_asyncio
 from eth_typing import BlockIdentifier
@@ -47,8 +48,9 @@ TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
 
 
 class _DeadCall:
-    async def call(self) -> NoReturn:
-        raise ConnectionError("rpc down")
+    async def call(self, block_identifier: BlockIdentifier = "latest") -> NoReturn:
+        _ = block_identifier
+        raise aiohttp.ClientConnectionError("rpc down")
 
 
 class _DeadFunction:
