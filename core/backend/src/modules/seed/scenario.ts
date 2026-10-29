@@ -172,10 +172,18 @@ async function ensureBuilding(
   if (existing?.organizationId) {
     return existing.organizationId;
   }
-  const request = await organizationRequests.createRequest(adminId, {
-    name: building.name,
-    address: building.address,
+  // A run stopped between the request and its approval leaves the request
+  // pending, and Core takes one pending request per account: approve that one.
+  const pending = await prisma.organizationRequest.findFirst({
+    where: { requesterUserId: adminId, organizationName: building.name, status: "PENDING" },
+    select: { id: true },
   });
+  const request =
+    pending ??
+    (await organizationRequests.createRequest(adminId, {
+      name: building.name,
+      address: building.address,
+    }));
   await organizationRequests.reviewRequest(superUserId, request.id, { status: "APPROVED" });
   const created = await prisma.organizationAdmin.findFirst({
     where: { userId: adminId, organization: { name: building.name } },
