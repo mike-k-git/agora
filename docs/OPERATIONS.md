@@ -38,6 +38,30 @@ Set "Residencia Sol" to APPROVED? [y/N] y
 Done: Residencia Sol is APPROVED.
 ```
 
+## Demo data: buildings and an account per role
+
+`make seed` (dev) and `make seed-evaluation` (prod) fill Core with two buildings, their units, and one account per role, all with the password `12345678`. They run inside the running `core-backend` and write through Core's own services, then sign every account in and check what it sees; any mismatch stops them with an error that names the account. They are safe to run again: what exists is left alone. Motions are not seeded yet.
+
+| Account | What it sees |
+| --- | --- |
+| `admin.sonnenhof@agora.test` | admin of Sonnenhof 12 (units 1A–3B) |
+| `owner1.sonnenhof@agora.test` | owner of Sonnenhof 12, 1A |
+| `owner2.sonnenhof@agora.test` | owner of Sonnenhof 12, 2A |
+| `tenant.sonnenhof@agora.test` | tenant of Sonnenhof 12, 1A |
+| `admin.harbour@agora.test` | admin of Harbour Lane 7 (units 1A, 1B) |
+| `owner.harbour@agora.test` | owner of Harbour Lane 7, 1A |
+| `nobuilding@agora.test` | no building; its request for Lindenhof 3 waits for the superuser |
+
+The superuser approves the buildings, so it must exist first: dev creates it at start (`superuser@agora.local`, password `DEV_SUPERUSER_PASSWORD` in `.env.dev`); in prod run `make superuser-create` before `make seed-evaluation`.
+
+```sh
+make seed              # dev
+make seed-reset        # dev only: deletes Core's database volume, starts Core again, seeds
+make prod && make superuser-create && make seed-evaluation   # prod, for the evaluation
+```
+
+`make seed-evaluation` asks for `yes`, because anyone who reaches the server can then sign in as these accounts.
+
 - `a <n>` approves request `n`: Core creates the organisation and makes the requester its first administrator.
 - `r <n>` rejects it; the script asks for a reason, which the requester sees.
 - `l` lists again; `q` quits.

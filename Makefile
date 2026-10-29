@@ -213,6 +213,24 @@ vault-reset:
 superuser:
 	@sh infra/superuser/superuser.sh $(SUPERUSER_URL)
 
+# Declared here, not in the list at the end: other branches add to that list.
+.PHONY: seed seed-reset seed-evaluation
+
+# Demo buildings, units and an account per role (password 12345678); safe to
+# run again. seed-reset empties dev's Core database first.
+seed:
+	$(call check_env,$(ENV_DEV))
+	@sh infra/seed/seed.sh dev
+
+seed-reset:
+	$(call check_env,$(ENV_DEV))
+	@sh infra/seed/seed.sh reset
+
+# Prod, for the evaluation, after `make prod` and `make superuser-create`
+seed-evaluation:
+	$(call check_env,$(ENV_PROD))
+	@ENV_FILE=$(ENV_PROD) sh infra/seed/seed.sh prod
+
 ############## SETUP TARGETS ##############
 
 ############## DEV TARGETS ##############
@@ -726,10 +744,13 @@ help:
 	@echo "  \033[32mdev\033[0m               Build and start dev environment (attached)"
 	@echo "  \033[32mdev-detach\033[0m        Build and start dev environment (background)"
 	@echo "  \033[32mdev-vms\033[0m           Build and start vms, vms-db, anvil and anvil-deployer (background)"
+	@echo "  \033[32mseed\033[0m              Add the demo buildings and accounts (password 12345678); safe to rerun"
+	@echo "  \033[32mseed-reset\033[0m        Empty dev's Core database, then seed"
 	@echo ""
 	@echo "\033[33mProd:\033[0m"
 	@echo "  \033[32mprod\033[0m              Build and start prod environment (background)"
 	@echo "  \033[32msuperuser-create\033[0m  Create the prod superuser account (asks for email and password)"
+	@echo "  \033[32mseed-evaluation\033[0m   Add the demo buildings and accounts to prod (asks for yes)"
 	@echo "  \033[32mprod-vms\033[0m          Build and start vms and vms-db (background)"
 	@echo ""
 	@echo "\033[33mRebuild:\033[0m"
