@@ -27,6 +27,8 @@
     "typecheck": "prisma generate && tsx prisma/publication-migration.ts --check && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit"
   },
   "dependencies": {
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
     "@fastify/swagger": "9.8.1",
     "@fastify/swagger-ui": "6.1.0",
     "@fastify/type-provider-zod": "1.0.0",
