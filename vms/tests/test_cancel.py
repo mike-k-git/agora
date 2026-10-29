@@ -18,7 +18,7 @@ from app.fixtures import FIXTURE_ROSTER
 from app.main import app
 from app.models import Motion, MotionStatus, QuorumBasis, RosterCommitment, RosterEntry
 from tests.auth_helpers import bearer, service_token, user_token
-from tests.conftest import MakeMotion, commit_stub
+from tests.conftest import LogRanges, MakeMotion, commit_stub
 from tests.payloads import (
     DEFAULT_QUORUM_THRESHOLD,
     DEFAULT_THRESHOLD,
@@ -547,6 +547,7 @@ async def test_cancelled_retry_adopts_an_on_chain_roster_anchor(
     client: AsyncClient,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
+    log_ranges: LogRanges,
 ):
     motion = uuid.uuid4()
 
@@ -583,6 +584,8 @@ async def test_cancelled_retry_adopts_an_on_chain_roster_anchor(
     assert open_res_2.status_code == status.HTTP_409_CONFLICT
     assert open_res_2.json()["detail"] == "motion was cancelled during anchoring"
     assert calls == []
+    assert len(log_ranges) != 0
+    assert all(f == t for f, t in log_ranges), log_ranges
 
     async with sessionmaker_factory() as checker:
         rc = await checker.scalar(

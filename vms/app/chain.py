@@ -34,7 +34,7 @@ import aiohttp
 from eth_account.datastructures import SignedTransaction
 from eth_account.signers.local import LocalAccount
 from eth_typing import ABI, URI, BlockIdentifier, ChecksumAddress
-from web3 import Account, AsyncWeb3
+from web3 import Account, AsyncWeb3, Web3
 from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 from web3.types import EventData, TxReceipt
@@ -118,6 +118,7 @@ async def committed_logs(
     *,
     kind: Kind | None = None,
     from_block: BlockIdentifier = 0,
+    to_block: BlockIdentifier = "latest",
 ) -> list[EventData]:
     argument_filters: dict[str, Kind | bytes] = {"subjectId": to_subject_id(motion_id)}
     if kind is not None:
@@ -125,7 +126,7 @@ async def committed_logs(
     return cast(
         list[EventData],
         await contract.events.Committed().get_logs(
-            from_block=from_block, argument_filters=argument_filters
+            from_block=from_block, to_block=to_block, argument_filters=argument_filters
         ),
     )
 
@@ -269,6 +270,54 @@ async def read_roster_anchor(contract: AsyncContract, motion_id: uuid.UUID) -> b
         )
     except RPC_FAILURES as exc:
         raise ChainUnavailableError("roster anchor unreadable") from exc
+
+
+# `forge inspect Anchors storageLayout` puts `commitments` at this slot.
+# A state variable added before it in Anchors.sol moves it.
+COMMITMENTS_SLOT = 0
+
+
+def slot_of(subject_id: bytes, kind: Kind) -> int:
+    inner = Web3.keccak(subject_id + (COMMITMENTS_SLOT).to_bytes(32, "big"))
+    slot = Web3.keccak(int(kind).to_bytes(32, "big") + inner)
+    return int.from_bytes(slot, "big")
+
+
+async def read_commitment(
+    w3: AsyncWeb3[AsyncHTTPProvider],
+    contract: AsyncContract,
+    motion_id: uuid.UUID,
+    kind: Kind,
+    block: int,
+) -> bytes:
+    position = slot_of(to_subject_id(motion_id), kind)
+    return await w3.eth.get_storage_at(contract.address, position, block)
+
+
+async def first_block_with(
+    w3: AsyncWeb3[AsyncHTTPProvider],
+    contract: AsyncContract,
+    motion_id: uuid.UUID,
+    kind: Kind,
+    low: int,
+    high: int,
+) -> int:
+    if low > high:
+        raise ChainUnavailableError(f"empty search range {low}...{high}")
+    while low < high:
+        mid = (low + high) // 2
+        try:
+            slot = await read_commitment(w3, contract, motion_id, kind, mid)
+        except Exception:
+            logger.exception(
+                "storage read failed read for motion %s at block %d", motion_id, mid
+            )
+            raise
+        if slot != bytes(32):
+            high = mid
+        else:
+            low = mid + 1
+    return low
 
 
 # Fails when Commit and commit drift apart.

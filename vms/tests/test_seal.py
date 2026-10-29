@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import json
 import pathlib
+import re
 import secrets
 import time
 import uuid
@@ -45,7 +46,7 @@ from app.queries import get_live_ballots, lock_motion
 from app.schemas import CastChoice
 from app.signing import decision_digest, sign
 from tests.auth_helpers import bearer, service_token, user_token
-from tests.conftest import MakeMotion, commit_stub
+from tests.conftest import LogRanges, MakeMotion, commit_stub
 from tests.merkle_helpers import (
     fold_path,
     rebuild_leaf,
@@ -766,7 +767,10 @@ async def test_crash_between_sealing_and_anchor(
 
 @pytest.mark.usefixtures("chain")
 async def test_anchor_succeeds_but_receipt_is_lost(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, contract: AsyncContract
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    contract: AsyncContract,
+    log_ranges: LogRanges,
 ):
     real_commit: real_chain.Commit = real_chain.commit
 
@@ -809,6 +813,9 @@ async def test_anchor_succeeds_but_receipt_is_lost(
         f"/motions/{motion_id}/seal", headers=bearer(service_token())
     )
     assert r2.status_code == status.HTTP_200_OK
+    assert len(log_ranges) != 0
+    assert all(f == t for f, t in log_ranges), log_ranges
+    assert re.fullmatch(r"[0-9a-f]{64}", cast(str, r2.json()["tx_hash"]))
 
     logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert len(logs) == 2

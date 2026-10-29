@@ -9,6 +9,7 @@ from typing import NoReturn, Protocol, cast, final
 
 import pytest
 import pytest_asyncio
+from eth_typing import BlockIdentifier
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import URL, make_url, text
 from sqlalchemy.ext.asyncio import (
@@ -20,7 +21,9 @@ from sqlalchemy.ext.asyncio import (
 from web3 import AsyncWeb3
 from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
+from web3.types import EventData
 
+from app import chain as real_chain
 from app import main as app_main
 from app.base import Base
 from app.chain import Commit, connect, verify, writer_address
@@ -264,3 +267,31 @@ def dead_url() -> str:
         s.bind(("127.0.0.1", 0))
         port = cast(int, s.getsockname()[1])
     return f"http://127.0.0.1:{port}"
+
+
+type LogRanges = list[tuple[BlockIdentifier, BlockIdentifier]]
+
+
+@pytest.fixture
+def log_ranges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> LogRanges:
+    real = real_chain.committed_logs
+
+    ranges: LogRanges = []
+
+    async def spy(
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        *,
+        kind: real_chain.Kind | None = None,
+        from_block: BlockIdentifier = 0,
+        to_block: BlockIdentifier = "latest",
+    ) -> list[EventData]:
+        ranges.append((from_block, to_block))
+        return await real(
+            contract, motion_id, kind=kind, from_block=from_block, to_block=to_block
+        )
+
+    monkeypatch.setattr(real_chain, "committed_logs", spy)
+    return ranges

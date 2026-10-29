@@ -612,3 +612,39 @@ async def test_adoption_waits_for_the_finalized_anchor(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r2.status_code == status.HTTP_200_OK
+
+
+async def test_the_missing_log_names_the_deploy_block(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 200
+
+    tip = await chain.eth.get_block_number()
+    _ = await chain.provider.make_request(RPCEndpoint("anvil_mine"), [1])
+
+    _ = await db_session.execute(
+        delete(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    await db_session.commit()
+
+    monkeypatch.setattr(settings, "anchor_deploy_block", tip + 1)
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r2.status_code == 500
+    assert (
+        r2.json()["detail"]
+        == "local commitment matches on-chain commitment but no Committed log found"
+    )
+    assert f"motion {motion_id}, ANCHOR_DEPLOY_BLOCK: {tip + 1}" in caplog.text
