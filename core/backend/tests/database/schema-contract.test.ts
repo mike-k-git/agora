@@ -85,6 +85,12 @@ const expectedColumnSpecs: Record<string, string> = {
     "lease_token:uuid lease_expires_at:timestamptz provider_tx_hash:varchar first_confirmed_at:timestamptz first_confirmation_timely:bool",
   motion_cancellation_requests:
     "id:uuid motion_id:uuid expected_fence:varchar reason_code:varchar actor_uid:int4 actor_gid:int4 route:varchar created_at:timestamptz",
+  motion_decision_aggregates:
+    "motion_id:uuid seal_command_id:uuid outcome:varchar tally_yes:text tally_no:text quorum_met:bool " +
+    "sealed_root:varchar anchored_tx:varchar sealed_at:text decision_digest:varchar signature:varchar preimage_version:int2 " +
+    "roster_root:varchar passing_threshold:varchar quorum_basis:quorum_basis quorum_threshold:varchar leaf_count:int8 " +
+    "chain_id:int4 contract_address:varchar writer_address:varchar block_tag:varchar block_number:varchar block_hash:varchar " +
+    "block_timestamp:varchar verified_at:timestamptz",
   motion_roster_authorizations: "id:uuid roster_unit_id:uuid user_id:uuid",
   motion_roster_snapshots:
     "motion_id:uuid organization_id:uuid passing_threshold:numeric " +
@@ -152,8 +158,10 @@ const expectedPrimaryKeys: Record<string, string> = Object.fromEntries(
 );
 expectedPrimaryKeys.account_erasure_deliveries = "event_id";
 expectedPrimaryKeys.motion_roster_snapshots = "motion_id";
+expectedPrimaryKeys.motion_decision_aggregates = "motion_id";
 
 const requiredColumns = new Set([
+  ...expectedColumnSpecs.motion_decision_aggregates!.split(" ").map((column) => `motion_decision_aggregates.${column.split(":")[0]}`),
   ...Object.entries(expectedPrimaryKeys).map(
     ([table, column]) => `${table}.${column}`,
   ),
@@ -292,6 +300,20 @@ test("migrated schema matches exact tables, columns, keys, types, defaults and n
         "motion_cancellation_requests.expected_fence": 64,
         "motion_cancellation_requests.reason_code": 64,
         "motion_cancellation_requests.route": 16,
+        "motion_decision_aggregates.outcome": 16,
+        "motion_decision_aggregates.sealed_root": 64,
+        "motion_decision_aggregates.anchored_tx": 64,
+        "motion_decision_aggregates.decision_digest": 64,
+        "motion_decision_aggregates.signature": 130,
+        "motion_decision_aggregates.roster_root": 64,
+        "motion_decision_aggregates.passing_threshold": 6,
+        "motion_decision_aggregates.quorum_threshold": 6,
+        "motion_decision_aggregates.contract_address": 42,
+        "motion_decision_aggregates.writer_address": 42,
+        "motion_decision_aggregates.block_tag": 9,
+        "motion_decision_aggregates.block_number": 66,
+        "motion_decision_aggregates.block_hash": 66,
+        "motion_decision_aggregates.block_timestamp": 66,
       };
       assert.equal(column.characterMaximumLength, recoveryLengths[columnKey] ?? 255);
     }
@@ -456,6 +478,12 @@ test("migrated schema defines exact foreign-key relationships", async () => {
         "FOREIGN KEY (motion_id) REFERENCES motions(id)",
       motion_cancellation_requests_motion_id_fkey:
         "FOREIGN KEY (motion_id) REFERENCES motions(id)",
+      motion_decision_aggregates_motion_fkey:
+        "FOREIGN KEY (motion_id) REFERENCES motions(id)",
+      motion_decision_aggregates_snapshot_fkey:
+        "FOREIGN KEY (motion_id) REFERENCES motion_roster_snapshots(motion_id)",
+      motion_decision_aggregates_seal_fkey:
+        "FOREIGN KEY (seal_command_id) REFERENCES motion_commands(id)",
       motion_roster_authorizations_roster_unit_id_fkey:
         "FOREIGN KEY (roster_unit_id) REFERENCES motion_roster_units(id)",
       motion_roster_authorizations_user_id_fkey:

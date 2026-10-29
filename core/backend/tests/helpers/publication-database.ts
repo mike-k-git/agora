@@ -52,7 +52,8 @@ export async function createPublicationTestDatabase(beforeUpgrade?: (database: D
             "motions_record_status_transition", "motions_stamp_status_transition",
             "motions_cancellation_metadata_write_once", "motions_publication_content_guard",
             "notifications_publication_guard", "memberships_publication_recipient_identity",
-            "publication_complete_at_commit"];
+             "publication_complete_at_commit", "motion_decision_aggregates_immutable",
+             "motion_decision_aggregates_binding", "motions_require_terminal_aggregate"];
           const installed = await inspection.query("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgname = ANY($1::text[]) AND tgenabled = 'O'", [required]);
           if (installed.rowCount !== required.length) throw new Error("Compatibility case removed a required publication/journal guard");
         } finally {
