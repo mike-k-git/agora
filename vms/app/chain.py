@@ -9,9 +9,11 @@ instances. Each instance must use its own wallet. Separate wallets have
 independent nonce sequences.
 
 `verify` runs at startup. It checks the chain id first, the deployed code
-second, and `writer()` third. A wrong chain explains an empty address. A
-call to `writer()` against an address with no code raises a web3 error, and
-that error names two possible causes at once.
+second, the state at the deploy block third, and `writer()` fourth. A wrong
+chain explains an empty address. A call to `writer()` against an address
+with no code raises a web3 error, and that error names two possible causes
+at once. The search for a lost anchor reads the storage at past blocks, so
+a node without the state of the deploy block stops the startup.
 
 This module classifies a failure and never retries it. `commit` raises
 `InsufficientFundsError` when the node reports insufficient funds. `commit`
@@ -36,6 +38,7 @@ from eth_account.signers.local import LocalAccount
 from eth_typing import ABI, URI, BlockIdentifier, ChecksumAddress
 from web3 import Account, AsyncWeb3, Web3
 from web3.contract import AsyncContract
+from web3.exceptions import Web3RPCError
 from web3.providers import AsyncHTTPProvider
 from web3.types import EventData, TxReceipt
 
@@ -148,6 +151,7 @@ async def verify(
     contract: AsyncContract,
     expected_chain_id: int,
     expected_writer: ChecksumAddress,
+    deploy_block: int,
 ) -> None:
     if not await w3.is_connected():
         raise ChainVerificationError(
@@ -162,6 +166,12 @@ async def verify(
         raise ChainVerificationError(
             f"no contract at {contract.address} on chain {expected_chain_id}"
         )
+    try:
+        _ = await w3.eth.get_code(contract.address, block_identifier=deploy_block)
+    except Web3RPCError as exc:
+        raise ChainVerificationError(
+            f"the node has no state at block {deploy_block} (ANCHOR_DEPLOY_BLOCK)"
+        ) from exc
     writer = cast(ChecksumAddress, await contract.functions.writer().call())
     if writer != expected_writer:
         raise ChainVerificationError(

@@ -152,6 +152,7 @@ async def anvil() -> AsyncIterator[tuple[AsyncWeb3[AsyncHTTPProvider], AsyncCont
         contract,
         settings.chain_id,
         writer_address(settings.anchor_wallet_private_key),
+        settings.anchor_deploy_block,
     )
     app.state.w3, app.state.contract = w3, contract
     app.state.nonce_lock = asyncio.Lock()

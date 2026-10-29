@@ -3,11 +3,13 @@ from pathlib import Path
 from typing import NoReturn, cast
 
 import pytest
-from eth_typing import ABI, ChecksumAddress
+from eth_typing import ABI, Address, BlockIdentifier, ChecksumAddress
+from hexbytes import HexBytes
 from web3 import AsyncWeb3, Web3
 from web3.contract import AsyncContract
+from web3.exceptions import Web3RPCError
 from web3.providers import AsyncHTTPProvider
-from web3.types import RPCEndpoint, RPCResponse
+from web3.types import ENS, RPCEndpoint, RPCResponse
 
 from app import main as app_main
 from app.chain import ChainVerificationError, connect, verify, writer_address
@@ -33,6 +35,7 @@ async def test_wrong_chain_id(chain: AsyncWeb3[AsyncHTTPProvider]):
             _contract(chain, settings.anchor_contract_address),
             999,
             WRITER,
+            settings.anchor_deploy_block,
         )
 
 
@@ -43,6 +46,7 @@ async def test_empty_code(chain: AsyncWeb3[AsyncHTTPProvider]):
             _contract(chain, UNDEPLOYED),
             settings.chain_id,
             WRITER,
+            settings.anchor_deploy_block,
         )
 
 
@@ -56,6 +60,7 @@ async def test_wrong_writer(chain: AsyncWeb3[AsyncHTTPProvider]):
             ),
             settings.chain_id,
             OTHER_WRITER,
+            settings.anchor_deploy_block,
         )
 
 
@@ -68,6 +73,7 @@ async def test_correct_stack_passes(chain: AsyncWeb3[AsyncHTTPProvider]):
         ),
         settings.chain_id,
         WRITER,
+        settings.anchor_deploy_block,
     )
 
 
@@ -78,6 +84,7 @@ async def test_wrong_chain_id_and_empty_code(chain: AsyncWeb3[AsyncHTTPProvider]
             _contract(chain, UNDEPLOYED),
             999,
             WRITER,
+            settings.anchor_deploy_block,
         )
 
 
@@ -116,7 +123,13 @@ async def test_verify_redacts_endpoint_on_unreachable_rpc(
     with pytest.raises(
         ChainVerificationError, match=r"RPC unreachable at https://host\.example:8545$"
     ):
-        await verify(w3, contract, settings.chain_id, WRITER)
+        await verify(
+            w3,
+            contract,
+            settings.chain_id,
+            WRITER,
+            settings.anchor_deploy_block,
+        )
 
 
 async def test_verify_redacts_endpoint_on_unreachable_v6_rpc(
@@ -136,7 +149,13 @@ async def test_verify_redacts_endpoint_on_unreachable_v6_rpc(
     with pytest.raises(
         ChainVerificationError, match=r"RPC unreachable at https://\[::1\]:8545$"
     ):
-        await verify(w3, contract, settings.chain_id, WRITER)
+        await verify(
+            w3,
+            contract,
+            settings.chain_id,
+            WRITER,
+            settings.anchor_deploy_block,
+        )
 
 
 async def test_one_call_sends_one_request(
@@ -159,3 +178,23 @@ async def test_one_call_sends_one_request(
     monkeypatch.setattr(w3.provider, "make_request", spy)
     await contract.functions.writer().call()
     assert methods == ["eth_call"]
+
+
+async def test_a_node_without_the_deploy_block_state(
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    contract: AsyncContract,
+):
+    real_get_code = chain.eth.get_code
+
+    async def old_state_lost(
+        account: Address | ChecksumAddress | ENS,
+        block_identifier: BlockIdentifier | None = None,
+    ) -> HexBytes:
+        if block_identifier is None or block_identifier == "latest":
+            return await real_get_code(account, block_identifier)
+        raise Web3RPCError("BlockOutOfRangeError")
+
+    monkeypatch.setattr(chain.eth, "get_code", old_state_lost)
+    with pytest.raises(ChainVerificationError, match="no state at block 7"):
+        _ = await verify(chain, contract, settings.chain_id, WRITER, 7)
