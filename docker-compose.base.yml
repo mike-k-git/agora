@@ -12,6 +12,27 @@ x-logging: &json-file-logging
 x-core-db-image: &core-db-image postgres:18.6-alpine3.24
 x-vms-db-image: &vms-db-image postgres:18.6-alpine3.24
 
+# A Vault agent beside a service that reads its secrets from Vault
+# (infra/vault/agents/agent.hcl). It logs in with that service's own AppRole
+# and renders the service's env file into a tmpfs volume only the two of them
+# mount; the service starts through infra/vault/with-secrets.sh, which loads
+# it. The binary is called directly so the image does not drop root: the
+# login files under infra/vault/run are readable by their owner only.
+x-vault-agent: &vault-agent
+  logging: *json-file-logging
+  image: hashicorp/vault:2.1.1
+  user: "0"
+  entrypoint: ["vault"]
+  command: ["agent", "-config=/vault/agent/agent.hcl"]
+  depends_on:
+    vault:
+      condition: service_started
+  healthcheck:
+    test: ["CMD", "test", "-s", "/run/vault/env"]
+    interval: 2s
+    timeout: 2s
+    retries: 60
+
 services:
   nginx:
     logging: *json-file-logging
@@ -170,8 +191,8 @@ services:
     logging: *json-file-logging
     build:
       context: ./vms
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh"]
     environment:
-      - DATABASE_URL=${VMS_DATABASE_URL}
       - ANCHOR_CONTRACT_ADDRESS=${ANCHOR_CONTRACT_ADDRESS}
       - ANCHOR_WALLET_PRIVATE_KEY=${ANCHOR_WALLET_PRIVATE_KEY}
       - RPC_URL=${BLOCKCHAIN_RPC_URL}
@@ -202,42 +223,105 @@ services:
       - ./infra/keys/user_pub.pem:/run/keys/user_pub.pem:ro
       - ./infra/keys/service_pub.pem:/run/keys/service_pub.pem:ro
       - ./infra/keys/erasure_pub.pem:/run/keys/erasure_pub.pem:ro
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - vms-secrets:/run/vault:ro
     depends_on:
+      vms-vault:
+        condition: service_healthy
       vms-db:
         condition: service_healthy
       vms-migrate:
         condition: service_completed_successfully
 
+  vms-vault:
+    <<: *vault-agent
+    environment:
+      - VMS_DB_USER=${VMS_DB_USER}
+      - VMS_APP_DB_USER=${VMS_APP_DB_USER}
+      - VMS_DB_NAME=${VMS_DB_NAME}
+    volumes:
+      - ./infra/vault/agents/agent.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/vms.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/vms
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - vms-secrets:/run/vault
+
   vms-db:
     logging: *json-file-logging
     image: *vms-db-image
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh", "docker-entrypoint.sh"]
+    command: ["postgres"]
     environment:
       - POSTGRES_DB=${VMS_DB_NAME}
       - POSTGRES_USER=${VMS_DB_USER}
-      - POSTGRES_PASSWORD=${VMS_DB_PASSWORD}
       - POSTGRES_APP_DB_USER=${VMS_APP_DB_USER}
-      - POSTGRES_APP_DB_PASSWORD=${VMS_APP_DB_PASSWORD}
     volumes:
       - vms-db-data:/var/lib/postgresql
       - ./vms/db-init:/docker-entrypoint-initdb.d:ro
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - vms-db-secrets:/run/vault:ro
+    depends_on:
+      vms-db-vault:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${VMS_DB_USER} -d ${VMS_DB_NAME}"]
+      # Over TCP: on a new volume the image first runs a temporary server on
+      # the Unix socket only (initdb and the init scripts), and a socket check
+      # reports it ready while vms-migrate's TCP connection is still refused.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${VMS_DB_USER} -d ${VMS_DB_NAME}"]
       interval: 5s
       timeout: 5s
       retries: 5
+
+  vms-db-vault:
+    <<: *vault-agent
+    volumes:
+      - ./infra/vault/agents/agent.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/vms-db.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/vms-db
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - vms-db-secrets:/run/vault
 
   vms-migrate:
     logging: *json-file-logging
     build:
       context: ./vms
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh"]
     environment:
-      - DATABASE_URL=${VMS_MIGRATE_DATABASE_URL}
       - APP_DB_USER=${VMS_APP_DB_USER}
+    volumes:
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - vms-migrate-secrets:/run/vault:ro
     depends_on:
+      vms-migrate-vault:
+        condition: service_healthy
       vms-db:
         condition: service_healthy
     restart: "no"
     command: ["alembic", "upgrade", "head"]
+
+  vms-migrate-vault:
+    <<: *vault-agent
+    environment:
+      - VMS_DB_USER=${VMS_DB_USER}
+      - VMS_DB_NAME=${VMS_DB_NAME}
+    volumes:
+      - ./infra/vault/agents/agent.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/vms-migrate.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/vms-migrate
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - vms-migrate-secrets:/run/vault
 
   elasticsearch:
     logging: *json-file-logging
@@ -356,6 +440,11 @@ volumes:
   vms-db-data:
   es-data:
   vault-data:
+  # In memory only: each holds one service's rendered secrets (vault agents)
+  vms-db-secrets: &secrets-volume
+    driver_opts: { type: tmpfs, device: tmpfs, o: "mode=0700" }
+  vms-migrate-secrets: *secrets-volume
+  vms-secrets: *secrets-volume
 
 networks:
   default:

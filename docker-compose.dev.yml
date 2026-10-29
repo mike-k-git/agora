@@ -67,8 +67,6 @@ services:
       - ./vms:/app                 # hot reload via uvicorn --reload
       - ./contracts:/contracts:ro  # contract fixtures for the provider tests
     environment:
-      - TEST_DATABASE_URL=${VMS_TEST_DATABASE_URL}
-      - CHECK_DATABASE_URL=${VMS_CHECK_DATABASE_URL}
       - OPENAPI_ENABLED=${OPENAPI_ENABLED}
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --root-path /api/vms
     depends_on:
@@ -80,8 +78,6 @@ services:
   vms-migrate:
     build:
       dockerfile: Dockerfile.dev
-    environment:
-      - CHECK_DATABASE_URL=${VMS_CHECK_DATABASE_URL}
     volumes:
       - ./vms:/app
 
@@ -136,6 +132,16 @@ services:
   vms-db:
     ports:
       - "127.0.0.1:5433:5432"      # exposed for local DB tools
+
+  # Dev also renders the URLs of the _test and _check databases, for the tests
+  # and the migration check run from these containers
+  vms-vault:
+    environment:
+      - VMS_DEV_DATABASES=true
+
+  vms-migrate-vault:
+    environment:
+      - VMS_DEV_DATABASES=true
 
   core-db:
     ports:
