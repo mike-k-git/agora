@@ -1,0 +1,293 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { test } from "node:test";
+import { Pool, type PoolClient } from "pg";
+
+import { getPostgresErrorCode } from "../../src/database/errors";
+import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
+import { createDecisionFinalization } from "../../src/modules/motions/decision-finalization";
+import { fixture as verifierFixture, resign, testBlock, testWriter } from "../helpers/decision-verifier-fixture";
+import { createPublicationTestDatabase, publicationDatabaseUrl } from "../helpers/publication-database";
+
+// Real Core DB + actual decision verifier + synthetic signer/RPC. Historical
+// one-hour windows; no wall-clock/provider/browser/Fuji acceptance claimed.
+async function setup(options: { status?: "SEAL_IN_PROGRESS" | "CLOSED_YES"; confirm?: boolean; seal?: boolean } = {}) {
+  const crypto = verifierFixture(), { context } = crypto;
+  const userId = randomUUID(), organizationId = randomUUID(), openId = randomUUID(), sealId = randomUUID();
+  const now = Date.now(), frozenAt = new Date(now - 90 * 60_000), confirmedAt = new Date(now - 80 * 60_000);
+  const database = await createPublicationTestDatabase(async ({ prisma }) => {
+    await prisma.user.create({ data: { id: userId, email: `${userId}@example.test`, passwordHash: "synthetic" } });
+    await prisma.organization.create({ data: { id: organizationId, name: "Synthetic finalization" } });
+    await prisma.motion.create({ data: { id: context.motionId, organizationId, createdByUserId: userId,
+      status: options.status ?? "SEAL_IN_PROGRESS", voteType: "OWNER_VOTING", passingThreshold: context.threshold,
+      quorumThreshold: context.quorumThreshold, opensAt: new Date(now - 120 * 60_000), closesAt: new Date(now - 60 * 60_000),
+      updatedAt: new Date(now - 60 * 60_000) } });
+    await prisma.$transaction(async (tx) => {
+      await tx.motionRosterSnapshot.create({ data: { motionId: context.motionId, organizationId,
+        passingThreshold: context.threshold, quorumBasis: "HEADCOUNT", quorumThreshold: context.quorumThreshold, frozenAt } });
+      for (const unit of context.units) {
+        const rosterId = randomUUID();
+        await tx.unit.create({ data: { id: unit.unitId, organizationId, number: unit.unitId } });
+        await tx.motionRosterUnit.create({ data: { id: rosterId, motionId: context.motionId, unitId: unit.unitId, weight: unit.weight } });
+        await tx.motionRosterAuthorization.create({ data: { id: randomUUID(), rosterUnitId: rosterId, userId } });
+      }
+      await tx.motionCommand.create({ data: { id: openId, motionId: context.motionId, type: "OPEN", status: "DELIVERED",
+        createdAt: frozenAt, completedAt: confirmedAt, providerTxHash: "11".repeat(32),
+        ...(options.confirm === false ? {} : { firstConfirmedAt: confirmedAt, firstConfirmationTimely: true }) } });
+    });
+  });
+  try {
+    if (options.seal !== false) await database.prisma.motionCommand.create({ data: { id: sealId, motionId: context.motionId,
+      type: "SEAL", status: "DELIVERED", providerTxHash: context.sealTxHash, createdAt: new Date(now - 60 * 60_000), completedAt: new Date() } });
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(database) });
+    const writer = createDecisionFinalization(database.prisma, { verification: crypto.options });
+    return { database, pool, crypto, writer, motionId: context.motionId, openId, sealId };
+  } catch (error) { await database.disconnect(); throw error; }
+}
+type Fixture = Awaited<ReturnType<typeof setup>>;
+async function fixture(run: (f: Fixture) => Promise<void>, options: Parameters<typeof setup>[0] = {}) {
+  const f = await setup(options);
+  try { await run(f); } finally { try { await f.pool.end(); } finally { await f.database.disconnect(); } }
+}
+async function capture(f: Fixture) {
+  const result = await f.writer.capture(f.motionId); assert.equal(result.kind, "captured");
+  if (result.kind !== "captured") throw new Error("Expected captured context");
+  return result.handle;
+}
+async function verify(f: Fixture, captured: unknown) {
+  const result = await f.writer.verify(captured, f.crypto.tally); assert.equal(result.kind, "verified", JSON.stringify(result));
+  if (result.kind !== "verified") throw new Error("Expected actual verified capability");
+  return result.handle;
+}
+async function stored(f: Fixture) {
+  return (await f.pool.query(`SELECT
+    (SELECT to_jsonb(m) FROM motions m WHERE id=$1) AS motion,
+    (SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM motion_commands c WHERE motion_id=$1) AS commands,
+    (SELECT jsonb_agg(to_jsonb(j) ORDER BY id) FROM motion_status_transitions j WHERE motion_id=$1) AS journal,
+    (SELECT to_jsonb(a) FROM motion_decision_aggregates a WHERE motion_id=$1) AS aggregate`, [f.motionId])).rows[0];
+}
+const fenceChanged = { kind: "operator", errorCode: "decision_fence_changed" };
+
+for (const [outcome, status] of [["passed", "CLOSED_YES"], ["failed", "CLOSED_NO"], ["no_quorum", "CANCELLED_NO_QUORUM"]] as const) {
+  test(`decision writer: actual verifier capability atomically stores ${outcome} and ${status} exactly once`, async () => {
+    await fixture(async (f) => {
+      if (outcome !== "passed") {
+        Object.assign(f.crypto.tally, { outcome, tally_yes: "0.0000", tally_no: outcome === "failed" ? "3.5000" : "0.0000",
+          leaf_count: outcome === "failed" ? 2 : 0, quorum_met: outcome !== "no_quorum" }); resign(f.crypto.tally);
+      }
+      const captured = await capture(f), handle = await verify(f, captured);
+      const commands = (await stored(f)).commands;
+      assert.deepEqual(await f.writer.commit(handle), { kind: "stored" });
+      const after = await stored(f); assert.equal(after.motion.status, status); assert.deepEqual(after.commands, commands);
+      assert.equal(after.aggregate.outcome, outcome); assert.equal(after.aggregate.sealed_at, f.crypto.tally.sealed_at);
+      assert.equal(after.aggregate.decision_digest, f.crypto.tally.signed_decision.primitive);
+      assert.equal(after.journal.length, 1); assert.equal(after.journal[0].actor_user_id, null);
+      assert.equal(after.journal[0].previous_status, "SEAL_IN_PROGRESS"); assert.equal(after.journal[0].new_status, status);
+      assert.deepEqual(await f.writer.commit(handle), { kind: "replay" }); assert.deepEqual(await stored(f), after);
+      const rpcCount = f.crypto.requests.length;
+      f.crypto.changeRpc(() => "0x" + "00".repeat(32));
+      assert.deepEqual(await f.writer.capture(f.motionId), { kind: "already-finalized" });
+      assert.equal(f.crypto.requests.length, rpcCount, "never reverify a finalized aggregate after a node reset");
+    });
+  });
+}
+
+test("decision writer: forged/cloned/cross-instance handles and raw verified:true never authorize writes", async () => {
+  await fixture(async (f) => {
+    const captured = await capture(f), handle = await verify(f, captured), before = await stored(f);
+    const other = createDecisionFinalization(f.database.prisma, { verification: f.crypto.options });
+    for (const fake of [null, { kind: "decision-write" }, { verified: true, ...f.crypto.tally }, structuredClone(handle), captured]) {
+      assert.deepEqual(await f.writer.commit(fake), { kind: "operator", errorCode: "invalid_decision_write" });
+    }
+    assert.deepEqual(await other.commit(handle), { kind: "operator", errorCode: "invalid_decision_write" });
+    for (const fake of [{ kind: "decision-capture" }, structuredClone(captured), handle]) {
+      assert.deepEqual(await f.writer.verify(fake, f.crypto.tally), { kind: "operator", errorCode: "invalid_decision_capture" });
+    }
+    const inspected = f.writer.inspectCapture(captured); inspected.units[0]!.weight = "999.0000";
+    assert.deepEqual(f.writer.inspectCapture(captured), f.crypto.context);
+    assert.deepEqual(Object.keys(handle), ["kind"]); assert.deepEqual(Object.keys(captured), ["kind"]);
+    assert.deepEqual(await stored(f), before);
+  });
+});
+
+test("decision writer: verification/RPC holds no DB locks and caller mutations cannot replace captured evidence", async () => {
+  await fixture(async (f) => {
+    const captured = await capture(f), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    // A second private composition is necessary to bind its own fetch; it still
+    // constructs the actual verifier, never a fake verifier/inspect authority.
+    let checked = false;
+    const writer = createDecisionFinalization(f.database.prisma, { verification: { ...f.crypto.options, fetch: async (url, init) => {
+      if (!checked) {
+        checked = true;
+        const probe = await f.pool.connect();
+        try {
+          await probe.query("BEGIN");
+          await probe.query("SELECT id FROM motions WHERE id=$1 FOR UPDATE NOWAIT", [f.motionId]);
+          await probe.query("SELECT id FROM motion_commands WHERE motion_id=$1 FOR UPDATE NOWAIT", [f.motionId]);
+          entered.resolve(); await release.promise;
+        } finally { await probe.query("ROLLBACK"); probe.release(); }
+      }
+      return f.crypto.send(url, init);
+    } } });
+    const result = await writer.capture(f.motionId); assert.ok(result.kind === "captured");
+    const original = structuredClone(f.crypto.tally), run = writer.verify(result.handle, f.crypto.tally);
+    await entered.promise;
+    f.crypto.tally.sealed_at = "2026-10-28T10:01:00Z"; f.crypto.tally.leaf_count = 3;
+    f.writer.inspectCapture(captured).units[0]!.weight = "999.0000";
+    release.resolve(); const verified = await run; assert.ok(verified.kind === "verified");
+    assert.deepEqual(await writer.commit(verified.handle), { kind: "stored" });
+    const row = await f.database.prisma.motionDecisionAggregate.findUniqueOrThrow({ where: { motionId: f.motionId } });
+    assert.equal(row.sealedAt, original.sealed_at); assert.equal(row.leafCount, BigInt(original.leaf_count));
+  });
+});
+
+for (const fault of ["unknown-open", "missing-seal", "legacy-terminal"] as const) {
+  test(`decision writer: ${fault} cannot fabricate capture or result`, async () => {
+    await fixture(async (f) => {
+      const before = await stored(f);
+      assert.deepEqual(await f.writer.capture(f.motionId), { kind: "operator", errorCode: "decision_capture_refused" });
+      assert.deepEqual(await stored(f), before); assert.equal(f.crypto.requests.length, 0);
+    }, { confirm: fault !== "unknown-open", seal: fault !== "missing-seal", status: fault === "legacy-terminal" ? "CLOSED_YES" : "SEAL_IN_PROGRESS" });
+  });
+}
+
+for (const change of ["status-aba", "native-microsecond", "command-microsecond", "open-requeue", "seal-requeue", "cancel-command", "operator-stop"] as const) {
+  test(`decision writer: ${change} between capture and commit refuses a valid proof without writes`, async () => {
+    await fixture(async (f) => {
+      const captured = await capture(f), handle = await verify(f, captured);
+      if (change === "status-aba") {
+        await f.pool.query("UPDATE motions SET status='SEAL_FAILED' WHERE id=$1", [f.motionId]);
+        await f.pool.query("UPDATE motions SET status='SEAL_IN_PROGRESS' WHERE id=$1", [f.motionId]);
+      } else if (change === "native-microsecond") await f.pool.query("UPDATE motions SET updated_at=updated_at+interval '1 microsecond' WHERE id=$1", [f.motionId]);
+      else if (change === "command-microsecond") await f.pool.query("UPDATE motion_commands SET next_attempt_at=next_attempt_at+interval '1 microsecond' WHERE id=$1", [f.sealId]);
+      else if (change === "open-requeue" || change === "seal-requeue") await f.pool.query("UPDATE motion_commands SET status='pending',completed_at=NULL WHERE id=$1", [change === "open-requeue" ? f.openId : f.sealId]);
+      else if (change === "cancel-command") await f.database.prisma.motionCommand.create({ data: { id: randomUUID(), motionId: f.motionId, type: "CANCEL", createdAt: new Date() } });
+      else await f.database.prisma.motionCancellationRequest.create({ data: { id: randomUUID(), motionId: f.motionId, expectedFence: "11".repeat(32), reasonCode: "voting_never_opened", actorUid: 1000, actorGid: 1000, route: "remote" } });
+      const before = await stored(f); assert.deepEqual(await f.writer.commit(handle), fenceChanged); assert.deepEqual(await stored(f), before);
+    });
+  });
+}
+
+test("decision writer: concurrent verified finalizers yield one result/journal and one read-only replay", async () => {
+  await fixture(async (f) => {
+    const a = await capture(f), b = await capture(f), first = await verify(f, a), second = await verify(f, b);
+    assert.deepEqual((await Promise.all([f.writer.commit(first), f.writer.commit(second)])).map((r) => r.kind).sort(), ["replay", "stored"]);
+    assert.equal((await stored(f)).journal.length, 1); assert.equal(await f.database.prisma.motionDecisionAggregate.count(), 1);
+  });
+});
+
+for (const difference of ["sealed-at", "leaf-count", "signed-result"] as const) {
+  test(`decision writer: independently valid ${difference} conflict never overwrites the first aggregate`, async () => {
+    await fixture(async (f) => {
+      const a = await capture(f), b = await capture(f), first = await verify(f, a);
+      if (difference === "sealed-at") f.crypto.tally.sealed_at = "2026-10-28T10:00:00.123457Z";
+      else if (difference === "leaf-count") f.crypto.tally.leaf_count = 3;
+      else { f.crypto.tally.tally_yes = "2.4000"; f.crypto.tally.tally_no = "1.1000"; resign(f.crypto.tally); }
+      const second = await verify(f, b);
+      assert.deepEqual(await f.writer.commit(first), { kind: "stored" }); const before = await stored(f);
+      assert.deepEqual(await f.writer.commit(second), { kind: "operator", errorCode: "decision_result_conflict" });
+      assert.deepEqual(await stored(f), before);
+    });
+  });
+}
+
+test("decision writer: failed verification never mints write authority or promotes a SEAL acknowledgement", async () => {
+  await fixture(async (f) => {
+    const captured = await capture(f), before = await stored(f);
+    f.crypto.tally.tally_yes = "2.4000";
+    const result = await f.writer.verify(captured, f.crypto.tally); assert.equal(result.kind, "operator");
+    assert.deepEqual(await f.writer.commit(result), { kind: "operator", errorCode: "invalid_decision_write" });
+    assert.deepEqual(await stored(f), before); assert.equal(f.crypto.requests.length, 0);
+  });
+});
+
+test("decision writer: later verified block observation is a read-only replay retaining the first proof block", async () => {
+  await fixture(async (f) => {
+    const a = await capture(f), b = await capture(f), first = await verify(f, a);
+    f.crypto.changeRpc((request, value) => request.method === "eth_getBlockByNumber"
+      ? { ...testBlock, number: "0x2b", hash: "0x" + "88".repeat(32) } : value);
+    const second = await verify(f, b);
+    assert.deepEqual(await f.writer.commit(first), { kind: "stored" }); const before = await stored(f);
+    assert.deepEqual(await f.writer.commit(second), { kind: "replay" }); assert.deepEqual(await stored(f), before);
+    assert.equal(before.aggregate.block_number, testBlock.number);
+  });
+});
+
+test("decision writer: changed trusted contract is a conflict, not a metadata-only replay", async () => {
+  await fixture(async (f) => {
+    const first = await verify(f, await capture(f));
+    const other = createDecisionFinalization(f.database.prisma, { verification: { ...f.crypto.options,
+      trusted: { ...f.crypto.options.trusted, contractAddress: testWriter } } });
+    const captured = await other.capture(f.motionId); assert.ok(captured.kind === "captured");
+    const proof = await other.verify(captured.handle, f.crypto.tally); assert.ok(proof.kind === "verified");
+    assert.deepEqual(await f.writer.commit(first), { kind: "stored" }); const before = await stored(f);
+    assert.deepEqual(await other.commit(proof.handle), { kind: "operator", errorCode: "decision_result_conflict" });
+    assert.deepEqual(await stored(f), before);
+  });
+});
+
+test("decision writer: pending Fuji finality cannot mint a writer or change acknowledged Core state", async () => {
+  await fixture(async (f) => {
+    const writer = createDecisionFinalization(f.database.prisma, { verification: { ...f.crypto.options,
+      trusted: { ...f.crypto.options.trusted, chainId: 43113, fujiAcknowledgementsFinalized: false },
+      fetch: async (url, init) => {
+        const request = JSON.parse(String(init?.body));
+        if (request.method === "eth_chainId") return Response.json({ jsonrpc: "2.0", id: request.id, result: "0xa869" });
+        if (request.method === "eth_call" && request.params[0].data !== "0x453a2abc") return Response.json({ jsonrpc: "2.0", id: request.id, result: "0x" + "00".repeat(32) });
+        return f.crypto.send(url, init);
+      } } });
+    const captured = await writer.capture(f.motionId); assert.ok(captured.kind === "captured"); const before = await stored(f);
+    const result = await writer.verify(captured.handle, f.crypto.tally);
+    assert.deepEqual(result, { kind: "pending", errorCode: "anchor_not_final_yet" });
+    assert.deepEqual(await writer.commit(result), { kind: "operator", errorCode: "invalid_decision_write" });
+    assert.deepEqual(await stored(f), before);
+  });
+});
+
+test("decision writer: journal failure rolls back aggregate/status and retains acknowledged SEAL; retry is safe", async () => {
+  await fixture(async (f) => {
+    const handle = await verify(f, await capture(f)), before = await stored(f);
+    await f.pool.query("ALTER TABLE motion_status_transitions ADD CONSTRAINT synthetic_writer_journal_failure CHECK (false) NOT VALID");
+    try { await assert.rejects(f.writer.commit(handle), (e) => getPostgresErrorCode(e) === "23514"); }
+    finally { await f.pool.query("ALTER TABLE motion_status_transitions DROP CONSTRAINT synthetic_writer_journal_failure"); }
+    assert.deepEqual(await stored(f), before); assert.deepEqual(await f.writer.commit(handle), { kind: "stored" });
+  });
+});
+
+async function waitForLock(pool: Pool, blocker: PoolClient) {
+  const pid = (await blocker.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+  for (let i = 0; i < 100; i++) {
+    if ((await pool.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))) AS waiting", [pid])).rows[0].waiting) return;
+    await delay(10);
+  }
+  throw new Error("Expected actual decision lock wait");
+}
+
+test("decision writer: command wait rechecks a committed requeue, not its pre-wait state", async () => {
+  await fixture(async (f) => {
+    const handle = await verify(f, await capture(f)), blocker = await f.pool.connect();
+    try {
+      await blocker.query("BEGIN"); await blocker.query("SELECT id FROM motion_commands WHERE id=$1 FOR UPDATE", [f.sealId]);
+      const run = f.writer.commit(handle); await waitForLock(f.pool, blocker);
+      await blocker.query("UPDATE motion_commands SET status='pending',completed_at=NULL WHERE id=$1", [f.sealId]);
+      await blocker.query("COMMIT"); assert.deepEqual(await run, fenceChanged);
+      assert.equal(await f.database.prisma.motionDecisionAggregate.count(), 0);
+    } finally { await blocker.query("ROLLBACK"); blocker.release(); }
+  });
+});
+
+test("decision writer: bounded lock timeout rolls back without result/status/receipt changes", async () => {
+  await fixture(async (f) => {
+    const writer = createDecisionFinalization(f.database.prisma, { verification: f.crypto.options,
+      lifecycleTimeouts: { lockTimeoutMs: 40, statementTimeoutMs: 150 } });
+    const captured = await writer.capture(f.motionId); assert.ok(captured.kind === "captured");
+    const proof = await writer.verify(captured.handle, f.crypto.tally); assert.ok(proof.kind === "verified");
+    const before = await stored(f), blocker = await f.pool.connect();
+    try {
+      await blocker.query("BEGIN"); await blocker.query("SELECT id FROM motions WHERE id=$1 FOR UPDATE", [f.motionId]);
+      await assert.rejects(writer.commit(proof.handle), UserLifecycleTimeoutError);
+    } finally { await blocker.query("ROLLBACK"); blocker.release(); }
+    assert.deepEqual(await stored(f), before);
+  });
+});
