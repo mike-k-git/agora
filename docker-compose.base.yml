@@ -55,13 +55,9 @@ services:
     command: ["node", "dist/index.js"]
     environment:
       - VMS_URL=http://vms:8000
-      - CORE_ACCESS_TOKEN_SECRET=${CORE_ACCESS_TOKEN_SECRET}
       - SUPERUSER_USER_IDS=${SUPERUSER_USER_IDS:-},${SUPERUSER_BOOTSTRAP_ID:-}
       # Read by `make superuser-create` (core/backend/src/commands/create-superuser.ts)
       - SUPERUSER_BOOTSTRAP_ID=${SUPERUSER_BOOTSTRAP_ID:-}
-      - VMS_SERVICE_PRIVATE_KEY_BASE64=${VMS_SERVICE_PRIVATE_KEY_BASE64}
-      - VMS_ERASURE_PRIVATE_KEY_BASE64=${VMS_ERASURE_PRIVATE_KEY_BASE64}
-      - VMS_USER_PRIVATE_KEY_BASE64=${VMS_USER_PRIVATE_KEY_BASE64}
       - ERASURE_DELIVERY_ENABLED=${ERASURE_DELIVERY_ENABLED:-false}
       - ERASURE_DELIVERY_INTERVAL_SECONDS=${ERASURE_DELIVERY_INTERVAL_SECONDS:-30}
       - ERASURE_DELIVERY_BATCH_SIZE=${ERASURE_DELIVERY_BATCH_SIZE:-10}
@@ -76,7 +72,6 @@ services:
       - SMTP_PORT=${SMTP_PORT:-1025}
       - SMTP_SECURE=${SMTP_SECURE:-false}
       - SMTP_USER=${SMTP_USER:-}
-      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
       - MAIL_FROM=${MAIL_FROM:-Agora <no-reply@agora.localhost>}
       - PUBLIC_APP_ORIGIN=${PUBLIC_APP_ORIGIN:-https://localhost:8443}
       - MAIL_SEND_TIMEOUT_MS=${MAIL_SEND_TIMEOUT_MS:-10000}
@@ -234,15 +229,38 @@ services:
     profiles:
       - test
 
+  # The command is in docker-compose.dev.yml and docker-compose.prod.yml: the
+  # entrypoint below replaces the image's, which clears its CMD.
   core-frontend:
     logging: *json-file-logging
     build:
       context: ./core/frontend
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh"]
     environment:
-      - JWT_SECRET=${JWT_SECRET}
       - AGORA_API_URL=http://core-backend:3000
+    volumes:
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - core-frontend-secrets:/run/vault:ro
     depends_on:
-      - core-backend
+      core-frontend-vault:
+        condition: service_healthy
+      core-backend:
+        condition: service_started
+
+  # Renders a file that the prod image's user `nextjs` (uid 1001) can read, as
+  # core-backend-vault does for uid 100. Dev runs the frontend as root.
+  core-frontend-vault:
+    <<: *vault-agent
+    volumes:
+      - ./infra/vault/agents/agent-core-frontend.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/core-frontend.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/core-frontend
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - core-frontend-secrets:/run/vault
 
   # Mail catcher (#183): takes every mail Core sends and shows it on a web
   # page instead of delivering it. SMTP (1025) is reachable only inside the
@@ -303,7 +321,6 @@ services:
     entrypoint: ["sh", "/usr/local/bin/with-secrets.sh"]
     environment:
       - ANCHOR_CONTRACT_ADDRESS=${ANCHOR_CONTRACT_ADDRESS}
-      - ANCHOR_WALLET_PRIVATE_KEY=${ANCHOR_WALLET_PRIVATE_KEY}
       - RPC_URL=${BLOCKCHAIN_RPC_URL}
       - CHAIN_ID=${BLOCKCHAIN_CHAIN_ID}
       - ANCHOR_DEPLOY_BLOCK=${ANCHOR_DEPLOY_BLOCK}
@@ -561,6 +578,9 @@ volumes:
   # core-backend's user in the prod image (core/backend/Dockerfile.prod)
   core-backend-secrets:
     driver_opts: { type: tmpfs, device: tmpfs, o: "mode=0700,uid=100,gid=101" }
+  # core-frontend's user in the prod image (core/frontend/Dockerfile.prod)
+  core-frontend-secrets:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "mode=0700,uid=1001,gid=1001" }
 
 networks:
   default:

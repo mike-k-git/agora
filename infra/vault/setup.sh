@@ -31,7 +31,7 @@ else
   echo "OPERATOR_PASSWORD is unset: no operator login, so no service can get its secrets from this Vault" >&2
 fi
 
-services="core-backend core-db core-frontend core-migrate core-seed-dev core-test-db core-db-test vms-db vms-migrate vms"
+services="core-backend core-db core-frontend core-migrate core-seed-dev core-test-db core-db-test vms-db vms-migrate vms anvil-deployer"
 
 for service in $services; do
   vault policy write "${service}" "/vault/policies/${service}.hcl" >/dev/null

@@ -100,11 +100,6 @@ jobs:
       - name: Synthesize gitignored prod prerequisites
         run: |
           cp .env.example .env.prod
-          sed -i "s|^CORE_ACCESS_TOKEN_SECRET=.*|CORE_ACCESS_TOKEN_SECRET=$(openssl rand -base64 32)|" .env.prod
-          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/u.pem
-          openssl ec -in /tmp/u.pem -pubout -out infra/keys/user_pub.pem
-          openssl ecparam -name prime256v1 -genkey -noout -out /tmp/s.pem
-          openssl ec -in /tmp/s.pem -pubout -out infra/keys/service_pub.pem
           make certs
 
       - name: Free disk space for the prod images
@@ -199,8 +194,14 @@ jobs:
             exit 1
           fi
           # What `make prod` does next: generate the secrets inside Vault and
-          # issue each agent its login
-          OPERATOR_PASSWORD="$operator" VAULT_CONTAINER="$($DC_PROD ps -q vault)" sh infra/vault/operator.sh prod
+          # issue each agent its login. The wallet key is what an operator
+          # types; with no terminal it comes from the variable.
+          wallet=$(openssl rand -hex 32)
+          echo "::add-mask::$wallet"
+          ANCHOR_WALLET_PRIVATE_KEY="$wallet" OPERATOR_PASSWORD="$operator" VAULT_CONTAINER="$($DC_PROD ps -q vault)" sh infra/vault/operator.sh prod
+          for k in user service erasure; do
+            test -s "infra/keys/prod/${k}_pub.pem" || { echo "infra/keys/prod/${k}_pub.pem was not written" >&2; exit 1; }
+          done
 
       - name: Start core-backend and core-frontend
         run: $DC_PROD up -d core-backend core-frontend

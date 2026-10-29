@@ -66,6 +66,17 @@ wait_vault_unsealed = \
 vault_operator = \
 	VAULT_CONTAINER="$$($(1) ps -q vault)" sh infra/vault/operator.sh $(2)
 
+# Recreates the Vault agents whose names match $(2) (an extended regex), and
+# the service each one renders for, after vault_operator issued fresh logins.
+# A plain `up -d` would keep a running agent, and the file it rendered from an
+# older template or an older Vault; a service reads that file only at start.
+# Their other dependencies (anvil, mailpit, ...) are started when missing and
+# recreated only when their configuration changed, as with a plain `up -d`.
+vault_recreate = \
+	agents=$$($(1) config --services | grep -E -- '$(2)'); \
+	[ -n "$$agents" ] || { echo "No Vault agent matches '$(2)'" >&2; exit 1; }; \
+	$(1) up -d --force-recreate $$agents $$(printf '%s\n' $$agents | sed 's/-vault$$//')
+
 # Dev: start and unseal Vault, then vault_operator
 vault_dev_ready = \
 	$(DC_DEV) up -d vault vault-unseal; \
@@ -252,7 +263,7 @@ dev-detach:
 	$(check_vault_key)
 	@echo "\033[33m\n-- STARTING DEV ENVIRONMENT (detached) --\033[0m"
 	@$(DC_DEV) build
-	@set -e; $(vault_dev_ready)
+	@set -e; $(vault_dev_ready); $(call vault_recreate,$(DC_DEV),-vault$$)
 	@$(DC_DEV) up -d
 	@echo "\033[32m\n ----- Dev environment running in background -----\033[0m"
 
@@ -262,7 +273,7 @@ dev-vms:
 	@$(MAKE) --no-print-directory vault-init
 	@echo "\033[33m\n-- STARTING VMS SUBGRAPH (detached) --\033[0m"
 	@$(DC_DEV) build --with-dependencies vms
-	@set -e; $(vault_dev_ready)
+	@set -e; $(vault_dev_ready); $(call vault_recreate,$(DC_DEV),^(vms|anvil)[a-z-]*-vault$$)
 	@$(DC_DEV) up -d --wait --wait-timeout 60 vms
 	@echo "\033[32m\n ----- vms, vms-db, anvil and anvil-deployer running in background -----\033[0m"
 ############## DEV TARGETS ##############
@@ -274,7 +285,7 @@ prod: init-prod
 	@$(MAKE) --no-print-directory vault-unseal-prod
 	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
 	@$(DC_PROD) build
-	@set -e; $(call vault_operator,$(DC_PROD),prod)
+	@set -e; $(call vault_operator,$(DC_PROD),prod); $(call vault_recreate,$(DC_PROD),-vault$$)
 	@$(DC_PROD) up -d
 	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
 
@@ -288,9 +299,21 @@ prod-vms:
 	@$(MAKE) --no-print-directory vault-unseal-prod
 	@echo "\033[33m\n-- STARTING PROD VMS SUBGRAPH (detached) --\033[0m"
 	@$(DC_PROD) build --with-dependencies vms
-	@set -e; $(call vault_operator,$(DC_PROD),prod)
+	@set -e; $(call vault_operator,$(DC_PROD),prod); $(call vault_recreate,$(DC_PROD),^vms[a-z-]*-vault$$)
 	@$(DC_PROD) up -d --wait --wait-timeout 60 vms
 	@echo "\033[32m\n ----- vms and vms-db running in background -----\033[0m"
+
+# Prod: replace one secret in Vault and recreate what reads it, e.g.
+# `make vault-rotate-prod NAME=JWT_SECRET` (README.md, Vault, "Rotating a value")
+.PHONY: vault-rotate-prod
+vault-rotate-prod:
+	$(call check_env,$(ENV_PROD))
+	@[ -n "$(NAME)" ] || { echo "usage: make vault-rotate-prod NAME=<variable>" >&2; exit 1; }
+	@set -e; services=$$(sh infra/vault/operator.sh readers "$(NAME)"); \
+		$(MAKE) --no-print-directory vault-unseal-prod; \
+		ROTATE="$(NAME)" $(call vault_operator,$(DC_PROD),prod); \
+		$(DC_PROD) up -d --no-deps --force-recreate --wait --wait-timeout 120 $$services
+	@echo "\033[32m\n ----- $(NAME) replaced; its readers restarted -----\033[0m"
 ############## PROD TARGETS ##############
 
 ############## STOP TARGETS ##############
@@ -425,7 +448,7 @@ shell-core:
 
 shell-frontend:
 	@echo "\033[33m\n-- OPENING SHELL IN CORE FRONTEND --\033[0m"
-	@$(DC_DEV) exec core-frontend sh
+	@$(DC_DEV) exec core-frontend sh /usr/local/bin/with-secrets.sh sh
 
 shell-vms:
 	@echo "\033[33m\n-- OPENING SHELL IN VMS --\033[0m"
@@ -649,8 +672,9 @@ test-superuser:
 # Not part of test-smoke: CI and `make test` run test-smoke more than once, and
 # this check uses up this client's login and register limit for a minute.
 test-vault:
-	@echo "\033[33m\n-- CHECKING THAT THE DATABASE PASSWORDS COME FROM VAULT --\033[0m"
+	@echo "\033[33m\n-- CHECKING THAT THE SECRETS COME FROM VAULT --\033[0m"
 	@sh infra/vault/tests/prompt.sh
+	@sh infra/vault/tests/prod.sh
 	@sh infra/vault/tests/delivery.sh
 	@echo "\033[32m\n ----- Vault delivery test complete! -----\033[0m"
 
@@ -812,7 +836,7 @@ help:
 	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
 	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate, Vault wait)"
 	@echo "  \033[32mtest-mail\033[0m         Send one mail of each kind to Mailpit and check links and logs"
-	@echo "  \033[32mtest-vault\033[0m        Check the prod operator prompt, and on the running dev stack that the VMS and Core database passwords come from Vault only"
+	@echo "  \033[32mtest-vault\033[0m        Check the prod operator steps in throwaway Vaults, and on the running dev stack that every secret comes from Vault only"
 	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
 	@echo "  \033[32mtest-superuser\033[0m    Test that the superuser password prompt never shows the password"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
@@ -830,7 +854,7 @@ help:
 
 abi:
 	@$(DC_DEV) build anvil-deployer
-	@$(DC_DEV) run --rm --no-deps -T anvil-deployer \
+	@$(DC_DEV) run --rm --no-deps -T --entrypoint forge anvil-deployer \
 		inspect src/Anchors.sol:Anchors abi --json \
 		| jq -e '{abi: .}' > .tmp.abi.json \
 		&& mv .tmp.abi.json vms/app/Anchors.abi.json \
@@ -839,7 +863,7 @@ abi:
 abi-check:
 	@echo "\033[33m\n-- RUNNING ABI CHECK --\033[0m"
 	@$(DC_DEV) build anvil-deployer
-	@$(DC_DEV) run --rm --no-deps -T anvil-deployer \
+	@$(DC_DEV) run --rm --no-deps -T --entrypoint forge anvil-deployer \
 		inspect src/Anchors.sol:Anchors abi --json \
 		| jq -e '{abi: .}' | diff vms/app/Anchors.abi.json - > /dev/null \
 	&& echo "\033[32mPASS\033[0m" \
