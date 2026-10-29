@@ -7,6 +7,10 @@ on:
       - "infra/anvil/**"
       - ".github/workflows/vms.yml"
       - "contracts/vms/**"
+      - "infra/vault/**"
+      - "docker-compose.base.yml"
+      - "docker-compose.dev.yml"
+      - "Makefile"
   pull_request:
     paths: *vms_paths
 

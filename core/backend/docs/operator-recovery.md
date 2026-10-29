@@ -39,19 +39,21 @@ event identity**. Do not reinterpret it as delivered or invent a new event.
    startup runs `core-migrate` before `core-backend`.
 4. Paste the helpers for the actual stack into this terminal. They use only the
    existing container environment; do not paste or print connection strings.
+   `with-secrets.sh` loads the database URL that Vault gives core-backend: a
+   command started with `exec` does not get it otherwise.
 
 Production:
 
 ```sh
 dc() { docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod "$@"; }
-recovery() { dc exec -T core-backend node dist/commands/outbox-recovery.js "$@"; }
+recovery() { dc exec -T core-backend sh /usr/local/bin/with-secrets.sh node dist/commands/outbox-recovery.js "$@"; }
 ```
 
 Development (`make dev`):
 
 ```sh
 dc() { docker compose -f docker-compose.base.yml -f docker-compose.dev.yml --env-file .env.example --env-file .env.dev "$@"; }
-recovery() { dc exec -T core-backend pnpm exec tsx src/commands/outbox-recovery.ts "$@"; }
+recovery() { dc exec -T core-backend sh /usr/local/bin/with-secrets.sh pnpm exec tsx src/commands/outbox-recovery.ts "$@"; }
 ```
 
 Production has the compiled Node program and no pnpm. Development runs the

@@ -113,11 +113,10 @@ jobs:
             /opt/hostedtoolcache/CodeQL
           df -h /
 
-      - name: Start core-backend and core-frontend
-        run: $DC_PROD up -d --build core-backend core-frontend
-
-      - name: Start nginx without vms dependency
-        run: $DC_PROD up -d --no-deps nginx
+      # Built before Vault hands out the logins, as `make prod` does: each
+      # login is valid for 10 minutes.
+      - name: Build core-backend and core-frontend
+        run: $DC_PROD build core-backend core-frontend
 
       - name: The prod vms image carries the checkout commit
         run: |
@@ -156,8 +155,10 @@ jobs:
           root=$(echo "$init" | jq -er '.root_token')
           echo "::add-mask::$key"
           echo "::add-mask::$root"
+          operator=$(openssl rand -hex 24)
+          echo "::add-mask::$operator"
           $DC_PROD exec -T vault vault operator unseal "$key" >/dev/null
-          VAULT_TOKEN="$root" $DC_PROD exec -T -e VAULT_TOKEN vault sh < infra/vault/setup.sh
+          VAULT_TOKEN="$root" OPERATOR_PASSWORD="$operator" $DC_PROD exec -T -e VAULT_TOKEN -e OPERATOR_PASSWORD vault sh < infra/vault/setup.sh
           $DC_PROD up -d --force-recreate vault
           wait_vault_status
           if ! $DC_PROD exec -T vault vault status -format=json | jq -e '.initialized and .sealed' >/dev/null; then
@@ -197,6 +198,15 @@ jobs:
             echo "Vault is sealed" >&2
             exit 1
           fi
+          # What `make prod` does next: generate the secrets inside Vault and
+          # issue each agent its login
+          OPERATOR_PASSWORD="$operator" VAULT_CONTAINER="$($DC_PROD ps -q vault)" sh infra/vault/operator.sh prod
+
+      - name: Start core-backend and core-frontend
+        run: $DC_PROD up -d core-backend core-frontend
+
+      - name: Start nginx without vms dependency
+        run: $DC_PROD up -d --no-deps nginx
 
       - name: Wait for services to report healthy
         run: |

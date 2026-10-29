@@ -348,7 +348,9 @@ re-hard:
 ############## MIGRATION TARGETS ##############
 migrate-core:
 	@echo "\033[33m\n-- RUNNING CORE MIGRATIONS --\033[0m"
-	@$(DC_DEV) run --build --rm core-migrate
+	@$(DC_DEV) build core-migrate
+	@set -e; $(vault_dev_ready)
+	@$(DC_DEV) run --rm core-migrate
 	@echo "\033[32m\n ----- Core migrations complete! -----\033[0m"
 
 migrate-vms:
@@ -419,7 +421,7 @@ logs-blockchain:
 ############## SHELL TARGETS ##############
 shell-core:
 	@echo "\033[33m\n-- OPENING SHELL IN CORE BACKEND --\033[0m"
-	@$(DC_DEV) exec core-backend sh
+	@$(DC_DEV) exec core-backend sh /usr/local/bin/with-secrets.sh sh
 
 shell-frontend:
 	@echo "\033[33m\n-- OPENING SHELL IN CORE FRONTEND --\033[0m"
@@ -620,15 +622,17 @@ test-smoke-verbose:
 
 test-core:
 	@echo "\033[33m\n-- RUNNING CORE BACKEND TESTS --\033[0m"
-	@$(DC_DEV) exec core-backend pnpm test
+	@$(DC_DEV) exec core-backend sh /usr/local/bin/with-secrets.sh pnpm test
 	@$(MAKE) --no-print-directory test-core-db
 	@echo "\033[32m\n ----- Core tests complete! -----\033[0m"
 
 test-core-db:
 	@echo "\033[33m\n-- RUNNING CORE DATABASE TESTS --\033[0m"
+	@$(DC_DEV) --profile test build core-db-test
+	@set -e; $(vault_dev_ready)
 	@status=0; \
-		$(DC_DEV) --profile test run --build --rm core-db-test || status=$$?; \
-		$(DC_DEV) --profile test rm -sf core-test-db >/dev/null; \
+		$(DC_DEV) --profile test run --rm core-db-test || status=$$?; \
+		$(DC_DEV) --profile test rm -sf core-test-db core-test-db-vault core-db-test-vault >/dev/null; \
 		exit $$status
 
 test-init:
@@ -645,7 +649,7 @@ test-superuser:
 # Not part of test-smoke: CI and `make test` run test-smoke more than once, and
 # this check uses up this client's login and register limit for a minute.
 test-vault:
-	@echo "\033[33m\n-- CHECKING THAT THE VMS DATABASE PASSWORDS COME FROM VAULT --\033[0m"
+	@echo "\033[33m\n-- CHECKING THAT THE DATABASE PASSWORDS COME FROM VAULT --\033[0m"
 	@sh infra/vault/tests/prompt.sh
 	@sh infra/vault/tests/delivery.sh
 	@echo "\033[32m\n ----- Vault delivery test complete! -----\033[0m"
@@ -808,7 +812,7 @@ help:
 	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
 	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate, Vault wait)"
 	@echo "  \033[32mtest-mail\033[0m         Send one mail of each kind to Mailpit and check links and logs"
-	@echo "  \033[32mtest-vault\033[0m        Check the prod operator prompt, and on the running dev stack that the VMS database passwords come from Vault only"
+	@echo "  \033[32mtest-vault\033[0m        Check the prod operator prompt, and on the running dev stack that the VMS and Core database passwords come from Vault only"
 	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
 	@echo "  \033[32mtest-superuser\033[0m    Test that the superuser password prompt never shows the password"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
