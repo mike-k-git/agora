@@ -72,8 +72,10 @@ if [ "$mode" = prod ] && [ "${SEED_CONFIRM:-}" != yes ]; then
   [ "$answer" = yes ] || fail "not confirmed; nothing was written"
 fi
 
+# with-secrets.sh loads the database URL that Vault gives core-backend: a
+# command started with exec does not get it otherwise.
 if [ "$mode" = prod ]; then
-  dc exec -T core-backend node dist/commands/seed-scenario.js </dev/null
+  dc exec -T core-backend sh /usr/local/bin/with-secrets.sh node dist/commands/seed-scenario.js </dev/null
 else
-  dc exec -T core-backend pnpm --silent seed:scenario </dev/null
+  dc exec -T core-backend sh /usr/local/bin/with-secrets.sh pnpm --silent seed:scenario </dev/null
 fi

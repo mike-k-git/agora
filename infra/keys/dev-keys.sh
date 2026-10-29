@@ -12,9 +12,10 @@
 #
 # init also fills the dev superuser: a random v4 UUID in SUPERUSER_BOOTSTRAP_ID
 # and a random password in DEV_SUPERUSER_PASSWORD, which the core-seed-dev
-# service turns into an account; and the two VMS database passwords,
-# VMS_DB_PASSWORD and VMS_APP_DB_PASSWORD, which infra/vault/operator.sh
-# writes into the dev Vault. A value that is already set is never changed;
+# service turns into an account; and the database passwords,
+# VMS_DB_PASSWORD, VMS_APP_DB_PASSWORD, CORE_DB_PASSWORD and
+# CORE_TEST_DB_PASSWORD, which infra/vault/operator.sh writes into the dev
+# Vault. A value that is already set is never changed;
 # a line that is missing is added, so an older env file only needs `make init`.
 #
 # A pair is either complete or absent. A half on its own, a pair whose halves
@@ -30,7 +31,7 @@ KEYS_DIR=${KEYS_DIR:-infra/keys}
 ENV_FILE=${ENV_FILE:-.env.dev}
 NAMES="user service erasure"
 SUPERUSER_VARS="SUPERUSER_BOOTSTRAP_ID DEV_SUPERUSER_PASSWORD"
-GENERATED_VARS="$SUPERUSER_VARS VMS_DB_PASSWORD VMS_APP_DB_PASSWORD"
+GENERATED_VARS="$SUPERUSER_VARS VMS_DB_PASSWORD VMS_APP_DB_PASSWORD CORE_DB_PASSWORD CORE_TEST_DB_PASSWORD"
 
 fail() { printf '\033[31m >> %s\033[0m\n' "$*" >&2; exit 1; }
 done_msg() { printf '\033[32m >> %s\033[0m\n' "$*"; }

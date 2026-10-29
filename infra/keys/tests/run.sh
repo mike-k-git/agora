@@ -368,26 +368,34 @@ fi
 rm "$sb/.env.prod"
 expect_fail "make init-prod without .env.prod" "Missing env file" make -s -C "$sb" init-prod
 
-# 20. the VMS database passwords, which operator.sh writes into the dev
-# Vault: a fresh init writes two different 48-digit hex values; an older
+# 20. the VMS and Core database passwords, which operator.sh writes into the
+# dev Vault: a fresh init writes four different 48-digit hex values; an older
 # .env.dev keeps the value its database was created with; check stops when
 # one is missing
-for var in VMS_DB_PASSWORD VMS_APP_DB_PASSWORD; do
+DB_VARS="VMS_DB_PASSWORD VMS_APP_DB_PASSWORD CORE_DB_PASSWORD CORE_TEST_DB_PASSWORD"
+for var in $DB_VARS; do
   if ! ENV_FILE="$fresh/.env.dev" value_of "$var" | grep -Eq '^[0-9a-f]{48}$'; then
     bad "fresh init did not write a hex $var: $(ENV_FILE="$fresh/.env.dev" value_of "$var")"
   fi
 done
-if [ "$(ENV_FILE="$fresh/.env.dev" value_of VMS_DB_PASSWORD)" != "$(ENV_FILE="$fresh/.env.dev" value_of VMS_APP_DB_PASSWORD)" ]; then
-  pass "fresh init writes two different VMS database passwords"
+distinct=$(for var in $DB_VARS; do printf '%s\n' "$(ENV_FILE="$fresh/.env.dev" value_of "$var")"; done | sort -u | wc -l)
+if [ "$distinct" -eq 4 ]; then
+  pass "fresh init writes four different database passwords"
 else
-  bad "fresh init wrote the same VMS owner and app password"
+  bad "fresh init wrote $distinct different values for the four database passwords"
 fi
 new_case
-printf 'VMS_DB_PASSWORD=changeme\nVMS_APP_DB_PASSWORD=changeme\n' >>"$ENV_FILE"
-if keys init && [ "$(value_of VMS_DB_PASSWORD)" = changeme ] && [ "$(value_of VMS_APP_DB_PASSWORD)" = changeme ]; then
-  pass "init keeps the VMS database passwords of an older .env.dev"
+printf 'VMS_DB_PASSWORD=changeme\nVMS_APP_DB_PASSWORD=changeme\nCORE_DB_PASSWORD=changeme\n' >>"$ENV_FILE"
+if keys init && [ "$(value_of VMS_DB_PASSWORD)" = changeme ] && [ "$(value_of VMS_APP_DB_PASSWORD)" = changeme ] \
+  && [ "$(value_of CORE_DB_PASSWORD)" = changeme ]; then
+  pass "init keeps the database passwords of an older .env.dev"
 else
-  bad "init changed an older VMS database password: $(cat "$sb/out")"
+  bad "init changed an older database password: $(cat "$sb/out")"
+fi
+if value_of CORE_TEST_DB_PASSWORD | grep -Eq '^[0-9a-f]{48}$'; then
+  pass "init adds CORE_TEST_DB_PASSWORD to an older .env.dev that has no line for it"
+else
+  bad "init did not add CORE_TEST_DB_PASSWORD to an older .env.dev: $(value_of CORE_TEST_DB_PASSWORD)"
 fi
 grep -v '^VMS_APP_DB_PASSWORD=' "$ENV_FILE" >"$sb/env" && mv "$sb/env" "$ENV_FILE"
 expect_fail "check with the VMS app password missing" "VMS_APP_DB_PASSWORD is empty or missing" keys check

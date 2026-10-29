@@ -51,8 +51,9 @@ services:
     logging: *json-file-logging
     build:
       context: .
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh"]
+    command: ["node", "dist/index.js"]
     environment:
-      - DATABASE_URL=${CORE_DATABASE_URL}
       - VMS_URL=http://vms:8000
       - CORE_ACCESS_TOKEN_SECRET=${CORE_ACCESS_TOKEN_SECRET}
       - SUPERUSER_USER_IDS=${SUPERUSER_USER_IDS:-},${SUPERUSER_BOOTSTRAP_ID:-}
@@ -82,7 +83,12 @@ services:
       - MAIL_RETRY_DELAYS_MS=${MAIL_RETRY_DELAYS_MS:-2000,5000}
       - MAIL_ADDRESS_LIMIT=${MAIL_ADDRESS_LIMIT:-3}
       - MAIL_ADDRESS_WINDOW_SECONDS=${MAIL_ADDRESS_WINDOW_SECONDS:-900}
+    volumes:
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - core-backend-secrets:/run/vault:ro
     depends_on:
+      core-backend-vault:
+        condition: service_healthy
       mailpit:
         condition: service_healthy
       core-db:
@@ -102,32 +108,96 @@ services:
       retries: 5
       start_period: 15s
 
+  # The Vault agent of core-backend renders a file that the prod image's
+  # user `core` (uid 100) can read: its own agent config, and a tmpfs owned by
+  # that uid. Dev runs core-backend as root, which reads it as well.
+  core-backend-vault:
+    <<: *vault-agent
+    environment:
+      - CORE_DB_USER=${CORE_DB_USER}
+      - CORE_DB_NAME=${CORE_DB_NAME}
+    volumes:
+      - ./infra/vault/agents/agent-core-backend.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/core-backend.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/core-backend
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - core-backend-secrets:/run/vault
+
   core-migrate:
     logging: *json-file-logging
     build:
       context: .
       dockerfile: core/backend/Dockerfile.tools
-    environment:
-      - DATABASE_URL=${CORE_DATABASE_URL}
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh"]
+    command: ["pnpm", "migrate:deploy"]
+    volumes:
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - core-migrate-secrets:/run/vault:ro
     depends_on:
+      core-migrate-vault:
+        condition: service_healthy
       core-db:
         condition: service_healthy
     restart: "no"
 
+  core-migrate-vault:
+    <<: *vault-agent
+    environment:
+      - CORE_DB_USER=${CORE_DB_USER}
+      - CORE_DB_NAME=${CORE_DB_NAME}
+    volumes:
+      - ./infra/vault/agents/agent.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/core-migrate.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/core-migrate
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - core-migrate-secrets:/run/vault
+
   core-test-db:
     logging: *json-file-logging
     image: *core-db-image
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh", "docker-entrypoint.sh"]
+    command: ["postgres"]
     environment:
       - POSTGRES_DB=agora_core_test
       - POSTGRES_USER=agora
-      - POSTGRES_PASSWORD=agora_test
     tmpfs:
       - /var/lib/postgresql
+    volumes:
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - core-test-db-secrets:/run/vault:ro
+    depends_on:
+      core-test-db-vault:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U agora -d agora_core_test"]
+      # Over TCP, like vms-db: every run starts on an empty tmpfs, so the
+      # image's temporary socket-only server always runs first.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U agora -d agora_core_test"]
       interval: 2s
       timeout: 5s
       retries: 10
+    profiles:
+      - test
+
+  core-test-db-vault:
+    <<: *vault-agent
+    volumes:
+      - ./infra/vault/agents/agent.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/core-test-db.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/core-test-db
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - core-test-db-secrets:/run/vault
     profiles:
       - test
 
@@ -136,13 +206,31 @@ services:
     build:
       context: .
       dockerfile: core/backend/Dockerfile.tools
-    environment:
-      - DATABASE_URL=postgresql://agora:agora_test@core-test-db:5432/agora_core_test
-      - TEST_DATABASE_URL=postgresql://agora:agora_test@core-test-db:5432/agora_core_test
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh"]
+    volumes:
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - core-db-test-secrets:/run/vault:ro
     depends_on:
+      core-db-test-vault:
+        condition: service_healthy
       core-test-db:
         condition: service_healthy
     command: ["sh", "-c", "pnpm migrate:deploy && pnpm prisma:check-migration && pnpm test:db"]
+    profiles:
+      - test
+
+  core-db-test-vault:
+    <<: *vault-agent
+    volumes:
+      - ./infra/vault/agents/agent.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/core-db-test.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/core-db-test
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - core-db-test-secrets:/run/vault
     profiles:
       - test
 
@@ -175,17 +263,38 @@ services:
   core-db:
     logging: *json-file-logging
     image: *core-db-image
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh", "docker-entrypoint.sh"]
+    command: ["postgres"]
     environment:
       - POSTGRES_DB=${CORE_DB_NAME}
       - POSTGRES_USER=${CORE_DB_USER}
-      - POSTGRES_PASSWORD=${CORE_DB_PASSWORD}
     volumes:
       - core-db-data:/var/lib/postgresql
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - core-db-secrets:/run/vault:ro
+    depends_on:
+      core-db-vault:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${CORE_DB_USER} -d ${CORE_DB_NAME}"]
+      # Over TCP, like vms-db: the first start's temporary server listens on
+      # the Unix socket only, and core-migrate connects over TCP.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${CORE_DB_USER} -d ${CORE_DB_NAME}"]
       interval: 5s
       timeout: 5s
       retries: 5
+
+  core-db-vault:
+    <<: *vault-agent
+    volumes:
+      - ./infra/vault/agents/agent.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/core-db.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/core-db
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - core-db-secrets:/run/vault
 
   vms:
     logging: *json-file-logging
@@ -445,6 +554,13 @@ volumes:
     driver_opts: { type: tmpfs, device: tmpfs, o: "mode=0700" }
   vms-migrate-secrets: *secrets-volume
   vms-secrets: *secrets-volume
+  core-db-secrets: *secrets-volume
+  core-migrate-secrets: *secrets-volume
+  core-test-db-secrets: *secrets-volume
+  core-db-test-secrets: *secrets-volume
+  # core-backend's user in the prod image (core/backend/Dockerfile.prod)
+  core-backend-secrets:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "mode=0700,uid=100,gid=101" }
 
 networks:
   default:

@@ -27,7 +27,7 @@ MODE=${1:-}
 ENV_FILE=${ENV_FILE:-.env.dev}
 OPERATOR_PW_FILE=${OPERATOR_PW_FILE:-infra/vault/operator.pw}
 RUN_DIR=${RUN_DIR:-infra/vault/run}
-SERVICES="vms-db vms-migrate vms"
+SERVICES="vms-db vms-migrate vms core-db core-migrate core-backend core-seed-dev core-test-db core-db-test"
 
 fail() { printf '\033[31m >> %s\033[0m\n' "$*" >&2; exit 1; }
 note() { printf '\033[34m >> %s\033[0m\n' "$*"; }
@@ -114,17 +114,27 @@ if [ "$MODE" = dev ]; then
   [ -f "$ENV_FILE" ] || fail "$ENV_FILE does not exist. Copy it from .env.example, then run 'make init'."
   OWNER=$(env_value VMS_DB_PASSWORD)
   APP=$(env_value VMS_APP_DB_PASSWORD)
+  CORE=$(env_value CORE_DB_PASSWORD)
+  CORE_TEST=$(env_value CORE_TEST_DB_PASSWORD)
 else
   # The database's own secret is the reference: a value already there is kept.
   db=$(current vms-db/db)
   OWNER=$(printf '%s' "$db" | jq -r '.owner_password // empty')
   APP=$(printf '%s' "$db" | jq -r '.app_password // empty')
+  core=$(current core-db/db)
+  CORE=$(printf '%s' "$core" | jq -r '.owner_password // empty')
+  core_test=$(current core-test-db/db)
+  CORE_TEST=$(printf '%s' "$core_test" | jq -r '.password // empty')
   [ -n "$OWNER" ] || OWNER=$(new_password)
   [ -n "$APP" ] || APP=$(new_password)
+  [ -n "$CORE" ] || CORE=$(new_password)
+  [ -n "$CORE_TEST" ] || CORE_TEST=$(new_password)
 fi
 safe VMS_DB_PASSWORD "$OWNER"
 safe VMS_APP_DB_PASSWORD "$APP"
-export OWNER APP
+safe CORE_DB_PASSWORD "$CORE"
+safe CORE_TEST_DB_PASSWORD "$CORE_TEST"
+export OWNER APP CORE CORE_TEST
 
 # want <service>: the keys that service's agent renders
 want() {
@@ -140,6 +150,10 @@ want() {
         jq -cn '{app_password: env.APP}'
       fi
       ;;
+    # Core has one database user, the owner. core-seed-dev runs in dev only.
+    core-db | core-migrate | core-backend | core-seed-dev) jq -cn '{owner_password: env.CORE}' ;;
+    # The database of `make test-core-db`, on tmpfs, recreated by each run
+    core-test-db | core-db-test) jq -cn '{password: env.CORE_TEST}' ;;
   esac
 }
 
@@ -165,7 +179,7 @@ for service in $SERVICES; do
     done_msg "wrote $(echo "$missing" | tr '\n' ' ')to secret/$path"
   fi
 done
-unset CUR WANT OWNER APP
+unset CUR WANT OWNER APP CORE CORE_TEST
 
 # --- issue --------------------------------------------------------------------
 umask 077
@@ -174,7 +188,7 @@ for service in $SERVICES; do
   dir="$RUN_DIR/$service"
   mkdir -p "$dir"
   role_id=$(vault read -field=role_id "auth/approle/role/$service/role-id") \
-    || fail "Could not read the role_id of $service."
+    || fail "Could not read the role_id of $service. A Vault set up before $service had a login of its own has none: dev 'make init', 'make vault-reset', then 'make vault-init'; prod: README.md, Vault, 'Prod'."
   secret_id=$(vault write -f -field=secret_id "auth/approle/role/$service/secret-id") \
     || fail "Could not issue a secret_id for $service."
   if [ -z "$role_id" ] || [ -z "$secret_id" ]; then

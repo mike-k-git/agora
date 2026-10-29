@@ -32,15 +32,50 @@ services:
     build:
       context: .
       dockerfile: core/backend/Dockerfile.tools
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh"]
     environment:
-      - DATABASE_URL=${CORE_DATABASE_URL}
       - SUPERUSER_BOOTSTRAP_ID=${SUPERUSER_BOOTSTRAP_ID:-}
       - DEV_SUPERUSER_PASSWORD=${DEV_SUPERUSER_PASSWORD:-}
     command: ["sh", "-c", "pnpm prisma:generate && pnpm seed:dev-superuser"]
+    volumes:
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - core-seed-dev-secrets:/run/vault:ro
     depends_on:
+      core-seed-dev-vault:
+        condition: service_healthy
       core-migrate:
         condition: service_completed_successfully
     restart: "no"
+
+  # Its Vault agent; the template for the others is in docker-compose.base.yml
+  core-seed-dev-vault:
+    logging:
+      driver: json-file
+    image: hashicorp/vault:2.1.1
+    user: "0"
+    entrypoint: ["vault"]
+    command: ["agent", "-config=/vault/agent/agent.hcl"]
+    environment:
+      - CORE_DB_USER=${CORE_DB_USER}
+      - CORE_DB_NAME=${CORE_DB_NAME}
+    volumes:
+      - ./infra/vault/agents/agent.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/core-seed-dev.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/core-seed-dev
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - core-seed-dev-secrets:/run/vault
+    depends_on:
+      vault:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "test", "-s", "/run/vault/env"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
 
   core-frontend:
     build:
@@ -171,3 +206,8 @@ services:
     user: "0"
     command: ["sh", "/dev_unseal.sh", "/unseal.key"]
     restart: "no"
+
+volumes:
+  # In memory only, like the agents' volumes in docker-compose.base.yml
+  core-seed-dev-secrets:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "mode=0700" }

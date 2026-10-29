@@ -132,6 +132,15 @@ A dev Vault set up before the operator login existed has no
 `make vault-reset`, then `make vault-init`, once. The dev Vault holds nothing
 that `make dev` does not write again.
 
+A dev setup from before the Core database logins has no
+`CORE_TEST_DB_PASSWORD` in `.env.dev` and no AppRole for `core-seed-dev`,
+`core-test-db` or `core-db-test` in its Vault; `make dev` then stops, first
+with "CORE_TEST_DB_PASSWORD is empty or missing in .env.dev", then, after
+`make init`, with "Could not read the role_id of core-seed-dev". Run
+`make init` (it adds `CORE_TEST_DB_PASSWORD` and keeps every value already
+set), `make vault-reset` and `make vault-init`, once. The databases keep their data:
+their passwords come from `.env.dev` again.
+
 The key file lies beside the Vault data, on the same disk. A key beside the
 data is acceptable only in dev. The `vault-unseal` service reads the key file
 and unseals Vault on every `make dev`.
@@ -153,6 +162,23 @@ services' secrets inside Vault: they are never in `.env.prod`. `make prod`
 asks for the key, then for the operator password, on every start.
 `make vault-unseal-prod` asks for the key again after a Vault restart.
 
+Prod keeps its data in volumes of its own: `vault-prod-data`,
+`core-db-prod-data`, `vms-db-prod-data` and `es-prod-data`. Nothing written
+while the dev stack runs reaches prod, on the same machine too, and prod's
+generated passwords always meet a database created with them.
+
+A prod Vault set up before the Core database logins existed stops `make prod`
+with "Could not read the role_id of core-seed-dev". Its generated passwords
+belong to the prod databases, so the Vault and those databases go together.
+This deletes the prod data:
+
+```bash
+docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod down
+docker volume rm agora_vault-prod-data agora_core-db-prod-data agora_vms-db-prod-data
+make vault-init-prod   # prints the new unseal key and operator password once
+make prod
+```
+
 ### The root token
 
 `setup.sh` revokes the root token after it creates the AppRoles and the
@@ -168,12 +194,17 @@ databases.
 
 ### Secrets delivered by Vault
 
-Today Vault delivers the VMS database passwords to `vms-db`, `vms-migrate`
-and `vms`. The other secrets still come from `.env.dev` / `.env.prod` through
-Compose until their own step of #108.
+Today Vault delivers the database passwords: VMS's to `vms-db`, `vms-migrate`
+and `vms`; Core's to `core-db`, `core-migrate`, `core-backend`, and in dev to
+`core-seed-dev` and to the database of `make test-core-db` (`core-test-db`,
+`core-db-test`). The agents build the database URLs. The other secrets
+(signing keys, `SMTP_PASSWORD`, `JWT_SECRET`, `DEV_SUPERUSER_PASSWORD`, the
+anchor wallet key) still come from `.env.dev` / `.env.prod` through Compose
+until their own step of #108.
 
 On every start (`make dev`, `make dev-detach`, `make dev-vms`, `make prod`,
-`make prod-vms`, `make migrate-vms`, `make migrate-check-vms`):
+`make prod-vms`, `make migrate-vms`, `make migrate-check-vms`,
+`make migrate-core`, `make test-core-db`):
 
 1. The images are built.
 2. `infra/vault/operator.sh` logs in as the operator and writes the secrets
@@ -188,6 +219,12 @@ On every start (`make dev`, `make dev-detach`, `make dev-vms`, `make prod`,
    mount. Its policy reads `secret/<service>/*` and nothing else.
 5. The service starts through `infra/vault/with-secrets.sh`, which loads that
    file. The values are in no Compose file and in no `docker inspect` output.
+   `core-backend`'s agent hands the file to uid 100, the user of the prod
+   image (pinned in `core/backend/Dockerfile.prod`).
+
+A command started with `docker compose exec` skips the wrapper and has no
+database URL: put `sh /usr/local/bin/with-secrets.sh` in front of it, as
+`make test-core`, `make shell-core` and `make superuser-create` do.
 
 A crashed agent cannot log in again with its spent secret_id: run the same
 `make` target again. A service that restarts while its agent runs reads the
@@ -227,7 +264,7 @@ In Kibana the same audit lines are under the container `agora-vault-1`.
 | Core DB | localhost:5434 | PostgreSQL (Core) |
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
 | Blockchain | localhost:8545 | Local Anvil node (dev only) |
-| Vault | not published | Secret store, with one AppRole for each service; delivers the VMS database passwords |
+| Vault | not published | Secret store, with one AppRole for each service; delivers the VMS and Core database passwords |
 
 Every dev port binds to `127.0.0.1`.
 

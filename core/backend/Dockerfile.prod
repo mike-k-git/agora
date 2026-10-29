@@ -33,7 +33,10 @@ ENV NODE_ENV=production
 
 WORKDIR /app
 
-RUN addgroup -S core && adduser -S core -G core
+# Fixed ids: core-backend's Vault agent hands its secrets file to uid 100 /
+# gid 101 (infra/vault/agents/agent-core-backend.hcl), the ids `-S` gave here
+# when they were not fixed.
+RUN addgroup -S -g 101 core && adduser -S -u 100 core -G core
 
 COPY --from=builder --chown=core:core /prod/node_modules ./node_modules
 COPY --from=builder --chown=core:core /workspace/core/backend/dist ./dist

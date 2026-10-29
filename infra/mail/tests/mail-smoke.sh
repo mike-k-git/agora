@@ -42,7 +42,7 @@ started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # Dev runs Core from source with tsx; the prod image has only the build.
 # $dc is a command line, split on purpose; $1 belongs to the inner sh.
 # shellcheck disable=SC2086,SC2016
-$dc exec -T core-backend sh -c '
+$dc exec -T core-backend sh /usr/local/bin/with-secrets.sh sh -c '
   if [ -x node_modules/.bin/tsx ]; then exec node_modules/.bin/tsx src/commands/send-sample-mails.ts "$1"
   else exec node dist/commands/send-sample-mails.js "$1"; fi' sh "$local_part@$domain" \
   >"$tmp/results" 2>"$tmp/command-log" ||
