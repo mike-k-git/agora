@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 import { setImmediate as turn } from "node:timers/promises";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import { buildApp } from "../../src/app";
-import { createDatabaseClient } from "../../src/database/prisma";
+import { createDatabaseClient, type DatabaseClient } from "../../src/database/prisma";
 import { createAccessTokenService } from "../../src/modules/auth/access-token";
 import { createAccountErasureNotices } from "../../src/modules/auth/account-erasure-notice";
 import { createPasswordService } from "../../src/modules/auth/password";
@@ -27,6 +27,25 @@ if (!databaseUrl || !decodeURIComponent(new URL(databaseUrl).pathname.slice(1)).
   throw new Error("TEST_DATABASE_URL must name a database ending in _test");
 }
 type Message = Parameters<SmtpTransport["sendOnce"]>[0];
+const fixtureSubjects = new Set<string>();
+
+// Test-only cleanup for this file's synthetic subjects. The table locks and
+// trigger changes live in ONE transaction: no other connection can write while
+// guards are suspended, and a failed cleanup rolls everything back, including
+// trigger state. Never leave pending jobs for unrelated outbox tests to claim.
+async function deleteFixtureRows(database: DatabaseClient, userId: string) {
+  await database.prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`ALTER TABLE account_erasure_deliveries DISABLE TRIGGER account_erasure_deliveries_immutable`;
+    await tx.$executeRaw`ALTER TABLE account_erasure_events DISABLE TRIGGER account_erasure_events_immutable`;
+    await tx.accountErasureDelivery.deleteMany({ where: { event: { subjectId: userId } } });
+    await tx.accountErasureEvent.deleteMany({ where: { subjectId: userId } });
+    await tx.refreshToken.deleteMany({ where: { userId } });
+    await tx.user.deleteMany({ where: { id: userId } });
+    await tx.$executeRaw`ALTER TABLE account_erasure_events ENABLE TRIGGER account_erasure_events_immutable`;
+    await tx.$executeRaw`ALTER TABLE account_erasure_deliveries ENABLE TRIGGER account_erasure_deliveries_immutable`;
+  });
+}
+
 async function setup() {
   const database = createDatabaseClient(databaseUrl!), observer = createDatabaseClient(databaseUrl!);
   const email = `${randomUUID()}@example.test`, password = "synthetic-erasure-password";
@@ -48,21 +67,15 @@ async function setup() {
     invitations: {} as InvitationsService, memberships: {} as MembershipsService, organizationRequests: {} as OrganizationRequestsService });
   let userId: string | undefined;
   async function cleanup() {
-    await app.close();
     try {
-      if (userId) {
-        const events = await database.prisma.accountErasureEvent.findMany({ where: { subjectId: userId }, select: { id: true } });
-        // These are task-owned synthetic fixture rows only. Event write-once
-        // guards do not permit deletion; keep pseudonymous governance history.
-        assert.ok(events.length <= 1);
-        await database.prisma.refreshToken.deleteMany({ where: { userId } });
-        if (events.length === 0) await database.prisma.user.deleteMany({ where: { id: userId } });
-      }
+      await app.close();
+      if (userId) await deleteFixtureRows(database, userId);
     } finally { await Promise.all([database.disconnect(), observer.disconnect()]); }
   }
   try {
     const registration = await app.inject({ method: "POST", url: "/auth/register", payload: { email, password } });
     assert.equal(registration.statusCode, 201); userId = registration.json().id as string;
+    fixtureSubjects.add(userId);
     const login = await app.inject({ method: "POST", url: "/auth/login", payload: { email, password } });
     assert.equal(login.statusCode, 200); const token = login.json().accessToken as string;
     return { database, observer, repository, mail, at, email, password, userId, token, messages, logFields,
@@ -190,3 +203,84 @@ for (const outcome of [{ kind: "retryable", reason: "connection-failed" }, { kin
     });
   });
 }
+
+async function seedCleanupFixture(database: DatabaseClient, at: Date) {
+  const userId = randomUUID(), eventId = randomUUID(), passwordHash = "synthetic-cleanup-hash";
+  fixtureSubjects.add(userId);
+  try {
+    await database.prisma.user.create({ data: { id: userId, email: `${userId}@example.test`, passwordHash } });
+    const erased = await createAuthRepository(database.prisma, () => at).eraseAccount({ userId, eventId, passwordHash });
+    assert.notEqual(erased, "not-authorized");
+    return { userId, eventId };
+  } catch (error) { await deleteFixtureRows(database, userId); throw error; }
+}
+
+async function assertImmutabilityEnabled(database: DatabaseClient) {
+  const triggers = await database.prisma.$queryRaw<Array<{ name: string; enabled: string }>>`
+    SELECT tgname AS name, tgenabled::text AS enabled FROM pg_trigger
+    WHERE tgrelid IN ('account_erasure_events'::regclass, 'account_erasure_deliveries'::regclass)
+      AND tgname IN ('account_erasure_events_immutable', 'account_erasure_deliveries_immutable')
+    ORDER BY tgname`;
+  assert.deepEqual(triggers, [
+    { name: "account_erasure_deliveries_immutable", enabled: "O" },
+    { name: "account_erasure_events_immutable", enabled: "O" },
+  ]);
+}
+
+after(async () => {
+  const database = createDatabaseClient(databaseUrl!);
+  try {
+    const subjects = [...fixtureSubjects];
+    assert.equal(await database.prisma.accountErasureDelivery.count({ where: { event: { subjectId: { in: subjects } } } }), 0, "notice tests must leave no delivery, due or future");
+    assert.equal(await database.prisma.accountErasureEvent.count({ where: { subjectId: { in: subjects } } }), 0, "notice tests must leave no synthetic event");
+    assert.equal(await database.prisma.user.count({ where: { id: { in: subjects } } }), 0, "notice tests must leave no synthetic account");
+    await assertImmutabilityEnabled(database);
+  } finally { await database.disconnect(); }
+});
+
+test("notice fixture cleanup removes its due and future jobs, preserves another subject, and leaves guards enabled", async () => {
+  const database = createDatabaseClient(databaseUrl!);
+  const fixtures: Array<{ userId: string; eventId: string }> = [];
+  try {
+    for (const offset of [-60_000, 60_000]) fixtures.push(await seedCleanupFixture(database, new Date(Date.now() + offset)));
+    const [own, other] = fixtures; assert.ok(own && other);
+    const retained = await database.prisma.accountErasureEvent.findUniqueOrThrow({ where: { id: other.eventId }, include: { delivery: true } });
+    await deleteFixtureRows(database, own.userId);
+    assert.equal(await database.prisma.accountErasureDelivery.count({ where: { eventId: own.eventId } }), 0);
+    assert.equal(await database.prisma.accountErasureEvent.count({ where: { subjectId: own.userId } }), 0);
+    assert.equal(await database.prisma.user.count({ where: { id: own.userId } }), 0);
+    assert.deepEqual(await database.prisma.accountErasureEvent.findUniqueOrThrow({ where: { id: other.eventId }, include: { delivery: true } }), retained);
+    await assertImmutabilityEnabled(database);
+    await deleteFixtureRows(database, other.userId);
+    assert.equal(await database.prisma.accountErasureDelivery.count({ where: { eventId: other.eventId } }), 0);
+    assert.equal(await database.prisma.accountErasureEvent.count({ where: { subjectId: other.userId } }), 0);
+    assert.equal(await database.prisma.user.count({ where: { id: other.userId } }), 0);
+    await assertImmutabilityEnabled(database);
+  } finally {
+    try { for (const f of fixtures) await deleteFixtureRows(database, f.userId); }
+    finally { await database.disconnect(); }
+  }
+});
+
+test("notice fixture cleanup failure rolls back rows and trigger suspension before retry", async () => {
+  const database = createDatabaseClient(databaseUrl!);
+  let fixture: Awaited<ReturnType<typeof seedCleanupFixture>> | undefined;
+  const name = `test_notice_cleanup_${randomUUID().replaceAll("-", "")}`;
+  try {
+    fixture = await seedCleanupFixture(database, new Date(Date.now() - 60_000));
+    const before = await database.prisma.accountErasureEvent.findUniqueOrThrow({ where: { id: fixture.eventId }, include: { delivery: true } });
+    // Identifiers and UUID below are generated test constants, never user input.
+    await database.prisma.$executeRawUnsafe(`CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic notice cleanup failure'; END $$`);
+    await database.prisma.$executeRawUnsafe(`CREATE TRIGGER ${name} BEFORE DELETE ON users FOR EACH ROW WHEN (OLD.id = '${fixture.userId}'::uuid) EXECUTE FUNCTION ${name}()`);
+    await assert.rejects(deleteFixtureRows(database, fixture.userId));
+    assert.deepEqual(await database.prisma.accountErasureEvent.findUniqueOrThrow({ where: { id: fixture.eventId }, include: { delivery: true } }), before);
+    assert.equal(await database.prisma.user.count({ where: { id: fixture.userId } }), 1);
+    await assertImmutabilityEnabled(database);
+  } finally {
+    try {
+      await database.prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON users`);
+      await database.prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`);
+      if (fixture) await deleteFixtureRows(database, fixture.userId);
+    } finally { await database.disconnect(); }
+  }
+});
