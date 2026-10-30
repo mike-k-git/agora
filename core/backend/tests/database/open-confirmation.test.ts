@@ -17,8 +17,8 @@ const url = process.env.TEST_DATABASE_URL;
 if (!url || !new URL(url).pathname.endsWith("_test")) throw new Error("Isolated test database required");
 const testUrl = url;
 const receipt = "ab".repeat(32), actor = { uid: 1000, gid: 1000 };
-async function fixture(callback: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>, installLatest=true) {
-  const f = await setup(installLatest);
+async function fixture(callback: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>, installLatest=true, closesInSeconds=2) {
+  const f = await setup(installLatest, closesInSeconds);
   try { await callback(f); } finally {
     try {
       if (installLatest) {
@@ -32,7 +32,7 @@ async function fixture(callback: (f: Awaited<ReturnType<typeof setup>>) => Promi
     }
   }
 }
-async function setup(installLatest=true) {
+async function setup(installLatest=true, closesInSeconds=2) {
   const adminUrl = new URL(testUrl); adminUrl.pathname = "/postgres";
   const admin = new Pool({ connectionString: adminUrl.toString() });
   const name = `confirmation_${randomUUID().replaceAll("-", "")}_test`;
@@ -55,13 +55,16 @@ async function setup(installLatest=true) {
   await database.prisma.unit.create({data:{id:unitId,organizationId,number:"1"}});
   await database.prisma.membership.create({data:{id:randomUUID(),organizationId,unitId,userId,type:"OWNER"}});
   await pool.query(`INSERT INTO motions(id,organization_id,status,vote_type,passing_threshold,quorum_threshold,opens_at,closes_at)
-     VALUES ($1,$2,'PUBLISHED','OWNER_VOTING',0.5,0.5,clock_timestamp()-interval '1 hour',clock_timestamp()+interval '2 seconds')`, [motionId,organizationId]);
+     VALUES ($1,$2,'PUBLISHED','OWNER_VOTING',0.5,0.5,clock_timestamp()-interval '1 hour',clock_timestamp()+$3*interval '1 second')`, [motionId,organizationId,closesInSeconds]);
   if (installLatest) await pool.query(await publicationCandidateSql());
   const delivery = createMotionDeliveryRepository(database.prisma);
   const cancellation = createMotionCancellationRepository(database.prisma);
   const preparation = createMotionsRepository(database.prisma);
   const prepare = async () => {
-    await preparation.freezeRosterAndEnqueueOpen({ motionId, frozenAt: new Date() });
+    // The explicit freeze API also schedules nextAttemptAt at frozenAt. Sample
+    // the DB clock so host/VM skew cannot make the fixture's new job not yet due.
+    const frozenAt=(await pool.query("SELECT date_trunc('milliseconds',clock_timestamp()) AS frozen_at")).rows[0].frozen_at as Date;
+    await preparation.freezeRosterAndEnqueueOpen({ motionId, frozenAt });
     return (await database.prisma.motionCommand.findFirstOrThrow({ where: { motionId, type: "OPEN" } })).id;
   };
   // Publication makes the stored deadline immutable. Cross the real DB clock,
@@ -145,6 +148,26 @@ test("E3: timely acceptance followed by post-close commit retains normal-close c
     assert.equal((await f.database.prisma.motionCommand.findUniqueOrThrow({where:{id}})).firstConfirmationTimely,true);
     assert.equal(await f.database.prisma.motionStatusTransition.count(),1);
   });
+});
+
+for (const prepared of [false,true]) test(`operator cancel before close is refused (${prepared?"prepared OPEN":"jobless"})`,async()=>{
+  await fixture(async f=>{
+    if(prepared) await f.prepare();
+    const state=async()=> (await f.pool.query(`SELECT
+      (SELECT to_jsonb(m) FROM motions m WHERE id=$1) AS motion,
+      (SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM motion_commands c WHERE motion_id=$1) AS commands,
+      (SELECT jsonb_agg(to_jsonb(j) ORDER BY id) FROM motion_status_transitions j WHERE motion_id=$1) AS journal,
+      (SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM motion_cancellation_requests r WHERE motion_id=$1) AS intent`,[f.motionId])).rows[0];
+    const before=await state(), request=await f.request();
+    assert.equal((await f.cancellation.inspect(f.motionId)).expired,false);
+    await assert.rejects(f.cancellation.cancel(request,actor),{code:"state_changed"});
+    assert.equal(await f.database.prisma.motionCancellationRequest.count(),0);
+    assert.equal((await f.database.prisma.motion.findUniqueOrThrow({where:{id:f.motionId}})).status,"PUBLISHED");
+    assert.deepEqual(await state(),before,"refusal preserves motion, command, journal and stop-intent evidence");
+    assert.equal((await f.pool.query("SELECT clock_timestamp()<closes_at AS before_close FROM motions WHERE id=$1",[f.motionId])).rows[0].before_close,true);
+  // Give these refusal-only cases headroom without changing an already-published
+  // schedule or weakening guards. Other historical deadline fixtures stay at 2s.
+  },true,60);
 });
 
 test("E9: jobless expired motion cancels locally, journals NULL actor, keeps admin metadata NULL",async()=>{
