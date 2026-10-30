@@ -141,6 +141,11 @@ with "CORE_TEST_DB_PASSWORD is empty or missing in .env.dev", then, after
 set), `make vault-reset` and `make vault-init`, once. The databases keep their data:
 their passwords come from `.env.dev` again.
 
+A dev Vault from before the token secrets and the wallet key moved to Vault
+has no AppRole for `anvil-deployer`; `make dev` then stops with "Could not
+read the role_id of anvil-deployer". Run `make vault-reset` and
+`make vault-init`, once; every value comes from `.env.dev` again.
+
 The key file lies beside the Vault data, on the same disk. A key beside the
 data is acceptable only in dev. The `vault-unseal` service reads the key file
 and unseals Vault on every `make dev`.
@@ -161,6 +166,51 @@ key. That prompt shows that the operator stored the key. It then generates the
 services' secrets inside Vault: they are never in `.env.prod`. `make prod`
 asks for the key, then for the operator password, on every start.
 `make vault-unseal-prod` asks for the key again after a Vault restart.
+
+Two values cannot be generated: the anchor wallet key, and `SMTP_PASSWORD`
+when `SMTP_USER` is set in `.env.prod`. While Vault has no value for them,
+`make vault-init-prod` and `make prod` ask for both at once: paste
+`NAME=value` lines (hidden), then an empty line, for example
+
+```text
+ANCHOR_WALLET_PRIVATE_KEY=0x<64 hex digits>
+SMTP_PASSWORD=<the SMTP server's password>
+```
+
+A name that is not asked stops it, and nothing is stored. Without a terminal
+(CI) the variables of the same names are read instead. Once stored, they are
+not asked again. Their lines in `.env.prod`, and those of the other secrets,
+are not used; `make prod` says so.
+
+The three signing key pairs are generated inside Vault too. Their public
+halves, which VMS reads, are written to `infra/keys/prod/` (git-ignored; dev
+uses `infra/keys/`). On every start each file is checked against its private
+key in Vault. A missing file is written again from Vault. A file that does not
+match stops the start, and nothing is changed. A file left from a Vault that
+is gone (new or reset Vault) also stops it: the lost private key cannot be
+rebuilt, so move the folder aside (`mv infra/keys/prod infra/keys/prod.old`)
+and run `make prod` again: it makes new pairs, and writes the public file of
+any key Vault still has from Vault.
+
+#### Rotating a value
+
+`make vault-rotate-prod NAME=<variable>` replaces one value in Vault and
+recreates the containers that read it:
+
+| NAME | New value | Restarted |
+|---|---|---|
+| `JWT_SECRET` | generated; every frontend session ends | core-frontend |
+| `CORE_ACCESS_TOKEN_SECRET` | generated; every access token ends | core-backend |
+| `SMTP_PASSWORD` | asked, as above | core-backend |
+| `VMS_USER_PRIVATE_KEY_BASE64`, `VMS_SERVICE_PRIVATE_KEY_BASE64`, `VMS_ERASURE_PRIVATE_KEY_BASE64` | a new pair; the public file is replaced | core-backend, vms |
+
+It refuses two kinds of value. `ANCHOR_WALLET_PRIVATE_KEY`: the anchor
+contract accepts writes only from the wallet that deployed it
+(`infra/anvil/src/Anchors.sol`), so a new key needs a new contract first
+(new `ANCHOR_CONTRACT_ADDRESS` and `ANCHOR_DEPLOY_BLOCK` in `.env.prod`), then
+the new key in Vault. The database passwords: the database must be changed at
+the same time (`ALTER USER ... PASSWORD`), or every login fails. Neither is
+automated.
 
 Prod keeps its data in volumes of its own: `vault-prod-data`,
 `core-db-prod-data`, `vms-db-prod-data` and `es-prod-data`. Nothing written
@@ -194,13 +244,17 @@ databases.
 
 ### Secrets delivered by Vault
 
-Today Vault delivers the database passwords: VMS's to `vms-db`, `vms-migrate`
-and `vms`; Core's to `core-db`, `core-migrate`, `core-backend`, and in dev to
-`core-seed-dev` and to the database of `make test-core-db` (`core-test-db`,
-`core-db-test`). The agents build the database URLs. The other secrets
-(signing keys, `SMTP_PASSWORD`, `JWT_SECRET`, `DEV_SUPERUSER_PASSWORD`, the
-anchor wallet key) still come from `.env.dev` / `.env.prod` through Compose
-until their own step of #108.
+Vault delivers every secret, and no Compose file holds one:
+
+- the database passwords: VMS's to `vms-db`, `vms-migrate` and `vms`; Core's
+  to `core-db`, `core-migrate`, `core-backend`, and in dev to `core-seed-dev`
+  and to the database of `make test-core-db` (`core-test-db`, `core-db-test`).
+  The agents build the database URLs;
+- to `core-backend`: `CORE_ACCESS_TOKEN_SECRET`, the three signing keys
+  (`VMS_*_PRIVATE_KEY_BASE64`) and `SMTP_PASSWORD`;
+- to `core-frontend`: `JWT_SECRET`;
+- to `vms`, and in dev to `anvil-deployer`: `ANCHOR_WALLET_PRIVATE_KEY`;
+- in dev to `core-seed-dev`: `DEV_SUPERUSER_PASSWORD`.
 
 On every start (`make dev`, `make dev-detach`, `make dev-vms`, `make prod`,
 `make prod-vms`, `make migrate-vms`, `make migrate-check-vms`,
@@ -208,23 +262,30 @@ On every start (`make dev`, `make dev-detach`, `make dev-vms`, `make prod`,
 
 1. The images are built.
 2. `infra/vault/operator.sh` logs in as the operator and writes the secrets
-   to `secret/<service>/db`. Dev takes them from `.env.dev` (`make init`
-   generates them); prod generates them inside Vault. A value already in
-   Vault is never changed; a different one stops the start with an error.
+   to `secret/<service>/db` (database passwords) and `secret/<service>/app`
+   (the others). Dev takes them from `.env.dev` (`make init` generates the
+   passwords and keys). Prod generates them inside Vault, or asks for the two
+   it cannot generate (see Prod). A database password already in Vault is
+   never changed; a different one stops the start with an error. In dev the
+   other values follow `.env.dev`; in prod a value in Vault is kept.
 3. It issues each service's agent a role_id and a fresh secret_id under
    `infra/vault/run/<service>/` (git-ignored, owner-only). A secret_id logs
    in once, within 10 minutes.
 4. The agent `<service>-vault` logs in with that service's own AppRole and
    renders `/run/vault/env` into a tmpfs volume that only it and its service
    mount. Its policy reads `secret/<service>/*` and nothing else.
-5. The service starts through `infra/vault/with-secrets.sh`, which loads that
+5. The agents and their services are recreated, so each one renders and
+   reads the current template and values (`make dev` recreates everything).
+6. The service starts through `infra/vault/with-secrets.sh`, which loads that
    file. The values are in no Compose file and in no `docker inspect` output.
-   `core-backend`'s agent hands the file to uid 100, the user of the prod
-   image (pinned in `core/backend/Dockerfile.prod`).
+   The file belongs to the user of the service's image: uid 100 for
+   `core-backend` (pinned in `core/backend/Dockerfile.prod`), uid 1001 for
+   `core-frontend` (`core/frontend/Dockerfile.prod`), uid 1000 for
+   `anvil-deployer` (the Foundry image).
 
-A command started with `docker compose exec` skips the wrapper and has no
-database URL: put `sh /usr/local/bin/with-secrets.sh` in front of it, as
-`make test-core`, `make shell-core` and `make superuser-create` do.
+A command started with `docker compose exec` skips the wrapper and has none
+of the service's secrets: put `sh /usr/local/bin/with-secrets.sh` in front of
+it, as `make test-core`, `make shell-core` and `make superuser-create` do.
 
 A crashed agent cannot log in again with its spent secret_id: run the same
 `make` target again. A service that restarts while its agent runs reads the
@@ -264,7 +325,7 @@ In Kibana the same audit lines are under the container `agora-vault-1`.
 | Core DB | localhost:5434 | PostgreSQL (Core) |
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
 | Blockchain | localhost:8545 | Local Anvil node (dev only) |
-| Vault | not published | Secret store, with one AppRole for each service; delivers the VMS and Core database passwords |
+| Vault | not published | Secret store, with one AppRole for each service; delivers every secret (database passwords, token and signing keys, SMTP password, wallet key) |
 
 Every dev port binds to `127.0.0.1`.
 
@@ -293,8 +354,8 @@ broad service capability.
 
 `CORE_ACCESS_TOKEN_SECRET` must be base64 that decodes to at least 32 random
 bytes; weak and placeholder values fail startup. The value in `.env.example`
-is development-only; generate a distinct production value with
-`openssl rand -base64 32`. This secret belongs only to Core and must not reuse
+is development-only; prod generates its own inside Vault (`make prod`).
+This secret belongs only to Core and must not reuse
 the frontend `JWT_SECRET` or any VMS key.
 
 ---

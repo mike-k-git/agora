@@ -35,7 +35,6 @@ services:
     entrypoint: ["sh", "/usr/local/bin/with-secrets.sh"]
     environment:
       - SUPERUSER_BOOTSTRAP_ID=${SUPERUSER_BOOTSTRAP_ID:-}
-      - DEV_SUPERUSER_PASSWORD=${DEV_SUPERUSER_PASSWORD:-}
     command: ["sh", "-c", "pnpm prisma:generate && pnpm seed:dev-superuser"]
     volumes:
       - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
@@ -80,6 +79,7 @@ services:
   core-frontend:
     build:
       dockerfile: Dockerfile.dev
+    command: ["npm", "run", "dev"]
     volumes:
       - ./core/frontend:/app
       - /app/node_modules
@@ -140,19 +140,49 @@ services:
       context: ./infra/anvil
       dockerfile: Dockerfile.deploy
     working_dir: /anvil
-    entrypoint: ["forge"]
+    # forge takes the key only on its command line (no variable for it); the
+    # dev key is Anvil's public account 0, read from Vault like every secret
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh"]
     command:
-      - create
-      - "src/Anchors.sol:Anchors"
-      - --rpc-url
-      - http://anvil:8545
-      - --private-key
-      - "${ANCHOR_WALLET_PRIVATE_KEY}"
-      - --broadcast
+      - sh
+      - -c
+      - exec forge create src/Anchors.sol:Anchors --rpc-url http://anvil:8545 --private-key "$$ANCHOR_WALLET_PRIVATE_KEY" --broadcast
+    volumes:
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - anvil-deployer-secrets:/run/vault:ro
     depends_on:
+      anvil-deployer-vault:
+        condition: service_healthy
       anvil:
         condition: service_healthy
     restart: no
+
+  # Its Vault agent renders for uid 1000, the Foundry image's user `foundry`
+  anvil-deployer-vault:
+    logging:
+      driver: json-file
+    image: hashicorp/vault:2.1.1
+    user: "0"
+    entrypoint: ["vault"]
+    command: ["agent", "-config=/vault/agent/agent.hcl"]
+    volumes:
+      - ./infra/vault/agents/agent-anvil-deployer.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/anvil-deployer.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/anvil-deployer
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - anvil-deployer-secrets:/run/vault
+    depends_on:
+      vault:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "test", "-s", "/run/vault/env"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
 
   anvil-test:
     # Filebeat reads the files of this driver (see docker-compose.base.yml)
@@ -211,3 +241,5 @@ volumes:
   # In memory only, like the agents' volumes in docker-compose.base.yml
   core-seed-dev-secrets:
     driver_opts: { type: tmpfs, device: tmpfs, o: "mode=0700" }
+  anvil-deployer-secrets:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "mode=0700,uid=1000,gid=1000" }

@@ -1,3 +1,6 @@
 {{ with secret "secret/data/core-seed-dev/db" -}}
 DATABASE_URL=postgresql://{{ env "CORE_DB_USER" }}:{{ .Data.data.owner_password }}@core-db:5432/{{ env "CORE_DB_NAME" }}
 {{ end -}}
+{{ with secret "secret/data/core-seed-dev/app" -}}
+DEV_SUPERUSER_PASSWORD='{{ .Data.data.superuser_password | replaceAll "'" "'\\''" }}'
+{{ end -}}

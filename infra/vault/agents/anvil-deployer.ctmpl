@@ -1,0 +1,3 @@
+{{ with secret "secret/data/anvil-deployer/app" -}}
+ANCHOR_WALLET_PRIVATE_KEY='{{ .Data.data.anchor_wallet_key | replaceAll "'" "'\\''" }}'
+{{ end -}}

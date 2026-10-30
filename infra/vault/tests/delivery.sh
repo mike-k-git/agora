@@ -1,14 +1,17 @@
 #!/bin/sh
-# Checks, on the running dev stack, that the VMS and Core database passwords
-# reach their containers from Vault and from nowhere else. Run with
-# `make test-vault` after `make dev-detach`.
+# Checks, on the running dev stack, that the secrets (database passwords,
+# token and signing keys, the wallet key) reach their containers from Vault
+# and from nowhere else. Run with `make test-vault` after `make dev-detach`.
 #
-#   1. no database password or URL in the containers' configuration, and the
-#      same check does flag a container that gets one
-#   2. vms answers /health (SELECT 1 as the app user) and core-backend /ready
-#      (a query on Core's database)
+#   1. no secret in the containers' configuration, and the same check does
+#      flag a container that gets one
+#   2. vms answers /health (SELECT 1 as the app user), core-backend /ready
+#      (a query on Core's database), core-frontend /login; the running
+#      processes hold the values Vault rendered
 #   3. the rendered file is in memory (tmpfs), and each container mounts only
-#      its own; core-backend's belongs to uid 100, the prod image's user
+#      its own; core-backend's belongs to uid 100, core-frontend's to uid 1001
+#      (the prod images' users), anvil-deployer's to uid 1000; another uid is
+#      refused
 #   4. a secret_id logs in once; the token reads its own service's secret and
 #      is refused another service's
 #   5. Vault's audit log records this run's read, and never a value
@@ -19,9 +22,9 @@ PROJECT=${COMPOSE_PROJECT_NAME:-agora}
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 VAULT="$PROJECT-vault-1"
 PW_FILE=${OPERATOR_PW_FILE:-infra/vault/operator.pw}
-SERVICES="vms-db vms-migrate vms core-db core-migrate core-backend core-seed-dev"
+SERVICES="vms-db vms-migrate vms core-db core-migrate core-backend core-frontend core-seed-dev anvil-deployer"
 # Containers that ran once and stopped: their agent's mount is checked instead
-ONE_SHOT="vms-migrate core-migrate core-seed-dev"
+ONE_SHOT="vms-migrate core-migrate core-seed-dev anvil-deployer"
 fails=0
 
 pass() { printf 'PASS  %s\n' "$1"; }
@@ -44,11 +47,11 @@ done
 [ -s "$PW_FILE" ] || die "$PW_FILE is missing: run 'make vault-init'."
 
 # secret_env <container>: the names of configured variables that hold a
-# database password or URL. Other secrets (SMTP_PASSWORD, the signing keys,
-# DEV_SUPERUSER_PASSWORD) move to Vault in later steps of #108.
+# secret
+SECRET_NAMES='DB_PASSWORD|POSTGRES_PASSWORD|DATABASE_URL|PRIVATE_KEY|ACCESS_TOKEN_SECRET|JWT_SECRET|SMTP_PASSWORD|SUPERUSER_PASSWORD'
 secret_env() {
   docker inspect "$1" --format '{{range .Config.Env}}{{println .}}{{end}}' \
-    | cut -d= -f1 | grep -E 'DB_PASSWORD|POSTGRES_PASSWORD|DATABASE_URL'
+    | cut -d= -f1 | grep -E "$SECRET_NAMES"
 }
 
 # 1. configuration
@@ -58,18 +61,22 @@ for s in $SERVICES; do
   else
     rc=$?
     [ "$rc" -eq 1 ] || die "grep failed ($rc) on the configuration of $s"
-    pass "$s has no database password or URL in its configuration"
+    pass "$s has no secret in its configuration"
   fi
 done
 # Guard against a check that can never fail: a container created (never
-# started) with a database URL in its configuration
+# started) with one secret of each kind in its configuration
+PROBE_NAMES="DATABASE_URL VMS_SERVICE_PRIVATE_KEY_BASE64 ANCHOR_WALLET_PRIVATE_KEY CORE_ACCESS_TOKEN_SECRET JWT_SECRET SMTP_PASSWORD DEV_SUPERUSER_PASSWORD"
 probe="$PROJECT-delivery-probe-$$"
-docker create --name "$probe" -e DATABASE_URL=postgresql://probe hashicorp/vault:2.1.1 >/dev/null \
+set --
+for n in $PROBE_NAMES; do set -- "$@" -e "$n=probe"; done
+docker create --name "$probe" "$@" hashicorp/vault:2.1.1 >/dev/null \
   || die "could not create the probe container $probe"
-if secret_env "$probe" >/dev/null; then
-  pass "the same check flags a container configured with DATABASE_URL"
+flagged=$(secret_env "$probe" | count -x -E "$(echo "$PROBE_NAMES" | tr ' ' '|')")
+if [ "$flagged" = 7 ]; then
+  pass "the same check flags each of the 7 secrets in a probe container"
 else
-  bad "the configuration check found nothing in a container configured with DATABASE_URL: it proves nothing"
+  bad "the configuration check flagged $flagged of the 7 secrets in a probe container: it proves nothing for the others"
 fi
 docker rm "$probe" >/dev/null || die "could not remove the probe container $probe"
 
@@ -89,6 +96,28 @@ if ready=$(docker exec "$PROJECT-core-backend-1" node -e \
 else
   bad "core-backend /ready failed: $ready"
 fi
+if login=$(docker exec "$PROJECT-core-frontend-1" node -e \
+  "fetch('http://127.0.0.1:3000/login').then(r => { console.log(r.status); if (!r.ok) process.exit(1) }).catch(e => { console.log(String(e)); process.exit(1) })" 2>&1); then
+  pass "core-frontend serves /login"
+else
+  bad "core-frontend /login failed: $login"
+fi
+# in_process <service> <variable>: the variable is in the environment of the
+# container's main process (the wrapper ran and exec'd it) and equals the
+# rendered file's
+in_process() {
+  running=$(docker exec "$PROJECT-$1-1" sh -c "tr '\\0' '\\n' </proc/1/environ" | grep "^$2=" | cut -d= -f2-) || running=
+  rendered=$(docker exec "$PROJECT-$1-1" sh -c ". /run/vault/env && printf '%s' \"\$$2\"") || rendered=
+  if [ -n "$running" ] && [ "$running" = "$rendered" ]; then
+    pass "$1's process holds $2 from its rendered file"
+  else
+    bad "$1's process does not hold $2 from its rendered file"
+  fi
+}
+in_process core-backend CORE_ACCESS_TOKEN_SECRET
+in_process core-backend VMS_SERVICE_PRIVATE_KEY_BASE64
+in_process core-frontend JWT_SECRET
+in_process vms ANCHOR_WALLET_PRIVATE_KEY
 
 # 3. in memory, one volume per container
 for s in $SERVICES; do
@@ -106,13 +135,30 @@ for s in $SERVICES; do
     bad "$s mounts $mounts secrets volumes"
   fi
 done
-owner=$(docker exec "$PROJECT-core-backend-vault-1" stat -c '%u:%g %a' /run/vault/env) \
-  || die "could not read the owner of core-backend's rendered file"
-if [ "$owner" = "100:101 600" ]; then
-  pass "core-backend's rendered file belongs to uid 100 / gid 101, mode 600"
-else
-  bad "core-backend's rendered file is $owner, expected 100:101 600"
-fi
+# owned <service> <uid:gid> <another uid>: the rendered file's owner, read by
+# that uid and refused to another
+owned() {
+  owner=$(docker exec "$PROJECT-$1-vault-1" stat -c '%u:%g %a' /run/vault/env) \
+    || die "could not read the owner of $1's rendered file"
+  if [ "$owner" = "$2 600" ]; then
+    pass "$1's rendered file belongs to $2, mode 600"
+  else
+    bad "$1's rendered file is $owner, expected $2 600"
+  fi
+  if docker exec -u "$2" "$PROJECT-$1-vault-1" test -r /run/vault/env; then
+    pass "uid ${2%%:*} reads $1's rendered file"
+  else
+    bad "uid ${2%%:*} cannot read $1's rendered file"
+  fi
+  if docker exec -u "$3" "$PROJECT-$1-vault-1" test -r /run/vault/env; then
+    bad "uid $3 reads $1's rendered file"
+  else
+    pass "uid $3 is refused $1's rendered file"
+  fi
+}
+owned core-backend 100:101 1001
+owned core-frontend 1001:1001 100
+owned anvil-deployer 1000:1000 100
 
 # 4. a secret_id logs in once, and its token reads only its own service
 VAULT_TOKEN=$(printf '%s' "$(cat "$PW_FILE")" \
@@ -120,7 +166,7 @@ VAULT_TOKEN=$(printf '%s' "$(cat "$PW_FILE")" \
   || die "the operator login was refused"
 export VAULT_TOKEN
 trap 'docker exec -e VAULT_TOKEN "$VAULT" vault token revoke -self >/dev/null 2>&1 || true' EXIT
-# scoped <service> <secret path of another service>
+# scoped <service> <its own secret path> <secret path of another service>
 scoped() {
   role_id=$(docker exec -e VAULT_TOKEN "$VAULT" vault read -field=role_id "auth/approle/role/$1/role-id") \
     || die "could not read the role_id of $1"
@@ -136,17 +182,17 @@ scoped() {
         *) bad "second $1 login failed for another reason: $second" ;;
       esac
     fi
-    if VAULT_TOKEN=$token docker exec -e VAULT_TOKEN "$VAULT" vault kv get -mount=secret "$1/db" >/dev/null 2>&1; then
-      pass "the $1 token reads secret/$1/db"
+    if VAULT_TOKEN=$token docker exec -e VAULT_TOKEN "$VAULT" vault kv get -mount=secret "$2" >/dev/null 2>&1; then
+      pass "the $1 token reads secret/$2"
     else
-      bad "the $1 token cannot read its own secret/$1/db"
+      bad "the $1 token cannot read its own secret/$2"
     fi
-    if denied=$(VAULT_TOKEN=$token docker exec -e VAULT_TOKEN "$VAULT" vault kv get -mount=secret "$2" 2>&1); then
-      bad "the $1 token read secret/$2"
+    if denied=$(VAULT_TOKEN=$token docker exec -e VAULT_TOKEN "$VAULT" vault kv get -mount=secret "$3" 2>&1); then
+      bad "the $1 token read secret/$3"
     else
       case $denied in
-        *"permission denied"*) pass "the $1 token is refused secret/$2 (permission denied)" ;;
-        *) bad "reading secret/$2 failed for another reason: $denied" ;;
+        *"permission denied"*) pass "the $1 token is refused secret/$3 (permission denied)" ;;
+        *) bad "reading secret/$3 failed for another reason: $denied" ;;
       esac
     fi
     VAULT_TOKEN=$token docker exec -e VAULT_TOKEN "$VAULT" vault token revoke -self >/dev/null 2>&1 || true
@@ -158,8 +204,10 @@ login() {
   printf '%s' "$secret_id" | docker exec -i "$VAULT" vault write -field=token auth/approle/login \
     role_id="$role_id" secret_id=- 2>&1
 }
-scoped vms vms-db/db
-scoped core-backend vms/db
+scoped vms vms/db vms-db/db
+scoped vms vms/app core-backend/app
+scoped core-backend core-backend/app vms/app
+scoped core-frontend core-frontend/app core-backend/app
 
 # 5. the audit log (Vault's stdout, shipped to Elasticsearch by Filebeat)
 APP=$(docker exec -e VAULT_TOKEN "$VAULT" vault kv get -mount=secret -field=app_password vms/db)
