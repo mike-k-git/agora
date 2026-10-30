@@ -8,8 +8,8 @@ prove every case. The Core consumer tests read the same files.
 
 ## Layout
 
-Each operation has its own directory. `tokens/` contains the token templates
-and is not an operation.
+Each operation has its own directory. `tokens/` contains the token templates, and `vectors/`
+contains the byte vectors. Neither directory is an operation.
 
 ```text
 0.5.0/
@@ -43,6 +43,9 @@ and is not an operation.
     service.json            # the service token template
     erasure.json            # the erasure token template
     user.json               # the user token template
+  vectors/
+    leaf_vectors.json       # leaves, nodes, roots and inclusion paths
+    digest_vectors.json     # digests, the signature and the rejected decimals
 ```
 
 ## Case files
@@ -238,10 +241,46 @@ Both sides take `iat` and `exp` from one `now`, rounded down to whole Unix secon
 signer shortens `exp` when the close of the motion is less than 330 s away. The fixtures do not
 cover a shortened `exp`. #161 tests the tokens of the last 30 s before the close in VMS.
 
+## Byte vectors
+
+`vectors/` holds byte vectors for the hashes and the signature that VMS computes. A Core verifier
+checks its own code against them. Each row holds the inputs, the expected value and an `oracle`.
+
+An oracle is a bash command. It computes the expected value without the VMS code. It needs `bash`,
+`xxd`, `sha256sum`, `grep` and `cast` 1.8.1 from Foundry. The VMS dev image holds every tool, and
+`make test-vms` runs every oracle. A row of `roster_digest` or `decision_digest` also holds `cast`,
+a second command that builds the same words with `cast abi-encode`.
+
+| Key | Expected value | Description in `vms/API.md` |
+| --- | --- | --- |
+| `commitment` | `expected_hex` | the `salt` of the receipt route. `API.md` does not give the construction, so the oracle shows it |
+| `ballot_leaf` | `expected_hex` | the receipt route. `API.md` does not give the construction, so the oracle shows it |
+| `node`, `merkle_root` | `expected_hex` | recipe 3, the fold of the leaves |
+| `roster_leaf`, `policy_leaf` | `expected_hex` | recipe 3, the two kinds of leaf |
+| `verify_inclusion` | `root_hex` | the `merkle_path` of the receipt route. The fold follows recipe 3 |
+| `roster_digest` | `expected_hex` | recipe 3, last paragraph, with the encoding of recipe 1 |
+| `decision_digest` | `expected_hex` | recipe 1 |
+| `signature` | `signature_hex` and `signer` | recipe 1, the signature check |
+| `rejected_decimal` | exit status 1 | recipe 1, the three rules of the decimal |
+
+**Warning:** the `private_key` of `signature[0]` is the key of anvil account 0, and that key is
+public. Never use it on Fuji or on another public chain.
+
+`signature_hex` holds 130 lowercase hex characters without a `0x` prefix: `r`, `s` and then `v`.
+`v` is 27 or 28. `signer` holds the EIP-55 form, so compare an address without case. Verify a
+signature by recovery: recover the signer from `digest_hex` and `signature_hex`, and compare it
+with `signer`. Do not compare the signature bytes. Two libraries give the same bytes only when
+both use RFC 6979 nonces.
+
+A row of `rejected_decimal` holds a `value`, the `rule` of recipe 1 that rejects it, and an
+`oracle` that exits 1. A verifier rejects each value. Rule 2 does not have its own row, because
+`"250.00"` already fails rule 1. The rows are a minimum set.
+
 ## Version
 
 The directory name is the API version that VMS serves at `/openapi.json`. A VMS test compares the
-two. The VMS tests read only the directory of the served version.
+two. The VMS tests read only the directory of the served version. `vectors/` moves with the
+directory to a new version.
 
 ## Schemas
 
@@ -272,3 +311,11 @@ The schemas have three limits:
    directory. It gets a `request.json` only when its request has a body.
 2. For a new state, add a function to `STATES` in `vms/tests/contract/states.py`.
 3. Run `make test-vms`.
+
+## New vectors
+
+1. Compute the expected value with the oracle, not with the VMS code.
+2. Add the row to its key in `leaf_vectors.json` or `digest_vectors.json`. A new key also needs a
+   type in `vms/tests/vectors.py`. A key whose expected field is not `expected_hex` also needs an
+   entry in `PAIRS` of `vms/tests/test_vector_oracles.py`.
+3. Run `make test-vms`. It runs the oracle and the VMS test of the row.
