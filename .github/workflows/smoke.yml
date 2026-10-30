@@ -19,7 +19,7 @@ jobs:
           cp .env.example .env.dev
           # The same step as `make init-keys`: the three pairs under infra/keys
           # and their private halves in .env.dev, which `make dev` checks.
-          sh infra/keys/dev-keys.sh init
+          sh infra/keys/setup-env.sh init
           make certs
 
       - name: Free disk space for Elasticsearch

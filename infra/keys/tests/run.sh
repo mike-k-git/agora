@@ -1,13 +1,13 @@
 #!/bin/sh
 # Tests for the first-time setup and the checks run before every start:
-# infra/keys/dev-keys.sh (init, check, prod-id), infra/certs/check-certs.sh
+# infra/keys/setup-env.sh (init, check, prod-id), infra/certs/check-certs.sh
 # and the `make init-certs` and `make init-prod` steps. Each case runs in its own temporary folder; nothing
 # of the working copy is read or changed except the scripts under test.
 # Needs openssl, make and awk. Run with `make test-init`.
 set -eu
 
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-keys_script="$root/infra/keys/dev-keys.sh"
+keys_script="$root/infra/keys/setup-env.sh"
 certs_script="$root/infra/certs/check-certs.sh"
 work=$(mktemp -d "${TMPDIR:-/tmp}/agora-init-tests.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -351,7 +351,7 @@ expect_fail "dev init on a symbolic link" "is a symbolic link" keys init
 # make stops when .env.prod is missing
 new_case
 mkdir -p "$sb/infra/keys"
-cp "$keys_script" "$sb/infra/keys/dev-keys.sh"
+cp "$keys_script" "$sb/infra/keys/setup-env.sh"
 cp "$root/Makefile" "$sb/Makefile"
 cp "$root/.env.example" "$sb/.env.prod"
 ENV_FILE="$sb/.env.prod"

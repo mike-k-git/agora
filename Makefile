@@ -32,7 +32,7 @@ check_env = \
 # no `make dev` could start there. Parsing rejects what this guard is for --
 # an absent, empty, truncated or non-EC file.
 check_dev_keys = \
-	@ENV_FILE=$(ENV_DEV) sh infra/keys/dev-keys.sh check
+	@ENV_FILE=$(ENV_DEV) sh infra/keys/setup-env.sh check
 
 check_vault_key = \
 	@[ -f infra/vault/unseal.key ] && [ -s infra/vault/unseal.key ] \
@@ -108,7 +108,7 @@ init: init-keys init-certs vault-init
 init-keys:
 	$(call check_env,$(ENV_DEV))
 	@echo "\033[33m\n-- DEVELOPMENT SIGNING KEYS --\033[0m"
-	@ENV_FILE=$(ENV_DEV) sh infra/keys/dev-keys.sh init
+	@ENV_FILE=$(ENV_DEV) sh infra/keys/setup-env.sh init
 
 # Declared here, not in the list at the end: other branches add to that list.
 .PHONY: init-prod superuser-create
@@ -118,7 +118,7 @@ init-keys:
 init-prod:
 	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- PROD SUPERUSER ID --\033[0m"
-	@ENV_FILE=$(ENV_PROD) sh infra/keys/dev-keys.sh prod-id
+	@ENV_FILE=$(ENV_PROD) sh infra/keys/setup-env.sh prod-id
 
 init-certs:
 	@if [ ! -e infra/certs/cert.pem ] && [ ! -e infra/certs/key.pem ]; then \
