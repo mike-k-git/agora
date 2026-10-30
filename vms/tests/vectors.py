@@ -1,6 +1,7 @@
 import json
-from pathlib import Path
 from typing import TypedDict, cast
+
+from tests.contract.paths import FIXTURES
 
 
 class VectorsCommitment(TypedDict):
@@ -101,12 +102,14 @@ class DigestVectors(TypedDict):
     decision_digest: list[DigestVectorsDecision]
 
 
+VECTORS_DIR = FIXTURES / "vectors"
+
 VECTORS = cast(
     Vectors,
-    json.loads((Path(__file__).parent / "vectors/leaf_vectors.json").read_text()),
+    json.loads((VECTORS_DIR / "leaf_vectors.json").read_text()),
 )
 
 DIGEST_VECTORS = cast(
     DigestVectors,
-    json.loads((Path(__file__).parent / "vectors/digest_vectors.json").read_text()),
+    json.loads((VECTORS_DIR / "digest_vectors.json").read_text()),
 )
