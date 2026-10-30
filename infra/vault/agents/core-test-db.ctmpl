@@ -1,0 +1,3 @@
+{{ with secret "secret/data/core-test-db/db" -}}
+POSTGRES_PASSWORD={{ .Data.data.password }}
+{{ end -}}
