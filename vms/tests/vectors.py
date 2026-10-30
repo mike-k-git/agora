@@ -1,6 +1,7 @@
 import json
-from pathlib import Path
 from typing import TypedDict, cast
+
+from tests.contract.paths import FIXTURES
 
 
 class VectorsCommitment(TypedDict):
@@ -56,6 +57,7 @@ class VectorsVerifyInclusion(TypedDict):
     leaf_hex: str
     path: list[str]
     root_hex: str
+    oracle: str
 
 
 class Vectors(TypedDict):
@@ -96,17 +98,36 @@ class DigestVectorsDecision(TypedDict):
     oracle: str
 
 
+class DigestVectorsSignature(TypedDict):
+    digest_hex: str
+    private_key: str
+    signer: str
+    signature_hex: str
+    oracle: str
+    signer_oracle: str
+
+
+class DigestVectorsRejected(TypedDict):
+    value: str
+    rule: int
+    oracle: str
+
+
 class DigestVectors(TypedDict):
     roster_digest: list[DigestVectorsRoster]
     decision_digest: list[DigestVectorsDecision]
+    signature: list[DigestVectorsSignature]
+    rejected_decimal: list[DigestVectorsRejected]
 
+
+VECTORS_DIR = FIXTURES / "vectors"
 
 VECTORS = cast(
     Vectors,
-    json.loads((Path(__file__).parent / "vectors/leaf_vectors.json").read_text()),
+    json.loads((VECTORS_DIR / "leaf_vectors.json").read_text()),
 )
 
 DIGEST_VECTORS = cast(
     DigestVectors,
-    json.loads((Path(__file__).parent / "vectors/digest_vectors.json").read_text()),
+    json.loads((VECTORS_DIR / "digest_vectors.json").read_text()),
 )
