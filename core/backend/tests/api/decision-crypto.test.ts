@@ -27,7 +27,7 @@ test("decision crypto parses exact decimals through uint64 without floating poin
   assert.equal(scaledDecisionDecimal("2.5000"), 25000n);
   const encoded = encodeDecisionPreimage({ ...worked, tally_yes: "1844674407370955.1615" });
   assert.equal(Buffer.from(encoded.subarray(8 * 32, 9 * 32)).toString("hex"), "0".repeat(48) + "ff".repeat(8));
-  for (const value of ["1844674407370955.1616", "250.00", "2.50000", "2.500", "2e0", "-1.0000", "01.0000", " 1.0000", 2.5, "1".repeat(1000)]) {
+  for (const value of ["1844674407370955.1616", "250.00", "2.50000", "2.500", "2e0", "-1.0000", " 1.0000", 2.5, "1".repeat(1000)]) {
     assert.throws(() => scaledDecisionDecimal(value), InvalidDecisionEvidenceError);
   }
 });
@@ -67,4 +67,14 @@ test("decision roster root uses distinct frozen units, policy leaf, sorted bytes
   assert.equal(rebuildFrozenDecisionRosterRoot({ ...context, units: [...context.units].reverse() }), expected);
   assert.notEqual(rebuildFrozenDecisionRosterRoot({ ...context, threshold: "0.6000" }), expected);
   assert.throws(() => rebuildFrozenDecisionRosterRoot({ ...context, units: [context.units[0]!, context.units[0]!] }), InvalidDecisionEvidenceError);
+});
+
+test("decision decimal leading zeroes preserve numeric words and original roster preimages", () => {
+  assert.equal(scaledDecisionDecimal("0".repeat(40)+"1844674407370955.1615"), (1n<<64n)-1n);
+  assert.throws(()=>scaledDecisionDecimal("0001844674407370955.1616"), InvalidDecisionEvidenceError);
+  assert.equal(rebuildDecisionDigest({...worked,tally_yes:"02.5000"}),rebuildDecisionDigest({...worked,tally_yes:"2.5000"}));
+  const c=makeContext(); const root=rebuildFrozenDecisionRosterRoot(c);
+  c.units[0]!.weight="02.5000";
+  assert.notEqual(rebuildFrozenDecisionRosterRoot(c),root);
+  assert.throws(()=>rebuildDecisionDigest({...worked,threshold:"00.0000"}),InvalidDecisionEvidenceError);
 });

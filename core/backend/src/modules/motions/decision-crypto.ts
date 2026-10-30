@@ -9,8 +9,8 @@ export class InvalidDecisionEvidenceError extends Error {
 
 export const decisionHex = z.string().regex(/^[0-9a-f]{64}$/u);
 export const canonicalDecisionId = z.uuid().refine((id) => id === id.toLowerCase());
-export const decisionDecimal = z.string().max(21).regex(/^(?:0|[1-9][0-9]*)\.[0-9]{4}$/u);
-export const decisionRatio = z.string().regex(/^(?:0\.[0-9]{4}|1\.0000)$/u);
+export const decisionDecimal = z.string().regex(/^[0-9]+\.[0-9]{4}$/u);
+export const decisionRatio = z.string().regex(/^0*(?:0\.[0-9]{4}|1\.0000)$/u);
 
 export function scaledDecisionDecimal(input: unknown): bigint {
   const parsed = decisionDecimal.safeParse(input);
@@ -25,7 +25,7 @@ const fieldsSchema = z.strictObject({
   motion_id: canonicalDecisionId,
   signed_decision: z.strictObject({ preimage_version: z.literal(1) }),
   roster_root: decisionHex, sealed_root: decisionHex,
-  threshold: decisionRatio.refine((value) => value !== "0.0000"),
+  threshold: decisionRatio.refine((value) => /[1-9]/u.test(value)),
   quorum_basis: z.enum(["headcount", "weight"]), quorum_threshold: decisionRatio,
   tally_yes: decisionDecimal, tally_no: decisionDecimal,
   quorum_met: z.boolean(), outcome: z.enum(["passed", "failed", "no_quorum"]),
@@ -87,7 +87,7 @@ export interface FrozenDecisionRoster {
  */
 export function rebuildFrozenDecisionRosterRoot(context: FrozenDecisionRoster): string {
   if (!canonicalDecisionId.safeParse(context.motionId).success || context.quorumBasis !== "headcount"
-    || !decisionRatio.safeParse(context.threshold).success || context.threshold === "0.0000"
+    || !decisionRatio.safeParse(context.threshold).success || !/[1-9]/u.test(context.threshold)
     || !decisionRatio.safeParse(context.quorumThreshold).success || !Array.isArray(context.units)
     || context.units.length === 0 || context.units.length > 100_000) throw new InvalidDecisionEvidenceError();
   const seen = new Set<string>();

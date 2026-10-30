@@ -68,9 +68,10 @@ make migrate-check-vms
 ```
 
 This command runs against a second database, and never against the development one. It reads
-`CHECK_DATABASE_URL`, which comes from `VMS_CHECK_DATABASE_URL` in `.env.dev`. It refuses to run when
-that variable is unset. It refuses a database whose name does not end in `_check`. It refuses
-a value equal to `DATABASE_URL`.
+`CHECK_DATABASE_URL`, which the dev Vault agent of `vms-migrate` renders from the owner password in
+Vault (README.md, section "Secrets delivered by Vault"). It refuses to run when that variable is
+unset. It refuses a database whose name does not end in `_check`. It refuses a value equal to
+`DATABASE_URL`.
 
 The command then creates the database from `db-init/test-db.sql`. It runs `alembic downgrade base`,
 then `alembic upgrade head`, then `alembic check`. It seeds the result from `alembic/check_seed.sql`.
