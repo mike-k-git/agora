@@ -312,6 +312,7 @@ route is idempotent.
 | 409 | `no_roster_commitment` | the chain does not hold the roster anchor of an `open`, `sealing` or `sealed` motion, for example after a chain reset. A retry of `open` does not repair it, because `open` returns the stored hash and does not read the chain. Core handles it as `operator`, a correction to contract v2 ([#212 comment 6248507228](https://github.com/mike-k-git/agora/issues/212#issuecomment-6248507228)) |
 | 409 | `roster_diverged_from_anchor` | the roster rebuilt from the database does not hash to the on-chain anchor. This includes a change to `threshold`, `quorum_basis` or `quorum_threshold` after `open`, because the anchored tree commits to them. |
 | 500 | `roster_weights_disagree` | the stored roster rows for one unit carry different weights |
+| 500 | `ballot_weight_disagrees` | a live ballot holds a weight that the anchored roster does not hold for its unit, or a unit that the anchored roster does not hold |
 | 500 | `no_roster_row` | the chain holds an anchor but the database holds no `RosterCommitment` |
 | 500 | `stored_anchor_disagrees` | the stored `merkle_root` does not equal the on-chain anchor |
 | 500 | `decision does not exist for sealed motion` | the status is `sealed` and no `Decision` row exists |
@@ -321,6 +322,9 @@ route is idempotent.
 
 \* This error occurs before the anchor. The engine therefore leaves the motion unanchored, not
 half-committed.
+
+`seal` compares the roster and the live ballots before it writes `sealing`. A failed comparison
+leaves the status that `seal` read.
 
 This route also returns the [anchoring errors](#anchoring-errors).
 
@@ -411,6 +415,7 @@ Get the outcome. Send a service token. The route serves sealed motions only.
   "tally_no": "<decimal string, 4 dp>",
   "quorum_met": bool,
   "sealed_root": "<hex>",
+  "leaf_count": int,
   "anchored_tx": "<hex>",
   "sealed_at": "<ISO 8601 with offset>",
   "signed_decision": {
@@ -422,16 +427,15 @@ Get the outcome. Send a service token. The route serves sealed motions only.
   "threshold": "<decimal string, 4 dp>",
   "quorum_basis": "weight"|"headcount",
   "quorum_threshold": "<decimal string, 4 dp>"
-
 }
 ```
 
-`signed_decision` covers every field above except `anchored_tx` and `sealed_at`. A caller rebuilds
-the digest from ten of those fields, from `signed_decision.preimage_version`, and from the constant
-`kind`. Recipe 1 lists those twelve members. The caller then recovers the signer from
-`signed_decision.signature`. A signature therefore attests `outcome`, the two tallies and `quorum_met`,
-and a caller can check that signature. The same digest is the value anchored under `SEALED_ROOT`, so
-the chain holds it as well.
+`signed_decision` covers every field above except `anchored_tx`, `sealed_at` and `leaf_count`. A
+caller rebuilds the digest from ten of those fields, from `signed_decision.preimage_version`, and
+from the constant `kind`. Recipe 1 lists those twelve members. The caller then recovers the signer
+from `signed_decision.signature`. A signature therefore attests `outcome`, the two tallies and
+`quorum_met`, and a caller can check that signature. The same digest is the value anchored under
+`SEALED_ROOT`, so the chain holds it as well.
 
 This route does not prove that the tallies match the ballots. Such a proof needs the ballot set,
 and no public route publishes the ballot set. A caller learns that the engine committed to this
@@ -440,11 +444,17 @@ gives the proof for one ballot.
 
 The engine verifies the stored signature on every read of this route. It answers 500 rather than
 serve a decision that it cannot verify. It never signs at read time. The signature that it serves
-is the signature that it wrote at seal.
+is the signature that it wrote at seal. After the signature check, the engine also rebuilds the
+ballot root from the live ballots on every read. It returns 500 when the rebuilt root differs
+from `sealed_root`.
+
+`sealed_root` commits to the set of leaves, so it determines `leaf_count`. `leaf_count` equals the
+`leaf_count` of each receipt of the motion. It counts only ballot leaves: one for each unit with
+a live ballot. Co-owners count once, and a withdrawal does not count.
 
 **Errors:** 401; 404 `unknown motion`; 409 `motion is not sealed`; 500 `decision does not exist
 for sealed motion`; 500 `roster root does not exist for sealed motion`; 500 `could not verify
-decision digest signature`.
+decision digest signature`; 500 `rebuilt and provided root do not match`.
 
 ---
 
@@ -690,6 +700,7 @@ voted yes. The other unit holds `1.0000` and did not vote. `/tally` returns:
   "tally_no": "0.0000",
   "quorum_met": true,
   "sealed_root": "bc4d6d77e8d074e2b520f265add66726c4689ee35f2ef5e2fa00c6989f86e895",
+  "leaf_count": 1,
   "anchored_tx": "8c7ac4644620c8e4e88185a62b35a7642c02b80fa9e57a9fbf285a60e8160ddd",
   "sealed_at": "2026-09-09T22:52:54.729993Z",
   "signed_decision": {
@@ -883,6 +894,13 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Version history
 
+- **0.5.0** (amended by #256) – `seal` compares the weight of each live ballot with the anchored
+  roster before it writes `sealing`. `seal` gains `500 ballot_weight_disagrees`. A failed
+  comparison leaves the status that `seal` read. The paths do not change.
+- **0.5.0** (amended by #231) – `/tally` gains `leaf_count`, the number of units with a live
+  ballot. After the signature check, `/tally` rebuilds the ballot root on every read and
+  compares it with `sealed_root`. `/tally` gains `500 rebuilt and provided root do not match`.
+  The paths do not change.
 - **0.5.0** (amended by #155) – The engine sends each chain call once and ends it after 3 s.
   After an RPC failure of a chain read before or after the write, `open` returns the 503
   `anchoring did not complete`, and `seal` returns `chain_unavailable`. Before, both returned

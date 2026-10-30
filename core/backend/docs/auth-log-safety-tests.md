@@ -111,3 +111,23 @@ reviewers before rollout. Collector rules or dashboards relying on raw request
 URLs must not restore them to recover observability. Shared ingestion, WAF,
 frontend and real-data policy decisions under #171 remain separate gates.
 Publication does not establish deployment acceptance or approve real-data ingestion.
+## Worker tick follow-up — #171 / #222, 21 October
+
+The OPEN and account-erasure timer catch paths now call the existing
+`getSafeErrorMetadata`, not raw `error.name`. Messages/stack/cause/payload remain
+absent; arbitrary names/codes are discarded, getters are not invoked, and approved
+type/code diagnostics survive. No helper vocabulary or logging/pipeline policy
+change, delivery semantics, timeout, worker default or activation is introduced.
+
+`tests/api/worker-log-safety.test.ts` drives actual service `start()` failure
+callbacks, captures complete logger records and always stops the service/timeout.
+Ten cases cover custom names, name/code getters, known P1001, unknown codes and
+non-Error payloads across both workers. The corrected baseline run on main
+`1561650` fails eight intended assertions and passes two non-Error cases; the
+fixed tree passes all ten. An earlier fixture used an invalid 40s erasure-client
+timeout; it was corrected to 10s within the existing budget before the meaningful
+baseline run. No runtime timeout was relaxed.
+
+Fresh Node 24.18.0: both TypeScript checks, all 224 API/unit tests (no skips), build
+and Prisma validation pass. No DB, browser, pipeline/ELK or live provider test is
+claimed for this source-side follow-up; #171's wider logging policy remains open.

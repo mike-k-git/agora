@@ -1,0 +1,12 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "500-no-commitment",
+  "state": "opened_without_a_commitment",
+  "request": {
+    "method": "GET",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/roster",
+    "auth": "service"
+  },
+  "response": { "status": 500, "body": { "detail": "no commitment for a motion" } },
+  "core": "operator"
+}
