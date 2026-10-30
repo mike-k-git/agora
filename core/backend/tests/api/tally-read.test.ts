@@ -106,7 +106,7 @@ test("decimal weights remain strings; they are never summed or reinterpreted as 
   const result = parseVmsTallyRead(context, 200, body);
   assert.equal(result.kind, "parsed");
   if (result.kind === "parsed") assert.equal(result.tally.tally_yes, body.tally_yes);
-  for (const value of [1, "1", "1.0", "01.0000", "1e0", "-1.0000", "NaN", null, " 1.0000"]) {
+  for (const value of [1, "1", "1.0", "1e0", "-1.0000", "NaN", null, " 1.0000"]) {
     assert.deepEqual(parseVmsTallyRead(context, 200, { ...body, tally_yes: value }), invalid);
   }
 });
@@ -146,5 +146,21 @@ test("unknown lifecycle errors/statuses never yield a tally, replay instruction 
   for (const body of [null, [], "not JSON", { detail: "motion is not sealed", private: "secret" }]) {
     assert.deepEqual(parseVmsTallyRead(context, 409, body), invalid);
     assert.deepEqual(parseVmsTallyRead(context, 200, body), invalid);
+  }
+});
+
+// API 0.5.0 recipe 1 permits leading zeroes; retain the provider spelling.
+test("tally decimal strings accept leading zeroes without normalization", () => {
+  for (const change of [
+    { tally_yes: "02.5000", tally_no: "00.0000" },
+    { threshold: "00.5000", quorum_threshold: "01.0000" },
+  ]) {
+    const body = { ...providerBody(), ...change };
+    const result = parseVmsTallyRead(context, 200, body);
+    assert.equal(result.kind, "parsed");
+    if (result.kind === "parsed") assert.deepEqual(result.tally, body);
+  }
+  for (const threshold of ["00.0000", "01.0001", "02.0000"]) {
+    assert.deepEqual(parseVmsTallyRead(context, 200, { ...providerBody(), threshold }), invalid);
   }
 });

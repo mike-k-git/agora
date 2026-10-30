@@ -27,7 +27,8 @@ expect_id() {
       bad "$(basename "$2"): $1: got '$out', expected $3"
     fi
   else
-    bad "$(basename "$2"): $1: exit $?: $(cat "$work/err")"
+    rc=$?
+    bad "$(basename "$2"): $1: exit $rc: $(cat "$work/err")"
   fi
 }
 

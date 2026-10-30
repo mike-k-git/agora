@@ -733,6 +733,18 @@ async def sealing_after_a_failed_broadcast(ctx: Ctx) -> AsyncGenerator[None]:
         yield
 
 
+@asynccontextmanager
+async def ballot_weight_edited_after_cast(ctx: Ctx) -> AsyncGenerator[None]:
+    async with co_owner_voted_yes(ctx):
+        await _edit_one_row(
+            ctx,
+            update(BallotEvent)
+            .where(BallotEvent.motion_id == ctx.motion_id)
+            .values(weight=Decimal("2.0000")),
+        )
+        yield
+
+
 STATES = {
     "new_motion": new_motion,
     "opened_with_the_same_body": opened_with_the_same_body,
@@ -782,4 +794,5 @@ STATES = {
     "anchoring_with_an_unreadable_chain": anchoring_with_an_unreadable_chain,
     "sealing_after_a_failed_broadcast": sealing_after_a_failed_broadcast,
     "sealed_with_a_deleted_ballot": sealed_with_a_deleted_ballot,
+    "ballot_weight_edited_after_cast": ballot_weight_edited_after_cast,
 }
