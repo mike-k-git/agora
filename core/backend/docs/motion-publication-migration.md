@@ -85,7 +85,22 @@ of application startup, migration deployment, build or verification.
    explicitly repeat the reviewed `up`/deployment and verify backend health.
    Do not mark a partial migration applied, edit checksums/applied SQL, or remove
    `BEGIN`/`COMMIT` merely to improve error output. This note records Eduardo's
-   Linux/WSL2 evidence, not a new deployment-host or macOS rehearsal.
+    Linux/WSL2 evidence, not a new deployment-host or macOS rehearsal.
+   The composed #252 confirmation migration,
+   `20261022160000_open_confirmation_and_operator_cancel`, has the same failure
+   reporting/recovery boundary. Eduardo rehearsed it at `55bd266` with a held
+   `delivery_attempts` lock: the original `OPEN confirmation migration lock timeout`
+   is in the private `core-db` server log; Prisma's "current transaction is aborted"
+   is the follow-on error and can leave its ledger logs empty. Verify exact rollback,
+   release/fix the cause, then use the matching configured migration identity and
+   Compose files/project/environment to run `docker compose run --rm core-migrate
+   pnpm prisma migrate resolve --rolled-back
+   20261022160000_open_confirmation_and_operator_cancel`. Deliberately rerun the
+   reviewed deployment and verify all migrations, no drift and backend health.
+   A plain rerun before ledger resolution stops at `P3009`; Core stays down.
+   Resolve only the migration that actually failed, never mark it applied to bypass
+   the guard. This records his independent Linux/WSL2 rehearsal, not a new failure
+   rehearsal or authorization to deploy/reset the normal stack.
 5. Verify all migrations applied, exact schema/guards, installed-function parity,
    no drift, D11 and supported publication/replay/freeze behavior. Existing legacy
    rows keep their content/history and NULL completion links: no fabricated actor,
