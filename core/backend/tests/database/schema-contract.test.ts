@@ -88,7 +88,7 @@ const expectedColumnSpecs: Record<string, string> = {
   motion_decision_aggregates:
     "motion_id:uuid seal_command_id:uuid outcome:varchar tally_yes:text tally_no:text quorum_met:bool " +
     "sealed_root:varchar anchored_tx:varchar sealed_at:text decision_digest:varchar signature:varchar preimage_version:int2 " +
-    "roster_root:varchar passing_threshold:varchar quorum_basis:quorum_basis quorum_threshold:varchar leaf_count:int8 " +
+    "roster_root:varchar passing_threshold:text quorum_basis:quorum_basis quorum_threshold:text leaf_count:int8 " +
     "chain_id:int4 contract_address:varchar writer_address:varchar block_tag:varchar block_number:varchar block_hash:varchar " +
     "block_timestamp:varchar verified_at:timestamptz",
   motion_roster_authorizations: "id:uuid roster_unit_id:uuid user_id:uuid",

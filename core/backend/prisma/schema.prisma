@@ -468,9 +468,9 @@ model MotionDecisionAggregate {
   signature         String   @db.VarChar(130)
   preimageVersion   Int      @map("preimage_version") @db.SmallInt
   rosterRoot        String   @map("roster_root") @db.VarChar(64)
-  passingThreshold  String   @map("passing_threshold") @db.VarChar(6)
+  passingThreshold  String   @map("passing_threshold") @db.Text
   quorumBasis       QuorumBasis @map("quorum_basis")
-  quorumThreshold   String   @map("quorum_threshold") @db.VarChar(6)
+  quorumThreshold   String   @map("quorum_threshold") @db.Text
   leafCount         BigInt   @map("leaf_count")
   chainId           Int      @map("chain_id")
   contractAddress   String   @map("contract_address") @db.VarChar(42)
