@@ -39,6 +39,9 @@ database IO. Current-token/wrong-generation and future-generation observations
 are refused without consuming an attempt. An expired/superseded dispatched sender
 may retain only its own observation; it cannot replace a newer command or receipt.
 Claimed-only history is never fabricated into unresolved/dispatched history.
+If stop evidence arrives after dispatch, acknowledgement retains only the attempt's
+delivered observation, not a canonical hash; later reconciliation must obtain the
+hash from VMS's SEAL replay (`200-replayed`), not from this refused completion.
 
 Exact completed replay is read-only. A different replay hash reports conflict;
 an owned pending command with retained conflicting receipt becomes blocked with

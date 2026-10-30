@@ -291,8 +291,8 @@ export function createSealDeliveryRepository(prisma: PrismaClient, options: {
         // failure occurred. Keep actual phase/permission, without fake observation.
         const applied = await tx.$executeRaw`
           WITH disposition AS MATERIALIZED (SELECT clock_timestamp() AS now)
-          UPDATE motion_commands SET last_error_code=${failure.errorCode},lease_token=NULL,lease_expires_at=NULL,
-            next_attempt_at=GREATEST(next_attempt_at,disposition.now+${retryGapSeconds}*interval '1 second')
+          UPDATE motion_commands SET status='blocked',completed_at=disposition.now,
+            last_error_code=${failure.errorCode},lease_token=NULL,lease_expires_at=NULL
           FROM disposition WHERE id=${claim.commandId}::uuid AND motion_id=${claim.motionId}::uuid
             AND type='seal' AND status='pending' AND provider_tx_hash IS NULL
             AND lease_token=${claim.leaseToken}::uuid AND attempt_count=${claim.attemptCount}
