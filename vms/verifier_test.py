@@ -18,9 +18,10 @@ from tests.vectors import (
     DIGEST_VECTORS,
     VECTORS,
     DigestVectorsDecision,
+    DigestVectorsRejected,
     VectorsVerifyInclusion,
 )
-from verifier import CHOICES, OUTCOMES, QUORUM_BASIS, fold_path, rebuild_digest
+from verifier import CHOICES, OUTCOMES, QUORUM_BASIS, fold_path, rebuild_digest, scaled
 
 
 @pytest.mark.parametrize("v", VECTORS["verify_inclusion"])
@@ -453,3 +454,19 @@ def test_quorum_basis_declaration_does_not_drift():
 
 def test_outcome_declaration_does_not_drift():
     assert OUTCOMES == {c.value for c in Outcome} == set(get_args(OutcomeResponseBody))
+
+
+REASONS = {1: "exactly 4 fractional digits", 3: r"exceeds 2\^64 limit"}
+
+
+@pytest.mark.parametrize(
+    "rejected_decimal",
+    DIGEST_VECTORS["rejected_decimal"],
+    ids=[
+        f"rejected_decimal[{i}]"
+        for i, _ in enumerate(DIGEST_VECTORS["rejected_decimal"])
+    ],
+)
+def test_the_verifier_rejects_the_vector(rejected_decimal: DigestVectorsRejected):
+    with pytest.raises(ValueError, match=REASONS[rejected_decimal["rule"]]):
+        _ = scaled(rejected_decimal["value"])

@@ -5,7 +5,7 @@ from subprocess import CompletedProcess
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from tests.vectors import VECTORS_DIR
+from tests.vectors import DIGEST_VECTORS, VECTORS_DIR, DigestVectorsRejected
 
 TOOLS = ("bash", "xxd", "sha256sum", "grep", "cast")
 
@@ -63,3 +63,28 @@ def test_the_oracle_gives_the_expected_value(command: str, expected: str):
     result = run(command)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == expected
+
+
+def test_every_accepted_vector_has_an_oracle():
+    missing = [
+        f"{key}[{i}]"
+        for keys in RAW.values()
+        for key, values in keys.items()
+        if key not in REJECTED
+        for i, value in enumerate(values)
+        if "oracle" not in value
+    ]
+    assert missing == []
+
+
+@pytest.mark.parametrize(
+    "rejected_decimal",
+    DIGEST_VECTORS["rejected_decimal"],
+    ids=[
+        f"rejected_decimal[{i}]"
+        for i, _ in enumerate(DIGEST_VECTORS["rejected_decimal"])
+    ],
+)
+def test_the_oracle_rejects_the_value(rejected_decimal: DigestVectorsRejected):
+    result = run(rejected_decimal["oracle"])
+    assert result.returncode == 1, result.stderr

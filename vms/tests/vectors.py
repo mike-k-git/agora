@@ -57,6 +57,7 @@ class VectorsVerifyInclusion(TypedDict):
     leaf_hex: str
     path: list[str]
     root_hex: str
+    oracle: str
 
 
 class Vectors(TypedDict):
@@ -97,9 +98,26 @@ class DigestVectorsDecision(TypedDict):
     oracle: str
 
 
+class DigestVectorsSignature(TypedDict):
+    digest_hex: str
+    private_key: str
+    signer: str
+    signature_hex: str
+    oracle: str
+    signer_oracle: str
+
+
+class DigestVectorsRejected(TypedDict):
+    value: str
+    rule: int
+    oracle: str
+
+
 class DigestVectors(TypedDict):
     roster_digest: list[DigestVectorsRoster]
     decision_digest: list[DigestVectorsDecision]
+    signature: list[DigestVectorsSignature]
+    rejected_decimal: list[DigestVectorsRejected]
 
 
 VECTORS_DIR = FIXTURES / "vectors"
