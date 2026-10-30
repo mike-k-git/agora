@@ -164,6 +164,46 @@ const environmentSchema = z
       .min(1)
       .max(86_400)
       .default(3_600),
+    // Mail (#183). The defaults reach Mailpit in the stack; real delivery
+    // needs its own host, TLS and login (#204).
+    SMTP_HOST: z.string().min(1).default("mailpit"),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65_535).default(1025),
+    SMTP_SECURE: booleanEnvironmentVariableSchema.optional(),
+    SMTP_USER: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    SMTP_PASSWORD: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    MAIL_FROM: z.string().min(1).default("Agora <no-reply@agora.localhost>"),
+    PUBLIC_APP_ORIGIN: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.url().optional(),
+    ),
+    MAIL_SEND_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(30_000)
+      .default(10_000),
+    MAIL_RETRY_DELAYS_MS: z
+      .string()
+      .default("2000,5000")
+      .transform((value) =>
+        value.trim() === ""
+          ? []
+          : value.split(",").map((part) => Number(part.trim())),
+      )
+      .pipe(z.array(z.number().int().min(0).max(60_000)).max(5)),
+    MAIL_ADDRESS_LIMIT: z.coerce.number().int().min(1).max(100).default(3),
+    MAIL_ADDRESS_WINDOW_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(60)
+      .max(86_400)
+      .default(900),
     SUPERUSER_USER_IDS: z
       .string()
       .optional()
@@ -220,6 +260,38 @@ const environmentSchema = z
       });
     }
 
+    if ((environment.SMTP_USER === undefined) !== (environment.SMTP_PASSWORD === undefined)) {
+      context.addIssue({
+        code: "custom",
+        path: ["SMTP_PASSWORD"],
+        message: "SMTP_USER and SMTP_PASSWORD are set together or not at all",
+      });
+    }
+
+    if (environment.PUBLIC_APP_ORIGIN !== undefined) {
+      const url = new URL(environment.PUBLIC_APP_ORIGIN);
+      if (url.origin !== environment.PUBLIC_APP_ORIGIN.replace(/\/$/u, "")) {
+        context.addIssue({
+          code: "custom",
+          path: ["PUBLIC_APP_ORIGIN"],
+          message: "must be an origin only (scheme, host, port), with no path or query",
+        });
+      }
+      if (environment.NODE_ENV === "production" && url.protocol !== "https:") {
+        context.addIssue({
+          code: "custom",
+          path: ["PUBLIC_APP_ORIGIN"],
+          message: "must use https in production",
+        });
+      }
+    } else if (environment.NODE_ENV === "production") {
+      context.addIssue({
+        code: "custom",
+        path: ["PUBLIC_APP_ORIGIN"],
+        message: "is required in production: mail links are built from it",
+      });
+    }
+
     const isDevelopmentSecret = environment.CORE_ACCESS_TOKEN_SECRET.equals(
       Buffer.from(developmentAccessTokenSecret, "base64"),
     );
@@ -247,6 +319,8 @@ const environmentSchema = z
       value.API_DOCUMENTATION_ENABLED ?? value.NODE_ENV !== "production",
     REFRESH_CLEANUP_ENABLED: value.REFRESH_CLEANUP_ENABLED ?? true,
     ERASURE_DELIVERY_ENABLED: value.ERASURE_DELIVERY_ENABLED ?? false,
+    SMTP_SECURE: value.SMTP_SECURE ?? false,
+    PUBLIC_APP_ORIGIN: value.PUBLIC_APP_ORIGIN ?? "https://localhost:8443",
   }));
 
 export type Environment = z.infer<typeof environmentSchema>;
