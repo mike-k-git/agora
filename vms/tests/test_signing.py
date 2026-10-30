@@ -222,3 +222,17 @@ def test_the_digest_is_not_a_stored_column():
         "anchored_tx",
         "frozen_at",
     }
+
+
+def test_the_signature_vector_is_the_vms_signature():
+    row = DIGEST_VECTORS["signature"][0]
+    assert row["digest_hex"] == DIGEST_VECTORS["decision_digest"][0]["expected_hex"]
+    assert (
+        sign(bytes.fromhex(row["digest_hex"]), row["private_key"]).hex()
+        == row["signature_hex"]
+    )
+    assert verify_signature(
+        bytes.fromhex(row["digest_hex"]),
+        bytes.fromhex(row["signature_hex"]),
+        to_checksum_address(row["signer"]),
+    )
