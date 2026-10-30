@@ -9,6 +9,7 @@ import { createPasswordService } from "./modules/auth/password";
 import { createRefreshCredentialService } from "./modules/auth/refresh-credential";
 import { createAuthRepository } from "./modules/auth/repository";
 import { createAuthService } from "./modules/auth/service";
+import { createMailServiceFromEnvironment } from "./modules/mail/setup";
 import { createInvitationTokenService } from "./modules/invitations/invitation-token";
 import { createInvitationsRepository } from "./modules/invitations/repository";
 import { createInvitationsService } from "./modules/invitations/service";
@@ -73,6 +74,13 @@ async function start(): Promise<void> {
     database,
     documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
   });
+  // The account-mail service (#183). Nothing sends account mail yet: the
+  // routes of #219 take it from here (core/backend/docs/mail-service.md).
+  const mail = createMailServiceFromEnvironment(environment, app.log);
+  app.log.info(
+    { smtpHost: environment.SMTP_HOST, smtpPort: environment.SMTP_PORT },
+    "Mail service configured",
+  );
   const refreshCleanup = createRefreshCleanupService({
     repository,
     intervalSeconds: environment.REFRESH_CLEANUP_INTERVAL_SECONDS,

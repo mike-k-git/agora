@@ -312,6 +312,7 @@ route is idempotent.
 | 409 | `no_roster_commitment` | the chain does not hold the roster anchor of an `open`, `sealing` or `sealed` motion, for example after a chain reset. A retry of `open` does not repair it, because `open` returns the stored hash and does not read the chain. Core handles it as `operator`, a correction to contract v2 ([#212 comment 6248507228](https://github.com/mike-k-git/agora/issues/212#issuecomment-6248507228)) |
 | 409 | `roster_diverged_from_anchor` | the roster rebuilt from the database does not hash to the on-chain anchor. This includes a change to `threshold`, `quorum_basis` or `quorum_threshold` after `open`, because the anchored tree commits to them. |
 | 500 | `roster_weights_disagree` | the stored roster rows for one unit carry different weights |
+| 500 | `ballot_weight_disagrees` | a live ballot holds a weight that the anchored roster does not hold for its unit, or a unit that the anchored roster does not hold |
 | 500 | `no_roster_row` | the chain holds an anchor but the database holds no `RosterCommitment` |
 | 500 | `stored_anchor_disagrees` | the stored `merkle_root` does not equal the on-chain anchor |
 | 500 | `decision does not exist for sealed motion` | the status is `sealed` and no `Decision` row exists |
@@ -321,6 +322,9 @@ route is idempotent.
 
 \* This error occurs before the anchor. The engine therefore leaves the motion unanchored, not
 half-committed.
+
+`seal` compares the roster and the live ballots before it writes `sealing`. A failed comparison
+leaves the status that `seal` read.
 
 This route also returns the [anchoring errors](#anchoring-errors).
 
@@ -890,6 +894,9 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Version history
 
+- **0.5.0** (amended by #256) – `seal` compares the weight of each live ballot with the anchored
+  roster before it writes `sealing`. `seal` gains `500 ballot_weight_disagrees`. A failed
+  comparison leaves the status that `seal` read. The paths do not change.
 - **0.5.0** (amended by #231) – `/tally` gains `leaf_count`, the number of units with a live
   ballot. After the signature check, `/tally` rebuilds the ballot root on every read and
   compares it with `sealed_root`. `/tally` gains `500 rebuilt and provided root do not match`.
