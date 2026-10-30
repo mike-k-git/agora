@@ -130,3 +130,7 @@ or provider response schema/version changes in this slice.
 ## 31 October decimal correction
 
 Accept API leading-zero decimals without the former 21-character spelling limit. Numeric words retain exact uint64 conversion; padded zero passing thresholds remain invalid. Compare policy values numerically against frozen policy while retaining original provider strings. Frozen roster weights and policy preimages are never normalized. Canonical #293 vector consumption remains a merge prerequisite; these regressions are local consumer tests, not provider acceptance.
+
+## Canonical vectors — 31 October
+
+#293 is merged. `decision-canonical-vectors.test.ts` reads the canonical shared JSON directly and checks every decision digest (seven), signature recovery and all three rejected decimals. Collection fails if the file or required boundary/leading-zero cases disappear; no fallback or copied fixture is used. Full Core API suite: 380 pass, typecheck/build pass. A changed expected digest fails the consumer test. This closes the canonical primitive-vector consumption prerequisite; independent implementation review, finality profile and runtime acceptance remain separate.
