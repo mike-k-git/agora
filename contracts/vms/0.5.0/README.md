@@ -276,6 +276,10 @@ A row of `rejected_decimal` holds a `value`, the `rule` of recipe 1 that rejects
 `oracle` that exits 1. A verifier rejects each value. Rule 2 does not have its own row, because
 `"250.00"` already fails rule 1. The rows are a minimum set.
 
+`decision_digest[6]` holds `tally_yes` `"02.5000"`, a leading zero that rule 1 accepts. A verifier
+accepts the row. Its `expected_hex` equals the `expected_hex` of `decision_digest[0]`, because
+both decimals scale to `25000`.
+
 ## Version
 
 The directory name is the API version that VMS serves at `/openapi.json`. A VMS test compares the
