@@ -331,25 +331,29 @@ for (const diagnostic of [
   });
 });
 
-for (const phase of ["claimed", "dispatching"] as const) test(`SEAL local disposition: ${phase} failure releases matching lease without fabricating observation or phase`, async () => {
+for (const errorCode of ["invalid_seal_target", "invalid_seal_clock", "invalid_seal_preparation", "seal_signing_failure", "seal_deadline_reached", "seal_credential_expired"] as const)
+for (const phase of ["claimed", "dispatching"] as const) test(`SEAL local disposition: ${phase} ${errorCode} blocks without fabricating observation or phase`, async () => {
   await fixture(async (f) => {
     const claim = await f.repository.tryClaim(f.target, 30); assert.ok(claim);
     if (phase === "dispatching") assert.equal(await f.repository.beginDispatch(claim, 1), true);
     const before = await f.snapshot();
     assert.deepEqual(await f.repository.finishLocalFailure(claim, { phase: phase === "claimed" ? "dispatching" : "claimed", errorCode: "seal_signing_failure" }), { kind: "refused", applied: false });
     assert.deepEqual(await f.snapshot(), before);
-    assert.deepEqual(await f.repository.finishLocalFailure(claim, { phase, errorCode: "seal_deadline_reached" }), { kind: "recorded", applied: true });
+    assert.deepEqual(await f.repository.finishLocalFailure(claim, { phase, errorCode }), { kind: "recorded", applied: true });
     const after = await f.snapshot();
     assert.deepEqual(after.attempts, before.attempts, "no attempt field, timestamp or observation changes");
-    assert.equal(after.command.status, "pending"); assert.equal(after.command.last_error_code, "seal_deadline_reached");
-    assert.equal(after.command.lease_token, null); assert.equal(after.command.completed_at, null);
-    assert.deepEqual(await f.repository.finishLocalFailure(claim, { phase, errorCode: "seal_deadline_reached" }), { kind: "stale-owner", applied: false });
-    assert.deepEqual(await f.snapshot(), after, "duplicate local callback cannot slide the delay");
+    assert.equal(after.command.status, "blocked"); assert.equal(after.command.last_error_code, errorCode);
+    assert.equal(after.command.lease_token, null); assert.ok(after.command.completed_at);
+    assert.equal(after.command.next_attempt_at, before.command.next_attempt_at);
+    assert.deepEqual(await f.repository.finishLocalFailure(claim, { phase, errorCode }), { kind: "stale-owner", applied: false });
+    assert.deepEqual(await f.snapshot(), after, "duplicate local callback cannot rewrite the hold");
     assert.equal(await f.repository.beginDispatch(claim, 1), false);
     assert.equal(await f.repository.tryClaim(f.target, 30), null);
     await f.pool.query("SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM (SELECT next_attempt_at FROM motion_commands WHERE id=$1)-clock_timestamp()))+0.01)", [claim.commandId]);
-    const second = await f.repository.tryClaim(f.target, 30); assert.ok(second); assert.equal(second.attemptCount, 2);
-    assert.deepEqual((await f.snapshot()).attempts.find((a: { id: string }) => a.id === claim.leaseToken), before.attempts[0]);
+    const restarted = createSealDeliveryRepository(f.database.prisma, { retryGapSeconds: 1 });
+    assert.equal(await restarted.tryClaim(f.target, 30), null);
+    assert.deepEqual(await restarted.listPendingCandidates(100), []);
+    assert.deepEqual(await f.snapshot(), after, "restart and a due deadline cannot create another attempt");
   });
 });
 

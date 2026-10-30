@@ -15,8 +15,8 @@ and diagnostic mapper. Future composition must use their trusted captured output
 | --- | --- | --- |
 | documented retry | `anchor_insufficient_funds`, `anchoring_incomplete`, `lock_unavailable`, `chain_unavailable` | Same command delayed pending; attempt unresolved with retry observation |
 | transport unknown | `transport_failure`, `response_transport_failure` | Same delayed pending, retaining unknown effect with its distinct diagnostic |
-| reconciliation | `seal_reconcile` | Command blocked; never ordinary retry |
-| operator | Fixed recognized integrity/invalid-response codes; HTTP 401/403/404/422 and 5xx except 503 | Command blocked; never ordinary retry |
+| reconciliation | `seal_reconcile` | Admitted command blocked; excluded from ordinary claims |
+| operator | Fixed recognized integrity/invalid-response codes; HTTP 401/403/404/422 and 5xx except 503 | Admitted command blocked; excluded from ordinary claims |
 
 The stored attempt outcome `retry` means retained uncertain work, not a claim that
 the original send failed without remote effect. Insufficient funds does not cause
@@ -28,12 +28,21 @@ Unknown, raw, cross-class or extra fields fail validation before database IO.
 no-fetch failure. `phase` must match the actual durable `claimed` or `dispatching`
 attempt. Codes are `invalid_seal_target`, `invalid_seal_clock`,
 `invalid_seal_preparation`, `seal_signing_failure`, `seal_deadline_reached`, and
-`seal_credential_expired`. It releases only the matching current lease and returns
-the command to delayed pending. **It does not update any attempt field.**
+`seal_credential_expired`. It releases only the matching current lease and blocks
+the command with a completion timestamp and the fixed diagnostic, preserving its
+existing due time. **It does not update any attempt field.** All six codes can
+repeat: invalid target/clock/preparation and signing configuration can stay broken;
+deadline and credential expiry can recur on every attempt under unchanged budgets
+or signer latency. None authorizes an indefinite automatic local retry loop.
+Repair and separately reviewed operator requeue are required, without adding
+counters, retry exhaustion, CANCEL or invented remote observations.
 
 Before permission, history stays claimed with no dispatch/response. After permission
 but before fetch, history stays dispatching with its original permission timestamp;
 there is no invented HTTP response, retry observation or unresolved-phase rewrite.
+Because the lease token is released, a later claim does not relabel that historical
+dispatching attempt as unresolved. A future SEAL inspector must distinguish this
+retained permission/no-fetch history from takeover's unresolved remote-effect history.
 The command retains the fixed local diagnostic. That diagnostic does not itself
 prove no-fetch; future orchestration must route only trusted client/preparation
 facts here. Once fetch is entered, timeout/abort/transport rejection belongs to
@@ -61,11 +70,15 @@ Remote observation and command disposition share one transaction. The command's
 native acceptance clock is sampled **after** observation persistence, so an
 observation-trigger wait may exhaust the lease and reject canonical completion
 while retaining that own observation. Command-write failure rolls back both.
+If the lease expires before command acceptance, even an operator/reconciliation
+observation cannot install a hold: the command stays pending and a later eligible
+claim can send SEAL again. A repeat after a reverted anchor may spend gas; the
+observation is not proof that a blocked command disposition was applied.
 Local disposition has no remote observation to persist; its command update uses
 a fresh native lease predicate after required row waits. Persistence errors
 propagate rather than being recast as transport or successful scheduling.
 
-One explicitly supplied `retryGapSeconds` controls the durable retry/local delay;
+One explicitly supplied `retryGapSeconds` controls the durable remote retry delay;
 there is no deployment default. Use native `GREATEST` to preserve any later existing
 `next_attempt_at` with its original submillisecond precision. #274 additionally
 checks dispatch-relative spacing from retained history on claim and permission,
@@ -77,6 +90,14 @@ The recovery display allowlist gains only these fixed diagnostics. Recovery kind
 reasons, command transitions and CLI authority remain unchanged; SEAL inspect/
 requeue is unsupported. Blocked reconciliation/operator commands are excluded from
 ordinary claims across restart. Recovery/finalization require separate review.
+
+**Activation gates:** provide reviewed SEAL inspect/requeue/reconciliation and
+land the lost-anchor recovery tracked in [#205](https://github.com/mike-k-git/agora/issues/205)
+and [#290](https://github.com/mike-k-git/agora/pull/290) before enabling a sender.
+A VMS 500 can follow a committed anchor; a blocked command is not evidence of no
+remote effect. Reconciliation must recover the canonical receipt through SEAL
+replay and verify chain evidence rather than cancel, reopen or blindly requeue.
+This preparation does not add that operator authority.
 
 ## Verification boundaries
 
