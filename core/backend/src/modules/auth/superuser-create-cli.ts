@@ -1,6 +1,7 @@
-import type {
-  SuperuserAccountInput,
-  SuperuserAccountResult,
+import {
+  describeSuperuserFailure,
+  type SuperuserAccountInput,
+  type SuperuserAccountResult,
 } from "./superuser-account";
 
 // Prod: `make superuser-create` (infra/superuser/create.sh) runs this inside
@@ -73,10 +74,7 @@ export async function runCreateSuperuserCli(
   try {
     result = await dependencies.create({ id, email, password });
   } catch (error: unknown) {
-    // createSuperuserAccount's messages name the id and the email, never the
-    // password.
-    const message = error instanceof Error ? error.message : String(error);
-    stderr(`create-superuser: ${message}\n`);
+    stderr(`create-superuser: ${describeSuperuserFailure(error)}\n`);
     return 1;
   }
   if (result === "erased") {
