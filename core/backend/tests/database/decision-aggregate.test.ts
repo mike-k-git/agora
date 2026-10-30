@@ -119,7 +119,7 @@ test("aggregate DB: binding rejects wrong SEAL identity/receipt and frozen polic
 test("aggregate DB: invalid wire/chain shape rejected before admission", async () => {
   await fixture(async ({ database, motionId }) => {
     const first = await database.prisma.$transaction((tx) => syntheticDecisionAggregateData(tx, motionId));
-    for (const change of [{ tallyYes: "01.0000" }, { tallyNo: "1e4" }, { sealedAt: "not-a-time" }, { sealedRoot: "A".repeat(64) },
+    for (const change of [{ tallyYes: "1.000" }, { tallyNo: "1e4" }, { sealedAt: "not-a-time" }, { sealedRoot: "A".repeat(64) },
       { signature: "bad" }, { preimageVersion: 2 }, { leafCount: -1n }, { leafCount: 9007199254740992n },
       { outcome: "passed", quorumMet: false }, { outcome: "unknown" }, { chainId: 43113 }, { chainId: 1 },
       { blockNumber: "0x01" }, { blockTimestamp: "0x-1" }, { writerAddress: "0x" + "00".repeat(20) }, { blockHash: "bad" }]) {

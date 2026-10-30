@@ -120,3 +120,7 @@ binding/shape rejection, exact timestamp/quantity retention, atomic journal
 failure, concurrent uniqueness, legacy compatibility and migration rollback.
 These checks do not replace #280 canonical vectors, verifier/provider acceptance,
 the future writer's fence/replay tests or the real >=30-minute voter journey.
+
+## 31 October decimal correction
+
+The pending, unmerged aggregate migration now accepts the API four-decimal grammar including leading zeroes and retains policy strings as text instead of varchar(6). Numeric snapshot binding is unchanged; padded zero passing thresholds and out-of-range policies are refused. This edits an unlanded migration, not an applied migration or ledger. A deployed database must never resolve the old checksum by rewriting its ledger. SQL shape checks do not replace the verifier uint64 bound.
