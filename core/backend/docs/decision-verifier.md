@@ -126,3 +126,7 @@ its exact context/replay fences; agree B07 public adapters; select measured
 budgets and the coordinated #283 deployed profile. Real >=30-minute
 vote-to-visible-result/browser/chain acceptance remains separate. No public API
 or provider response schema/version changes in this slice.
+
+## 31 October decimal correction
+
+Accept API leading-zero decimals without the former 21-character spelling limit. Numeric words retain exact uint64 conversion; padded zero passing thresholds remain invalid. Compare policy values numerically against frozen policy while retaining original provider strings. Frozen roster weights and policy preimages are never normalized. Canonical #293 vector consumption remains a merge prerequisite; these regressions are local consumer tests, not provider acceptance.
