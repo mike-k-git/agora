@@ -1,8 +1,8 @@
 import { z } from "zod";
 
 const hex = z.string().regex(/^[0-9a-f]{64}$/u);
-const decimal = z.string().regex(/^(?:0|[1-9][0-9]*)\.[0-9]{4}$/u);
-const ratio = z.string().regex(/^(?:0\.[0-9]{4}|1\.0000)$/u);
+const decimal = z.string().regex(/^[0-9]+\.[0-9]{4}$/u);
+const ratio = z.string().regex(/^0*(?:0\.[0-9]{4}|1\.0000)$/u);
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const contextSchema = z.strictObject({ motionId: z.uuid(), frozenUnitCount: count });
 const bodySchema = z.strictObject({
@@ -20,7 +20,7 @@ const bodySchema = z.strictObject({
     preimage_version: z.literal(1),
   }),
   roster_root: hex,
-  threshold: ratio.refine((value) => value !== "0.0000"),
+  threshold: ratio.refine((value) => /[1-9]/u.test(value)),
   quorum_basis: z.enum(["headcount", "weight"]),
   quorum_threshold: ratio,
   leaf_count: count,

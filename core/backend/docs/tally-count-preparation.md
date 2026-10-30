@@ -19,7 +19,7 @@ register a route, map a public DTO or change Core motion state.
   DISTINCT units in the immutable Core snapshot. That context must not come from
   candidate users, overlapping tenure notices, current memberships, voter count,
   tally weights or the provider response. No hard-coded 500-unit capacity cap.
-- Preserve canonical four-place decimal strings and the original UTC timestamp;
+- Preserve API four-place decimal strings (including leading zeroes) and the original UTC timestamp;
   no Number conversion/summing of weighted tallies to derive participation.
 - Validate field types, closed outcomes/bases, ratios, hash/signature encodings,
   version 1 and the expected wire field set. Return a fresh parsed object.
@@ -146,3 +146,7 @@ BFF/no-store/privacy and cross-service acceptance remain separate gates. A state
 policy, OAuth dependency, real-user launch or route/worker/signer activation.
 Hosted smoke remains disabled. Publication is for review only; it authorizes no
 merge, deployment or runtime activation.
+
+## 30 October contract correction
+
+API 0.5.0 recipe 1 accepts leading zeroes. The parser retains their exact spelling, including bounded policy ratios, and still refuses a numerically zero passing threshold. A regression fails on the previous parser. This fixes Core consumption; it changes no provider contract and does not make the tally verified. Verifier and storage assumptions remain separately tracked in #132.
