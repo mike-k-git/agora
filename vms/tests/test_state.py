@@ -3,7 +3,7 @@ import logging
 import secrets
 import uuid
 from collections.abc import AsyncIterator
-from typing import NoReturn, cast, final
+from typing import NoReturn, cast
 
 import pytest
 import pytest_asyncio
@@ -23,7 +23,7 @@ from app.deps import get_contract
 from app.main import app
 from app.models import Decision, Motion, MotionStatus, QuorumBasis, RosterCommitment
 from tests.auth_helpers import bearer, service_token
-from tests.conftest import commit_stub
+from tests.conftest import DeadContract, commit_stub
 from tests.payloads import MotionPayload
 
 
@@ -35,21 +35,6 @@ class _SpyContract:
     def functions(self) -> NoReturn:
         self.touched = True
         raise AssertionError("chain touched on a sealed motion")
-
-
-class _DeadCall:
-    async def call(self) -> NoReturn:
-        raise ConnectionError("rpc down")
-
-
-class _DeadFunction:
-    def commitments(self, _subject_id: bytes, _kind: int) -> _DeadCall:
-        return _DeadCall()
-
-
-@final
-class _DeadContract:
-    functions = _DeadFunction()
 
 
 def _payload(motion_id: uuid.UUID) -> MotionPayload:
@@ -338,6 +323,14 @@ async def test_sealing_motion_with_nothing_on_chain(
     assert r3.json()["anchored_tx"] is None
     assert r3.json()["on_chain"] is False
 
+    app.dependency_overrides[get_contract] = DeadContract
+
+    r4 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))
+    assert r4.status_code == 200
+    assert r4.json()["motion_status"] == MotionStatus.sealing
+    assert r4.json()["anchored_tx"] is None
+    assert r4.json()["on_chain"] is None
+
 
 @pytest.mark.usefixtures("chain")
 async def test_rpc_raises_during_anchoring(
@@ -357,7 +350,7 @@ async def test_rpc_raises_during_anchoring(
     )
     assert r1.status_code == 503
 
-    app.dependency_overrides[get_contract] = _DeadContract
+    app.dependency_overrides[get_contract] = DeadContract
 
     r2 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))
     assert r2.status_code == 200

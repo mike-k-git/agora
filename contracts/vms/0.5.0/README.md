@@ -31,6 +31,14 @@ and is not an operation.
     <status>-<name>.json
   motions-ballots-withdraw/ # DELETE /motions/{motion_id}/ballots/{unit_id}
     <status>-<name>.json    # no request.json: a withdrawal does not take a body
+  motions-receipt/          # GET /motions/{motion_id}/receipt/{unit_id}
+    <status>-<name>.json    # no request.json: a read does not take a body
+  motions-tally/            # GET /motions/{motion_id}/tally
+    <status>-<name>.json
+  motions-roster/           # GET /motions/{motion_id}/roster
+    <status>-<name>.json
+  motions-state/            # GET /motions/{motion_id}
+    <status>-<name>.json
   tokens/
     service.json            # the service token template
     erasure.json            # the erasure token template
@@ -44,7 +52,7 @@ and is not an operation.
 | `$schema` | `"../case.schema.json"`, required, for editors and validators |
 | `case` | the file name without `.json` |
 | `state` | the provider state, in snake case |
-| `request` | `method` (`POST`, `PUT` or `DELETE`), `path`, `auth` and an optional `body` |
+| `request` | `method` (`GET`, `POST`, `PUT` or `DELETE`), `path`, `auth` and an optional `body` |
 | `response` | `status` and `body` |
 | `core` | the Core handling |
 
@@ -74,10 +82,10 @@ without a roster row only through `user-not-on-roster`.
 ### `body` and `$ref`
 
 An `open` request, an `erasure` request and a `cast` request have a body. A `cancel` request, a
-`seal` request and a `withdraw` request do not have one. A case without a request body omits `body`.
-A request `"body": null` fails the VMS loader, because a response `"body": null` means zero
-bytes. The VMS provider tests send zero bytes for a request without a body. They do not
-send `{}` or a JSON `null`.
+`seal` request, a `withdraw` request and a read do not have one. A case without a request body
+omits `body`. A request `"body": null` fails the VMS loader, because a response `"body": null`
+means zero bytes. The VMS provider tests send zero bytes for a request without a body. They
+do not send `{}` or a JSON `null`.
 
 A request body is an object. `{"$ref": "request.json"}` takes the body from `request.json` in the
 directory of the case. Every other top-level key of the case body replaces the key of the same
@@ -101,6 +109,10 @@ Core consumer tests keep the literal id and compare the path exactly.
 | `motions-ballots-cast/` | the literal in the path and in the top-level `motion_id` of the response body |
 | `motions-ballots-withdraw/` | the literal in the path. The case does not have a body |
 | `account-erasures/` | the case does not hold one. The path holds the event id |
+| `motions-receipt/` | the literal in the path and in the top-level `motion_id` of a 200 body |
+| `motions-tally/` | the literal in the path and in the top-level `motion_id` of a 200 body |
+| `motions-roster/` | the literal in the path and in the top-level `motion_id` of a 200 body |
+| `motions-state/` | the literal in the path and in the top-level `motion_id` of a 200 body |
 
 The literal is `b032b3e2-5ed0-4875-9b39-4fea2fa5c86e`, the `id` of `motions-open/request.json`.
 The provider tests replace that literal only in a path and in the top-level `motion_id` of a
@@ -123,6 +135,12 @@ The path of a withdraw case holds a unit id after the motion id. In every withdr
 another roster user. The provider tests keep the unit id, because each state opens the motion
 with the roster of `motions-open/request.json`. A cast case holds the unit id in its body.
 
+The path of a receipt case also holds a unit id after `/receipt`. In every receipt case except
+`404-no-ballot`, it is `674d9051-de44-48a2-970d-b76e506a4567`, the unit of the cast in the states
+of `200-live-ballot` and `404-withdrawn`. `404-no-ballot` holds
+`899c4aeb-0d43-45a0-8425-b21ed5ab57c8`, a roster unit without a ballot. The provider tests keep
+the unit id.
+
 ## Response comparison
 
 The comparison covers the status and the body. It does not cover the headers. A 401 also returns a
@@ -138,15 +156,20 @@ that changes from run to run, such as `tx_hash`. A pattern uses only the syntax 
 and JavaScript `RegExp` share. Write `[0-9]`, not `\d`. Python `\d` also matches non-ASCII digits.
 The match covers the whole string, as `re.fullmatch` does.
 
-A cast response holds `motion_id`. A Core consumer test compares the literal motion id exactly.
-A VMS provider test first replaces the literal in the top-level `motion_id` of the expected body
-with the motion id of the case. It does not replace any other value. A response for another
-motion therefore fails.
+A cast response and the 200 of a read hold `motion_id`. A Core consumer test compares the literal
+motion id exactly. A VMS provider test first replaces the literal in the top-level `motion_id` of
+the expected body with the motion id of the case. It does not replace any other value. A response
+for another motion therefore fails.
 
 `"body": null` means that the response has no bytes. Only a 204 case uses it. It is not a JSON
 `null`. The VMS provider tests compare the content with empty bytes and do not parse it. A 422
 case contains the whole body, with every entry of `detail`. The Core handling of a 422 depends
 only on the status.
+
+A Core consumer test compares the `on_chain` of a state 200 exactly. `true` means that the slot
+of the status holds a nonzero value. VMS does not compare the value with the expected anchor.
+`false` means that the slot was empty at the read. An older anchor can still arrive. `null`
+means that VMS did not read the chain, or that the read failed.
 
 ## Provider states
 
@@ -160,27 +183,28 @@ A case with an unknown state fails the VMS tests. A registered state without a c
 
 `core` names the Core handling that Core approved. Contract v2 (#132) covers `open`, with the cancel
 rule of #132 comment 5974310789. #145 covers the erasure. #211 comment 6248504099 covers `cancel`.
-\#212 comment 6248507228 covers `seal`. #213 comment 6249442236 covers cast and withdraw. VMS
-checks only that the value is valid. The Core consumer tests assert the handling.
+\#212 comment 6248507228 covers `seal`. #213 comment 6249442236 covers cast and withdraw. #214
+comment 6251047389 covers the reads. VMS checks only that the value is valid. The Core consumer
+tests assert the handling.
 
 | Value | Core handling |
 | --- | --- |
-| `success` | Core records the delivery of the command or event. For a voter action, Core reports the result to the voter and does not store the ballot |
+| `success` | Core records the delivery of the command or event. For a voter action, Core reports the result to the voter and does not store the ballot. For a read, Core validates the body before it uses it. A read does not record a delivery. A state 200 is not enough for Core to publish a result or finish a seal |
 | `retry` | Core delivers the command or event again later. For a voter action, the voter can send the action again, and Core then repeats every check and signs a new token. Core does not send the action again by itself. `fresh-token` is the only automatic resend of a voter action |
 | `retry-or-cancel` | Core may retry, or cancel at once when no older `open` attempt is unresolved. This request did not broadcast, but an older attempt can still reach the chain |
 | `conflict` | Core stops the command, because VMS stores the motion with other data |
 | `cancelled` | Core records `CANCELLED_BY_ADMIN` and does not retry |
-| `operator` | Core stops the automatic delivery of this command or event until an operator acts. For the erasure, the stop covers one event. For a voter action, Core ends the action, checks the account and the authorization again, and does not block the motion. An operator inspects a mismatch that stays. A 403 can follow an erasure after the check of Core, so it does not prove that the rosters differ. Core does not show the voter which 403 detail VMS returned |
-| `rejected` | Core stops this attempt of the command or voter action and reads the state of the motion. The value ends the attempt. It does not end the motion or record a delivery. Core does not send the ballot again |
-| `reconcile` | Core stops the delivery of this command and reads the state of the motion. Core then handles the state that it reads. The value does not open the voting again |
+| `operator` | Core stops the automatic delivery of this command or event until an operator acts. For the erasure, the stop covers one event. For a voter action, Core ends the action, checks the account and the authorization again, and does not block the motion. An operator inspects a mismatch that stays. A 403 can follow an erasure after the check of Core, so it does not prove that the rosters differ. Core does not show the voter which 403 detail VMS returned. For a read, an operator inspects the cause. A 404 `unknown motion` does not prove that data was lost. Core classifies every 500 of a read as `operator`, also a 500 with a body that is not JSON. Core does not log the content of a ballot or a receipt |
+| `rejected` | Core stops this attempt of the command or voter action and reads the state of the motion. The value ends the attempt. It does not end the motion or record a delivery. Core does not send the ballot again. For a read, Core does not show a result or a receipt. A 409 `motion is not sealed` does not let Core send `seal` again. After a 404 `unit never voted or withdrew`, Core reports that a receipt of a live ballot is not available. Core does not report that the person never voted, and does not name who withdrew |
+| `reconcile` | Core stops the delivery of this command, or the use of this read, and reads the state of the motion. Core then handles the state that it reads. The value does not open the voting again. For a `/roster` read, Core does not show a roster. A `cancelled` motion stays cancelled. Core does not send `open` again |
 | `fresh-token` | Core checks the account, the unit authorization, the confirmed `open` and the deadline again. Core then signs one new user token for the same user, motion, unit and action, and sends the action once more. A second 401 or a failed check ends the action. The value does not move the close of the motion |
 
-A value describes one command, one event or one voter action. The order of several commands follows
-contract v2, section 2. For `open`, `retry` means that Core retries until VMS returns a `success`
-or `cancelled` response. Core sends `cancel` only after a `success`. After `cancelled`, Core does
-not send `cancel`. An `open` attempt is unresolved after a timeout, a connection failure or
-`503 anchoring did not complete`, until a later `open` returns a `success` or `cancelled` response.
-For `seal`, `retry` does not allow `cancel`.
+A value describes one command, one event, one voter action or one read. The order of several
+commands follows contract v2, section 2. For `open`, `retry` means that Core retries until VMS
+returns a `success` or `cancelled` response. Core sends `cancel` only after a `success`. After
+`cancelled`, Core does not send `cancel`. An `open` attempt is unresolved after a timeout, a
+connection failure or `503 anchoring did not complete`, until a later `open` returns a `success`
+or `cancelled` response. For `seal`, `retry` does not allow `cancel`.
 
 ### Corrections to contract v2
 

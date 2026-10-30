@@ -1,0 +1,20 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "200-anchoring-on-chain",
+  "state": "anchoring_with_a_root_on_chain",
+  "request": {
+    "method": "GET",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e",
+    "auth": "service"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "motion_id": "b032b3e2-5ed0-4875-9b39-4fea2fa5c86e",
+      "motion_status": "anchoring",
+      "anchored_tx": null,
+      "on_chain": true
+    }
+  },
+  "core": "success"
+}
