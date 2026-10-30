@@ -312,7 +312,7 @@ vault-rotate-prod:
 	@set -e; services=$$(sh infra/vault/operator.sh readers "$(NAME)"); \
 		$(MAKE) --no-print-directory vault-unseal-prod; \
 		ROTATE="$(NAME)" $(call vault_operator,$(DC_PROD),prod); \
-		$(DC_PROD) up -d --no-deps --force-recreate --wait --wait-timeout 120 $$services
+		$(DC_PROD) up -d --force-recreate --wait --wait-timeout 120 $$services
 	@echo "\033[32m\n ----- $(NAME) replaced; its readers restarted -----\033[0m"
 ############## PROD TARGETS ##############
 
