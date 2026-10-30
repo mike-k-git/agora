@@ -158,8 +158,8 @@ for (const cause of ["deadline", "credential"] as const) test(`SEAL composed ${c
       if (cause === "deadline") await delay(120); else now += 240000;
       return granted;
     } };
-    assert.equal((await f.service(client, { repository }).runOnce()).localDelayed, 1); assert.equal(calls, 0);
-    const stored = await f.snapshot(); assert.equal(stored.command.status, "pending");
+    assert.equal((await f.service(client, { repository }).runOnce()).localHeld, 1); assert.equal(calls, 0);
+    const stored = await f.snapshot(); assert.equal(stored.command.status, "blocked");
     assert.equal(stored.command.last_error_code, cause === "deadline" ? "seal_deadline_reached" : "seal_credential_expired");
     assert.equal(stored.attempts[0].state, "dispatching"); assert.ok(stored.attempts[0].dispatch_started_at);
     assert.equal(stored.attempts[0].observed_at, null); assert.equal(stored.attempts[0].outcome, null);

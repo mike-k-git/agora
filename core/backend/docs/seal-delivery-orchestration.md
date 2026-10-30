@@ -47,7 +47,10 @@ For each bounded UUID-ordered discovery page:
     receipt writer has already persisted the blocked disposition atomically.
 
 Aggregate counters distinguish `acknowledged`, `retryScheduled`, `held`,
-`localDelayed`, `notApplied`, dispatch refusal and interrupted-before-send work.
+`localHeld`, `notApplied`, dispatch refusal and interrupted-before-send work.
+The #275 review follow-up blocks every known no-fetch local failure for operator
+repair rather than creating endless attempts. `localHeld` counts only an applied
+hold; it does not fabricate a remote response or alter the retained attempt phase.
 No counter means a finalized result. The motion remains in closing; result reads,
 integrity validation and aggregate persistence require the separate Slice B contract.
 

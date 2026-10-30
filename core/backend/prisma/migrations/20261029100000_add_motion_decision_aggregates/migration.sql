@@ -20,9 +20,9 @@ CREATE TABLE motion_decision_aggregates (
     signature varchar(130) NOT NULL,
     preimage_version smallint NOT NULL,
     roster_root varchar(64) NOT NULL,
-    passing_threshold varchar(6) NOT NULL,
+    passing_threshold text NOT NULL,
     quorum_basis quorum_basis NOT NULL,
-    quorum_threshold varchar(6) NOT NULL,
+    quorum_threshold text NOT NULL,
     leaf_count bigint NOT NULL,
     chain_id integer NOT NULL,
     contract_address varchar(42) NOT NULL,
@@ -40,13 +40,13 @@ CREATE TABLE motion_decision_aggregates (
         (outcome IN ('passed', 'failed') AND quorum_met)
         OR (outcome = 'no_quorum' AND NOT quorum_met)),
     CONSTRAINT motion_decision_aggregates_wire_check CHECK (
-        tally_yes ~ '^(0|[1-9][0-9]*)\.[0-9]{4}$'
-        AND tally_no ~ '^(0|[1-9][0-9]*)\.[0-9]{4}$'
+        tally_yes ~ '^[0-9]+\.[0-9]{4}$'
+        AND tally_no ~ '^[0-9]+\.[0-9]{4}$'
         AND sealed_root ~ '^[0-9a-f]{64}$' AND anchored_tx ~ '^[0-9a-f]{64}$'
         AND decision_digest ~ '^[0-9a-f]{64}$' AND roster_root ~ '^[0-9a-f]{64}$'
         AND signature ~ '^[0-9a-f]{130}$' AND preimage_version = 1
-        AND passing_threshold ~ '^(0\.[0-9]{4}|1\.0000)$' AND passing_threshold <> '0.0000'
-        AND quorum_threshold ~ '^(0\.[0-9]{4}|1\.0000)$'
+        AND passing_threshold ~ '^0*(0\.[0-9]{4}|1\.0000)$' AND passing_threshold ~ '[1-9]'
+        AND quorum_threshold ~ '^0*(0\.[0-9]{4}|1\.0000)$'
         AND leaf_count BETWEEN 0 AND 9007199254740991
         -- Preserve the unsigned timestamp byte-for-byte, not a normalized SQL date.
         -- Full ISO validation remains the parser's responsibility.

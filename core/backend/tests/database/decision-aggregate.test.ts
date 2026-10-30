@@ -230,3 +230,19 @@ test("aggregate migration: bounded lock failure and injected DDL failure leave n
     try { await admin.query(`DROP DATABASE "${name}"`); } finally { await admin.end(); }
   }
 });
+
+test("aggregate DB: contract-valid leading-zero decimals round-trip without normalization",async()=>{
+ await fixture(async({database,motionId})=>{
+  const data=await database.prisma.$transaction(tx=>syntheticDecisionAggregateData(tx,motionId));
+  const values={tallyYes:"0001.0000",tallyNo:"00.0000",passingThreshold:"000"+data.passingThreshold,quorumThreshold:"00"+data.quorumThreshold};
+  await database.prisma.motionDecisionAggregate.create({data:{...data,...values}});
+  const row=await database.prisma.motionDecisionAggregate.findUniqueOrThrow({where:{motionId}});
+  for(const key of Object.keys(values) as (keyof typeof values)[]) assert.equal(row[key],values[key]);
+ });
+});
+for(const passingThreshold of ["00.0000","01.0001","02.0000"]) test(`aggregate DB rejects invalid padded policy ${passingThreshold}`,async()=>{
+ await fixture(async({database,motionId})=>{
+  const data=await database.prisma.$transaction(tx=>syntheticDecisionAggregateData(tx,motionId));
+  await assert.rejects(database.prisma.motionDecisionAggregate.create({data:{...data,passingThreshold}}),code("23514"));
+ });
+});
