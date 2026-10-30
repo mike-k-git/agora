@@ -10,11 +10,11 @@ type Repository = Pick<ReturnType<typeof createSealDeliveryRepository>,
   "listPendingCandidates" | "tryClaim" | "beginDispatch" | "recordAcknowledgement" | "recordFailure" | "finishLocalFailure">;
 export interface SealDeliverySummary {
   scanned: number; claimed: number; skipped: number; dispatchRefused: number;
-  acknowledged: number; retryScheduled: number; held: number; localDelayed: number;
+  acknowledged: number; retryScheduled: number; held: number; localHeld: number;
   notApplied: number; interruptedBeforeSend: number;
 }
 const empty = (): SealDeliverySummary => ({ scanned: 0, claimed: 0, skipped: 0, dispatchRefused: 0,
-  acknowledged: 0, retryScheduled: 0, held: 0, localDelayed: 0, notApplied: 0, interruptedBeforeSend: 0 });
+  acknowledged: 0, retryScheduled: 0, held: 0, localHeld: 0, notApplied: 0, interruptedBeforeSend: 0 });
 const id = z.uuid().transform((value) => value.toLowerCase());
 const targetSchema = z.strictObject({ commandId: id, motionId: id });
 const claimSchema = targetSchema.extend({ type: z.literal("SEAL"), leaseToken: id,
@@ -59,7 +59,7 @@ export function createSealDeliveryService({ repository, client, logger, enabled 
     if (diagnostic.kind !== "not-sent") throw new InvalidSealOrchestrationInputError();
     const failure = parse(sealLocalFailureSchema, { phase, errorCode: diagnostic.errorCode });
     const completion = await repository.finishLocalFailure(claim, failure);
-    if (completion.applied) summary.localDelayed++;
+    if (completion.applied) summary.localHeld++;
     else summary.notApplied++;
   }
 

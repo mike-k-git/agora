@@ -1,3 +1,4 @@
+import { getSafeErrorMetadata } from "../../middleware/log-safety";
 import { USER_LIFECYCLE_TRANSACTION_OPTIONS } from "../auth/user-lifecycle";
 import type { MotionOpenDeliveryRepository } from "./delivery-repository";
 import type { MotionOpenResult, VmsOpenClient } from "./vms-open-client";
@@ -103,7 +104,7 @@ export function createOpenDeliveryService({
   function tick(): void {
     if (running !== undefined || stopped) return;
     void runOnce().catch((error: unknown) => {
-      logger.error({ errorType: error instanceof Error ? error.name : typeof error }, "Motion OPEN delivery pass failed");
+      logger.error(getSafeErrorMetadata(error), "Motion OPEN delivery pass failed");
     });
   }
   return {

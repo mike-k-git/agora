@@ -1,3 +1,4 @@
+import { getSafeErrorMetadata } from "../../middleware/log-safety";
 import type {
   AccountErasureDeliveryEvent,
   AccountErasureDeliveryRepository,
@@ -175,7 +176,7 @@ export function createErasureDeliveryService({
 
     void runOnce().catch((error: unknown) => {
       logger.error(
-        { errorType: error instanceof Error ? error.name : typeof error },
+        getSafeErrorMetadata(error),
         "Account erasure delivery pass failed",
       );
     });

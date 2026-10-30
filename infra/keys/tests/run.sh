@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tests for the first-time setup and the checks run before every start:
-# infra/keys/dev-keys.sh (init, check), infra/certs/check-certs.sh and the
-# `make init-certs` step. Each case runs in its own temporary folder; nothing
+# infra/keys/dev-keys.sh (init, check, prod-id), infra/certs/check-certs.sh
+# and the `make init-certs` and `make init-prod` steps. Each case runs in its own temporary folder; nothing
 # of the working copy is read or changed except the scripts under test.
 # Needs openssl, make and awk. Run with `make test-init`.
 set -eu
@@ -231,6 +231,173 @@ keys init
 upper=$(value_of SUPERUSER_BOOTSTRAP_ID | tr a-f A-F)
 awk -v id="$upper" '/^SUPERUSER_BOOTSTRAP_ID=/ { print "SUPERUSER_BOOTSTRAP_ID=" id; next } { print }' \
   "$ENV_FILE" >"$sb/env" && mv "$sb/env" "$ENV_FILE"
-expect_fail "check with a superuser id in capitals" "not a lowercase UUID" keys check
+expect_fail "check with a superuser id in capitals" "<lowercase UUID>, alone on its line" keys check
+
+# 20. prod-id on a fresh .env.prod: a v4 UUID in SUPERUSER_BOOTSTRAP_ID, no
+# other line changed (no password: prod never stores one), and a second run
+# changes nothing
+new_case
+ENV_FILE="$sb/.env.prod"
+cp "$root/.env.example" "$ENV_FILE"
+if keys prod-id; then
+  id=$(value_of SUPERUSER_BOOTSTRAP_ID)
+  if printf '%s\n' "$id" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' \
+    && [ "$(grep -v '^SUPERUSER_BOOTSTRAP_ID=' "$ENV_FILE")" = "$(grep -v '^SUPERUSER_BOOTSTRAP_ID=' "$root/.env.example")" ]; then
+    pass "prod-id writes a v4 id and changes no other line"
+  else
+    bad "prod-id on a fresh .env.prod: id '$id', or another line changed"
+  fi
+else
+  bad "prod-id on a fresh .env.prod failed: $(cat "$sb/out")"
+fi
+before=$(sums)
+if keys prod-id && [ "$(sums)" = "$before" ] && grep -q 'leaving it alone' "$sb/out"; then
+  pass "second prod-id changes nothing"
+else
+  bad "second prod-id changed files or failed: $(cat "$sb/out")"
+fi
+
+# 21. prod-id keeps an id set by hand
+awk '/^SUPERUSER_BOOTSTRAP_ID=/ { print "SUPERUSER_BOOTSTRAP_ID=11111111-1111-4111-8111-111111111111"; next } { print }' \
+  "$ENV_FILE" >"$sb/env" && mv "$sb/env" "$ENV_FILE"
+if keys prod-id && [ "$(value_of SUPERUSER_BOOTSTRAP_ID)" = 11111111-1111-4111-8111-111111111111 ]; then
+  pass "prod-id keeps an id that is set"
+else
+  bad "prod-id changed a set id: $(cat "$sb/out")"
+fi
+
+# 22. an older .env.prod without the line, and without a final newline
+new_case
+ENV_FILE="$sb/.env.prod"
+grep -v '^SUPERUSER_BOOTSTRAP_ID=' "$root/.env.example" >"$ENV_FILE"
+printf 'LAST_LINE=kept' >>"$ENV_FILE"
+if keys prod-id && [ "$(grep -c '^SUPERUSER_BOOTSTRAP_ID=.' "$ENV_FILE")" = 1 ] \
+  && [ "$(value_of LAST_LINE)" = kept ]; then
+  pass "prod-id adds a missing line to an older .env.prod"
+else
+  bad "prod-id on an older .env.prod: $(cat "$sb/out")"
+fi
+
+# 23. failures change nothing: an id in capitals, a missing file, openssl
+# rand failing
+new_case
+ENV_FILE="$sb/.env.prod"
+awk '/^SUPERUSER_BOOTSTRAP_ID=/ { print "SUPERUSER_BOOTSTRAP_ID=11111111-1111-4111-8111-AAAAAAAAAAAA"; next } { print }' \
+  "$root/.env.example" >"$ENV_FILE"
+expect_fail "prod-id with an id in capitals" "<lowercase UUID>, alone on its line" keys prod-id
+ENV_FILE="$sb/missing.env"
+expect_fail "prod-id without .env.prod" "does not exist" keys prod-id
+ENV_FILE="$sb/.env.prod"
+cp "$root/.env.example" "$ENV_FILE"
+mkdir -p "$sb/shim"
+printf '#!/bin/sh\ncase " $* " in *" rand "*) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" >"$sb/shim/openssl"
+chmod +x "$sb/shim/openssl"
+expect_fail "prod-id when openssl rand fails" "could not generate random bytes" env PATH="$sb/shim:$PATH" sh "$keys_script" prod-id
+
+# 25. an id line written in a form Compose reads differently, or twice:
+# prod-id, dev init and dev check stop, and nothing changes
+U=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+for form in "crlf|SUPERUSER_BOOTSTRAP_ID=$U\r" "quotes|SUPERUSER_BOOTSTRAP_ID=\"$U\"" \
+  "trailing spaces|SUPERUSER_BOOTSTRAP_ID=$U   " "comment|SUPERUSER_BOOTSTRAP_ID=$U # superuser" \
+  "export|export SUPERUSER_BOOTSTRAP_ID=$U" "spaces around =|SUPERUSER_BOOTSTRAP_ID = $U" \
+  "empty with export|export SUPERUSER_BOOTSTRAP_ID="; do
+  label=${form%%|*}
+  new_case
+  ENV_FILE="$sb/.env.prod"
+  grep -v '^SUPERUSER_BOOTSTRAP_ID=' "$root/.env.example" >"$ENV_FILE"
+  printf '%b\n' "${form#*|}" >>"$ENV_FILE"
+  expect_fail "prod-id with an id line ($label)" "alone on its line" keys prod-id
+done
+new_case
+ENV_FILE="$sb/.env.prod"
+grep -v '^SUPERUSER_BOOTSTRAP_ID=' "$root/.env.example" >"$ENV_FILE"
+printf 'SUPERUSER_BOOTSTRAP_ID=\nSUPERUSER_BOOTSTRAP_ID=%s\n' "$U" >>"$ENV_FILE"
+expect_fail "prod-id with the id line twice" "appears 2 times" keys prod-id
+new_case
+grep -v '^SUPERUSER_BOOTSTRAP_ID=' "$root/.env.example" >"$ENV_FILE"
+printf 'export SUPERUSER_BOOTSTRAP_ID=%s\n' "$U" >>"$ENV_FILE"
+expect_fail "dev init with an export id line" "alone on its line" keys init
+new_case
+keys init
+awk -v id="\"$U\"" '/^SUPERUSER_BOOTSTRAP_ID=/ { print "SUPERUSER_BOOTSTRAP_ID=" id; next } { print }' \
+  "$ENV_FILE" >"$sb/env" && mv "$sb/env" "$ENV_FILE"
+expect_fail "dev check with a quoted id" "alone on its line" keys check
+
+# 25b. the variable set in the shell, even empty, overrides the file in
+# Compose: prod-id and dev check stop
+new_case
+ENV_FILE="$sb/.env.prod"
+cp "$root/.env.example" "$ENV_FILE"
+expect_fail "prod-id with the id set in the shell" "set in this shell" env SUPERUSER_BOOTSTRAP_ID=11111111-1111-4111-8111-111111111111 sh "$keys_script" prod-id
+expect_fail "prod-id with the id set empty in the shell" "set in this shell" env SUPERUSER_BOOTSTRAP_ID= sh "$keys_script" prod-id
+new_case
+keys init
+expect_fail "dev check with the id set in the shell" "set in this shell" env SUPERUSER_BOOTSTRAP_ID=11111111-1111-4111-8111-111111111111 sh "$keys_script" check
+
+# 26. a symbolic link as the env file: prod-id and dev init stop, the link and
+# its target stay as they were
+new_case
+cp "$root/.env.example" "$sb/target.env"
+ln -s target.env "$sb/.env.prod"
+ENV_FILE="$sb/.env.prod"
+expect_fail "prod-id on a symbolic link" "is a symbolic link" keys prod-id
+if [ -L "$sb/.env.prod" ]; then pass "the link is kept"; else bad "the link was replaced"; fi
+new_case
+mv "$ENV_FILE" "$sb/target.env"
+ln -s target.env "$ENV_FILE"
+expect_fail "dev init on a symbolic link" "is a symbolic link" keys init
+
+# 24. make init-prod writes the id into .env.prod, then leaves it alone; and
+# make stops when .env.prod is missing
+new_case
+mkdir -p "$sb/infra/keys"
+cp "$keys_script" "$sb/infra/keys/dev-keys.sh"
+cp "$root/Makefile" "$sb/Makefile"
+cp "$root/.env.example" "$sb/.env.prod"
+ENV_FILE="$sb/.env.prod"
+if make -s -C "$sb" init-prod >"$sb/out" 2>&1 && [ -n "$(value_of SUPERUSER_BOOTSTRAP_ID)" ]; then
+  before=$(sums)
+  if make -s -C "$sb" init-prod >"$sb/out" 2>&1 && [ "$(sums)" = "$before" ]; then
+    pass "make init-prod writes the id and leaves it alone on a second run"
+  else
+    bad "second make init-prod changed files or failed: $(cat "$sb/out")"
+  fi
+else
+  bad "make init-prod did not write the id: $(cat "$sb/out")"
+fi
+rm "$sb/.env.prod"
+expect_fail "make init-prod without .env.prod" "Missing env file" make -s -C "$sb" init-prod
+
+# 20. the VMS and Core database passwords, which operator.sh writes into the
+# dev Vault: a fresh init writes four different 48-digit hex values; an older
+# .env.dev keeps the value its database was created with; check stops when
+# one is missing
+DB_VARS="VMS_DB_PASSWORD VMS_APP_DB_PASSWORD CORE_DB_PASSWORD CORE_TEST_DB_PASSWORD"
+for var in $DB_VARS; do
+  if ! ENV_FILE="$fresh/.env.dev" value_of "$var" | grep -Eq '^[0-9a-f]{48}$'; then
+    bad "fresh init did not write a hex $var: $(ENV_FILE="$fresh/.env.dev" value_of "$var")"
+  fi
+done
+distinct=$(for var in $DB_VARS; do printf '%s\n' "$(ENV_FILE="$fresh/.env.dev" value_of "$var")"; done | sort -u | wc -l)
+if [ "$distinct" -eq 4 ]; then
+  pass "fresh init writes four different database passwords"
+else
+  bad "fresh init wrote $distinct different values for the four database passwords"
+fi
+new_case
+printf 'VMS_DB_PASSWORD=changeme\nVMS_APP_DB_PASSWORD=changeme\nCORE_DB_PASSWORD=changeme\n' >>"$ENV_FILE"
+if keys init && [ "$(value_of VMS_DB_PASSWORD)" = changeme ] && [ "$(value_of VMS_APP_DB_PASSWORD)" = changeme ] \
+  && [ "$(value_of CORE_DB_PASSWORD)" = changeme ]; then
+  pass "init keeps the database passwords of an older .env.dev"
+else
+  bad "init changed an older database password: $(cat "$sb/out")"
+fi
+if value_of CORE_TEST_DB_PASSWORD | grep -Eq '^[0-9a-f]{48}$'; then
+  pass "init adds CORE_TEST_DB_PASSWORD to an older .env.dev that has no line for it"
+else
+  bad "init did not add CORE_TEST_DB_PASSWORD to an older .env.dev: $(value_of CORE_TEST_DB_PASSWORD)"
+fi
+grep -v '^VMS_APP_DB_PASSWORD=' "$ENV_FILE" >"$sb/env" && mv "$sb/env" "$ENV_FILE"
+expect_fail "check with the VMS app password missing" "VMS_APP_DB_PASSWORD is empty or missing" keys check
 
 if [ "$fails" -eq 0 ]; then echo "RESULT: all passed"; else echo "RESULT: $fails failed" >&2; exit 1; fi

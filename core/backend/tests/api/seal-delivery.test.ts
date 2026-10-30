@@ -57,7 +57,7 @@ function fixture(count = 1) {
     service: (overrides: Partial<Dependencies> = {}) => createSealDeliveryService({ ...options, ...overrides }) };
 }
 const zero = { scanned: 0, claimed: 0, skipped: 0, dispatchRefused: 0, acknowledged: 0,
-  retryScheduled: 0, held: 0, localDelayed: 0, notApplied: 0, interruptedBeforeSend: 0 };
+  retryScheduled: 0, held: 0, localHeld: 0, notApplied: 0, interruptedBeforeSend: 0 };
 
 test("SEAL orchestration is disabled by default and has no polling/start API", async () => {
   const f = fixture(), service = f.service({ enabled: undefined });
@@ -129,7 +129,7 @@ for (const phase of ["claimed", "dispatching"] as const) test(`SEAL orchestratio
     const f = fixture();
     if (phase === "claimed") f.client.prepare = async () => ({ kind: "not-sent", errorCode });
     else f.client.send = async () => ({ kind: "not-sent", errorCode });
-    assert.deepEqual(await f.service().runOnce(), { ...zero, scanned: 1, claimed: 1, localDelayed: 1 });
+    assert.deepEqual(await f.service().runOnce(), { ...zero, scanned: 1, claimed: 1, localHeld: 1 });
     assert.deepEqual(f.localCalls, [{ phase, errorCode }]); assert.deepEqual(f.failureCalls, []);
     assert.equal(f.trace.some((e) => e.startsWith("permission:")), phase === "dispatching");
   }
@@ -153,7 +153,7 @@ test("SEAL orchestration maps retry/unknown/hold classes without service-token r
 
 test("SEAL orchestration catches only client throws: preparation is local, send is conservatively unknown", async () => {
   const before = fixture(); before.client.prepare = async () => { throw new Error("private signing text"); };
-  assert.equal((await before.service().runOnce()).localDelayed, 1);
+  assert.equal((await before.service().runOnce()).localHeld, 1);
   assert.deepEqual(before.localCalls, [{ phase: "claimed", errorCode: "invalid_seal_preparation" }]);
   const after = fixture(); after.client.send = async () => { throw new Error("private transport text"); };
   assert.equal((await after.service().runOnce()).retryScheduled, 1);

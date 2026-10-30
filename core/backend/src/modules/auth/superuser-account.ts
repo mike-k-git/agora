@@ -1,6 +1,6 @@
-import type { PrismaClient } from "../../generated/prisma/client";
+import { Prisma, type PrismaClient } from "../../generated/prisma/client";
 import type { PasswordService } from "./password";
-import { passwordSchema } from "./routes";
+import { emailSchema, passwordSchema } from "./routes";
 import { canonicalizeEmail } from "./service";
 
 // Core grants superuser rights by id (SUPERUSER_USER_IDS, read at startup), so
@@ -35,44 +35,64 @@ export async function createSuperuserAccount(
   if (email.length === 0) {
     throw new Error("The superuser email is empty");
   }
+  // The rules of registration and login: an email or a password they refuse
+  // would create an account nobody can sign in to.
+  if (!emailSchema.safeParse(input.email).success) {
+    throw new Error("The superuser email is not an address sign-in accepts");
+  }
   if (input.password.length === 0) {
     throw new Error("The superuser password is empty");
   }
-  // The rule of registration and login: a password they refuse would create
-  // an account nobody can sign in to.
   if (!passwordSchema.safeParse(input.password).success) {
     throw new Error("The superuser password must have 8 to 128 characters");
   }
 
-  const existing = await prisma.user.findUnique({
-    where: { id: input.id },
-    select: { anonymizedAt: true },
-  });
-  if (existing !== null) {
-    return existing.anonymizedAt === null ? "exists" : "erased";
-  }
+  // null: neither the id nor the email is taken
+  const taken = async (): Promise<SuperuserAccountResult | null> => {
+    const existing = await prisma.user.findUnique({
+      where: { id: input.id },
+      select: { anonymizedAt: true },
+    });
+    if (existing !== null) {
+      return existing.anonymizedAt === null ? "exists" : "erased";
+    }
 
-  // Never take over or rename another account: an email in use under another
-  // id means the env file and the database disagree, which a person must sort out.
-  const emailOwner = await prisma.user.findUnique({
-    where: { email },
-    select: { id: true },
-  });
-  if (emailOwner !== null) {
-    throw new Error(
-      `The email ${email} belongs to account ${emailOwner.id}, not to the superuser id ${input.id}`,
-    );
-  }
+    // Never take over or rename another account: an email in use under another
+    // id means the env file and the database disagree, which a person must sort out.
+    const emailOwner = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true },
+    });
+    if (emailOwner !== null) {
+      throw new Error(
+        `The email ${email} belongs to account ${emailOwner.id}, not to the superuser id ${input.id}`,
+      );
+    }
+    return null;
+  };
 
-  await prisma.user.create({
-    data: {
-      id: input.id,
-      email,
-      passwordHash: await passwords.hash(input.password),
-      createdAt: now,
-      updatedAt: now,
-    },
-  });
+  const before = await taken();
+  if (before !== null) return before;
+
+  try {
+    await prisma.user.create({
+      data: {
+        id: input.id,
+        email,
+        passwordHash: await passwords.hash(input.password),
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+  } catch (error: unknown) {
+    // Another run created the id or the email between the check and here:
+    // report what it left, as if this run had come second.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const after = await taken();
+      if (after !== null) return after;
+    }
+    throw error;
+  }
   return "created";
 }
 

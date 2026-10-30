@@ -87,11 +87,13 @@ test("an email held by another account fails and creates nothing", async () => {
   assert.equal(await database.prisma.user.findUnique({ where: { id: input.id } }), null);
 });
 
-test("an empty or short password, an empty email, or an id that is not a lowercase UUID fails and creates nothing", async () => {
+test("an empty or short password, an empty or invalid email, or an id that is not a lowercase UUID fails and creates nothing", async () => {
   const cases = [
     { input: { ...newInput(), password: "" }, message: /password is empty/ },
     { input: { ...newInput(), password: "short" }, message: /8 to 128 characters/ },
     { input: { ...newInput(), email: "  " }, message: /email is empty/ },
+    { input: { ...newInput(), email: "admin@agora" }, message: /not an address sign-in accepts/ },
+    { input: { ...newInput(), email: `${"a".repeat(250)}@x.org` }, message: /not an address sign-in accepts/ },
     { input: { ...newInput(), id: "not-a-uuid" }, message: /must be a UUID/ },
     { input: { ...newInput(), id: "" }, message: /must be a UUID/ },
     { input: { ...newInput(), id: randomUUID().toUpperCase() }, message: /in lowercase/ },
@@ -102,6 +104,18 @@ test("an empty or short password, an empty email, or an id that is not a lowerca
     await assert.rejects(createSuperuserAccount(database.prisma, passwords, input), message);
   }
   assert.equal(await database.prisma.user.count(), countBefore);
+});
+
+test("runs at the same time create one account; the others report it as existing", async () => {
+  const input = newInput();
+  const results = await Promise.all(
+    [1, 2, 3].map((n) =>
+      createSuperuserAccount(database.prisma, passwords, { ...input, password: `concurrent-pass-${n}` }),
+    ),
+  );
+
+  assert.deepEqual([...results].sort(), ["created", "exists", "exists"]);
+  assert.equal(await database.prisma.user.count({ where: { id: input.id } }), 1);
 });
 
 test("a deleted account is reported as erased, not as existing", async () => {
