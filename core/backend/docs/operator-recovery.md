@@ -285,7 +285,7 @@ causes also write an app line naming the motion:
 | 503 with `anchoring did not complete, motion <id> is in 'sealing'` | The write, or the 30 s receipt wait, failed; also printed when the node drops during the write (answer `chain_unavailable`) | Operator | Check the node at `BLOCKCHAIN_RPC_URL`. If the write still reaches the chain, the next retry finds and adopts it |
 | 503 with no app line | The node did not answer the roster anchor read (`chain_unavailable`: no connection, no answer in 3 s, or an HTTP error), or SEAL waited more than 3 s for the motion's lock | Operator | Check the node. A lock wait needs nothing: a retry takes the lock after the holder commits |
 | 409 | `motion is not open`: Core and VMS disagree on the motion's state. Any other 409 is an integrity conflict | Core owner (`motion is not open`); Core and VMS owners (any other 409) | Stop. Reconciliation or an integrity check, never a retry |
-| 500 | Anchor transaction reverted, roster weights disagree, or ballot weight disagrees. Only the reverted transaction writes an app line | VMS and Core owners | Stop. Core will record every 500 as `http_500`, so do not read a cause from Core |
+| 500 | Any cause, for example the anchor transaction reverted, roster or ballot weights disagree, or a proof row conflict. Some causes write an app line | VMS and Core owners | Stop. Core will record every 500 as `http_500`, so do not read a cause from Core |
 
 Only the four 503s are "repair and wait for the retry". A VMS restart repairs none
 of them: VMS keeps no retry state, and it does not start while the node does not
