@@ -8,7 +8,7 @@ import { parseVmsTallyRead, type ParsedVmsTally } from "./tally-read";
 const baseContext = z.strictObject({
   motionId: canonicalDecisionId,
   sealTxHash: decisionHex,
-  threshold: decisionRatio.refine((value) => value !== "0.0000"),
+  threshold: decisionRatio.refine((value) => /[1-9]/u.test(value)),
   quorumBasis: z.literal("headcount"), quorumThreshold: decisionRatio,
   units: z.array(z.strictObject({ unitId: canonicalDecisionId, weight: decisionDecimal })),
 });
@@ -69,8 +69,8 @@ export function createDecisionVerifier(options: {
       } catch { return { kind: "operator", errorCode: "invalid_decision_tally" }; }
       if (parsed.kind !== "parsed") return { kind: "operator", errorCode: "invalid_decision_tally" };
       const tally = parsed.tally;
-      if (tally.anchored_tx !== context.sealTxHash || tally.threshold !== context.threshold
-        || tally.quorum_basis !== context.quorumBasis || tally.quorum_threshold !== context.quorumThreshold) {
+      if (tally.anchored_tx !== context.sealTxHash || scaledDecisionDecimal(tally.threshold) !== scaledDecisionDecimal(context.threshold)
+        || tally.quorum_basis !== context.quorumBasis || scaledDecisionDecimal(tally.quorum_threshold) !== scaledDecisionDecimal(context.quorumThreshold)) {
         return { kind: "operator", errorCode: "decision_context_mismatch" };
       }
       let digest: string, rosterRoot: string;

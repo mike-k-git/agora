@@ -190,3 +190,10 @@ test("decision verifier contains unexpected input access failures without raw ex
   assert.deepEqual(await f.verifier.verify(f.context, hostile), { kind: "operator", errorCode: "invalid_decision_tally" });
   assert.equal(f.requests.length, 0);
 });
+
+test("decision verifier retains accepted decimal spellings while comparing policy numerically", async () => {
+  const f=fixture(); f.tally.tally_yes="02.5000"; f.tally.tally_no="01.0000";
+  f.tally.threshold="00.5000"; f.tally.quorum_threshold="00.5000"; resign(f.tally);
+  const result=await f.verifier.verify(f.context,f.tally); assert.equal(result.kind,"verified");
+  if(result.kind==="verified") assert.equal(f.verifier.inspect(result.handle).tally.tally_yes,"02.5000");
+});
