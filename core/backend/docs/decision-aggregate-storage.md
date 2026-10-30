@@ -74,6 +74,34 @@ writer of result-terminal UPDATEs now needs an aggregate; production activation
 requires coordinated writer rollout and targeted schema/config owner review.
 Do not DROP accepted aggregates as an application rollback strategy.
 
+**Landing prerequisite:** #251's `20261023100000_add_motion_publication` must
+land before this migration. Its `motions_publication_content_guard` requires new
+motions to start in DRAFT and therefore rejects INSERT directly into a result
+terminal (or with NULL status). This migration adds only the terminal UPDATE
+guard; it does not independently supply that INSERT protection.
+
+Eduardo's independent Linux/WSL2 rehearsal at `fb1f4a8` held an UPDATE on
+`motions` while deploying `20261029100000_add_motion_decision_aggregates`.
+Prisma reported only "current transaction is aborted": this is the follow-on
+error, not the cause. The migration's own `BEGIN` can also prevent Prisma from
+recording the cause in `_prisma_migrations.logs`. Inspect the private PostgreSQL
+server log (`docker compose logs core-db`, using the matching Compose files,
+project and environment); his original cause was "canceling statement due to
+lock timeout". Verify rollback left no aggregate table, function or trigger and
+preserved existing schema/data, then release/fix the lock or other failure cause.
+Only after verifying rollback, use the same configured migration identity and
+Compose context to run:
+
+```sh
+docker compose run --rm core-migrate pnpm prisma migrate resolve --rolled-back 20261029100000_add_motion_decision_aggregates
+```
+
+Deliberately rerun the reviewed deployment and verify migration status, no drift
+and backend health. A plain rerun before ledger resolution stops at `P3009`;
+never mark the failed migration applied to bypass the guard. This records his
+rehearsal, not a new deployment-host/macOS rehearsal or authorization to migrate
+the normal stack.
+
 The branch is stacked on #277's review-only dependency fixture, **not a release
 merge target**. No normal-stack migration/deployment/worker activation, public
 DTO, VMS change or Fuji execution is part of this preparation.
