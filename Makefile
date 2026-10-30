@@ -642,9 +642,10 @@ test-init:
 	@echo "\033[32m\n ----- Setup tests complete! -----\033[0m"
 
 test-superuser:
-	@echo "\033[33m\n-- RUNNING THE SUPERUSER PASSWORD PROMPT TEST --\033[0m"
+	@echo "\033[33m\n-- RUNNING THE SUPERUSER SESSION TESTS --\033[0m"
 	@sh infra/superuser/tests/prompt.sh
-	@echo "\033[32m\n ----- Superuser prompt test complete! -----\033[0m"
+	@sh infra/superuser/tests/timeouts.sh
+	@echo "\033[32m\n ----- Superuser session tests complete! -----\033[0m"
 
 # Not part of test-smoke: CI and `make test` run test-smoke more than once, and
 # this check uses up this client's login and register limit for a minute.
@@ -814,7 +815,7 @@ help:
 	@echo "  \033[32mtest-mail\033[0m         Send one mail of each kind to Mailpit and check links and logs"
 	@echo "  \033[32mtest-vault\033[0m        Check the prod operator prompt, and on the running dev stack that the VMS and Core database passwords come from Vault only"
 	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
-	@echo "  \033[32mtest-superuser\033[0m    Test that the superuser password prompt never shows the password"
+	@echo "  \033[32mtest-superuser\033[0m    Test the superuser session: the password prompt never shows it, no request hangs"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
