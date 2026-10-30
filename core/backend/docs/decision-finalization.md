@@ -1,8 +1,7 @@
 # Inactive verified aggregate writer — #192 / #276
 
-Local preparation on the #287 storage and #286 verifier proposals. Neither their
-independent review nor #280's canonical vectors/provider oracle acceptance is
-complete. This is **not a release merge target or an activation claim**.
+Local preparation on the #287 storage and #286 verifier proposals. Their independent reviews remain pending. #293's canonical vectors/provider
+oracles are merged, and this composition now includes #286's direct consumer tests. This is **not a release merge target or an activation claim**.
 
 ## Private authority and phases
 
@@ -94,3 +93,11 @@ normal runtime orchestration and the real voter/result/own-receipt journey.
 ## 31 October review composition
 
 Reuses the existing `7dea241` writer unchanged, composed with corrected #268/#286 verifier and #287 storage. The new DB regression proves padded provider strings survive actual verification/storage, exact replay adds nothing and changed spelling conflicts without overwrite. No runtime activation, route, scheduler or public result DTO is added. #293 shared vector consumption and parent approvals remain gates. Review writer ownership/fences, atomic aggregate/status/journal and rollback tests; this is not approval of inherited prerequisites.
+
+## 31 October writer correctness review
+
+No new production-code defect found in the reviewed capture/verify/commit paths. Checked native post-lock admission, motion→command→aggregate lock order, immutable roster binding, capability ownership, exact signed/unsigned replay fields, status/journal atomicity, and absence of DB locks across RPC. The writer source is byte-identical to the previous #295 head.
+
+Added real-DB regressions for capture observing an OPEN requeue committed during a command-lock wait; stored-aggregate/terminal-status mismatch on capture and replay; and a restarted composition recognizing an existing result without querying a reset chain. Removing the capture readiness recheck in a disposable source copy fails the intended new race test.
+
+This composition passes 548 API tests, typecheck/build, fresh 16 migrations/no drift, and all 58 focused writer/aggregate/schema DB checks, with no failures/skips/cancellations. It includes all seven canonical decision digests, signature recovery and three rejected decimals. Full composed DB/publication, non-superuser deployment-role, browser, live VMS/Fuji and process-crash acceptance were not run. Parent reviews and the finality/runtime profile remain gates.
