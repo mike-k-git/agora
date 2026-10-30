@@ -1,3 +1,5 @@
+import { createScheduledResultService } from "../../src/modules/motions/scheduled-results";
+import { fixture as verificationFixture } from "../helpers/decision-verifier-fixture";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -102,6 +104,7 @@ async function setup(late: boolean) {
       deliverSeal: createSealDeliveryService({ repository: createSealDeliveryRepository(database.prisma, { retryGapSeconds: 1 }), enabled: true, logger,
         client: createVmsSealClient({ baseUrl, privateKeyBase64: encoded(serviceKey.privateKey), requestTimeoutMs: 2000 }),
         pageSize: 10, leaseSeconds: 120, minimumRemainingSeconds: 70, stopTimeoutMs: 1000 }),
+      finalizeResults: createScheduledResultService(database.prisma, { enabled: false, pageSize: 10, stopTimeoutMs: 1000, logger, flow: { tally: { baseUrl, privateKeyBase64: encoded(serviceKey.privateKey), requestTimeoutMs: 2000 }, finalization: { verification: verificationFixture().options } } }),
     } });
     routines.push(routine); return routine;
   }

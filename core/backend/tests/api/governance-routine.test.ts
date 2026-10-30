@@ -4,20 +4,21 @@ import { test } from "node:test";
 import { createGovernanceRoutine } from "../../src/modules/motions/governance-routine";
 
 type Options = Parameters<typeof createGovernanceRoutine>[0];
-const phases = ["prepareOpen", "deliverOpen", "prepareClose", "deliverSeal"] as const;
+const phases = ["prepareOpen", "deliverOpen", "prepareClose", "deliverSeal", "finalizeResults"] as const;
 function fixture(overrides: Partial<Options> = {}) {
   const calls: string[] = [], logs: object[] = [];
   const services: Options["services"] = {
     prepareOpen: { async runOnce() { calls.push("prepareOpen"); return { scanned: 1, created: 1, existing: 0, skipped: 0, failed: 0 }; }, async stop() { calls.push("stop:prepareOpen"); } },
     deliverOpen: { async runOnce() { calls.push("deliverOpen"); return { claimed: 1, delivered: 1, pending: 0, blocked: 0, cancelled: 0, leaseLost: 0 }; }, async stop() { calls.push("stop:deliverOpen"); } },
     prepareClose: { async runOnce() { calls.push("prepareClose"); return { scanned: 1, created: 1, existing: 0, notReady: 0, operatorRequired: 0, failed: 0 }; }, async stop() { calls.push("stop:prepareClose"); return "idle"; } },
-    deliverSeal: { async runOnce() { calls.push("deliverSeal"); return { scanned: 1, claimed: 1, skipped: 0, dispatchRefused: 0, acknowledged: 1, retryScheduled: 0, held: 0, localDelayed: 0, notApplied: 0, interruptedBeforeSend: 0 }; }, async stop() { calls.push("stop:deliverSeal"); return "idle"; } },
+    deliverSeal: { async runOnce() { calls.push("deliverSeal"); return { scanned: 1, claimed: 1, skipped: 0, dispatchRefused: 0, acknowledged: 1, retryScheduled: 0, held: 0, localHeld: 0, notApplied: 0, interruptedBeforeSend: 0 }; }, async stop() { calls.push("stop:deliverSeal"); return "idle"; } },
+    finalizeResults: { async runOnce() { calls.push("finalizeResults"); return { scanned: 1, stored: 1, replay: 0, alreadyFinalized: 0, pending: 0, unavailable: 0, rejected: 0, operator: 0, stopped: 0, failed: 0 }; }, async stop() { calls.push("stop:finalizeResults"); return "drained"; } },
   };
   const logger = { error: (fields: object) => logs.push(fields) };
   return { calls, logs, services, logger, routine: createGovernanceRoutine({ services, logger, enabled: true, stopTimeoutMs: 10, ...overrides }) };
 }
 
-test("governance routine is disabled by default, manual and never runs a result finalizer", async () => {
+test("governance routine is disabled by default and manual", async () => {
   const f = fixture({ enabled: undefined });
   const result = await f.routine.runOnce(); assert.deepEqual(f.calls, []);
   for (const phase of phases) assert.equal(result[phase].kind, "not-run");
@@ -108,4 +109,17 @@ test("governance routine stop bounds a stalled child even without an active rout
   const f = fixture(), release = Promise.withResolvers<void>();
   f.services.prepareOpen.stop = () => release.promise;
   assert.equal(await f.routine.stop(), "timed-out"); release.resolve();
+});
+
+test("governance stop signals every child synchronously before returning its drain promise",async()=>{
+ const f=fixture();const stopping=f.routine.stop();
+ assert.deepEqual(f.calls,phases.map(name=>`stop:${name}`));
+ assert.equal(await stopping,"drained");
+});
+
+test("governance stop publishes one drain promise before a child can synchronously re-enter it",async()=>{
+ const f=fixture();let nested:ReturnType<typeof f.routine.stop>|undefined;
+ f.services.deliverOpen.stop=async()=>{f.calls.push("stop:deliverOpen");nested=f.routine.stop();};
+ const first=f.routine.stop();assert.equal(first,nested);assert.equal(await first,"drained");
+ assert.deepEqual(f.calls,phases.map(name=>`stop:${name}`));
 });

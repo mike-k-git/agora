@@ -49,3 +49,7 @@ composed DB/publication, live VMS/Fuji, browser, deployment-role or crash
 acceptance. Parent approvals and finality/runtime configuration remain gates.
 Next: reconcile the existing governance routine with this explicit result pass,
 then separately review startup/shutdown wiring, settings and scoped public DTOs.
+
+## Governance shutdown composition
+
+The flow now accepts an optional cooperative AbortSignal from the inactive scheduled-result service. It checks stop before capture and between network/proof/commit stages. This only denies further work; it cannot grant verification authority. Already-admitted DB commits retain their actual outcome. See `governance-routine.md` for scheduling and drain semantics.

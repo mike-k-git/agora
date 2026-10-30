@@ -1,3 +1,4 @@
+import { createScheduledResultService } from "../../src/modules/motions/scheduled-results";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -399,5 +400,81 @@ test("result flow: pending Fuji proof after a valid tally cannot create an aggre
    return f.crypto.send(url,init);
   }});
   assert.deepEqual(await service.runOnce(f.motionId),{kind:"pending",errorCode:"anchor_not_final_yet"});assert.equal(reads,1);assert.deepEqual(await stored(f),before);
+ });
+});
+
+function scheduledResults(f:Fixture,send:typeof fetch,overrides:Partial<Parameters<typeof createScheduledResultService>[1]>={}) {
+ return createScheduledResultService(f.database.prisma,{enabled:true,pageSize:1,stopTimeoutMs:20,logger:{error(){}},flow:{tally:{baseUrl:"http://synthetic-vms.invalid",privateKeyBase64:transportPrivateKey,requestTimeoutMs:1000,fetch:send},finalization:{verification:f.crypto.options}},...overrides});
+}
+test("scheduled results: disabled default has no discovery/HTTP and manual passes finalize exactly once",async()=>{
+ await fixture(async f=>{let calls=0;const send=async()=>{calls++;return Response.json(f.crypto.tally);};
+ const disabled=scheduledResults(f,send,{enabled:undefined});assert.equal((await disabled.runOnce()).scanned,0);assert.equal(calls,0);
+ const service=scheduledResults(f,send);const first=service.runOnce();assert.equal(service.runOnce(),first);assert.equal((await first).stored,1);assert.equal((await service.runOnce()).scanned,0);assert.equal(calls,1);assert.equal(await service.stop(),"drained");assert.equal((await service.runOnce()).scanned,0);});
+});
+test("scheduled results: stop during HTTP times out honestly then prevents verification and commit",async()=>{
+ await fixture(async f=>{let calls=0;const entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();const before=await stored(f);
+ const service=scheduledResults(f,async()=>{calls++;entered.resolve();await release.promise;return Response.json(f.crypto.tally);});
+ const running=service.runOnce();await entered.promise;assert.equal(await service.stop(),"timed-out");release.resolve();const summary=await running;assert.equal(summary.stopped,1);assert.equal(summary.stored,0);assert.equal(f.crypto.requests.length,0);assert.deepEqual(await stored(f),before);assert.equal(calls,1);assert.equal((await service.runOnce()).scanned,0);
+ });
+});
+test("scheduled results: stop during chain proof prevents commit even after a valid late proof",async()=>{
+ await fixture(async f=>{const entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();let paused=false;
+ const service = scheduledResults(f, async () => Response.json(f.crypto.tally), {
+   flow: {
+     tally: { baseUrl: "http://synthetic-vms.invalid", privateKeyBase64: transportPrivateKey,
+       requestTimeoutMs: 1000, fetch: async () => Response.json(f.crypto.tally) },
+     finalization: { verification: { ...f.crypto.options, fetch: async (url, init) => {
+       if (!paused) { paused = true; entered.resolve(); await release.promise; }
+       return f.crypto.send(url, init);
+     } } },
+   },
+ });
+ const before=await stored(f),running=service.runOnce();await entered.promise;assert.equal(await service.stop(),"timed-out");release.resolve();assert.equal((await running).stopped,1);assert.deepEqual(await stored(f),before);
+ });
+});
+test("scheduled results: exact full page wraps and revisits read-only pending work without automatic retry",async()=>{
+ await fixture(async f=>{let calls=0;const service=scheduledResults(f,async()=>{calls++;return Response.json({detail:"motion is not sealed"},{status:409});});
+ assert.equal((await service.runOnce()).rejected,1);assert.equal(calls,1);assert.equal((await service.runOnce()).scanned,0);assert.equal((await service.runOnce()).rejected,1);assert.equal(calls,2);assert.equal((await stored(f)).aggregate,null);await service.stop();
+ });
+});
+
+test("scheduled results: stop does not misreport an already-admitted DB commit as cancelled",async()=>{
+ await fixture(async f=>{
+  await f.pool.query(`CREATE FUNCTION synthetic_commit_wait() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(731031); RETURN NEW; END $$;
+    CREATE TRIGGER synthetic_commit_wait BEFORE INSERT ON motion_decision_aggregates FOR EACH ROW EXECUTE FUNCTION synthetic_commit_wait()`);
+  const blocker=await f.pool.connect();let calls=0;
+  const service=scheduledResults(f,async()=>{calls++;return Response.json(f.crypto.tally);});
+  try {
+   await blocker.query("SELECT pg_advisory_lock(731031)");
+   const running=service.runOnce();await waitForLock(f.pool,blocker);
+   assert.equal(await service.stop(),"timed-out");
+   await blocker.query("SELECT pg_advisory_unlock(731031)");
+   const result=await running;assert.equal(result.stored,1);assert.equal(result.stopped,0);
+   assert.equal((await stored(f)).motion.status,"CLOSED_YES");assert.equal(calls,1);assert.equal((await service.runOnce()).scanned,0);
+  }finally{await blocker.query("SELECT pg_advisory_unlock_all()");blocker.release();}
+ });
+});
+
+for(const stage of ["discovery","capture"] as const)test(`scheduled results: stop during ${stage} prevents any tally read`,async()=>{
+ await fixture(async f=>{let calls=0;const before=await stored(f),blocker=await f.pool.connect();
+  const service=scheduledResults(f,async()=>{calls++;return Response.json(f.crypto.tally);});
+  try{
+   await blocker.query("BEGIN");
+   if(stage==="discovery")await blocker.query("LOCK TABLE motions IN ACCESS EXCLUSIVE MODE");
+   else await blocker.query("SELECT id FROM motions WHERE id=$1 FOR UPDATE",[f.motionId]);
+   const running=service.runOnce();await waitForLock(f.pool,blocker);assert.equal(await service.stop(),"timed-out");
+   await blocker.query("COMMIT");const summary=await running;
+   assert.equal(summary.stored,0);assert.equal(summary.scanned,stage==="discovery"?0:1);assert.equal(calls,0);assert.equal(f.crypto.requests.length,0);assert.deepEqual(await stored(f),before);
+  }finally{await blocker.query("ROLLBACK");blocker.release();}
+ });
+});
+
+test("scheduled results: an aggregate stuck in finalizing is reported as operator work, never silently filtered out",async()=>{
+ await fixture(async f=>{let calls=0;const send=async()=>{calls++;return Response.json(f.crypto.tally);};
+ const first=scheduledResults(f,send);assert.equal((await first.runOnce()).stored,1);await first.stop();
+ await f.pool.query("UPDATE motions SET status='SEAL_IN_PROGRESS' WHERE id=$1",[f.motionId]);
+ const before=await stored(f),rpc=f.crypto.requests.length;
+ const restarted=scheduledResults(f,send);const result=await restarted.runOnce();
+ assert.equal(result.operator,1);assert.equal(calls,1);assert.equal(f.crypto.requests.length,rpc);assert.deepEqual(await stored(f),before);await restarted.stop();
  });
 });

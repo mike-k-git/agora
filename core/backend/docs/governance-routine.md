@@ -1,90 +1,83 @@
-# Inactive governance routine (#192)
+# Inactive five-phase governance routine
 
-This Core-only preparation fills the missing close-discovery/composition seam
-above #264's repository and #277's sender. It does **not** finish or activate the
-vote-to-visible-result journey. `index.ts`, `buildApp`, environment settings,
-public routes, migrations and provider contracts are unchanged.
+31 October 2026 — #295 / #132. Reuses local implementation `5e176a1`, reconciled
+with the current OPEN/close/SEAL/result components. No startup, public route,
+environment setting, migration or provider contract is changed.
 
-## Execution and ownership
+## Scheduling
 
-`createScheduledCloseService` performs one bounded keyset page of due-close
-discovery and calls `prepareScheduledClose` sequentially. Only that repository
-can admit closing: it takes motion/command locks and rechecks native database
-time, genuinely timely OPEN evidence, immutable schedule and cancellation
-precedence. Discovery is never permission to send. Invalid/busy/refused rows
-advance the cursor so later motions can progress. A complete short page wraps
-the scan. An operator disposition is counted and logged, not a new persisted
-condition or an implicit cancellation/recovery action.
-
-`createGovernanceRoutine` owns four exclusively assigned service instances:
+`createGovernanceRoutine` exclusively owns five component instances and executes
+one single-flight pass sequentially:
 
 1. Scheduled OPEN preparation.
 2. Fenced OPEN delivery.
 3. Scheduled close preparation.
 4. Fenced SEAL delivery.
+5. Scheduled result finalization through #295's real tally/verifier/writer flow.
 
-Every component keeps its own bounded pass, eligibility and persistence checks.
-The routine awaits each phase before the next one and shares a single in-flight
-promise across callers. Phase failures are recorded as failures with fixed
-diagnostics; later phases may still process their own already-durable work.
-In particular, failed OPEN discovery must not starve closing or an earlier SEAL.
-An earlier phase failure never grants a later phase eligibility. Summaries stay
-separate: an acknowledged SEAL is not a finalized result.
+A failed phase is reported separately; later phases may process their own
+already-durable eligible work. A SEAL acknowledgement never counts as a result.
+Do not separately start timers or invoke these owned components concurrently.
+The routine, close service and result service are disabled by default. None of
+these three exposes a timer/start API; this is still manual inactive composition.
 
-Both additions are disabled by default and offer **no timer/start API**. An
-explicit test/integration caller must enable the routine and its components.
-Do not separately start or invoke its owned components. There is deliberately no
-deployment profile or new selected HTTP/lease allowance: synthetic test values
-are not #205/C04 measured activation acceptance.
+Close preparation retains native post-lock time, confirmation, cancellation and
+atomic enqueue checks. Result discovery takes one UUID-keyset page (1–100 due
+finalizing motions with delivered SEAL commands). Discovery grants no authority:
+the real flow captures immutable context and verifies before a fenced commit.
+Refused/failed/pending rows advance the cursor so later UUIDs can progress. A
+short/empty complete page wraps; an exact full page may need an empty pass before
+wrapping. Subsequent passes are explicit calls, not hidden HTTP retries.
+
+Normal terminal results leave discovery via status. A stored aggregate still
+marked finalizing remains discoverable so the writer reports a terminal mismatch
+as operator work without HTTP/RPC or overwriting evidence. Summaries retain
+stored/replay/pending/unavailable/rejected/operator/stopped/failed counts.
 
 ## Shutdown
 
-Stopping prevents later phases and signals every component even if another
-component's stop rejects. The parent wait is bounded; a rejected stop reports
-`incomplete`, and a child/parent timeout reports `timed-out`, never a successful
-drain. A currently running transaction/send
-can finish after the caller's wait expires. Timeout is not remote cancellation,
-lease revocation, proof of no effect or permission to resend. Restart recovery
-uses the existing durable command/evidence fences, not routine memory.
+The parent publishes its single drain promise before synchronously signalling
+ALL children, catching individual stop exceptions. This closes the old deferred
+microtask signalling window and makes synchronous re-entry safe. Future phases
+cannot start. Parent and child drain waits are bounded; rejected child stops,
+timeouts and successful drains remain distinct outcomes.
 
-## Acceptance scope
+The result service aborts a private cooperative signal. The actual result flow
+checks it before capture and between capture, HTTP, chain proof and commit. A
+stopped discovery/capture cannot start a tally GET; late HTTP/proof observations
+cannot start later stages or a result write. In-flight HTTP/RPC need not be
+forcibly cancelled: their own bounds still apply, and the drain wait may time out.
+A DB commit already admitted before stop may still succeed after the wait; its
+real stored/replay outcome is retained, never reported as cancelled. Stop cannot
+revoke leases, cancel remote effects or authorize resends. A new instance resumes
+from durable evidence, not the in-memory cursor.
 
-API tests cover disabled defaults, capacity/page validation, keyset wrap,
-single-flight/reentrant calls, mutable-page capture, failure isolation,
-secret-free diagnostics, stop races and bounded waits.
+## Evidence and limits
 
-The database composition test uses real PostgreSQL, native elapsed time, actual
-loopback HTTP, separately signed service/user capabilities and real frozen-unit
-authorization. Its provider is a **synthetic contract-shaped HTTP server**, not
-VMS or a chain. It checks pre-close cast, post-close refusal before the closer,
-one durable SEAL/acknowledgement, restart/no reseal, concurrent instances,
-late first OPEN/no SEAL and prior cancellation/no competing SEAL. HTTP handlers
-also verify motion/command row locks are available with `FOR UPDATE NOWAIT`.
+API checks cover phase order, single-flight, failure isolation, disabled/manual
+behavior, synchronous and reentrant stop, all-child signalling, bounded waits and
+runtime-import guards. Database checks cover result discovery, exact-once storage,
+keyset wrap, stop during discovery/capture/HTTP/proof, already-admitted commit,
+and inconsistent stored-state reporting. Removing synchronous signalling in a
+disposable control fails the named stop regression.
 
-The short-window rows are genuine historical fixtures inserted before the
-publication migration. No guard is disabled and no published deadline changes.
-They are **not** the required new >=30-minute evaluated vote. Synthetic receipt
-hashes are not independently verified Merkle/decision/chain evidence. This is
-consumer integration, not frontend/browser/provider/Fuji acceptance.
+The earlier real-PostgreSQL/loopback-HTTP governance fixture exercises OPEN,
+ballot admission, close and SEAL with the fifth result component explicitly
+disabled because its synthetic receipts are not valid decision proofs. Separate
+result checks use the real JWT/client/verifier/writer with synthetic tally/RPC.
+These are complementary checks, not a claimed live five-phase VMS/chain journey.
+Historical short-window rows are seeded before publication guards; no guard or
+published schedule is weakened.
 
-## Remaining critical path before freeze
+Parent reviews, finality/deployment profile, trusted capacity/budget settings,
+startup/shutdown wiring, B07 public adapters and the genuine >=30-minute
+services/browser/Fuji journey remain gates. Next: review an explicit trusted
+configuration/ownership contract for the five services and their lifecycle;
+keep runtime registration disabled until those prerequisites are accepted.
 
-- Independently review and land canonical publication/OPEN/ballot/close/SEAL
-  dependencies; review-only dependency fixtures are not release merge targets.
-- #276 B01/B04/B05: agree immutable aggregate storage/replay, terminal mapping
-  and additive legacy compatibility before implementing a result writer.
-- #276 B02/B03/B06: settle required chain evidence, verification block/finality/
-  reset policy, reviewed Core crypto dependencies and provider/consumer vectors.
-- #276 B07 and #191: agree the minimum public result/receipt/ballot adapters with
-  Oleksandr; enforce organization result versus frozen-unit receipt authority.
-  Existing BFF create/list/ABSTAIN/manual-seal assumptions are incompatible.
-- Implement/test that agreed finalizer and scoped reads. Only validated evidence
-  may become an outcome; unavailable/finalizing must not become zero results.
-- Review actual runtime composition/settings/startup/shutdown and #205/C04
-  deployment allowances separately. This file supplies no activation approval.
-- Run the real >=30-minute vote → automatic close → SEAL → validated visible
-  result and own-receipt journey, including negative privacy/verification cases,
-  with the actual services/browser and a verified anchor link for the Fuji demo.
-
-No passing consumer suite or SEAL acknowledgement waives these gates. Without
-the owner decisions and real acceptance, freeze readiness remains incomplete.
+Final validation: 597 API tests and 79 focused writer/governance/aggregate/schema
+DB checks pass, with zero failures/skips/cancellations; typecheck/build, 16
+migrations and no schema drift pass. The initial imported fixture needed a syntax
+correction before the meaningful validation; the reported totals belong to the
+final executable source. Full composed DB/publication and live services/browser/
+Fuji acceptance were not run.
