@@ -305,3 +305,38 @@ test("decision writer: padded provider decimals survive verify/store/replay with
   assert.deepEqual(await f.writer.commit(changed),{kind:"operator",errorCode:"decision_result_conflict"});
  });
 });
+
+test("decision writer: capture rechecks OPEN requeue committed during its command-lock wait",async()=>{
+ await fixture(async f=>{
+  const blocker=await f.pool.connect();
+  try {
+   await blocker.query("BEGIN");await blocker.query("SELECT id FROM motion_commands WHERE id=$1 FOR UPDATE",[f.openId]);
+   const run=f.writer.capture(f.motionId);await waitForLock(f.pool,blocker);
+   await blocker.query("UPDATE motion_commands SET status='pending',completed_at=NULL WHERE id=$1",[f.openId]);
+   await blocker.query("COMMIT");const before=await stored(f);
+   assert.deepEqual(await run,{kind:"operator",errorCode:"decision_capture_refused"});
+   assert.deepEqual(await stored(f),before);assert.equal(f.crypto.requests.length,0);
+  } finally {await blocker.query("ROLLBACK");blocker.release();}
+ });
+});
+
+test("decision writer: stored-result terminal mismatch refuses capture and replay without writes",async()=>{
+ await fixture(async f=>{
+  const handle=await verify(f,await capture(f));assert.deepEqual(await f.writer.commit(handle),{kind:"stored"});
+  await f.pool.query("UPDATE motions SET status='SEAL_FAILED' WHERE id=$1",[f.motionId]);
+  const before=await stored(f),calls=f.crypto.requests.length;
+  assert.deepEqual(await f.writer.capture(f.motionId),{kind:"operator",errorCode:"decision_terminal_mismatch"});
+  assert.deepEqual(await f.writer.commit(handle),{kind:"operator",errorCode:"decision_terminal_mismatch"});
+  assert.deepEqual(await stored(f),before);assert.equal(f.crypto.requests.length,calls);
+ });
+});
+
+test("decision writer: restarted composition recognizes a stored result without re-verifying a reset chain",async()=>{
+ await fixture(async f=>{
+  const handle=await verify(f,await capture(f));await f.writer.commit(handle);const before=await stored(f);
+  let calls=0;const restarted=createDecisionFinalization(f.database.prisma,{verification:{...f.crypto.options,fetch:async()=>{calls++;throw new Error("Synthetic reset");}}});
+  assert.deepEqual(await restarted.capture(f.motionId),{kind:"already-finalized"});
+  assert.deepEqual(await restarted.commit(handle),{kind:"operator",errorCode:"invalid_decision_write"});
+  assert.equal(calls,0);assert.deepEqual(await stored(f),before);
+ });
+});
