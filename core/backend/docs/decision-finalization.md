@@ -90,3 +90,7 @@ Remaining before any activation: #287's exact schema and #286's crypto/RPC revie
 #280 consumption/provider acceptance, the authenticated bounded tally transport
 composition, measured budgets, canonical prerequisite landing, B07 public adapters,
 normal runtime orchestration and the real voter/result/own-receipt journey.
+
+## 31 October review composition
+
+Reuses the existing `7dea241` writer unchanged, composed with corrected #268/#286 verifier and #287 storage. The new DB regression proves padded provider strings survive actual verification/storage, exact replay adds nothing and changed spelling conflicts without overwrite. No runtime activation, route, scheduler or public result DTO is added. #293 shared vector consumption and parent approvals remain gates. Review writer ownership/fences, atomic aggregate/status/journal and rollback tests; this is not approval of inherited prerequisites.

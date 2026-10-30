@@ -291,3 +291,17 @@ test("decision writer: bounded lock timeout rolls back without result/status/rec
     assert.deepEqual(await stored(f), before);
   });
 });
+
+test("decision writer: padded provider decimals survive verify/store/replay without normalization",async()=>{
+ await fixture(async f=>{
+  Object.assign(f.crypto.tally,{tally_yes:"02.5000",tally_no:"01.0000",threshold:"00.5000",quorum_threshold:"000.5000"});
+  resign(f.crypto.tally); const captured=await capture(f), handle=await verify(f,captured);
+  assert.deepEqual(await f.writer.commit(handle),{kind:"stored"});
+  const row=(await stored(f)).aggregate;
+  assert.equal(row.tally_yes,"02.5000");assert.equal(row.passing_threshold,"00.5000");assert.equal(row.quorum_threshold,"000.5000");
+  assert.deepEqual(await f.writer.commit(handle),{kind:"replay"});
+  f.crypto.tally.tally_yes="2.5000";resign(f.crypto.tally);
+  const changed=await verify(f,captured);
+  assert.deepEqual(await f.writer.commit(changed),{kind:"operator",errorCode:"decision_result_conflict"});
+ });
+});
