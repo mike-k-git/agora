@@ -6,6 +6,8 @@ from tests.contract.models import Case, TokenTemplate
 from tests.contract.paths import FIXTURES
 from tests.contract.states import STATES
 
+NOT_OPERATIONS = {"tokens", "vectors"}
+
 
 def test_fixtures_exist_for_the_served_version():
     assert FIXTURES.is_dir()
@@ -17,7 +19,9 @@ def test_every_state_has_a_case():
 
 
 def test_every_case_file_is_collected():
-    dirs = [d for d in FIXTURES.iterdir() if d.is_dir() and d.name != "tokens"]
+    dirs = [
+        d for d in FIXTURES.iterdir() if d.is_dir() and d.name not in NOT_OPERATIONS
+    ]
     on_disk = {
         f"{d.name}/{p.name}"
         for d in dirs

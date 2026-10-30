@@ -1,6 +1,9 @@
 import uuid
 from decimal import Decimal
 
+import pytest
+from eth_abi.exceptions import ValueOutOfBounds
+
 from app.chain import Kind
 from app.models import Outcome, QuorumBasis
 from app.signing import decision_digest, roster_digest
@@ -35,3 +38,23 @@ def test_decision_digest():
             Outcome(row["outcome"]),
         )
         assert got.hex() == row["expected_hex"]
+
+
+def test_the_app_does_not_encode_past_the_limit():
+    row = DIGEST_VECTORS["rejected_decimal"][2]
+    decision = DIGEST_VECTORS["decision_digest"][0]
+    with pytest.raises(ValueOutOfBounds):
+        _ = decision_digest(
+            uuid.UUID(decision["motion_id"]),
+            Kind(decision["kind"]),
+            decision["preimage_version"],
+            bytes.fromhex(decision["roster_root"]),
+            bytes.fromhex(decision["sealed_root"]),
+            Decimal(decision["threshold"]),
+            QuorumBasis(decision["quorum_basis"]),
+            Decimal(decision["quorum_threshold"]),
+            Decimal(row["value"]),
+            Decimal(decision["tally_no"]),
+            decision["quorum_met"],
+            Outcome(decision["outcome"]),
+        )
