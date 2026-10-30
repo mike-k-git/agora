@@ -178,6 +178,7 @@ async def test_lifecycle(client: AsyncClient, db_session: AsyncSession):
         "tally_no",
         "quorum_met",
         "sealed_root",
+        "leaf_count",
         "anchored_tx",
         "sealed_at",
         "signed_decision",

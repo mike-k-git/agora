@@ -39,19 +39,21 @@ event identity**. Do not reinterpret it as delivered or invent a new event.
    startup runs `core-migrate` before `core-backend`.
 4. Paste the helpers for the actual stack into this terminal. They use only the
    existing container environment; do not paste or print connection strings.
+   `with-secrets.sh` loads the database URL that Vault gives core-backend: a
+   command started with `exec` does not get it otherwise.
 
 Production:
 
 ```sh
 dc() { docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod "$@"; }
-recovery() { dc exec -T core-backend node dist/commands/outbox-recovery.js "$@"; }
+recovery() { dc exec -T core-backend sh /usr/local/bin/with-secrets.sh node dist/commands/outbox-recovery.js "$@"; }
 ```
 
 Development (`make dev`):
 
 ```sh
 dc() { docker compose -f docker-compose.base.yml -f docker-compose.dev.yml --env-file .env.example --env-file .env.dev "$@"; }
-recovery() { dc exec -T core-backend pnpm exec tsx src/commands/outbox-recovery.ts "$@"; }
+recovery() { dc exec -T core-backend sh /usr/local/bin/with-secrets.sh pnpm exec tsx src/commands/outbox-recovery.ts "$@"; }
 ```
 
 Production has the compiled Node program and no pnpm. Development runs the
@@ -220,6 +222,79 @@ provider conflict. A delivered OPEN is not replayable through this tool.
 Current `DATA_RETENTION.md` permits synthetic data only; real-personal-data backup/
 restore controls are not approved. A replay/audit entry does not release restore
 quarantine or substitute for an authoritative erasure journal outside backups.
+
+## Check for motions stuck after close
+
+Residents see "Finalising results" until a motion reaches a final status. This check
+is how the deployment operator finds a motion that does not get there (RFC D17,
+#223). A motion's status is only the signal: it says that a motion is unfinished,
+not why, and reading it authorizes no action. The operator finds the motion,
+collects the evidence below, and hands it to the owner of the failing part: the Core
+owner for Core's records and deliveries, the VMS owner for VMS and the chain. The
+operator repairs only infrastructure: the anchor wallet's funds and the chain node.
+
+**Not active yet:** Core does not send SEAL in this release, so only `PUBLISHED` and
+`OPEN` rows can appear today. Core's SEAL sender, its retries and its SEAL error
+codes are planned (#265); until they are merged, Core keeps no SEAL record to
+inspect, this recovery tool cannot list or requeue SEAL work, and VMS's log is the
+only SEAL evidence.
+
+**When:** before every demo, and once a day while a server runs.
+
+**Stuck means:** status `PUBLISHED`, `OPEN` or `SEAL_IN_PROGRESS` more than 15
+minutes after `closes_at`, or status `SEAL_FAILED` at any time. A healthy close
+takes seconds. No code sets `SEAL_FAILED` today; the query lists it so that zero
+rows never hide a failed close.
+
+```sh
+dc exec -T core-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT id, status, closes_at, now() - closes_at AS overdue
+FROM motions
+WHERE (status IN ('PUBLISHED', 'OPEN', 'SEAL_IN_PROGRESS')
+       AND closes_at < now() - interval '15 minutes')
+   OR status = 'SEAL_FAILED'
+ORDER BY closes_at;
+SQL
+```
+
+`(0 rows)` means no motion is overdue. It does not prove that every earlier close
+finished well. For each row:
+
+| Status | What it shows | Action |
+| --- | --- | --- |
+| `PUBLISHED` | Core has accepted no votable OPEN. It does not prove that VMS never opened: Core keeps a late VMS receipt without promoting the motion (#210) | Hand to the Core owner with the motion id. Do not cancel on status alone: cancelling needs inspected evidence that OPEN was never dispatched, or VMS's answer to CANCEL. The audited `cancel-motion` command is implemented in #210 but not on main |
+| `OPEN` | Core has not recorded the closing request | Check that `core-backend` runs and read `dc logs --tail 100 core-backend`; hand to the Core owner |
+| `SEAL_IN_PROGRESS` | Core decided to close. It does not prove that SEAL was sent, is retrying, or will finish | Read VMS's answers to SEAL for this motion (below) and act only on a confirmed answer; otherwise hand to the Core owner |
+| `SEAL_FAILED` | Finalization failed | Hand to the Core and VMS owners; nothing to retry |
+
+**VMS's answers to SEAL.** The answers below are VMS's behaviour on main; every
+"retry" in them is Core's planned SEAL sender (#265, not active yet). VMS logs under
+Core's motion id. Read a whole day, not the tail: the healthcheck writes a line
+every 10 s, so `--tail 100` covers about 17 minutes.
+
+```sh
+dc logs -t --since 24h vms | grep <motion id>
+```
+
+Every SEAL leaves an access line `POST /motions/<motion id>/seal ... <status>`. Some
+causes also write an app line naming the motion:
+
+| VMS log | Cause | Who acts | Action |
+| --- | --- | --- | --- |
+| 503 with `anchor wallet has insufficient funds, motion <id> is in 'sealing'` | The anchor wallet cannot pay | Operator | Fund the anchor wallet; its address is the contract's `writer()`. The next retry sends again, without a restart |
+| 503 with `anchoring did not complete, motion <id> is in 'sealing'` | The write, or the 30 s receipt wait, failed; also printed when the node drops during the write (answer `chain_unavailable`) | Operator | Check the node at `BLOCKCHAIN_RPC_URL`. If the write still reaches the chain, the next retry finds and adopts it |
+| 503 with no app line | The node did not answer the roster anchor read (`chain_unavailable`: no connection, no answer in 3 s, or an HTTP error), or SEAL waited more than 3 s for the motion's lock | Operator | Check the node. A lock wait needs nothing: a retry takes the lock after the holder commits |
+| 409 | `motion is not open`: Core and VMS disagree on the motion's state. Any other 409 is an integrity conflict | Core owner (`motion is not open`); Core and VMS owners (any other 409) | Stop. Reconciliation or an integrity check, never a retry |
+| 500 | Anchor transaction reverted, roster weights disagree, or ballot weight disagrees. Only the reverted transaction writes an app line | VMS and Core owners | Stop. Core will record every 500 as `http_500`, so do not read a cause from Core |
+
+Only the four 503s are "repair and wait for the retry". A VMS restart repairs none
+of them: VMS keeps no retry state, and it does not start while the node does not
+answer, which also stops ballots and reads. VMS refuses CANCEL on a `sealing` motion
+with 409.
+
+Never cancel, re-seal or change a motion's status by hand: being stuck grants no
+extra power, and every change goes through the audited, fenced commands of this
+runbook.
 
 ## Refusals and failures
 
