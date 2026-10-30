@@ -20,6 +20,9 @@ WORKDIR /workspace/core/backend
 
 # Prisma generation only needs a syntactically valid URL during the build.
 RUN DATABASE_URL=postgresql://build:build@localhost:5432/build pnpm build
+# The dev superuser seed (docker-compose.dev.yml) stays out of prod. No -f: if
+# the file moves, the build fails instead of shipping it.
+RUN rm dist/commands/seed-dev-superuser.js
 
 WORKDIR /workspace
 RUN pnpm deploy --filter=@agora/core-backend --prod --legacy /prod
@@ -30,7 +33,10 @@ ENV NODE_ENV=production
 
 WORKDIR /app
 
-RUN addgroup -S core && adduser -S core -G core
+# Fixed ids: core-backend's Vault agent hands its secrets file to uid 100 /
+# gid 101 (infra/vault/agents/agent-core-backend.hcl), the ids `-S` gave here
+# when they were not fixed.
+RUN addgroup -S -g 101 core && adduser -S -u 100 core -G core
 
 COPY --from=builder --chown=core:core /prod/node_modules ./node_modules
 COPY --from=builder --chown=core:core /workspace/core/backend/dist ./dist

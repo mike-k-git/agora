@@ -71,7 +71,7 @@ export class RefreshCredentialReplayError extends ApplicationError {
   }
 }
 
-function canonicalizeEmail(email: string): string {
+export function canonicalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
