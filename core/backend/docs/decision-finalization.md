@@ -101,3 +101,7 @@ No new production-code defect found in the reviewed capture/verify/commit paths.
 Added real-DB regressions for capture observing an OPEN requeue committed during a command-lock wait; stored-aggregate/terminal-status mismatch on capture and replay; and a restarted composition recognizing an existing result without querying a reset chain. Removing the capture readiness recheck in a disposable source copy fails the intended new race test.
 
 This composition passes 548 API tests, typecheck/build, fresh 16 migrations/no drift, and all 58 focused writer/aggregate/schema DB checks, with no failures/skips/cancellations. It includes all seven canonical decision digests, signature recovery and three rejected decimals. Full composed DB/publication, non-superuser deployment-role, browser, live VMS/Fuji and process-crash acceptance were not run. Parent reviews and the finality/runtime profile remain gates.
+
+## Tally transport composition
+
+`decision-result-flow.ts` now composes the actual tally client and this writer as an inactive one-motion pass. See `decision-result-flow.md` for the phases, failure rules, review and validation. The writer itself remains unchanged; runtime registration and public DTOs are still separate.

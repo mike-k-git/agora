@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { Pool, type PoolClient } from "pg";
+import { jwtVerify } from "jose";
+import { createDecisionResultFlow } from "../../src/modules/motions/decision-result-flow";
 
 import { getPostgresErrorCode } from "../../src/database/errors";
 import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
@@ -338,5 +340,64 @@ test("decision writer: restarted composition recognizes a stored result without 
   assert.deepEqual(await restarted.capture(f.motionId),{kind:"already-finalized"});
   assert.deepEqual(await restarted.commit(handle),{kind:"operator",errorCode:"invalid_decision_write"});
   assert.equal(calls,0);assert.deepEqual(await stored(f),before);
+ });
+});
+
+const transportKey=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+const transportPrivateKey=Buffer.from(transportKey.privateKey.export({type:"pkcs8",format:"pem"})).toString("base64");
+function flow(f:Fixture,send:typeof fetch,verification=f.crypto.options) {
+ return createDecisionResultFlow(f.database.prisma,{tally:{baseUrl:"http://synthetic-vms.invalid",privateKeyBase64:transportPrivateKey,requestTimeoutMs:1000,fetch:send},finalization:{verification}});
+}
+async function checkRead(f:Fixture,url:Parameters<typeof fetch>[0],init?:RequestInit){
+ assert.equal(String(url),`http://synthetic-vms.invalid/motions/${f.motionId}/tally`);
+ assert.equal(init?.method,"GET");assert.equal(init?.body,undefined);assert.equal(init?.redirect,"error");assert.equal(init?.cache,"no-store");
+ const token=new Headers(init?.headers).get("authorization")!.slice(7);
+ const result=await jwtVerify(token,transportKey.publicKey,{issuer:"core",audience:"open-seal",algorithms:["ES256"]});
+ assert.equal(result.protectedHeader.typ,"voting-service+jwt");assert.equal(result.payload.sub,"core");
+}
+
+test("result flow: real authenticated tally GET then verifier and atomic write, without locks across HTTP",async()=>{
+ await fixture(async f=>{
+  let calls=0;const service=flow(f,async(url,init)=>{
+   calls++;await checkRead(f,url,init);const probe=await f.pool.connect();
+   try {await probe.query("BEGIN");await probe.query("SELECT id FROM motions WHERE id=$1 FOR UPDATE NOWAIT",[f.motionId]);await probe.query("SELECT id FROM motion_commands WHERE motion_id=$1 FOR UPDATE NOWAIT",[f.motionId]);}
+   finally {await probe.query("ROLLBACK");probe.release();}
+   return Response.json(f.crypto.tally);
+  });
+  assert.deepEqual(await service.runOnce(f.motionId),{kind:"stored"});const after=await stored(f);assert.equal(after.motion.status,"CLOSED_YES");assert.equal(after.journal.length,1);
+  const rpc=f.crypto.requests.length;assert.deepEqual(await service.runOnce(f.motionId),{kind:"already-finalized"});assert.equal(calls,1);assert.equal(f.crypto.requests.length,rpc);assert.deepEqual(await stored(f),after);
+ });
+});
+for(const status of [401,409,500])test(`result flow: tally ${status} never verifies, writes or retries`,async()=>{
+ await fixture(async f=>{let calls=0;const before=await stored(f);const service=flow(f,async()=>{calls++;return Response.json({detail:status===409?"motion is not sealed":"synthetic private upstream detail"},{status});});
+ const result=await service.runOnce(f.motionId);assert.equal(result.kind,status===409?"rejected":"operator");assert.equal(calls,1);assert.equal(f.crypto.requests.length,0);assert.deepEqual(await stored(f),before);assert.ok(!JSON.stringify(result).includes("synthetic private"));});
+});
+test("result flow: syntactically parsed but tampered tally has no write authority",async()=>{
+ await fixture(async f=>{const before=await stored(f);const service=flow(f,async()=>Response.json({...f.crypto.tally,tally_yes:"2.4000"}));assert.equal((await service.runOnce(f.motionId)).kind,"operator");assert.equal(f.crypto.requests.length,0);assert.deepEqual(await stored(f),before);});
+});
+test("result flow: stop intent arriving during HTTP prevents finalization without a second GET",async()=>{
+ await fixture(async f=>{let calls=0;const service=flow(f,async()=>{calls++;await f.pool.query("INSERT INTO motion_commands(id,motion_id,type,created_at) VALUES($1,$2,'cancel',clock_timestamp())",[randomUUID(),f.motionId]);return Response.json(f.crypto.tally);});
+ assert.deepEqual(await service.runOnce(f.motionId),fenceChanged);assert.equal(calls,1);const after=await stored(f);assert.equal(after.aggregate,null);assert.equal(after.motion.status,"SEAL_IN_PROGRESS");assert.equal(after.journal,null);});
+});
+test("result flow: failed journal rolls back result and propagates, never retries HTTP",async()=>{
+ await fixture(async f=>{let calls=0;const service=flow(f,async()=>{calls++;return Response.json(f.crypto.tally);});const before=await stored(f);
+ await f.pool.query("ALTER TABLE motion_status_transitions ADD CONSTRAINT synthetic_flow_fault CHECK(false) NOT VALID");
+ try {await assert.rejects(service.runOnce(f.motionId),e=>getPostgresErrorCode(e)==="23514");}finally{await f.pool.query("ALTER TABLE motion_status_transitions DROP CONSTRAINT synthetic_flow_fault");}
+ assert.equal(calls,1);assert.deepEqual(await stored(f),before);});
+});
+test("result flow: concurrent complete reads store once and replay without another journal",async()=>{
+ await fixture(async f=>{let calls=0;const ready=Promise.withResolvers<void>();const service=flow(f,async()=>{calls++;if(calls===2)ready.resolve();await ready.promise;return Response.json(f.crypto.tally);});
+ assert.deepEqual((await Promise.all([service.runOnce(f.motionId),service.runOnce(f.motionId)])).map(x=>x.kind).sort(),["replay","stored"]);assert.equal(calls,2);assert.equal((await stored(f)).journal.length,1);});
+});
+
+test("result flow: pending Fuji proof after a valid tally cannot create an aggregate",async()=>{
+ await fixture(async f=>{let reads=0;const before=await stored(f);
+  const service=flow(f,async()=>{reads++;return Response.json(f.crypto.tally);},{...f.crypto.options,trusted:{...f.crypto.options.trusted,chainId:43113,fujiAcknowledgementsFinalized:false},fetch:async(url,init)=>{
+   const request=JSON.parse(String(init?.body));
+   if(request.method==="eth_chainId")return Response.json({jsonrpc:"2.0",id:request.id,result:"0xa869"});
+   if(request.method==="eth_call"&&request.params[0].data!=="0x453a2abc")return Response.json({jsonrpc:"2.0",id:request.id,result:"0x"+"00".repeat(32)});
+   return f.crypto.send(url,init);
+  }});
+  assert.deepEqual(await service.runOnce(f.motionId),{kind:"pending",errorCode:"anchor_not_final_yet"});assert.equal(reads,1);assert.deepEqual(await stored(f),before);
  });
 });

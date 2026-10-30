@@ -27,5 +27,5 @@ test("decision finalization requires the actual bounded verifier and reviewed lo
 
 test("decision finalization remains absent from normal runtime composition", async () => {
   const index = await readFile(resolve(__dirname, "../../src/index.ts"), "utf8");
-  assert.doesNotMatch(index, /decision-finalization|createDecisionFinalization/);
+  assert.doesNotMatch(index, /decision-finalization|createDecisionFinalization|decision-result-flow|createDecisionResultFlow/);
 });
