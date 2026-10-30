@@ -205,6 +205,7 @@ login() {
     role_id="$role_id" secret_id=- 2>&1
 }
 scoped vms vms/db vms-db/db
+scoped vms vms/app core-backend/app
 scoped core-backend core-backend/app vms/app
 scoped core-frontend core-frontend/app core-backend/app
 

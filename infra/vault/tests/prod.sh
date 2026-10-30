@@ -67,7 +67,7 @@ if op; then bad "A: ran without a wallet key"; else
   [ -z "$(get core-backend/app access_token_secret)" ] && pass "A: nothing written to core-backend/app" || bad "A: core-backend/app was written"
 fi
 # B: first run
-if ANCHOR_WALLET_PRIVATE_KEY=$WALLET op; then pass "B: first run passes"; else bad "B: first run failed: $(cat "$W/out")"; fi
+if (ANCHOR_WALLET_PRIVATE_KEY=$WALLET op); then pass "B: first run passes"; else bad "B: first run failed: $(cat "$W/out")"; fi
 ok=1; for k in user service erasure; do
   [ -s "$W/keys/${k}_pub.pem" ] || ok=0
   [ "$(derive "$(get core-backend/app vms_${k}_key)")" = "$(norm "$W/keys/${k}_pub.pem")" ] || ok=0
@@ -93,38 +93,38 @@ if op; then bad "D: ran with a mismatched user_pub.pem"; else
 # shellcheck disable=SC2016 # the pattern is the script's own text
 sed 's/|| fail "$pub does not belong/|| : "$pub does not belong/' infra/vault/operator.sh >"$W/ctl-d.sh"
 cmp -s infra/vault/operator.sh "$W/ctl-d.sh" && bad "D control: sed did not match"
-if OP="$W/ctl-d.sh" op; then pass "D control: without the comparison the same state passes (the test reaches it)"; else bad "D control: still fails: $(cat "$W/out")"; fi
+if (OP="$W/ctl-d.sh" op); then pass "D control: without the comparison the same state passes (the test reaches it)"; else bad "D control: still fails: $(cat "$W/out")"; fi
 cp "$W/user.keep" "$W/keys/user_pub.pem"
 # E: a missing public file is written back from Vault
 rm "$W/keys/erasure_pub.pem"
 if op && [ "$(derive "$(get core-backend/app vms_erasure_key)")" = "$(norm "$W/keys/erasure_pub.pem")" ]; then pass "E: missing erasure_pub.pem rebuilt from Vault"; else bad "E: not rebuilt: $(cat "$W/out")"; fi
 # G: rotation
 old_user=$(get core-backend/app vms_user_key); old_service=$(get core-backend/app vms_service_key); jwt1=$(get core-frontend/app jwt_secret)
-if ROTATE=JWT_SECRET op && [ "$(get core-frontend/app jwt_secret)" != "$jwt1" ] && [ "$(get core-backend/app vms_user_key)" = "$old_user" ]; then pass "G: ROTATE=JWT_SECRET replaces only it"; else bad "G: JWT rotation: $(cat "$W/out")"; fi
-if ROTATE=VMS_USER_PRIVATE_KEY_BASE64 op; then
+if (ROTATE=JWT_SECRET op) && [ "$(get core-frontend/app jwt_secret)" != "$jwt1" ] && [ "$(get core-backend/app vms_user_key)" = "$old_user" ]; then pass "G: ROTATE=JWT_SECRET replaces only it"; else bad "G: JWT rotation: $(cat "$W/out")"; fi
+if (ROTATE=VMS_USER_PRIVATE_KEY_BASE64 op); then
   nu=$(get core-backend/app vms_user_key)
   [ "$nu" != "$old_user" ] && [ "$(derive "$nu")" = "$(norm "$W/keys/user_pub.pem")" ] && [ "$(get core-backend/app vms_service_key)" = "$old_service" ] \
     && pass "G: user pair rotated, file matches, service key kept" || bad "G: user rotation wrong"
 else bad "G: user rotation failed: $(cat "$W/out")"; fi
 for n in ANCHOR_WALLET_PRIVATE_KEY CORE_DB_PASSWORD SMTP_PASSWORD; do
-  if ROTATE=$n op; then bad "G: ROTATE=$n accepted"; else pass "G: ROTATE=$n refused: $(tail -1 "$W/out" | cut -c1-90)"; fi
+  if (ROTATE=$n op); then bad "G: ROTATE=$n accepted"; else pass "G: ROTATE=$n refused: $(tail -1 "$W/out" | cut -c1-90)"; fi
 done
 # H: SMTP password with awkward characters, from the variable
 printf 'SMTP_USER=mailer\n' >>"$W/env.prod"
 PW="pa'ss word\$x\"y"
-if SMTP_PASSWORD=$PW op && [ "$(get core-backend/app smtp_password)" = "$PW" ]; then pass "H: SMTP password with ' \" \$ and a space stored exactly"; else bad "H: SMTP: $(cat "$W/out")"; fi
+if (SMTP_PASSWORD=$PW op) && [ "$(get core-backend/app smtp_password)" = "$PW" ]; then pass "H: SMTP password with ' \" \$ and a space stored exactly"; else bad "H: SMTP: $(cat "$W/out")"; fi
 # I: wallet key of the wrong shape
 newvault 2; rm -f "$W"/keys/*.pem
-if ANCHOR_WALLET_PRIVATE_KEY=0x1234 SMTP_PASSWORD=x op; then bad "I: short wallet key accepted"; else grep -q 'must be 64 hex digits' "$W/out" && pass "I: short wallet key refused" || bad "I: wrong message: $(cat "$W/out")"; fi
+if (ANCHOR_WALLET_PRIVATE_KEY=0x1234 SMTP_PASSWORD=x op); then bad "I: short wallet key accepted"; else grep -q 'must be 64 hex digits' "$W/out" && pass "I: short wallet key refused" || bad "I: wrong message: $(cat "$W/out")"; fi
 # F: Vault lost, public files kept
 newvault 3; rm -f "$W"/keys/*.pem
-ANCHOR_WALLET_PRIVATE_KEY=$WALLET SMTP_PASSWORD=x op || { bad "F setup: $(cat "$W/out")"; }
+(ANCHOR_WALLET_PRIVATE_KEY=$WALLET SMTP_PASSWORD=x op) || { bad "F setup: $(cat "$W/out")"; }
 newvault 4
-if ANCHOR_WALLET_PRIVATE_KEY=$WALLET SMTP_PASSWORD=x op; then bad "F: new Vault accepted the old public files"; else
+if (ANCHOR_WALLET_PRIVATE_KEY=$WALLET SMTP_PASSWORD=x op); then bad "F: new Vault accepted the old public files"; else
   grep -q 'exists, but Vault holds no user private key' "$W/out" && pass "F: new Vault + old public files stops with the move-aside advice" || bad "F: wrong message: $(cat "$W/out")"; fi
 # F2: the advice, followed as written, makes the next run pass
 advice=$(sed -n "s/.*Move the folder aside ('\([^']*\)').*/\1/p" "$W/out")
-if [ -n "$advice" ] && sh -c "$advice" && ANCHOR_WALLET_PRIVATE_KEY=$WALLET SMTP_PASSWORD=x op \
+if [ -n "$advice" ] && sh -c "$advice" && (ANCHOR_WALLET_PRIVATE_KEY=$WALLET SMTP_PASSWORD=x op) \
   && [ "$(derive "$(get core-backend/app vms_user_key)")" = "$(norm "$W/keys/user_pub.pem")" ]; then
   pass "F2: '$advice', then one rerun, makes three new pairs that match Vault"
 else bad "F2: following the advice did not work: $(tail -2 "$W/out")"; fi
