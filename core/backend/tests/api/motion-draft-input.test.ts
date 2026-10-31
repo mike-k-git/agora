@@ -2,13 +2,28 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
-import { InvalidMotionDraftError, validateMotionDraft } from "../../src/modules/motions/draft-input";
+import { InvalidMotionDraftError, validateMotionDraft, validateMotionPatch } from "../../src/modules/motions/draft-input";
 
 const input = {
   organizationId: randomUUID(), title: "Install a bike rack", description: "YES approves installation; NO retains the current layout.",
   voteType: "OWNER_VOTING" as const, quorumThreshold: "0.5000", passingThreshold: "0.6600",
   opensAt: new Date("2026-11-01T12:00:00.000Z"), closesAt: new Date("2026-11-03T12:00:00.000Z"),
 };
+
+test("domain draft and patch reject NUL without stripping it; ordinary Unicode and literal escapes remain unchanged", () => {
+  for (const field of ["title", "description"] as const) {
+    for (const value of ["\u0000private", "private\u0000text", "private\u0000"]) {
+      assert.throws(() => validateMotionDraft({ ...input, [field]: value }), InvalidMotionDraftError);
+      assert.throws(() => validateMotionPatch({ [field]: value }), InvalidMotionDraftError);
+    }
+    for (const value of ["Café — 東京 🗳", String.raw`literal \u0000`, "line one\nline two\tend"]) {
+      assert.equal(validateMotionDraft({ ...input, [field]: value })[field], value);
+      assert.equal(validateMotionPatch({ [field]: value })[field], value);
+    }
+  }
+  assert.equal(validateMotionDraft({ ...input, title: "x".repeat(255), description: "x".repeat(3000) }).description.length, 3000,
+    "no unagreed description cap");
+});
 
 test("draft validation preserves exact decision ratios and dates without mutating input", () => {
   const prepared = validateMotionDraft({ ...input, organizationId: input.organizationId.toUpperCase(), title: ` ${input.title} ` });
