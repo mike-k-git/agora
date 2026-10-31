@@ -1,6 +1,10 @@
 # Inactive tally-to-result flow
 
-31 October 2026 — #295 / #132.
+31 October 2026 — #295 / #132. All schema/parser/verifier/sender parents are
+landed. This main-targeted composition remains inactive, with no runtime importer.
+Current validation: 613 API + 79 focused writer/governance/aggregate/schema DB
+checks, typecheck/build, fresh 16 migrations/no drift pass. Older totals below
+retain their original context; no live provider/browser/Fuji acceptance claimed.
 
 `createDecisionResultFlow` composes the existing `37c6cd7` tally transport
 (source unchanged) with the actual capability-owning result writer. Trusted

@@ -1,7 +1,13 @@
 # Inactive verified aggregate writer — #192 / #276
 
-Local preparation on the #287 storage and #286 verifier proposals. Their independent reviews remain pending. #293's canonical vectors/provider
-oracles are merged, and this composition now includes #286's direct consumer tests. This is **not a release merge target or an activation claim**.
+Main-targeted inactive integration in #295. Storage #287, verifier #286 and
+canonical provider vectors #293 are landed and independently reviewed. The
+remaining writer/transport/governance composition needs its own review; landing
+it does not authorize runtime activation.
+
+Current main composition: **613 API + 79 focused writer/governance/aggregate/schema
+DB tests pass**, typecheck/build, fresh 16 migrations and no drift. Earlier counts
+below are historical source/composition evidence, not additional current checks.
 
 ## Private authority and phases
 
@@ -85,14 +91,15 @@ voting journey. The local dependency fixture reuses #268/#286's files and existi
 noble 2.4.0/lockfile patch; no new dependency version or shared contract is selected.
 The writer's own diff stays under `core/backend/**`.
 
-Remaining before any activation: #287's exact schema and #286's crypto/RPC review,
-#280 consumption/provider acceptance, the authenticated bounded tally transport
-composition, measured budgets, canonical prerequisite landing, B07 public adapters,
-normal runtime orchestration and the real voter/result/own-receipt journey.
+Remaining before activation: independent #295 composition review, measured
+provider budgets/finality/lag, accepted trusted deployment/profile and lifecycle,
+B07 public adapters and the real voter/result/own-receipt journey. Schema, crypto
+and vector parents are landed; actual bounded tally/manual governance composition
+is present but unregistered. See `governance-activation-review.md` for G1–G8.
 
-## 31 October review composition
+## Historical 31 October review composition
 
-Reuses the existing `7dea241` writer unchanged, composed with corrected #268/#286 verifier and #287 storage. The new DB regression proves padded provider strings survive actual verification/storage, exact replay adds nothing and changed spelling conflicts without overwrite. No runtime activation, route, scheduler or public result DTO is added. #293 shared vector consumption and parent approvals remain gates. Review writer ownership/fences, atomic aggregate/status/journal and rollback tests; this is not approval of inherited prerequisites.
+Reuses the existing `7dea241` writer unchanged, composed with corrected #268/#286 verifier and #287 storage. The new DB regression proves padded provider strings survive actual verification/storage, exact replay adds nothing and changed spelling conflicts without overwrite. No runtime activation, route, scheduler or public result DTO is added. #293 vector consumption and these parent approvals were pending at that historical checkpoint; both are now complete. Review writer ownership/fences, atomic aggregate/status/journal and rollback tests; this is not approval of inherited prerequisites.
 
 ## 31 October writer correctness review
 

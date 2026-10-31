@@ -4,6 +4,19 @@
 with the current OPEN/close/SEAL/result components. No startup, public route,
 environment setting, migration or provider contract is changed.
 
+## Current review state
+
+Targets main after #287 and all canonical parents landed. The remaining Core-only
+diff composes the writer/tally/manual services, OPEN transport hardening and the
+strict inactive owner. No migration, dependency, shared fixture or runtime wiring
+change remains. Current validation: 613 API + 79 focused DB checks, typecheck/build,
+fresh 16 migrations/no drift; zero failures/skips/cancellations.
+
+`createInactiveGovernanceOwner` now constructs the five children privately from
+one strict trusted configuration; parent and children are all disabled and expose
+no activation switch. Actual deployment/profile and future active lifecycle
+acceptance remain open. Earlier validation totals below are historical.
+
 ## Scheduling
 
 `createGovernanceRoutine` exclusively owns five component instances and executes
@@ -71,11 +84,10 @@ published schedule is weakened.
 
 Parent reviews, finality/deployment profile, trusted capacity/budget settings,
 startup/shutdown wiring, B07 public adapters and the genuine >=30-minute
-services/browser/Fuji journey remain gates. Next: review an explicit trusted
-configuration/ownership contract for the five services and their lifecycle;
-keep runtime registration disabled until those prerequisites are accepted.
+services/browser/Fuji journey remain gates. Review the implemented inactive owner and its configuration/ownership boundary;
+keep runtime registration disabled until the actual profile and lifecycle are accepted.
 
-Final validation: 597 API tests and 79 focused writer/governance/aggregate/schema
+Historical pre-owner validation: 597 API tests and 79 focused writer/governance/aggregate/schema
 DB checks pass, with zero failures/skips/cancellations; typecheck/build, 16
 migrations and no schema drift pass. The initial imported fixture needed a syntax
 correction before the meaningful validation; the reported totals belong to the

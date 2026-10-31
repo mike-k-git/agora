@@ -4,11 +4,19 @@
 loader, deployment values, startup wiring or provider contract is introduced.
 Constructor validation is not acceptance of a complete deployment profile.
 
+Main-targeted review checkpoint: #287 and all canonical parents are landed.
+Remaining changes are the inactive writer/tally/manual governance, OPEN hardening
+and strict private owner. No additional production defect found in this review.
+Current validation: 613 API + 79 focused DB checks, typecheck/build, fresh 16
+migrations and no drift; no failures/skips/cancellations. Historical results below
+are attributed separately. No startup/config/route/migration/dependency change
+remains in #295's diff.
+
 ## Trust and configuration inputs
 
 | Input | Required authority and consistency | Current enforcement / remaining gate |
 |---|---|---|
-| VMS base URL | One server-owned VMS deployment shared by OPEN, SEAL and tally; never request/receipt-selected | Constructors reject credentials/fragments and unsuitable URL shapes. Independent options can still point at different deployments: future composition must check/profile this. |
+| VMS base URL | One server-owned VMS deployment shared by OPEN, SEAL and tally; never request/receipt-selected | Constructors reject credentials/fragments and unsuitable URL shapes. The inactive owner shares one endpoint/key across all three clients; independent low-level constructors still allow separate values. Actual app profile/key/deployment matching needs review. |
 | Service signing key | Ignored local configuration or existing Vault delivery; matches that VMS deployment's service public key | P-256 checked. Core governance uses service ES256 / voting-service+jwt / core issuer+subject / open-seal audience. Keep the accepted 240-second profile; OPEN's configurable lifetime is not permission to select another profile. |
 | Other secrets | User signing, erasure signing, Core auth and chain wallet remain distinct roles | Governance must not receive the VMS wallet private key or substitute user/erasure keys. Do not log config, credentials or raw errors. No hardcoded deployment values. |
 | RPC, chain, contract and writer | Server-owned trust profile, independent of the tally/explorer | Fresh node chain/writer/commitment checks are implemented. Treat the whole RPC URL, including any query credentials, as sensitive. Test fetch/clock seams are not runtime inputs. |
@@ -129,8 +137,8 @@ pool/grace ordering; this inactive facade does not claim that acceptance.
 
 ## Remaining activation gates
 
-- [ ] G1: Canonical Core parents and #295 independently approved/landed in order;
-  preparation branches are not release merge targets (#251 remains first gate).
+- [ ] G1: Canonical parents, including #287, are landed. #295 now targets main;
+  independent review and landing of its remaining integration diff are required.
 - [ ] G2: R2 transport implementation and synthetic regressions are complete;
   actual service contention/deadline checks and measured lease/CPU margins remain.
   Constructor limits are not an accepted deployment timeout profile.
