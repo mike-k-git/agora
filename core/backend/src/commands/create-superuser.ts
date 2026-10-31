@@ -1,7 +1,7 @@
 import { getEnvironment } from "../config/environment";
 import { createDatabaseClient } from "../database/prisma";
 import { createPasswordService } from "../modules/auth/password";
-import { createSuperuserAccount } from "../modules/auth/superuser-account";
+import { createSuperuserAccount, describeSuperuserFailure } from "../modules/auth/superuser-account";
 import { runCreateSuperuserCli } from "../modules/auth/superuser-create-cli";
 
 // Prod: run inside core-backend by `make superuser-create`. Core's own
@@ -39,7 +39,6 @@ void main()
     process.exitCode = code;
   })
   .catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`create-superuser: ${message}\n`);
+    process.stderr.write(`create-superuser: ${describeSuperuserFailure(error)}\n`);
     process.exitCode = 1;
   });

@@ -13,7 +13,14 @@ import {
 import {
   createSuperuserAccount,
   resetSuperuserPassword,
+  SuperuserInputError,
 } from "../../src/modules/auth/superuser-account";
+
+// The commands print only SuperuserInputError's text, so a refusal thrown as
+// any other error would reach the operator as "unexpected failure".
+function refusal(message: RegExp) {
+  return (error: unknown) => error instanceof SuperuserInputError && message.test(error.message);
+}
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -82,7 +89,7 @@ test("an email held by another account fails and creates nothing", async () => {
 
   await assert.rejects(
     createSuperuserAccount(database.prisma, passwords, input),
-    /belongs to account/,
+    refusal(/belongs to account/),
   );
   assert.equal(await database.prisma.user.findUnique({ where: { id: input.id } }), null);
 });
@@ -101,7 +108,7 @@ test("an empty or short password, an empty or invalid email, or an id that is no
   const countBefore = await database.prisma.user.count();
 
   for (const { input, message } of cases) {
-    await assert.rejects(createSuperuserAccount(database.prisma, passwords, input), message);
+    await assert.rejects(createSuperuserAccount(database.prisma, passwords, input), refusal(message));
   }
   assert.equal(await database.prisma.user.count(), countBefore);
 });

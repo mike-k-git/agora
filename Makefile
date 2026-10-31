@@ -32,7 +32,7 @@ check_env = \
 # no `make dev` could start there. Parsing rejects what this guard is for --
 # an absent, empty, truncated or non-EC file.
 check_dev_keys = \
-	@ENV_FILE=$(ENV_DEV) sh infra/keys/dev-keys.sh check
+	@ENV_FILE=$(ENV_DEV) sh infra/keys/setup-env.sh check
 
 check_vault_key = \
 	@[ -f infra/vault/unseal.key ] && [ -s infra/vault/unseal.key ] \
@@ -119,7 +119,7 @@ init: init-keys init-certs vault-init
 init-keys:
 	$(call check_env,$(ENV_DEV))
 	@echo "\033[33m\n-- DEVELOPMENT SIGNING KEYS --\033[0m"
-	@ENV_FILE=$(ENV_DEV) sh infra/keys/dev-keys.sh init
+	@ENV_FILE=$(ENV_DEV) sh infra/keys/setup-env.sh init
 
 # Declared here, not in the list at the end: other branches add to that list.
 .PHONY: init-prod superuser-create
@@ -129,7 +129,7 @@ init-keys:
 init-prod:
 	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- PROD SUPERUSER ID --\033[0m"
-	@ENV_FILE=$(ENV_PROD) sh infra/keys/dev-keys.sh prod-id
+	@ENV_FILE=$(ENV_PROD) sh infra/keys/setup-env.sh prod-id
 
 init-certs:
 	@if [ ! -e infra/certs/cert.pem ] && [ ! -e infra/certs/key.pem ]; then \
@@ -665,9 +665,10 @@ test-init:
 	@echo "\033[32m\n ----- Setup tests complete! -----\033[0m"
 
 test-superuser:
-	@echo "\033[33m\n-- RUNNING THE SUPERUSER PASSWORD PROMPT TEST --\033[0m"
+	@echo "\033[33m\n-- RUNNING THE SUPERUSER SESSION TESTS --\033[0m"
 	@sh infra/superuser/tests/prompt.sh
-	@echo "\033[32m\n ----- Superuser prompt test complete! -----\033[0m"
+	@sh infra/superuser/tests/timeouts.sh
+	@echo "\033[32m\n ----- Superuser session tests complete! -----\033[0m"
 
 # Not part of test-smoke: CI and `make test` run test-smoke more than once, and
 # this check uses up this client's login and register limit for a minute.
@@ -838,7 +839,7 @@ help:
 	@echo "  \033[32mtest-mail\033[0m         Send one mail of each kind to Mailpit and check links and logs"
 	@echo "  \033[32mtest-vault\033[0m        Check the prod operator steps in throwaway Vaults, and on the running dev stack that every secret comes from Vault only"
 	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
-	@echo "  \033[32mtest-superuser\033[0m    Test that the superuser password prompt never shows the password"
+	@echo "  \033[32mtest-superuser\033[0m    Test the superuser session: the password prompt never shows it, no request hangs"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"

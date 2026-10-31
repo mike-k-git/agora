@@ -14,7 +14,7 @@ Blank lines are dropped.
 
 `make test-logs` checks the pipeline with real services. It needs Docker and `jq`, and takes about three minutes. `make test` and `make test-ci` run it too.
 
-1. **The filter.** Each line of `infra/elk/tests/cases.jsonl` goes through the filter of `logstash.conf` in a real Logstash. It must come out with the level that the case names, with a message, and with the tag or the message of the case when it names one. A case marked `dropped` must not come out at all.
+1. **The filter.** Each line of `infra/elk/tests/cases.jsonl` goes through the filter of `logstash.conf` in a real Logstash. It must come out with the level that the case names, with a message, without `event.original` (the raw copy of the line that the input adds, which would store every value twice), and with the tag or the message of the case when it names one. A case marked `dropped` must not come out at all.
 2. **The storage and the search.** The result goes into a real Elasticsearch with the index template of the repo. Elasticsearch must store every document, because a rejected document is a lost log line. The query of the "Error Logs" saved search must then return the `ERROR` and `FATAL` cases, and nothing else.
 3. **The selection.** A real Filebeat runs with the `filebeat.yml` of the repo next to five containers that each print one line. Two must be collected: one that Compose starts in the project, and one started by hand with the label of the project. Three must not: one of the project that is named like Logstash, one that Compose starts in a project whose name starts with the same text, and one started by hand with a similar name and no label. Compose starts its containers itself (`collect.compose.yml`), because Filebeat reads the label of a container that Compose made differently from a label that stands alone, and a container made by hand does not show that. `sh infra/elk/tests/collect.sh` runs this part alone, in about 30 seconds.
 
@@ -81,7 +81,7 @@ Which event gets which level is the decision of the service's owner. pino levels
 
 Two Postgres names need a note. Postgres calls an error `FATAL` when it ends one session, such as a failed login, so it is stored as `ERROR`; only `PANIC` stops the server. After an error, Postgres writes follow-up lines that start with `STATEMENT:`, `DETAIL:`, `HINT:` or `CONTEXT:`. They are stored as `DEBUG`: they are detail for the line before them. So are the further lines of a multi-line SQL statement, which Postgres starts with a tab.
 
-anvil, the chain of the dev stack, writes no level. Its lines are stored as `DEBUG`, except the block-number polling of its healthcheck, which is dropped as noise.
+anvil, the chain of the dev stack, runs with `--quiet` and prints only its errors, with no level. It has no parser: its lines are stored as `UNKNOWN` with the tag `_no_parser`, so a search for `log.level: UNKNOWN` finds them.
 
 nginx access lines and the request lines of Next.js carry no level, so Logstash derives one from the response status: 5xx is `ERROR`, 4xx is `WARN`, anything else is `INFO`. Lines of the nginx error log keep their own level: `notice` and `info` are `INFO`, `warn` is `WARN`, `error` and `crit` are `ERROR`, `alert` and `emerg` are `FATAL`.
 
@@ -100,7 +100,7 @@ A service may add more keys. One event is one line: a traceback goes inside `err
 
 `level`, `msg` and `logger` are text, and so is `err` for VMS and the frontend. Core is the exception that pino brings: its `level` is a number and its `err` is an object. A JSON line that gives one of these keys another type gets the tag `_malformed`. So does any line, from any service, whose level is not one of the names in the table above. The line is stored, with its level when Logstash could still read one, so a search for `tags: _malformed` lists the lines that break the format, and `container.name` shows which service to fix.
 
-**Third-party services** (nginx, Postgres, Vault, Elasticsearch, Kibana, anvil) keep their native format, and Logstash parses it.
+**Third-party services** (nginx, Postgres, Vault, Elasticsearch, Kibana) keep their native format, and Logstash parses it.
 
 The frontend is both: the app's own lines are ours to write as JSON, but Next.js prints its request lines and its start-up text itself. Logstash reads those as text.
 

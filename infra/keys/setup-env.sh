@@ -1,14 +1,14 @@
 #!/bin/sh
-# The three development signing key pairs (user, service, erasure).
+# The generated values of the env files, starting with the three development
+# signing key pairs (user, service, erasure).
 #
-#   dev-keys.sh init   create the pairs that do not exist yet, then write each
+#   setup-env.sh init  create the pairs that do not exist yet, then write each
 #                      private key, base64-encoded, into its line of the env file
-#   dev-keys.sh check  verify everything, change nothing (run by `make dev`)
-#   dev-keys.sh prod-id
+#   setup-env.sh check verify everything, change nothing (run by `make dev`)
+#   setup-env.sh prod-id
 #                      prod only, with ENV_FILE=.env.prod (run by `make init-prod`):
 #                      a random v4 UUID in SUPERUSER_BOOTSTRAP_ID when it is
-#                      empty. It lives here for new_uuid; the dev in the file
-#                      name is older than this step.
+#                      empty.
 #
 # init also fills the dev superuser: a random v4 UUID in SUPERUSER_BOOTSTRAP_ID
 # and a random password in DEV_SUPERUSER_PASSWORD, which the core-seed-dev
