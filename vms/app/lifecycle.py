@@ -132,6 +132,15 @@ async def anchor_and_record(
                 "adopted on-chain anchor for motion %s, tx %s", motion_id, tx
             )
 
+    if (
+        settings.chain_id not in chain.CHAINS_WITHOUT_FINALITY
+        and not await chain.wait_until_final(contract, motion_id, kind, commitment)
+    ):
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            f"anchoring did not complete, motion is in '{motion.motion_status.value}'",
+        )
+
     motion = await lock_motion(motion_id, session)
     cancelled = motion.motion_status is MotionStatus.cancelled
     session.add(build_proof(tx))

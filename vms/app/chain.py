@@ -24,6 +24,7 @@ no backoff and no nonce.
 import asyncio
 import enum
 import json
+import logging
 import uuid
 from pathlib import Path
 from typing import Protocol, cast
@@ -38,8 +39,16 @@ from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 from web3.types import EventData, TxReceipt
 
-from app.config import ANCHOR_READ_TIMEOUT_SECONDS, RECEIPT_TIMEOUT_SECONDS
+from app.config import (
+    ANCHOR_READ_TIMEOUT_SECONDS,
+    FINALITY_POLL_SECONDS,
+    FINALITY_TIMEOUT_SECONDS,
+    RECEIPT_TIMEOUT_SECONDS,
+)
 
+logger = logging.getLogger(__name__)
+
+CHAINS_WITHOUT_FINALITY = {31337}
 RPC_FAILURES = (aiohttp.ClientError, TimeoutError)
 
 
@@ -73,6 +82,34 @@ def writer_address(private_key: str) -> ChecksumAddress:
 
 def to_subject_id(motion_id: uuid.UUID) -> bytes:
     return motion_id.bytes.ljust(32, b"\x00")
+
+
+async def wait_until_final(
+    contract: AsyncContract, motion_id: uuid.UUID, kind: Kind, commitment: bytes
+) -> bool:
+    limit = asyncio.timeout(FINALITY_TIMEOUT_SECONDS)
+    try:
+        async with limit:
+            while True:
+                slot = cast(
+                    bytes,
+                    await contract.functions.commitments(
+                        to_subject_id(motion_id), kind
+                    ).call(block_identifier="finalized"),
+                )
+                if slot == commitment:
+                    return True
+                await asyncio.sleep(FINALITY_POLL_SECONDS)
+    except RPC_FAILURES as exc:
+        if limit.expired():
+            logger.warning(
+                "anchor of motion %s not final after %d s",
+                motion_id,
+                FINALITY_TIMEOUT_SECONDS,
+            )
+            return False
+
+        raise ChainUnavailableError("finality read failed") from exc
 
 
 async def committed_logs(
