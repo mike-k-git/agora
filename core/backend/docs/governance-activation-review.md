@@ -62,7 +62,7 @@ Adapter query timeout is 5,000 ms; normal lifecycle statement/lock defaults are
 
 | Component | Current relationship / bound | Acceptance still needed |
 |---|---|---|
-| OPEN delivery | `minimumRemainingSeconds = ceil((Topen + D + 5,000)/1,000)`; lease strictly exceeds it; repository rechecks remaining native lease | **OPEN transport is not a total bounded operation**, so the configured floor cannot establish a safe deployment allowance. |
+| OPEN delivery | `minimumRemainingSeconds = ceil((Topen + D + 5,000)/1,000)`; lease strictly exceeds it; repository rechecks remaining native lease | OPEN now bounds preparation/signing/headers/body with one monotonic deadline and a 16,384-byte UTF-8 response cap. Measure serialization/signing, contention and cleanup margins; the arithmetic floor is not deployment acceptance. |
 | SEAL delivery | `minimumRemainingSeconds*1,000 > Tseal + D`; lease strictly exceeds allowance; native post-wait dispatch permission | Select measured C04 allowance with queue/contention/finality/signing/response margins, not the arithmetic floor or a five-run maximum. |
 | SEAL/tally transport | Explicit total deadlines below 240,000 ms; 16,384-byte response limit | Reviewed deployed values and concurrent-load behavior; no automatic ballot-style replay policy may be inferred. |
 | Decision proof | Whole RPC proof deadline 1–120,000 ms; per-response byte bound 256–1,048,576; frozen-unit capacity 1–100,000 | Trusted profile, CPU cost, provider lag/finality and supported capacity measurements. No bearer/cookie inheritance or redirects. |
@@ -83,15 +83,27 @@ regression fails on the original source (one send instead of zero) and passes
 with the guard. The durable attempt phase is retained; no response or remote
 cancellation is fabricated. Wire, retry and token policy are unchanged.
 
-**R2 — blocks activation:** OPEN creates its abort timer after signing, awaits
-fetch/body without its own total deadline race, does not reject a late parsed
-success, and has no response byte cap. A disposable probe with a fetch that
-ignored abort observed a 5 ms nominal timeout still pending after 30 ms, then
-returning success; a 32,846-byte body was also accepted. This is a controlled
-consumer finding, not measured live-VMS behavior. Next Core fix must cover
-signing/pre-send/header/body, late outcomes, exact UTF-8/byte limits and credential
-age while preserving accepted response classification and idempotent OPEN rules.
-Any shared auth/timeout/retry contract change needs provider/consumer agreement.
+**R2 — implementation fixed; deployment acceptance pending:** OPEN now starts a
+single monotonic deadline before serialization/signing, races signing, headers
+and body reads against expiry, and checks elapsed time before dispatch and after
+parsing/schema validation. A transport ignoring abort cannot hold the caller or
+supply a late success; late response bodies are cancelled best-effort. Reads
+count actual cumulative bytes (not Content-Length), cap at 16,384 inclusive and
+use fatal streaming UTF-8 decoding. Cleanup never waits for remote cancellation.
+Credential age is rechecked before dispatch; local signing/pre-send failures
+still throw, transport/body loss still returns the accepted retry classes, and
+malformed/oversized responses remain operator-required. No hidden resend, token
+profile, provider schema or status-classification change was introduced. All 18
+accepted OPEN cases and the service JWT template remain the consumer oracle.
+
+Tests cover an uncooperative signer/fetch, stalled reads, delayed headers, exact
+and oversized chunked bodies, UTF-8 errors, stale/backwards clocks and synchronous
+pre-send delay. Negative controls fail against the old source. The deadline
+cannot preempt synchronous JavaScript/crypto/JSON work or an uncooperative remote
+operation; it prevents subsequent dispatch/acceptance and bounds asynchronous
+caller waits once the event loop runs. Real provider contention, supported roster
+CPU cost and selected lease/process margins remain activation evidence, not
+claims made by these synthetic tests.
 
 **R3 — blocks activation:** no accepted app-level configuration/ownership/grace
 profile exists. The routine cannot enforce that five independently supplied
@@ -103,8 +115,9 @@ stop, rather than close the database beneath unresolved work.
 
 - [ ] G1: Canonical Core parents and #295 independently approved/landed in order;
   preparation branches are not release merge targets (#251 remains first gate).
-- [ ] G2: Fix R2 OPEN transport bounds with targeted negative controls and actual
-  service contention/deadline checks. R1 is fixed; it does not close this gate.
+- [ ] G2: R2 transport implementation and synthetic regressions are complete;
+  actual service contention/deadline checks and measured lease/CPU margins remain.
+  Constructor limits are not an accepted deployment timeout profile.
 - [ ] G3: Review one server-owned configuration/ownership construction path;
   fail closed on missing/inconsistent values, keep secrets local/Vault, and keep
   runtime wiring disabled until accepted. Core owns implementation; existing
@@ -125,3 +138,11 @@ Validation for R1: 598 API tests and 79 focused governance/writer/aggregate/sche
 DB checks pass, plus typecheck/build, 16 migrations/no drift. No full composed
 DB/publication, live service/Fuji/browser, deployment-role or process-grace test
 was performed in this review. Everything remains inactive and unregistered.
+
+OPEN hardening validation: 606 Core API tests (including 34 OPEN tests), typecheck
+and build pass. Four finite negative controls fail against the original client (oversized body,
+stale credentials, preparation delay and late success). The original stalled-body
+probe also required termination because its custom stream ignored abort.
+Database suites were not rerun for this transport-only delta; the earlier 79
+focused DB/schema checks apply to the prior composition. Runtime imports,
+startup, scheduling, routes and deployment configuration remain unchanged.
