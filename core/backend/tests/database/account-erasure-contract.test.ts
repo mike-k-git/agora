@@ -13,6 +13,7 @@ import { createAuthRepository } from "../../src/modules/auth/repository";
 import { createRefreshCredentialService } from "../../src/modules/auth/refresh-credential";
 import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
 import { createPublicationTestDatabase, publicationDatabaseUrl } from "../helpers/publication-database";
+import { publishFixtureMotion } from "../helpers/publication-database";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -329,6 +330,31 @@ async function createFixture(
   };
 }
 
+async function createNoticeFixture(database: DatabaseClient, fixture: Fixture) {
+  const otherUserId = randomUUID(), otherMembershipId = randomUUID(), secondMembershipId = randomUUID();
+  const active = await database.prisma.membership.findUniqueOrThrow({ where: { id: fixture.activeMembershipId } });
+  const secondUnitId = randomUUID();
+  await database.prisma.unit.create({ data: { id: secondUnitId, organizationId: fixture.organizationId, number: "D11-notice" } });
+  await database.prisma.user.create({ data: { id: otherUserId, email: `${otherUserId}@example.test`, passwordHash: "synthetic" } });
+  await database.prisma.membership.createMany({ data: [
+    { id: otherMembershipId, userId: otherUserId, unitId: active.unitId, organizationId: fixture.organizationId, type: "OWNER", validFrom: new Date(0) },
+    { id: secondMembershipId, userId: fixture.userId, unitId: secondUnitId, organizationId: fixture.organizationId, type: "OWNER", validFrom: new Date(0) },
+  ] });
+  await publishFixtureMotion(database, { motionId: randomUUID(), organizationId: fixture.organizationId, actorUserId: fixture.userId });
+  const readAt = new Date("2026-08-12T12:00:00.123Z");
+  await database.prisma.notification.updateMany({ data: { readAt } });
+  // End one tenure after actual publication: it remains this account's notice.
+  await database.prisma.membership.update({ where: { id: secondMembershipId }, data: { validTo: new Date() } });
+  await database.prisma.notification.createMany({ data: [
+    { id: randomUUID(), recipientMembershipId: fixture.closedMembershipId, type: "legacy", readAt },
+    { id: randomUUID(), recipientMembershipId: fixture.activeMembershipId, type: "legacy-unread", readAt: null },
+    { id: randomUUID(), recipientMembershipId: null, type: "unlinked-legacy", readAt },
+  ] });
+  return { ownMembershipIds: new Set([fixture.activeMembershipId, fixture.closedMembershipId, secondMembershipId]),
+    notices: await database.prisma.notification.findMany({ orderBy: { id: "asc" } }),
+    journal: await database.prisma.motionStatusTransition.findMany({ orderBy: { id: "asc" } }) };
+}
+
 test("account erasure atomically pseudonymizes Core and queues one immutable event", async () => {
   const database = await createPublicationTestDatabase();
   const createdAt = new Date("2026-08-12T12:00:00.000Z");
@@ -338,6 +364,7 @@ test("account erasure atomically pseudonymizes Core and queues one immutable eve
   let replacementUserId: string | undefined;
 
   try {
+    const noticeFixture = await createNoticeFixture(database, fixture);
     assert.equal(
       await repository.eraseAccount({
         eventId: fixture.eventId,
@@ -413,6 +440,10 @@ test("account erasure atomically pseudonymizes Core and queues one immutable eve
     assert.equal(event.subjectId, fixture.userId);
     assert.equal(event.erasedAt.toISOString(), "2026-08-12T12:30:00.123Z");
     assert.equal(event.delivery?.status, "PENDING");
+    assert.deepEqual(await database.prisma.notification.findMany({ orderBy: { id: "asc" } }), noticeFixture.notices.map((notice) =>
+      notice.recipientMembershipId !== null && noticeFixture.ownMembershipIds.has(notice.recipientMembershipId)
+        ? { ...notice, readAt: null } : notice), "retain exact rows; clear only this account's read timing, including ended tenures");
+    assert.deepEqual(await database.prisma.motionStatusTransition.findMany({ orderBy: { id: "asc" } }), noticeFixture.journal);
 
     await assert.rejects(
       database.prisma.accountErasureDelivery.delete({
@@ -579,6 +610,7 @@ test("account erasure rolls back when immutable enqueue fails", async () => {
   const repository = createAuthRepository(database.prisma, () => new Date());
 
   try {
+    const noticeFixture = await createNoticeFixture(database, fixture);
     await database.prisma.accountErasureEvent.create({
       data: {
         id: fixture.eventId,
@@ -638,9 +670,30 @@ test("account erasure rolls back when immutable enqueue fails", async () => {
       where: { id: fixture.activeMembershipId },
     });
     assert.equal(activeMembership.validTo, null);
+    assert.deepEqual(await database.prisma.notification.findMany({ orderBy: { id: "asc" } }), noticeFixture.notices,
+      "later outbox failure must roll back read-timestamp clearing with the rest of D11");
+    assert.deepEqual(await database.prisma.motionStatusTransition.findMany({ orderBy: { id: "asc" } }), noticeFixture.journal);
   } finally {
     await database.disconnect();
   }
+});
+
+test("notice read timing is untouched by refused erasure and is cleared once under concurrent erasure", async () => {
+  const database = await createPublicationTestDatabase();
+  try {
+    const fixture = await createFixture(database, new Date("2026-08-12T14:00:00Z"));
+    const notices = await createNoticeFixture(database, fixture);
+    const repository = createAuthRepository(database.prisma);
+    assert.equal(await repository.eraseAccount({ userId: fixture.userId, passwordHash: "wrong", eventId: randomUUID() }), "not-authorized");
+    assert.deepEqual(await database.prisma.notification.findMany({ orderBy: { id: "asc" } }), notices.notices);
+    assert.deepEqual((await Promise.all([1, 2].map(() => repository.eraseAccount({
+      userId: fixture.userId, passwordHash: fixture.passwordHash, eventId: randomUUID(),
+    })))).sort(), ["erased", "not-authorized"]);
+    assert.deepEqual(await database.prisma.notification.findMany({ orderBy: { id: "asc" } }), notices.notices.map((notice) =>
+      notice.recipientMembershipId !== null && notices.ownMembershipIds.has(notice.recipientMembershipId)
+        ? { ...notice, readAt: null } : notice));
+    assert.equal(await database.prisma.accountErasureEvent.count({ where: { subjectId: fixture.userId } }), 1);
+  } finally { await database.disconnect(); }
 });
 
 test("concurrent account erasures produce one event and one generic loser", async () => {

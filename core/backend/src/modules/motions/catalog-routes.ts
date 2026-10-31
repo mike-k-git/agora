@@ -6,20 +6,21 @@ import type { AuthService } from "../auth/service";
 import { motionMetadataSchema, motionRatioSchema, serializeMotionMetadata } from "./catalog-metadata";
 import type { MotionCatalogService } from "./catalog-service";
 import { hasMinimumUtcVotingWindow } from "./voting-window";
+import { motionDraftTitle, motionDraftDescription } from "./draft-text";
 
 const id = z.uuid().transform((value) => value.toLowerCase());
 const detailError = z.object({ detail: z.string() }).strict();
 const body = z.object({
   organizationId: id,
-  title: z.string().trim().min(1).max(255),
-  description: z.string().trim().min(1),
+  title: motionDraftTitle,
+  description: motionDraftDescription,
   voteType: z.enum(["OWNER_VOTING", "TENANT_VOTING"]),
   quorumThreshold: motionRatioSchema,
   passingThreshold: motionRatioSchema.refine((value) => value !== "0.0000"),
   opensAt: z.iso.datetime(), closesAt: z.iso.datetime(),
 }).strict().refine((value) => hasMinimumUtcVotingWindow(value.opensAt, value.closesAt));
 const patchBody = z.object({
-  title: z.string().trim().min(1).max(255).optional(), description: z.string().trim().min(1).optional(),
+  title: motionDraftTitle.optional(), description: motionDraftDescription.optional(),
   voteType: z.enum(["OWNER_VOTING", "TENANT_VOTING"]).optional(),
   quorumThreshold: motionRatioSchema.optional(), passingThreshold: motionRatioSchema.refine((value) => value !== "0.0000").optional(),
   opensAt: z.iso.datetime().optional(), closesAt: z.iso.datetime().optional(),
