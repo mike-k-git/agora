@@ -31,11 +31,13 @@ constructor sets it to `msg.sender`. **Only the deploying key can ever execute**
 - **Address**: `0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` (Chain 43113)
 - **Deploy Tx**: `0x20baa23a55969ae4bbb3b04a56bdf1488b9d0a7006d5493108d0260b2827cfae`
   (Verified on Snowtrace, `evmVersion: cancun`)
-- **Deploy block**: `57930142`. Pin this value as `ANCHOR_DEPLOY_BLOCK`. It sets the floor for
-  the anchor log scan.
+- **Deploy block**: `57930142`. Pin this value as `ANCHOR_DEPLOY_BLOCK`. It is the lower bound of
+  the search for a lost anchor. At startup, VMS reads the contract code at this block and
+  stops when the node does not serve the state of the block.
 - **RPC Endpoint**: Use [https://api.avax-test.network/ext/bc/C/rpc](https://api.avax-test.network/ext/bc/C/rpc).
-  A third-party endpoint applies a strict block range limit to `eth_getLogs`. Such a limit rejects
-  a full log scan.
+  The node must serve the state of every block from the deploy block, because the search reads the
+  storage at past blocks. This endpoint limits `eth_getLogs` to 100 blocks, so VMS reads the log of
+  one block only.
 - **Do Not Redeploy**: A `CREATE` address depends on the nonce of the deployer, and Fuji state is
   persistent. A redeployment therefore gives a new contract address. Pin the values above instead.
 
