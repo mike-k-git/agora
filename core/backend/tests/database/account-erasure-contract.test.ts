@@ -12,6 +12,7 @@ import { createAccountErasureDeliveryRepository } from "../../src/modules/auth/e
 import { createAuthRepository } from "../../src/modules/auth/repository";
 import { createRefreshCredentialService } from "../../src/modules/auth/refresh-credential";
 import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
+import { createPublicationTestDatabase, publicationDatabaseUrl } from "../helpers/publication-database";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -328,64 +329,8 @@ async function createFixture(
   };
 }
 
-async function deleteFixture(
-  database: DatabaseClient,
-  fixture: Fixture,
-): Promise<void> {
-  await database.prisma.$executeRaw`
-    ALTER TABLE account_erasure_deliveries
-    DISABLE TRIGGER account_erasure_deliveries_immutable
-  `;
-  try {
-    await database.prisma.accountErasureDelivery.deleteMany({
-      where: { event: { subjectId: fixture.userId } },
-    });
-  } finally {
-    await database.prisma.$executeRaw`
-      ALTER TABLE account_erasure_deliveries
-      ENABLE TRIGGER account_erasure_deliveries_immutable
-    `;
-  }
-  await database.prisma.$executeRaw`
-    ALTER TABLE account_erasure_events
-    DISABLE TRIGGER account_erasure_events_immutable
-  `;
-  try {
-    await database.prisma.accountErasureEvent.deleteMany({
-      where: { subjectId: fixture.userId },
-    });
-  } finally {
-    await database.prisma.$executeRaw`
-      ALTER TABLE account_erasure_events
-      ENABLE TRIGGER account_erasure_events_immutable
-    `;
-  }
-  await database.prisma.refreshToken.deleteMany({
-    where: { userId: fixture.userId },
-  });
-  await database.prisma.organizationAdmin.deleteMany({
-    where: { userId: fixture.userId },
-  });
-  await database.prisma.membership.deleteMany({
-    where: { userId: fixture.userId },
-  });
-  await database.prisma.invite.deleteMany({
-    where: { id: { in: [fixture.claimedInviteId, fixture.pendingInviteId] } },
-  });
-  await database.prisma.organizationRequest.deleteMany({
-    where: { id: fixture.organizationRequestId },
-  });
-  await database.prisma.user.deleteMany({ where: { id: fixture.userId } });
-  await database.prisma.unit.deleteMany({
-    where: { organizationId: fixture.organizationId },
-  });
-  await database.prisma.organization.deleteMany({
-    where: { id: fixture.organizationId },
-  });
-}
-
 test("account erasure atomically pseudonymizes Core and queues one immutable event", async () => {
-  const database = createDatabaseClient(databaseUrl);
+  const database = await createPublicationTestDatabase();
   const createdAt = new Date("2026-08-12T12:00:00.000Z");
   const erasedAt = new Date("2026-08-12T12:30:00.123Z");
   const fixture = await createFixture(database, createdAt);
@@ -531,13 +476,12 @@ test("account erasure atomically pseudonymizes Core and queues one immutable eve
         where: { id: replacementUserId },
       });
     }
-    await deleteFixture(database, fixture);
     await database.disconnect();
   }
 });
 
 test("an erasure event cannot commit without durable delivery state", async () => {
-  const database = createDatabaseClient(databaseUrl);
+  const database = await createPublicationTestDatabase();
   const createdAt = new Date("2026-08-12T12:45:00.000Z");
   const fixture = await createFixture(database, createdAt);
 
@@ -563,13 +507,12 @@ test("an erasure event cannot commit without durable delivery state", async () =
       0,
     );
   } finally {
-    await deleteFixture(database, fixture);
     await database.disconnect();
   }
 });
 
 test("delivery claims lease pending events and makes a second worker skip the lease", async () => {
-  const database = createDatabaseClient(databaseUrl);
+  const database = await createPublicationTestDatabase();
   const createdAt = new Date("2026-08-12T13:00:00.000Z");
   const fixture = await createFixture(database, createdAt);
   const repository = createAccountErasureDeliveryRepository(database.prisma);
@@ -625,19 +568,12 @@ test("delivery claims lease pending events and makes a second worker skip the le
     assert.equal(replay.length, 1);
     assert.notEqual(replay[0]!.leaseToken, first[0]!.leaseToken);
   } finally {
-    await database.prisma.$executeRaw`ALTER TABLE delivery_attempts DISABLE TRIGGER delivery_attempts_immutable`;
-    try {
-      await database.prisma.deliveryAttempt.deleteMany({ where: { erasureEventId: fixture.eventId } });
-    } finally {
-      await database.prisma.$executeRaw`ALTER TABLE delivery_attempts ENABLE TRIGGER delivery_attempts_immutable`;
-    }
-    await deleteFixture(database, fixture);
     await database.disconnect();
   }
 });
 
 test("account erasure rolls back when immutable enqueue fails", async () => {
-  const database = createDatabaseClient(databaseUrl);
+  const database = await createPublicationTestDatabase();
   const createdAt = new Date("2026-08-12T13:00:00.000Z");
   const fixture = await createFixture(database, createdAt);
   const repository = createAuthRepository(database.prisma, () => new Date());
@@ -703,14 +639,13 @@ test("account erasure rolls back when immutable enqueue fails", async () => {
     });
     assert.equal(activeMembership.validTo, null);
   } finally {
-    await deleteFixture(database, fixture);
     await database.disconnect();
   }
 });
 
 test("concurrent account erasures produce one event and one generic loser", async () => {
-  const database = createDatabaseClient(databaseUrl);
-  const secondDatabase = createDatabaseClient(databaseUrl);
+  const database = await createPublicationTestDatabase();
+  const secondDatabase = createDatabaseClient(publicationDatabaseUrl(database));
   const createdAt = new Date("2026-08-12T14:00:00.000Z");
   const fixture = await createFixture(database, createdAt);
   const repository = createAuthRepository(database.prisma);
@@ -738,18 +673,19 @@ test("concurrent account erasures produce one event and one generic loser", asyn
       1,
     );
   } finally {
-    await deleteFixture(database, fixture);
-    await Promise.all([database.disconnect(), secondDatabase.disconnect()]);
+    await secondDatabase.disconnect();
+    await database.disconnect();
   }
 });
 
 test("production erasure prevents waiting login and refresh from recreating credentials", async () => {
-  const database = createDatabaseClient(databaseUrl);
-  const erasureDatabase = createDatabaseClient(databaseUrl);
-  const loginDatabase = createDatabaseClient(databaseUrl);
-  const refreshDatabase = createDatabaseClient(databaseUrl);
-  const logoutDatabase = createDatabaseClient(databaseUrl);
-  const controlDatabase = createDatabaseClient(databaseUrl);
+  const database = await createPublicationTestDatabase();
+  const fixtureUrl = publicationDatabaseUrl(database);
+  const erasureDatabase = createDatabaseClient(fixtureUrl);
+  const loginDatabase = createDatabaseClient(fixtureUrl);
+  const refreshDatabase = createDatabaseClient(fixtureUrl);
+  const logoutDatabase = createDatabaseClient(fixtureUrl);
+  const controlDatabase = createDatabaseClient(fixtureUrl);
   const createdAt = new Date("2026-08-12T14:30:00.000Z");
   const fixture = await createFixture(database, createdAt);
   const refreshCredentials = createRefreshCredentialService();
@@ -852,23 +788,23 @@ test("production erasure prevents waiting login and refresh from recreating cred
       cleanup?.catch(() => {}),
     ]);
     await removePausedErasureTrigger(controlDatabase);
-    await deleteFixture(database, fixture);
     await Promise.all([
-      database.disconnect(),
       erasureDatabase.disconnect(),
       loginDatabase.disconnect(),
       refreshDatabase.disconnect(),
       logoutDatabase.disconnect(),
       controlDatabase.disconnect(),
     ]);
+    await database.disconnect();
   }
 });
 
 test("production erasure waits for rotation and deletes its successor", async () => {
-  const database = createDatabaseClient(databaseUrl);
-  const rotationDatabase = createDatabaseClient(databaseUrl);
-  const erasureDatabase = createDatabaseClient(databaseUrl);
-  const controlDatabase = createDatabaseClient(databaseUrl);
+  const database = await createPublicationTestDatabase();
+  const fixtureUrl = publicationDatabaseUrl(database);
+  const rotationDatabase = createDatabaseClient(fixtureUrl);
+  const erasureDatabase = createDatabaseClient(fixtureUrl);
+  const controlDatabase = createDatabaseClient(fixtureUrl);
   const createdAt = new Date("2026-08-12T14:45:00.000Z");
   const operationAt = new Date(createdAt.getTime() + 1_000);
   const fixture = await createFixture(database, createdAt);
@@ -933,19 +869,18 @@ test("production erasure waits for rotation and deletes its successor", async ()
       rotation?.catch(() => {}),
       erasure?.catch(() => {}),
     ]);
-    await deleteFixture(database, fixture);
     await Promise.all([
-      database.disconnect(),
       rotationDatabase.disconnect(),
       erasureDatabase.disconnect(),
       controlDatabase.disconnect(),
     ]);
+    await database.disconnect();
   }
 });
 
 test("account erasure lock timeout is retryable and leaves no partial state", async () => {
-  const database = createDatabaseClient(databaseUrl);
-  const erasureDatabase = createDatabaseClient(databaseUrl);
+  const database = await createPublicationTestDatabase();
+  const erasureDatabase = createDatabaseClient(publicationDatabaseUrl(database));
   const createdAt = new Date("2026-08-12T15:00:00.000Z");
   const fixture = await createFixture(database, createdAt);
   const locked = Promise.withResolvers<void>();
@@ -987,13 +922,13 @@ test("account erasure lock timeout is retryable and leaves no partial state", as
   } finally {
     release.resolve();
     await held.catch(() => {});
-    await deleteFixture(database, fixture);
-    await Promise.all([database.disconnect(), erasureDatabase.disconnect()]);
+    await erasureDatabase.disconnect();
+    await database.disconnect();
   }
 });
 
 test("account erasure statement timeout is retryable and rolls back", async () => {
-  const database = createDatabaseClient(databaseUrl);
+  const database = await createPublicationTestDatabase();
   const createdAt = new Date("2026-08-12T16:00:00.000Z");
   const fixture = await createFixture(database, createdAt);
   const repository = createAuthRepository(database.prisma, undefined, {
@@ -1049,14 +984,13 @@ test("account erasure statement timeout is retryable and rolls back", async () =
     await database.prisma.$executeRaw`
       DROP FUNCTION IF EXISTS test_slow_account_erasure()
     `;
-    await deleteFixture(database, fixture);
     await database.disconnect();
   }
 });
 
 test("password session creation uses the same retryable lifecycle lock timeout", async () => {
-  const database = createDatabaseClient(databaseUrl);
-  const sessionDatabase = createDatabaseClient(databaseUrl);
+  const database = await createPublicationTestDatabase();
+  const sessionDatabase = createDatabaseClient(publicationDatabaseUrl(database));
   const createdAt = new Date("2026-08-12T17:00:00.000Z");
   const fixture = await createFixture(database, createdAt);
   const locked = Promise.withResolvers<void>();
@@ -1096,7 +1030,7 @@ test("password session creation uses the same retryable lifecycle lock timeout",
   } finally {
     release.resolve();
     await held.catch(() => {});
-    await deleteFixture(database, fixture);
-    await Promise.all([database.disconnect(), sessionDatabase.disconnect()]);
+    await sessionDatabase.disconnect();
+    await database.disconnect();
   }
 });

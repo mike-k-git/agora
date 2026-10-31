@@ -18,6 +18,8 @@ if (!databaseName.endsWith("_test")) {
 
 const pool = new Pool({ connectionString: databaseUrl });
 
+// One exact expectation for the current migrated schema; no opt-in profile.
+
 function isDatabaseError(
   error: unknown,
   expected: { code: string; column?: string; constraint?: string },
@@ -135,6 +137,12 @@ const expectedColumns = Object.entries(expectedColumnSpecs)
   .flatMap(([table, columns]) =>
     columns.split(" ").map((column) => `${table}.${column}`),
   )
+  .concat([
+    "motion_status_transitions.publication_format:int2",
+    "motion_status_transitions.publication_fence:uuid",
+    "notifications.publication_transition_id:int8",
+    "notifications.publication_motion_id:uuid",
+  ])
   .sort();
 
 const expectedPrimaryKeys: Record<string, string> = Object.fromEntries(
@@ -215,7 +223,7 @@ const expectedColumnDefaults: Record<string, string> = {
   "organization_requests.status": "'PENDING'::organization_request_status",
 };
 
-test("migration matches the approved tables, columns, keys, and types", async () => {
+test("migrated schema matches exact tables, columns, keys, types, defaults and nullability", async () => {
   const columns = await pool.query<{
     characterMaximumLength: number | null;
     columnDefault: string | null;
@@ -381,7 +389,7 @@ test("migration defines the required enum values", async () => {
   });
 });
 
-test("migration defines the approved foreign-key relationships", async () => {
+test("migrated schema defines exact foreign-key relationships", async () => {
   const result = await pool.query<{
     definition: string;
     name: string;
@@ -483,8 +491,58 @@ test("migration defines the approved foreign-key relationships", async () => {
         "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
       units_organization_id_fkey:
         "FOREIGN KEY (organization_id) REFERENCES organizations(id)",
+      publication_notice_same_motion:
+        "FOREIGN KEY (publication_transition_id, publication_motion_id) REFERENCES motion_status_transitions(id, motion_id)",
     },
   );
+});
+
+test("migrated schema has exactly its expected publication indexes", async () => {
+  const result = await pool.query(`
+    SELECT index_class.relname AS name, table_class.relname AS table_name,
+      access_method.amname AS method, i.indisunique AS unique,
+      i.indisvalid AS valid, i.indisready AS ready,
+      i.indnkeyatts::integer AS key_count, i.indnatts::integer AS attribute_count,
+      ARRAY(SELECT pg_get_indexdef(i.indexrelid, position, true)
+        FROM generate_series(1, i.indnatts) position) AS columns,
+      pg_get_expr(i.indpred, i.indrelid) AS predicate
+    FROM pg_index i
+    JOIN pg_class index_class ON index_class.oid = i.indexrelid
+    JOIN pg_class table_class ON table_class.oid = i.indrelid
+    JOIN pg_namespace ns ON ns.oid = table_class.relnamespace
+    JOIN pg_am access_method ON access_method.oid = index_class.relam
+    WHERE ns.nspname = 'public' AND starts_with(index_class.relname, 'publication_')
+    ORDER BY index_class.relname
+  `);
+  const index = (name: string, table_name: string, columns: string[], unique: boolean, predicate: string | null) => ({
+    name, table_name, columns, unique, predicate, method: "btree", valid: true,
+    ready: true, key_count: columns.length, attribute_count: columns.length,
+  });
+  assert.deepEqual(result.rows, [
+    index("publication_notice_membership_identity", "notifications", ["recipient_membership_id"], false, "(publication_transition_id IS NOT NULL)"),
+    index("publication_notice_recipient_once", "notifications", ["publication_transition_id", "recipient_membership_id"], true, "(publication_transition_id IS NOT NULL)"),
+    index("publication_transition_identity", "motion_status_transitions", ["id", "motion_id"], true, null),
+    index("publication_transition_once", "motion_status_transitions", ["motion_id"], true, "(publication_format = 1)"),
+  ]);
+});
+
+test("migrated schema preserves publication FK and unique-constraint enforcement modes", async () => {
+  const result = await pool.query(`
+    SELECT conname AS name, convalidated AS validated, condeferrable AS deferrable,
+      condeferred AS deferred, confupdtype::text AS update_action,
+      confdeltype::text AS delete_action, confmatchtype::text AS match_type,
+      pg_get_constraintdef(oid) AS definition
+    FROM pg_constraint WHERE connamespace = 'public'::regnamespace
+      AND contype IN ('f', 'u') AND starts_with(conname, 'publication_')
+    ORDER BY conname
+  `);
+  assert.deepEqual(result.rows, [
+    { name: "publication_notice_same_motion", validated: true, deferrable: false, deferred: false,
+      update_action: "a", delete_action: "a", match_type: "s",
+      definition: "FOREIGN KEY (publication_transition_id, publication_motion_id) REFERENCES motion_status_transitions(id, motion_id)" },
+    { name: "publication_transition_identity", validated: true, deferrable: false, deferred: false,
+      update_action: " ", delete_action: " ", match_type: " ", definition: "UNIQUE (id, motion_id)" },
+  ]);
 });
 
 test("migration defines the authentication lookup indexes", async () => {
