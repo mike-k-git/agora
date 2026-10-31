@@ -14,6 +14,7 @@ import { createMotionsRepository } from "../../src/modules/motions/repository";
 import { createVmsBallotClient } from "../../src/modules/motions/vms-ballot-client";
 import { createVmsUserTokenSigner } from "../../src/modules/motions/vms-user-token";
 import { createPublicationTestDatabase, publicationDatabaseUrl } from "../helpers/publication-database";
+import { syntheticDecisionAggregate } from "../helpers/decision-aggregate";
 
 const hash = "ab".repeat(32);
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -187,7 +188,10 @@ for (const kind of ["CANCEL", "SEAL", "metadata", "operator-intent", "closed", "
       } else if (kind === "operator-intent") {
         await f.database.prisma.motionCancellationRequest.create({ data: { id: randomUUID(), motionId: f.motionId, expectedFence: "a".repeat(64), reasonCode: "voting_never_opened", actorUid: 1000, actorGid: 1000, route: "remote" } });
       } else if (kind === "closed") {
-        await f.database.prisma.motion.update({ where: { id: f.motionId }, data: { status: "CLOSED_YES" } });
+        await f.database.prisma.$transaction(async (tx) => {
+          await syntheticDecisionAggregate(tx, f.motionId);
+          await tx.motion.update({ where: { id: f.motionId }, data: { status: "CLOSED_YES" } });
+        });
       } else await f.delivery.requeueTerminal(f.commandId);
       await assert.rejects(f.repository.authorize(f.target), refused("motion_unavailable"));
     });

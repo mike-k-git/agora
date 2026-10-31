@@ -12,6 +12,7 @@ import { createOpenDeliveryService } from "../../src/modules/motions/open-delive
 import { createMotionsRepository } from "../../src/modules/motions/repository";
 import type { VmsOpenClient } from "../../src/modules/motions/vms-open-client";
 import { createPublicationTestDatabase, publicationDatabaseUrl, publishFixtureMotion } from "../helpers/publication-database";
+import { syntheticDecisionAggregate } from "../helpers/decision-aggregate";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (databaseUrl === undefined) throw new Error("TEST_DATABASE_URL is required");
@@ -197,7 +198,10 @@ test("exact replay retains the receipt and a contradictory receipt is operator-b
 test("successful replay cannot reopen a newer closed motion", async () => {
   await withFixture(async ({ database, commandId, motionId }) => {
     assert.equal((await worker(database, async () => ({ kind: "success", txHash })).runOnce()).delivered, 1);
-    await database.prisma.motion.update({ where: { id: motionId }, data: { status: "CLOSED_YES" } });
+    await database.prisma.$transaction(async (tx) => {
+      await syntheticDecisionAggregate(tx, motionId);
+      await tx.motion.update({ where: { id: motionId }, data: { status: "CLOSED_YES" } });
+    });
     await createMotionDeliveryRepository(database.prisma).requeueTerminal(commandId);
     assert.equal((await worker(database, async () => ({ kind: "success", txHash })).runOnce()).delivered, 1);
     assert.equal((await database.prisma.motion.findUniqueOrThrow({ where: { id: motionId } })).status, "CLOSED_YES");

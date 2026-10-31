@@ -16,6 +16,7 @@ import { withMotionStatusActor } from "../../src/modules/motions/status-actor";
 import { createMotionPublicationRepository } from "../../src/modules/motions/publication-repository";
 import { createPublicationTestDatabase, publicationDatabaseUrl } from "../helpers/publication-database";
 import { publicationCandidateSql } from "../helpers/publication-sql";
+import { syntheticDecisionAggregate } from "../helpers/decision-aggregate";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !decodeURIComponent(new URL(url).pathname.slice(1)).endsWith("_test")) {
@@ -180,6 +181,7 @@ test("journal is immutable and preserves referenced actor/motion identities", as
 test("journal actor context restores nested workers, JS failures and subsequent transactions", async () => {
   await withDatabase(async ({ pool, database }) => {
     const { motionId, userId } = await seed(pool, "PUBLISHED");
+    await database.prisma.$transaction((tx) => syntheticDecisionAggregate(tx, motionId));
     let firstBackend: number | undefined;
     await database.prisma.$transaction(async (tx) => {
       firstBackend = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::integer AS pid`)[0]!.pid;
@@ -274,7 +276,10 @@ test("successful replay preserves a newer closed state and its journal", async (
   await withDatabase(async (fixture) => {
     const { motionId, delivery, claim } = await openFixture(fixture);
     await delivery.applyResult(claim, { kind: "success", txHash }, 1);
-    await fixture.pool.query("UPDATE motions SET status = 'CLOSED_YES' WHERE id = $1", [motionId]);
+    await fixture.database.prisma.$transaction(async (tx) => {
+      await syntheticDecisionAggregate(tx, motionId);
+      await tx.motion.update({ where: { id: motionId }, data: { status: "CLOSED_YES" } });
+    });
     const before = await events(fixture.pool, motionId);
     await delivery.requeueTerminal(claim.commandId);
     const [replay] = await delivery.claimPending(1, 120); assert.ok(replay);

@@ -336,17 +336,32 @@ test("close enqueue: inconsistent existing intent is operator work, never repair
   });
 });
 
-test("close enqueue: finalizing without SEAL, terminal and published states never gain fabricated intent", async () => {
+test("close enqueue: finalizing without SEAL never gains fabricated intent", async () => {
   await fixture(async (f) => {
     await f.expire();
-    for (const status of ["SEAL_IN_PROGRESS", "SEAL_FAILED", "CLOSED_YES", "CLOSED_NO", "CANCELLED_NO_QUORUM"] as const) {
+    for (const status of ["SEAL_IN_PROGRESS", "SEAL_FAILED"] as const) {
       await f.database.prisma.motion.update({ where: { id: f.motionId }, data: { status } });
       const before = await state(f);
-      assert.deepEqual(await f.repository.prepareScheduledClose(f.motionId), status === "SEAL_IN_PROGRESS" || status === "SEAL_FAILED"
-        ? { kind: "operator-required", errorCode: "invalid_close_state" } : notReady);
+      assert.deepEqual(await f.repository.prepareScheduledClose(f.motionId), { kind: "operator-required", errorCode: "invalid_close_state" });
       assert.deepEqual(await state(f), before);
     }
   });
+});
+
+test("close enqueue: legacy terminal rows without aggregates never gain fabricated SEAL intent", async () => {
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  const database = await createPublicationTestDatabase(async ({ prisma }) => {
+    for (const [i, status] of ["CLOSED_YES", "CLOSED_NO", "CANCELLED_NO_QUORUM"].entries()) {
+      await prisma.$executeRawUnsafe("INSERT INTO motions(id,status) VALUES ($1::uuid,$2::motion_status)", ids[i], status);
+    }
+  });
+  try {
+    for (const id of ids) {
+      assert.deepEqual(await createScheduledCloseRepository(database.prisma).prepareScheduledClose(id), notReady);
+      assert.equal(await database.prisma.motionCommand.count({ where: { motionId: id } }), 0);
+      assert.equal(await database.prisma.motionDecisionAggregate.count({ where: { motionId: id } }), 0);
+    }
+  } finally { await database.disconnect(); }
 });
 
 test("close enqueue: keyset discovery advances past blocked records and never claims a command", async () => {

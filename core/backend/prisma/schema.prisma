@@ -364,6 +364,7 @@ model Motion {
   commands          MotionCommand[]
   operatorCancellation MotionCancellationRequest?
   statusTransitions MotionStatusTransition[]
+  decisionAggregate MotionDecisionAggregate?
 
   @@map("motions")
 }
@@ -396,6 +397,7 @@ model MotionRosterSnapshot {
   motion           Motion             @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_roster_snapshots_motion_id_fkey")
   organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_roster_snapshots_organization_id_fkey")
   units            MotionRosterUnit[]
+  decisionAggregate MotionDecisionAggregate?
 
   @@map("motion_roster_snapshots")
 }
@@ -443,10 +445,46 @@ model MotionCommand {
   motion        Motion              @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_commands_motion_id_fkey")
   attempts      DeliveryAttempt[]
   recoveryRequests DeliveryRecoveryRequest[]
+  decisionAggregate MotionDecisionAggregate?
 
   @@unique([motionId, type], map: "motion_commands_motion_id_type_key")
   @@index([status, nextAttemptAt, id], map: "motion_commands_status_next_attempt_id_idx")
   @@map("motion_commands")
+}
+
+// Internal evidence only; SQL shape/binding checks are not cryptographic proof.
+// Exact wire strings deliberately avoid Decimal/DateTime normalization.
+model MotionDecisionAggregate {
+  motionId          String   @id @map("motion_id") @db.Uuid
+  sealCommandId     String   @unique(map: "motion_decision_aggregates_seal_command_key") @map("seal_command_id") @db.Uuid
+  outcome           String   @db.VarChar(16)
+  tallyYes          String   @map("tally_yes") @db.Text
+  tallyNo           String   @map("tally_no") @db.Text
+  quorumMet         Boolean  @map("quorum_met")
+  sealedRoot        String   @map("sealed_root") @db.VarChar(64)
+  anchoredTx        String   @map("anchored_tx") @db.VarChar(64)
+  sealedAt          String   @map("sealed_at") @db.Text
+  decisionDigest    String   @map("decision_digest") @db.VarChar(64)
+  signature         String   @db.VarChar(130)
+  preimageVersion   Int      @map("preimage_version") @db.SmallInt
+  rosterRoot        String   @map("roster_root") @db.VarChar(64)
+  passingThreshold  String   @map("passing_threshold") @db.Text
+  quorumBasis       QuorumBasis @map("quorum_basis")
+  quorumThreshold   String   @map("quorum_threshold") @db.Text
+  leafCount         BigInt   @map("leaf_count")
+  chainId           Int      @map("chain_id")
+  contractAddress   String   @map("contract_address") @db.VarChar(42)
+  writerAddress     String   @map("writer_address") @db.VarChar(42)
+  blockTag          String   @map("block_tag") @db.VarChar(9)
+  blockNumber       String   @map("block_number") @db.VarChar(66)
+  blockHash         String   @map("block_hash") @db.VarChar(66)
+  blockTimestamp    String   @map("block_timestamp") @db.VarChar(66)
+  verifiedAt        DateTime @map("verified_at") @db.Timestamptz(6)
+  motion            Motion @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_decision_aggregates_motion_fkey")
+  snapshot          MotionRosterSnapshot @relation(fields: [motionId], references: [motionId], onDelete: NoAction, onUpdate: NoAction, map: "motion_decision_aggregates_snapshot_fkey")
+  sealCommand       MotionCommand @relation(fields: [sealCommandId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_decision_aggregates_seal_fkey")
+
+  @@map("motion_decision_aggregates")
 }
 
 model DeliveryAttempt {
