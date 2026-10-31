@@ -226,7 +226,7 @@ test("tally client and composed result flow remain absent from runtime wiring", 
     return readdirSync(path, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() && entry.name !== "generated" ? visit(resolve(path, entry.name)) : entry.isFile() && entry.name.endsWith(".ts") ? [resolve(path, entry.name)] : []);
   }
   for (const file of visit(source)) {
-    if (file.endsWith("/vms-tally-client.ts") || file.endsWith("/decision-result-flow.ts") || file.endsWith("/scheduled-results.ts") || file.endsWith("/governance-routine.ts")) continue;
-    assert.doesNotMatch(readFileSync(file, "utf8"), /vms-tally-client|createVmsTallyClient|decision-result-flow|createDecisionResultFlow|scheduled-results|createScheduledResultService|governance-routine|createGovernanceRoutine/u, file);
+    if (file.endsWith("/vms-tally-client.ts") || file.endsWith("/decision-result-flow.ts") || file.endsWith("/scheduled-results.ts") || file.endsWith("/governance-routine.ts") || file.endsWith("/governance-owner.ts")) continue;
+    assert.doesNotMatch(readFileSync(file, "utf8"), /vms-tally-client|createVmsTallyClient|decision-result-flow|createDecisionResultFlow|scheduled-results|createScheduledResultService|governance-routine|createGovernanceRoutine|governance-owner|createInactiveGovernanceOwner/u, file);
   }
 });

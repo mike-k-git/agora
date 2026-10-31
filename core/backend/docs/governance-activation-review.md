@@ -25,9 +25,12 @@ and B07 public DTOs remain separate from required commitment verification.
 Core owns one app-level governance instance and exactly one instance of each of
 its five children. The parent is the only caller of their passes/stops. Do not
 also invoke child `start()` timers or expose child instances to another loop.
-Instance identity is captured, but exclusive ownership is a construction rule,
-not currently enforced by a composition factory. A typed `Services` object alone
-is not runtime configuration validation or proof of exclusive ownership.
+The new `createInactiveGovernanceOwner` constructs all five real children privately
+from one strict, cloned configuration. It exposes only a frozen `runOnce`/`stop`
+facade; no child handles, client injection or start methods. All children and the
+parent are explicitly disabled, and activation inputs are rejected. The app must
+still construct exactly one owner; this is not a global singleton or evidence
+that the supplied key/endpoint/profile matches a reviewed deployment.
 
 The app owns the shared Prisma pool. Children borrow it and never disconnect it.
 Service HTTP clients/signers and verifier context are private to this lifecycle.
@@ -105,11 +108,24 @@ caller waits once the event loop runs. Real provider contention, supported roste
 CPU cost and selected lease/process margins remain activation evidence, not
 claims made by these synthetic tests.
 
-**R3 — blocks activation:** no accepted app-level configuration/ownership/grace
-profile exists. The routine cannot enforce that five independently supplied
-services use coherent endpoints, credentials, budgets and exclusive ownership.
-The future lifecycle owner must retain the actual running pass across a timed-out
-stop, rather than close the database beneath unresolved work.
+**R3 — construction path implemented; acceptance still blocks activation:**
+`governance-owner.ts` now supplies one VMS endpoint/service credential to OPEN,
+SEAL and tally, with the accepted service-token profile. One trusted chain row
+feeds the actual verifier; finalized acknowledgements remain hardcoded false.
+Explicit bounded capacity, request/lease/backoff and common child/parent stop
+values are required; existing constructors enforce the lease floors. There are
+no deployment defaults, environment reads, test transport/clock injections,
+provider-selected authority, public configuration or enable flag. Config/key/URL
+errors are replaced with one fixed message; no raw Zod input, cause, key or RPC
+query is returned. Prisma/logger are app-owned and borrowed, never disconnected.
+
+Private construction enforces exclusive child access for this owner, not a
+process-wide singleton. The real application must choose and independently
+accept its server/Vault values and construct one owner. No loader or runtime
+import was added. All children and the parent stay disabled even for manual
+calls; runtime enablement requires a separate reviewed change. The future active
+lifecycle must retain real in-flight work across stop timeouts and establish
+pool/grace ordering; this inactive facade does not claim that acceptance.
 
 ## Remaining activation gates
 
@@ -118,18 +134,21 @@ stop, rather than close the database beneath unresolved work.
 - [ ] G2: R2 transport implementation and synthetic regressions are complete;
   actual service contention/deadline checks and measured lease/CPU margins remain.
   Constructor limits are not an accepted deployment timeout profile.
-- [ ] G3: Review one server-owned configuration/ownership construction path;
-  fail closed on missing/inconsistent values, keep secrets local/Vault, and keep
-  runtime wiring disabled until accepted. Core owns implementation; existing
-  VMS/infra owners review their shared key/deployment/budget boundaries.
+- [ ] G3: Strict inactive construction and exclusive private children implemented;
+  independent review, actual server/Vault value selection, endpoint/key matching,
+  measured budget acceptance and one-app-owner integration remain. No environment
+  loader, activation option or runtime importer is present. VMS/infra owners
+  review their shared key/deployment/budget boundaries.
 - [ ] G4: Agree deployed chain/finality/lag behavior and C04 allowances using
   #283/#290 and real provider evidence; select no profile from synthetic tests.
 - [ ] G5: Establish pass fairness/capacity objectives, cadence and backlog/age
   monitoring under contention. Page/constructor ceilings are not an SLA.
 - [ ] G6: Test actual startup/shutdown/process-grace and shared-pool ordering,
   including timed-out stop, late DB commit and forced termination/restart.
-- [ ] G7: Fresh/upgrade migrations under intended DB roles (#181/#10), clean-clone
-  deployment/runbook rehearsal (#190/#198), retaining rollback/recovery evidence.
+- [ ] G7: Fresh/upgrade migrations under the existing evaluation deployment role,
+  clean-clone deployment/runbook rehearsal (#10/#190/#198), retaining recovery
+  evidence. Restricted owner/runtime-role separation #181 is explicitly deferred
+  until after evaluation, not an activation or demo prerequisite.
 - [ ] G8: Scoped ballot/result/receipt adapters and B07 consumer agreement; real
   >=30-minute services/browser journey, negative authorization/proof checks and
   measured Fuji acceptance. Synthetic-only rehearsal is not real-user release.
@@ -146,3 +165,9 @@ probe also required termination because its custom stream ignored abort.
 Database suites were not rerun for this transport-only delta; the earlier 79
 focused DB/schema checks apply to the prior composition. Runtime imports,
 startup, scheduling, routes and deployment configuration remain unchanged.
+
+Inactive owner validation: 611 API tests, typecheck/build pass. Five new checks
+cover missing/unknown inputs, forbidden activation/test seams, malformed trust
+values, existing lease floors, fixed secret-safe failures, frozen facade and
+zero borrowed-pool access during construction/run/stop. No new database writes,
+full-stack startup/shutdown or real-provider profile acceptance were exercised.
