@@ -103,6 +103,7 @@ class TallyResponse(BaseModel):
     tally_no: CanonicalDecimal
     quorum_met: bool
     sealed_root: str
+    leaf_count: int
     anchored_tx: str
     sealed_at: datetime
     signed_decision: SignedDecision

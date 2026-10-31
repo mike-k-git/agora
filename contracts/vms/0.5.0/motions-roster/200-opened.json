@@ -1,0 +1,30 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "200-opened",
+  "state": "opened",
+  "request": {
+    "method": "GET",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/roster",
+    "auth": "service"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "motion_id": "b032b3e2-5ed0-4875-9b39-4fea2fa5c86e",
+      "frozen_at": {
+        "$match": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+      },
+      "entries": [
+        { "unit_id": "674d9051-de44-48a2-970d-b76e506a4567", "weight": "1.0000" },
+        { "unit_id": "899c4aeb-0d43-45a0-8425-b21ed5ab57c8", "weight": "1.0000" }
+      ],
+      "roster_root": { "$match": "^[0-9a-f]{64}$" },
+      "signature": { "$match": "^[0-9a-f]{130}$" },
+      "preimage_version": 1,
+      "threshold": "0.5000",
+      "quorum_basis": "headcount",
+      "quorum_threshold": "0.5000"
+    }
+  },
+  "core": "success"
+}

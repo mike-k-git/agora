@@ -1,0 +1,3 @@
+{{ with secret "secret/data/core-frontend/app" -}}
+JWT_SECRET='{{ .Data.data.jwt_secret | replaceAll "'" "'\\''" }}'
+{{ end -}}

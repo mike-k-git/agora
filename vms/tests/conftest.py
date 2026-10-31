@@ -5,7 +5,7 @@ import uuid
 from collections.abc import AsyncIterator
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol, cast
+from typing import NoReturn, Protocol, cast, final
 
 import pytest
 import pytest_asyncio
@@ -41,6 +41,21 @@ from tests.payloads import DEFAULT_QUORUM_THRESHOLD, DEFAULT_THRESHOLD
 from tests.shell import run_alembic
 
 TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
+
+
+class _DeadCall:
+    async def call(self) -> NoReturn:
+        raise ConnectionError("rpc down")
+
+
+class _DeadFunction:
+    def commitments(self, _subject_id: bytes, _kind: int) -> _DeadCall:
+        return _DeadCall()
+
+
+@final
+class DeadContract:
+    functions = _DeadFunction()
 
 
 @pytest.fixture(scope="session")
