@@ -3,6 +3,13 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { concatBytes, utf8ToBytes, hexToBytes, bytesToHex } from "@noble/hashes/utils.js";
 import { z } from "zod";
+import {
+  findDeployment,
+  readAnchorTx,
+  readChain,
+  type AnchorTx,
+  type Deployment,
+} from "@/lib/receipt/chain";
 
 const HEX32 = z.string().regex(/^[0-9a-f]{64}$/u);
 const SIG = z.string().regex(/^[0-9a-f]{130}$/u);
@@ -204,4 +211,69 @@ export function checkOffline(env: Envelope): {
   const digestOk = digest !== null && digest === r.signed_decision.primitive;
   const signer = digest === null ? null : recoverSigner(digest, r.signed_decision.signature);
   return { ballot, digest, digestOk, signer };
+}
+
+const COMMITTED = "0xa2cb61cbfcc5d5860643ed1fa8df76323db81616d8bcf935d5f09f0183f93f9d";
+
+function anchorMatches(
+  tx: AnchorTx,
+  d: Deployment,
+  motionId: string,
+  digest: string,
+  pinned: bigint,
+): boolean {
+  const logs = tx.logs.filter((l) => l.address.toLowerCase() === d.contract);
+  if (tx.status !== "0x1" || tx.to?.toLowerCase() !== d.contract || logs.length !== 1) return false;
+  const log = logs[0];
+  return (
+    log.topics.length === 2 &&
+    log.topics[0] === COMMITTED &&
+    log.topics[1] === "0x" + bytesToHex(uuidWord(motionId)) &&
+    log.data.toLowerCase().slice(2, 130) === bytesToHex(uintWord(BigInt(1))) + digest &&
+    BigInt(tx.blockNumber) <= pinned
+  );
+}
+
+export type Summary = Pick<
+  Envelope["receipt"],
+  "motion_id" | "unit_id" | "choice" | "weight" | "tally_yes" | "tally_no" | "outcome"
+>;
+
+export type Verdict =
+  | { kind: "counted"; summary: Summary; txUrl: string | null }
+  | { kind: "not_counted"; failed: "file" | "ballot" | "result" | "chain" }
+  | { kind: "unknown_deployment" }
+  | { kind: "unsupported_version" }
+  | { kind: "unreachable" };
+
+export async function checkReceipt(text: string, fetchFn: typeof fetch = fetch): Promise<Verdict> {
+  const env = parseEnvelope(text);
+  if (env === "malformed") return { kind: "not_counted", failed: "file" };
+  if (env === "unsupported_version") return { kind: "unsupported_version" };
+  const off = checkOffline(env);
+  if (!off.ballot) return { kind: "not_counted", failed: "ballot" };
+  if (!off.digestOk || off.digest === null || off.signer === null)
+    return { kind: "not_counted", failed: "result" };
+  const d = findDeployment(env.chain_id, env.contract);
+  if (d === null) return { kind: "unknown_deployment" };
+  const r = env.receipt;
+  const read = await readChain(d, bytesToHex(uuidWord(r.motion_id)), fetchFn);
+  if ("failure" in read) return { kind: "unreachable" };
+  if (read.writer !== off.signer) return { kind: "not_counted", failed: "result" };
+  if (read.slot !== off.digest) return { kind: "not_counted", failed: "chain" };
+  const tx = await readAnchorTx(d, env.anchored_tx, fetchFn);
+  const linked = tx !== null && anchorMatches(tx, d, r.motion_id, off.digest, read.blockNumber);
+  return {
+    kind: "counted",
+    summary: {
+      motion_id: r.motion_id,
+      unit_id: r.unit_id,
+      choice: r.choice,
+      weight: r.weight,
+      tally_yes: r.tally_yes,
+      tally_no: r.tally_no,
+      outcome: r.outcome,
+    },
+    txUrl: linked && d.txUrl !== null ? d.txUrl("0x" + env.anchored_tx) : null,
+  };
 }

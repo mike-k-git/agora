@@ -332,7 +332,7 @@ describe("the real receipt", () => {
   });
 
   test("a tally of 2^64 gives no signer", () => {
-    let e = JSON.parse(FIXTURE);
+    const e = JSON.parse(FIXTURE);
     e.receipt.tally_yes = "1844674407370955.1616";
     assert.deepEqual(offline(JSON.stringify(e)), {
       ballot: true,
