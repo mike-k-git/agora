@@ -10,7 +10,7 @@ import { createDecisionResultFlow } from "../../src/modules/motions/decision-res
 import { getPostgresErrorCode } from "../../src/database/errors";
 import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
 import { createDecisionFinalization } from "../../src/modules/motions/decision-finalization";
-import { fixture as verifierFixture, resign, testBlock, testWriter } from "../helpers/decision-verifier-fixture";
+import { fixture as verifierFixture, resign, signDigest, testBlock, testWriter } from "../helpers/decision-verifier-fixture";
 import { createPublicationTestDatabase, publicationDatabaseUrl } from "../helpers/publication-database";
 
 // Real Core DB + actual decision verifier + synthetic signer/RPC. Historical
@@ -478,3 +478,51 @@ test("scheduled results: an aggregate stuck in finalizing is reported as operato
  assert.equal(result.operator,1);assert.equal(calls,1);assert.equal(f.crypto.requests.length,rpc);assert.deepEqual(await stored(f),before);await restarted.stop();
  });
 });
+
+for (const failure of ["upstream", "not-sealed", "signer", "commit"] as const) {
+  for (const loggerThrows of [false, true]) {
+    test(`scheduled results: safe per-motion ${failure} diagnostics; logger throws=${loggerThrows}`, async () => {
+      await fixture(async (f) => {
+        const logs: Array<{ fields: object; message: string }> = [];
+        const sensitive = "synthetic-private-provider-or-db-detail";
+        if (failure === "signer") {
+          f.crypto.tally.signed_decision.signature = signDigest(
+            f.crypto.tally.signed_decision.primitive, Buffer.from("00".repeat(31) + "02", "hex"));
+        }
+        if (failure === "commit") {
+          await f.pool.query(`CREATE FUNCTION synthetic_commit_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'synthetic-private-provider-or-db-detail'; END $$;
+            CREATE TRIGGER synthetic_commit_failure BEFORE INSERT ON motion_decision_aggregates
+            FOR EACH ROW EXECUTE FUNCTION synthetic_commit_failure()`);
+        }
+        const before = await stored(f);
+        let calls = 0;
+        const service = scheduledResults(f, async () => {
+          calls++;
+          if (failure === "upstream") return new Response(sensitive, { status: 500 });
+          if (failure === "not-sealed") return Response.json({ detail: "motion is not sealed" }, { status: 409 });
+          return Response.json(f.crypto.tally);
+        }, { logger: { error(fields, message) {
+          logs.push({ fields, message });
+          if (loggerThrows) throw new Error(sensitive);
+        } } });
+        const counter = failure === "commit" ? "failed" : failure === "not-sealed" ? "rejected" : "operator";
+        const errorCode = failure === "commit" ? "result_pass_failed"
+          : failure === "not-sealed" ? "motion_not_sealed"
+          : failure === "signer" ? "decision_signature_mismatch" : "tally_upstream_failure";
+        const first = await service.runOnce();
+        assert.equal(first.scanned, 1); assert.equal(first[counter], 1);
+        assert.equal(first.failed, failure === "commit" ? 1 : 0);
+        assert.equal(first.stored, 0); assert.equal(calls, 1);
+        assert.deepEqual(logs, [{ fields: { motionId: f.motionId, errorCode }, message: "Result pass requires operator review" }]);
+        assert.doesNotMatch(JSON.stringify(logs), /synthetic-private|primitive|Bearer/u);
+        assert.deepEqual(await stored(f), before, "diagnostics never mutate durable state");
+        assert.equal((await service.runOnce()).scanned, 0, "full page wraps before another attempt");
+        assert.equal((await service.runOnce())[counter], 1, "logger failure does not stop later manual work");
+        assert.equal(calls, 2); assert.equal(logs.length, 2);
+        assert.deepEqual(await stored(f), before);
+        assert.equal(await service.stop(), "drained");
+      });
+    });
+  }
+}

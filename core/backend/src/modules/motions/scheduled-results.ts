@@ -15,6 +15,9 @@ export function createScheduledResultService(prisma: PrismaClient, options: {
     || !Number.isSafeInteger(stopTimeoutMs) || stopTimeoutMs < 1 || stopTimeoutMs > 300_000) throw new Error("Invalid result pass bounds");
   const flow = createDecisionResultFlow(prisma, options.flow), stop = new AbortController();
   let after: string | undefined, running: Promise<ReturnType<typeof empty>> | undefined;
+  function logFailure(motionId: string, errorCode: string) {
+    try { logger.error({ motionId, errorCode }, "Result pass requires operator review"); } catch { /* Keep progressing. */ }
+  }
   async function pass() {
     const summary = empty();
     if (stop.signal.aborted) return summary;
@@ -36,13 +39,13 @@ export function createScheduledResultService(prisma: PrismaClient, options: {
           case "replay": summary.replay++; break;
           case "pending": summary.pending++; break;
           case "unavailable": summary.unavailable++; break;
-          case "rejected": summary.rejected++; break;
-          case "operator": summary.operator++; break;
+          case "rejected": summary.rejected++; logFailure(row.id, result.errorCode); break;
+          case "operator": summary.operator++; logFailure(row.id, result.errorCode); break;
           case "stopped": summary.stopped++; break;
         }
       } catch {
         summary.failed++;
-        try { logger.error({ errorCode: "result_pass_failed" }, "Result pass failed; durable evidence retained"); } catch { /* Keep progressing. */ }
+        logFailure(row.id, "result_pass_failed");
       }
     }
     if (!stop.signal.aborted && rows.length < pageSize) after = undefined;
