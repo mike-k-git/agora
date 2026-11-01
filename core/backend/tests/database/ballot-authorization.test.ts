@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { Pool, type PoolClient } from "pg";
+
+import { decodeJwt } from "jose";
+import { createAccessTokenService } from "../../src/modules/auth/access-token";
+import { createPasswordService } from "../../src/modules/auth/password";
+import { createRefreshCredentialService } from "../../src/modules/auth/refresh-credential";
+import { createAuthService } from "../../src/modules/auth/service";
+import { motionBallotRoutes } from "../../src/modules/motions/ballot-routes";
+import type { MotionCatalogRepository } from "../../src/modules/motions/catalog-repository";
+import { buildMotionCatalogTestApp } from "../helpers/motion-catalog-app";
 
 import { createAuthRepository } from "../../src/modules/auth/repository";
 import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
@@ -346,3 +355,185 @@ test("ballot DB + client: successful fresh-token retry/cast/change/withdraw stay
     assert.deepEqual((await f.pool.query(snapshotSql)).rows,before,"Core stores no ballot/receipt or action outbox");
   });
 });
+
+// Candidate HTTP acceptance is level A only: real Core auth/DB/signer/client,
+// synthetic provider responses; no runtime registration or public DTO agreement.
+async function ballotHttp(f: Fixture, options: {
+  send?: typeof fetch; now?: () => Date; repository?: typeof f.repository;
+  requestTimeoutMs?: number; afterSign?: () => void;
+} = {}) {
+  const tokens = createAccessTokenService(randomBytes(32));
+  const auth = createAuthService({ repository: createAuthRepository(f.database.prisma),
+    passwords: await createPasswordService(), accessTokens: tokens, refreshCredentials: createRefreshCredentialService() });
+  const app = buildMotionCatalogTestApp(auth, {} as MotionCatalogRepository, { registered: false, database: f.database });
+  const sends: RequestInit[] = [];
+  let signs = 0;
+  const signer = createVmsUserTokenSigner({ privateKeyBase64, now: options.now });
+  const ballots = createBallotActionService({ authorize: (options.repository ?? f.repository).authorize, now: options.now,
+    signer: { async issueForMotion(input) { signs++; const token = await signer.issueForMotion(input); options.afterSign?.(); return token; } },
+    client: createVmsBallotClient({ baseUrl: "http://synthetic-vms.invalid", requestTimeoutMs: options.requestTimeoutMs ?? 1000,
+      fetch: async (url, init) => {
+        sends.push(init!);
+        if (options.send) return options.send(url, init);
+        const cast = init?.method === "POST" ? JSON.parse(String(init.body)) : undefined;
+        return cast ? Response.json({ motion_id: f.motionId, unit_id: cast.unit_id, choice: cast.choice, salt: hash, leaf_hash: "cd".repeat(32) }, { status: 201 })
+          : new Response(null, { status: 204 });
+      } }),
+  });
+  app.register(motionBallotRoutes, { auth, ballots });
+  return { app, sends, signs: () => signs, async request(userId: string, operation: "cast" | "withdraw" = "cast", unitId = f.unitId, choice: "yes" | "no" = "yes") {
+    const headers = { authorization: `Bearer ${await tokens.issue(userId)}` };
+    return app.inject(operation === "cast" ? { method: "POST", url: `/motions/${f.motionId}/ballots`, headers, payload: { unitId, choice } }
+      : { method: "DELETE", url: `/motions/${f.motionId}/ballots/${unitId}`, headers });
+  } };
+}
+async function ballotState(f: Fixture) {
+  return (await f.pool.query(`SELECT 'motion' AS kind,to_jsonb(m) AS row FROM motions m
+    UNION ALL SELECT 'command',to_jsonb(c) FROM motion_commands c
+    UNION ALL SELECT 'journal',to_jsonb(j) FROM motion_status_transitions j
+    UNION ALL SELECT 'roster',to_jsonb(r) FROM motion_roster_units r
+    UNION ALL SELECT 'authorization',to_jsonb(a) FROM motion_roster_authorizations a ORDER BY 1,2`)).rows;
+}
+
+test("resident HTTP: explicit multi-unit/co-owner rights, actor JWT and private receipts without Core writes", async () => {
+  await fixture(async f => {
+    await f.database.prisma.organizationAdmin.create({ data: { id: randomUUID(), organizationId: f.organizationId, userId: f.owner } });
+    const http = await ballotHttp(f), before = await ballotState(f);
+    try {
+      for (const [user, unit] of [[f.owner, f.unitId], [f.owner, f.otherUnitId], [f.coowner, f.unitId]]) {
+        const response = await http.request(user!, "cast", unit!, "no");
+        assert.equal(response.statusCode, 201);
+        assert.deepEqual(response.json(), { motion_id: f.motionId, unit_id: unit, choice: "no", salt: hash, leaf_hash: "cd".repeat(32) });
+        assert.equal(response.headers["cache-control"], "private, no-store");
+        assert.equal(decodeJwt(new Headers(http.sends.at(-1)!.headers).get("authorization")!.slice(7)).sub, user);
+      }
+      const withdrawn = await http.request(f.owner, "withdraw", f.otherUnitId);
+      assert.equal(withdrawn.statusCode, 204); assert.equal(withdrawn.body, "");
+      assert.equal(http.sends.length, 4); assert.equal(http.signs(), 4);
+      assert.deepEqual(await ballotState(f), before);
+    } finally { await http.app.close(); }
+  }, { canonical: true });
+});
+
+test("resident HTTP: admin-only, held/foreign/new-member and erased callers never receive a receipt", async () => {
+  await fixture(async f => {
+    await f.database.prisma.invite.create({ data: { id: randomUUID(), email: `${f.outsider}@example.test`, organizationId: f.organizationId,
+      unitId: f.unitId, role: "OWNER", tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 3600000) } });
+    const http = await ballotHttp(f);
+    try {
+      for (const op of ["cast", "withdraw"] as const) for (const [user, unit] of [[f.admin, f.unitId], [f.outsider, f.unitId], [f.coowner, f.otherUnitId], [f.owner, randomUUID()]]) {
+        const r = await http.request(user!, op, unit!); assert.equal(r.statusCode, 403);
+        assert.deepEqual(r.json(), { outcome: "refused", errorCode: "access_refused" });
+        assert.equal(r.headers["cache-control"], "private, no-store");
+      }
+      await f.database.prisma.membership.create({ data: { id: randomUUID(), organizationId: f.organizationId, unitId: f.unitId, userId: f.outsider, type: "OWNER" } });
+      assert.equal((await http.request(f.outsider)).statusCode, 403, "new live rights cannot replace frozen authority");
+      await f.erase();
+      for (const op of ["cast", "withdraw"] as const) assert.equal((await http.request(f.owner, op)).statusCode, 401);
+      assert.equal(http.sends.length, 0); assert.equal(http.signs(), 0);
+    } finally { await http.app.close(); }
+  });
+});
+
+for (const operation of ["cast", "withdraw"] as const) {
+  test(`resident HTTP ${operation}: missing confirmed OPEN refuses before signing`, async () => {
+    await fixture(async f => {
+      const http = await ballotHttp(f);
+      try { const r = await http.request(f.owner, operation); assert.equal(r.statusCode, 409);
+        assert.deepEqual(r.json(), { outcome: "refused", errorCode: "motion_unavailable" });
+        assert.equal(http.signs(), 0); assert.equal(http.sends.length, 0);
+      } finally { await http.app.close(); }
+    }, { confirm: false });
+  });
+  test(`resident HTTP ${operation}: effective fractional cutoff refuses before the stored close`, async () => {
+    await fixture(async f => {
+      const http = await ballotHttp(f);
+      try {
+        await f.pool.query("SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM (SELECT date_trunc('second',closes_at) FROM motions WHERE id=$1)-clock_timestamp()))+0.01)", [f.motionId]);
+        const r = await http.request(f.owner, operation);
+        assert.equal(r.statusCode, 409); assert.deepEqual(r.json(), { outcome: "refused", errorCode: "deadline_reached" });
+        const [clock] = (await f.pool.query("SELECT clock_timestamp()<closes_at AS before_close FROM motions WHERE id=$1", [f.motionId])).rows;
+        assert.equal(clock.before_close, true); assert.equal(http.signs(), 0); assert.equal(http.sends.length, 0);
+      } finally { await http.app.close(); }
+    }, { fractionalDeadline: true });
+  });
+}
+
+test("resident HTTP: deadline is sampled after actual DB lock wait", async () => {
+  await fixture(async f => {
+    const http = await ballotHttp(f), before = await ballotState(f);
+    try {
+      await lock(f, "motions", f.motionId, async blocker => {
+        const response = Promise.resolve(http.request(f.owner));
+        await waiting(f.pool); await f.expire(); await blocker.query("COMMIT");
+        const r = await response; assert.equal(r.statusCode, 409);
+        assert.deepEqual(r.json(), { outcome: "refused", errorCode: "deadline_reached" });
+      });
+      assert.equal(http.signs(), 0); assert.equal(http.sends.length, 0); assert.deepEqual(await ballotState(f), before);
+    } finally { await http.app.close(); }
+  }, { closesInSeconds: 1 });
+});
+
+test("resident HTTP: bounded DB admission and post-sign deadline never dispatch", async () => {
+  await fixture(async f => {
+    const repository = createBallotAuthorizationRepository(f.database.prisma, { lifecycleTimeouts: { lockTimeoutMs: 40, statementTimeoutMs: 100 } });
+    const http = await ballotHttp(f, { repository });
+    try {
+      await lock(f, "motions", f.motionId, async () => {
+        const r = await http.request(f.owner); assert.equal(r.statusCode, 503);
+        assert.deepEqual(r.json(), { outcome: "operator", errorCode: "ballot_unavailable" });
+      });
+      assert.equal(http.signs(), 0); assert.equal(http.sends.length, 0);
+    } finally { await http.app.close(); }
+    let now = new Date();
+    const close = (await f.database.prisma.motion.findUniqueOrThrow({ where: { id: f.motionId } })).closesAt!;
+    const signed = await ballotHttp(f, { now: () => now, afterSign: () => { now = close; } });
+    try { const r = await signed.request(f.owner); assert.equal(r.statusCode, 409);
+      assert.deepEqual(r.json(), { outcome: "refused", errorCode: "deadline_reached" });
+      assert.equal(signed.signs(), 1); assert.equal(signed.sends.length, 0);
+    } finally { await signed.app.close(); }
+  });
+});
+
+for (const operation of ["cast", "withdraw"] as const) test(`resident HTTP ${operation}: lost/late acknowledgement remains unknown, never replayed`, async () => {
+  await fixture(async f => {
+    for (const mode of ["500", "timeout"] as const) {
+      const late = Promise.withResolvers<Response>();
+      const http = await ballotHttp(f, { requestTimeoutMs: 30, send: async () => mode === "500" ? new Response("SECRET", { status: 500 }) : late.promise });
+      const before = await ballotState(f);
+      try { const r = await http.request(f.owner, operation);
+        assert.equal(r.statusCode, 502); assert.deepEqual(r.json(), { outcome: "unknown", errorCode: "ballot_outcome_unknown" });
+        assert.equal(http.sends.length, 1); assert.equal(http.signs(), 1);
+        late.resolve(new Response(null, { status: 204 })); await delay(5);
+        assert.equal(http.sends.length, 1); assert.deepEqual(await ballotState(f), before);
+      } finally { late.resolve(new Response(null, { status: 204 })); await http.app.close(); }
+    }
+  });
+});
+
+for (const operation of ["cast", "withdraw"] as const) {
+  for (const erasedDuringSend of [false, true]) test(`resident HTTP ${operation}: one invalid-token retry rechecks rights; erased=${erasedDuringSend}`, async () => {
+    await fixture(async f => {
+      let attempts = 0;
+      const http = await ballotHttp(f, { send: async () => {
+        attempts++;
+        if (attempts === 1) {
+          // Real erasure can complete here: no Core DB lock spans VMS I/O.
+          if (erasedDuringSend) await f.erase();
+          return Response.json({ detail: "invalid_token" }, { status: 401 });
+        }
+        return operation === "withdraw" ? new Response(null, { status: 204 }) : Response.json({
+          motion_id: f.motionId, unit_id: f.unitId, choice: "yes", salt: hash, leaf_hash: "cd".repeat(32),
+        }, { status: 201 });
+      } });
+      try {
+        const r = await http.request(f.owner, operation);
+        assert.equal(r.statusCode, erasedDuringSend ? 403 : operation === "cast" ? 201 : 204);
+        assert.equal(http.sends.length, erasedDuringSend ? 1 : 2); assert.equal(http.signs(), erasedDuringSend ? 1 : 2);
+        assert.equal(r.headers["cache-control"], "private, no-store");
+        for (const send of http.sends) assert.equal(decodeJwt(new Headers(send.headers).get("authorization")!.slice(7)).sub, f.owner);
+        if (erasedDuringSend) assert.deepEqual(r.json(), { outcome: "refused", errorCode: "access_refused" });
+      } finally { await http.app.close(); }
+    });
+  });
+}
