@@ -57,7 +57,9 @@ Candidate errors contain only `{outcome,errorCode}` from a finite vocabulary:
 | Ambiguous send, 5xx, lost/malformed success or unexpected exception | 502 | `unknown/ballot_outcome_unknown` |
 
 No `Retry-After`, automatic route replay or background send. A generic HTTP retry
-policy must not replay these mutation routes. The existing action service alone
+policy must not replay these mutation routes: a delayed replay can overwrite a
+newer co-owner ballot (see the [ballot ordering rationale](ballot-client-preparation.md)).
+The existing action service alone
 may retry one exact `401 invalid_token`, with full fresh DB checks and signing,
 without extending the original close. Unknown does not mean rejected/not counted.
 No provider text, internal HTTP code, raw exception or credential is echoed.
