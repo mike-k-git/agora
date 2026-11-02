@@ -1,12 +1,13 @@
 // Writes tests/e2e/report.md from the results the checks and the journey
 // recorded (one JSON line each) and the case catalogue (tests/CASES.md).
 //
-//   node tests/e2e/report.mjs <results.jsonl> <report.md> <commit>
+//   node tests/e2e/report.mjs <results.jsonl> <report.md> <source>
+// <source> names the revisions of the stack and of the tests (run.sh).
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { citations, readCases } from "./cases.mjs";
 
-const [resultsFile, reportFile, commit = "unknown"] = process.argv.slice(2);
+const [resultsFile, reportFile, source = "revisions unknown"] = process.argv.slice(2);
 
 const STEPS = {
   1: "Accounts: sign up, log in, profile",
@@ -41,10 +42,11 @@ const levelC = citations("C");
 const cell = (text) => String(text ?? "").replaceAll("|", "\\|");
 const stepOf = (id) => Number(id.split(".")[0]);
 const resultOf = (id) => checks.get(id)?.result ?? "NOT_RUN";
-const cited = (found, id) => (found[id] ? `test: ${found[id].join(", ")}` : "—");
+// An empty cell is explicit (#267): no mapped test is NOT_RUN, never a pass.
+const cited = (found, id) => (found[id] ? `test: ${found[id].join(", ")}` : "NOT_RUN: no mapped test");
 
 const lines = [
-  `# Flow report — ${new Date().toISOString()} — commit ${commit}`,
+  `# Flow report — ${new Date().toISOString()} — ${source}`,
   "",
   "Level B: Core's API through nginx on a throwaway stack. Case IDs, rules and levels: `tests/CASES.md`.",
 ];

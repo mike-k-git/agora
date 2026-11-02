@@ -32,6 +32,17 @@ if [ "$mode" = all ]; then
 fi
 node --test --test-concurrency=1 "$here/flow.test.mjs" || status=$?
 
-node "$here/report.mjs" "$E2E_RESULTS" "$here/report.md" "${commit:-unknown}"
+# The stack runs the clone's revision; the tests and tests/CASES.md run from this
+# working tree. The report names both and says when they may differ.
+tests_full=$(git -C "$here" rev-parse HEAD)
+source="stack ${commit:-unknown}, tests $(git -C "$here" rev-parse --short HEAD)"
+# The clone abbreviates on its own, so compare its short id with the full one
+case "$tests_full" in
+  "${commit:-none}"*) ;;
+  *) source="$source (different revisions)" ;;
+esac
+changes=$(git -C "$here" status --porcelain -- "$here/..")
+[ -z "$changes" ] || source="$source, with uncommitted changes under tests/"
+node "$here/report.mjs" "$E2E_RESULTS" "$here/report.md" "$source"
 printf '\nreport written to %s\n' "$here/report.md"
 exit "$status"
