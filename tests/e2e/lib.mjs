@@ -54,6 +54,20 @@ export function redact(text) {
     .replace(/(\w+:\/\/[^:/\s@]+:)[^@\s]+@/g, "$1[redacted]@");
 }
 
+// What a failure message may say about a reply (#267, condition c): Core's
+// error text, or only the field names of anything else, never their values.
+export function summarize(raw, json) {
+  if (raw === "") return "empty body";
+  if (json === null) return `${raw.length} bytes, not JSON`;
+  if (Array.isArray(json)) {
+    const first = json.find((item) => item && typeof item === "object");
+    return `[${json.length} items${first ? ` of {${Object.keys(first).join(", ")}}` : ""}]`;
+  }
+  if (typeof json !== "object") return `a JSON ${typeof json}`;
+  if (typeof json.detail === "string") return `detail: ${redact(json.detail)}`;
+  return `{${Object.keys(json).join(", ")}}`;
+}
+
 export async function http(base, method, path, { token, body, headers = {} } = {}) {
   const response = await fetch(`${base}${path}`, {
     method,
@@ -73,8 +87,8 @@ export async function http(base, method, path, { token, body, headers = {} } = {
   } catch {
     json = null;
   }
-  // `text` only ever goes into failure messages, so it is the redacted form.
-  return { status: response.status, body: json, text: redact(raw), headers: response.headers };
+  // `text` only ever goes into failure messages, so it is a summary, not the body.
+  return { status: response.status, body: json, text: summarize(raw, json), headers: response.headers };
 }
 
 // A route Core does not have: the check is BLOCKED, not FAIL (#267 statuses),
@@ -122,7 +136,7 @@ export function given(spec = {}) {
   );
   if (run.status !== 0) {
     const detail = (run.stderr || run.error?.message || "no output").trim().split("\n").pop();
-    throw new SetupError(redact(detail));
+    throw new SetupError(redact(detail).slice(0, 300));
   }
   return JSON.parse(run.stdout);
 }
