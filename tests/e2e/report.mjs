@@ -127,6 +127,31 @@ if (journey.length === 0) {
   });
 }
 
+// Every failed level A test, whether or not it names a case: what failed, where
+// and how, never the error's message or values (level-a-reporter.mjs).
+const aFailures = aTests.filter((t) => t.outcome === "fail");
+if (aRun) {
+  lines.push("", "## Level A tests that failed", "");
+  if (aFailures.length === 0) {
+    lines.push(aRun.run === 0 ? "None." : `None reported, but the level A run exited ${aRun.run}.`);
+  } else {
+    lines.push("| Test | Where | Failure |", "| --- | --- | --- |");
+    for (const t of aFailures) {
+      const f = t.failure ?? {};
+      const how = [f.failureType, f.error, f.operator && `operator ${f.operator}`].filter(Boolean).join(", ");
+      lines.push(`| ${cell(t.name)} | ${cell(f.at ?? t.file ?? "unknown")} | ${cell(how || "unknown")} |`);
+    }
+    lines.push(
+      "",
+      "The report leaves out error messages and values (they may quote a token or a password). To see them, rerun one test on your machine:",
+      "",
+      "```sh",
+      "docker exec agora-e2e-fixtures pnpm exec tsx --test --test-name-pattern='<test name>' tests/api/<file>.test.ts",
+      "```",
+    );
+  }
+}
+
 const problems = ordered.filter((id) => resultOf(id) !== "PASS");
 lines.push("", "## Checks that did not pass", "");
 if (problems.length === 0) {
@@ -141,10 +166,16 @@ if (problems.length === 0) {
 writeFileSync(reportFile, `${lines.join("\n")}\n`);
 console.log(lines.join("\n"));
 
-// A level A cell that failed, or a level A run that gave no result at all,
-// fails the run (#267: any FAIL fails a rule).
-const aFailed = ordered.filter((id) => levelACell(id).startsWith("FAIL"));
-if (aRun && (aFailed.length || aTests.length === 0)) {
-  console.error(aFailed.length ? `level A failed: ${aFailed.join(", ")}` : "level A gave no result; see the run's output above");
-  process.exitCode = 3;
+// Any failed level A test fails the run, whether or not it names a case, and so
+// does a level A run that exited non-zero or gave no result (#267: any FAIL
+// fails). Cells without a mapped test stay NOT_RUN either way.
+if (aRun) {
+  let why = null;
+  if (aFailures.length) why = `level A: ${aFailures.length} test${aFailures.length === 1 ? "" : "s"} failed; see "Level A tests that failed"`;
+  else if (aTests.length === 0) why = "level A gave no result";
+  else if (aRun.run !== 0) why = `level A exited ${aRun.run} with no failed test reported`;
+  if (why) {
+    console.error(why);
+    process.exitCode = 3;
+  }
 }

@@ -29,12 +29,14 @@ status=0
 if [ "$mode" = all ]; then
   # Level A: Core's own API tests in the fixtures container (the stack's
   # revision). They use fakes only, so no secrets are loaded. A test that hangs
-  # is cancelled after 2 minutes and counts as failed.
+  # is cancelled after 2 minutes and counts as failed. The level A reporter is
+  # the only one: error messages and the tests' own output stay out of every
+  # channel (the report says how to rerun a failed test to see them).
   out=$base/level-a.out
   arc=0
+  echo "level A: Core's API tests (about a minute)" >&2
   # shellcheck disable=SC2016 # the glob expands inside the container
   docker exec agora-e2e-fixtures sh -c 'pnpm exec tsx --test --test-concurrency=1 --test-timeout=120000 \
-    --test-reporter=dot --test-reporter-destination=stderr \
     --test-reporter=./e2e/level-a-reporter.mjs --test-reporter-destination=stdout \
     tests/api/*.test.ts' > "$out" || arc=$?
   grc=0
