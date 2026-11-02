@@ -43,6 +43,17 @@ const ROUTE_MISSING = "The requested route does not exist.";
 const HTTP_TIMEOUT_MS = 15_000;
 const FIXTURE_TIMEOUT_MS = 60_000;
 
+// Reports and test output never carry a credential (#267, condition c): the
+// value of any JSON field whose name holds token, password or secret, Bearer
+// values, JWTs and the password of a connection URL are replaced.
+export function redact(text) {
+  return String(text)
+    .replace(/("[^"]*(?:token|password|secret)[^"]*"\s*:\s*)"(?:[^"\\]|\\.)*"/gi, '$1"[redacted]"')
+    .replace(/Bearer\s+[\w.~+/-]+=*/g, "Bearer [redacted]")
+    .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[redacted]")
+    .replace(/(\w+:\/\/[^:/\s@]+:)[^@\s]+@/g, "$1[redacted]@");
+}
+
 export async function http(base, method, path, { token, body, headers = {} } = {}) {
   const response = await fetch(`${base}${path}`, {
     method,
@@ -55,14 +66,15 @@ export async function http(base, method, path, { token, body, headers = {} } = {
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
   });
-  const text = await response.text();
+  const raw = await response.text();
   let json = null;
   try {
-    json = text ? JSON.parse(text) : null;
+    json = raw ? JSON.parse(raw) : null;
   } catch {
     json = null;
   }
-  return { status: response.status, body: json, text, headers: response.headers };
+  // `text` only ever goes into failure messages, so it is the redacted form.
+  return { status: response.status, body: json, text: redact(raw), headers: response.headers };
 }
 
 // A route Core does not have: the check is BLOCKED, not FAIL (#267 statuses),
@@ -110,7 +122,7 @@ export function given(spec = {}) {
   );
   if (run.status !== 0) {
     const detail = (run.stderr || run.error?.message || "no output").trim().split("\n").pop();
-    throw new SetupError(detail);
+    throw new SetupError(redact(detail));
   }
   return JSON.parse(run.stdout);
 }
@@ -123,7 +135,8 @@ export class SetupError extends Error {
 }
 
 export function record(result) {
-  appendFileSync(config.E2E_RESULTS, `${JSON.stringify(result)}\n`);
+  const entry = { ...result, detail: redact(result.detail ?? "") };
+  appendFileSync(config.E2E_RESULTS, `${JSON.stringify(entry)}\n`);
 }
 
 const firstLine = (error) => String(error?.message ?? error).split("\n")[0];
