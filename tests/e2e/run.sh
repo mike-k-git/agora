@@ -28,11 +28,12 @@ export E2E_RESULTS NODE_EXTRA_CA_CERTS="$ca"
 status=0
 if [ "$mode" = all ]; then
   # Level A: Core's own API tests in the fixtures container (the stack's
-  # revision). They use fakes only, so no secrets are loaded.
+  # revision). They use fakes only, so no secrets are loaded. A test that hangs
+  # is cancelled after 2 minutes and counts as failed.
   out=$base/level-a.out
   arc=0
   # shellcheck disable=SC2016 # the glob expands inside the container
-  docker exec agora-e2e-fixtures sh -c 'pnpm exec tsx --test --test-concurrency=1 \
+  docker exec agora-e2e-fixtures sh -c 'pnpm exec tsx --test --test-concurrency=1 --test-timeout=120000 \
     --test-reporter=dot --test-reporter-destination=stderr \
     --test-reporter=./e2e/level-a-reporter.mjs --test-reporter-destination=stdout \
     tests/api/*.test.ts' > "$out" || arc=$?
