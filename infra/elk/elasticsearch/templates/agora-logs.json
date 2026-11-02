@@ -2,6 +2,7 @@
   "index_patterns": ["agora-logs-*"],
   "template": {
     "settings": {
+      "index.lifecycle.name": "agora-logs",
       "index.mapping.ignore_malformed": true
     },
     "mappings": {

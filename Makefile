@@ -481,7 +481,7 @@ health:
 	@$(CURL_TLS) -sf $(NGINX_URL)/api/vms/health | python3 -m json.tool 2>/dev/null \
 		|| echo "\033[31m  UNREACHABLE\033[0m"
 	@echo "\n\033[33mElasticsearch:\033[0m"
-	@curl -sf http://localhost:9200/_cluster/health | python3 -m json.tool 2>/dev/null \
+	@sh infra/elk/curl-dev.sh -sf http://localhost:9200/_cluster/health | python3 -m json.tool 2>/dev/null \
 		|| echo "\033[31m  UNREACHABLE\033[0m"
 	@echo ""
 ############## STATUS TARGETS ##############
@@ -501,12 +501,12 @@ test-smoke:
 		|| (echo "\033[31m  FAIL — vms unreachable\033[0m" && exit 1)
 
 	@echo "\n\033[33m[3/13] Elasticsearch cluster health...\033[0m"
-	@curl -sf http://localhost:9200/_cluster/health > /dev/null \
+	@sh infra/elk/curl-dev.sh -sf http://localhost:9200/_cluster/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — elasticsearch unreachable\033[0m" && exit 1)
 
 	@echo "\n\033[33m[4/13] Kibana status...\033[0m"
-	@curl -sf http://localhost:5601/api/status > /dev/null \
+	@sh infra/elk/curl-dev.sh -sf --cacert infra/certs/cert.pem https://localhost:5601/api/status > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — kibana unreachable\033[0m" && exit 1)
 
@@ -641,7 +641,7 @@ test-smoke-verbose:
 	@echo "\n\033[33mVMS:\033[0m"
 	@$(CURL_TLS) -s $(NGINX_URL)/api/vms/health | python3 -m json.tool
 	@echo "\n\033[33mElasticsearch:\033[0m"
-	@curl -s http://localhost:9200/_cluster/health | python3 -m json.tool
+	@sh infra/elk/curl-dev.sh -s http://localhost:9200/_cluster/health | python3 -m json.tool
 
 test-core:
 	@echo "\033[33m\n-- RUNNING CORE BACKEND TESTS --\033[0m"
@@ -708,6 +708,15 @@ test-e2e-flow:
 	@echo "\033[33m\n-- RUNNING THE JOURNEY TEST --\033[0m"
 	@sh tests/e2e/run.sh flow
 
+# Declared here, not in the list at the end: other branches add to that list.
+.PHONY: test-elk-access
+
+# On the running dev stack: who can reach the ELK services (infra/elk/README.md, Access)
+test-elk-access:
+	@echo "\033[33m\n-- CHECKING ACCESS TO THE ELK SERVICES --\033[0m"
+	@sh infra/elk/tests/access.sh
+	@echo "\033[32m\n ----- ELK access test complete! -----\033[0m"
+
 test-logs:
 	@echo "\033[33m\n-- RUNNING LOG PIPELINE TESTS --\033[0m"
 	@sh infra/elk/tests/run.sh
@@ -766,7 +775,7 @@ test-ci:
 	@$(MAKE) --no-print-directory test-vault
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault
+test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault test-elk-access
 
 ############## TEST TARGETS ##############
 
@@ -853,6 +862,7 @@ help:
 	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
 	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
 	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
+	@echo "  \033[32mtest-elk-access\033[0m   Check who can reach Elasticsearch, Logstash and Kibana (running dev stack)"
 	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate, Vault wait)"
 	@echo "  \033[32mtest-mail\033[0m         Send one mail of each kind to Mailpit and check links and logs"
 	@echo "  \033[32mtest-vault\033[0m        Check the prod operator steps in throwaway Vaults, and on the running dev stack that every secret comes from Vault only"

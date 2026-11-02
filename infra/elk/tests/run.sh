@@ -8,7 +8,11 @@
 #      the repo. Elasticsearch must store every document. The query of the
 #      "Error Logs" saved search must return the ERROR and FATAL cases, and
 #      the query of "Malformed lines" the cases tagged "_malformed", and
-#      nothing else.
+#      nothing else. Security is on, as in the stack: the documents are
+#      stored by a user with the role of Logstash and searched by a user
+#      with the role of the Kibana admin (infra/elk/elasticsearch/roles),
+#      and each of them, and a request without a login, is refused what
+#      its role does not allow.
 #
 # One worker (-w 1) keeps the events in the order of the cases, so that
 # a case can depend on the type that an earlier case gave a field.
@@ -109,12 +113,38 @@ echo "ok: the filter gives all $total cases the expected result"
 
 # ---- 2. Elasticsearch and the Error Logs search ------------------------
 
-es() { docker exec -i "$es_name" curl -s "$@"; }
+# Throwaway passwords for this container only, passed by name (-e NAME)
+# so that they never appear on a command line
+ELASTIC_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+WRITER_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+READER_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+for pw in "$ELASTIC_PASSWORD" "$WRITER_PASSWORD" "$READER_PASSWORD"; do
+  [ ${#pw} -eq 32 ] || fail "could not generate the test passwords"
+done
+export ELASTIC_PASSWORD WRITER_PASSWORD READER_PASSWORD
+
+# as <elastic|writer|reader|anonymous> <curl arguments>: one request as that user
+as() {
+  who=$1; shift
+  case $who in
+    elastic) var=ELASTIC_PASSWORD; user=elastic ;;
+    writer) var=WRITER_PASSWORD; user=test_writer ;;
+    reader) var=READER_PASSWORD; user=test_reader ;;
+    anonymous) docker exec -i "$es_name" curl -s --connect-timeout 5 --max-time 30 "$@"; return ;;
+  esac
+  # The login goes in a curl config file in the container, so that the
+  # standard input stays free for a request body (--data-binary @-).
+  # shellcheck disable=SC2016 # expanded by the shell in the container
+  docker exec -i -e "$var" "$es_name" sh -c 'u=$1 v=$2; shift 2; f=$(mktemp)
+    printf "user = \"%s:%s\"\n" "$u" "$(printenv "$v")" > "$f"
+    curl -s --connect-timeout 5 --max-time 30 -K "$f" "$@"; rc=$?; rm -f "$f"; exit $rc' sh "$user" "$var" "$@"
+}
+es() { as elastic "$@"; }
 
 echo "Starting $es_image..."
 docker run -d --name "$es_name" -e discovery.type=single-node \
-  -e "ES_JAVA_OPTS=-Xms512m -Xmx512m" -e xpack.security.enabled=false \
-  "$es_image" >/dev/null
+  -e "ES_JAVA_OPTS=-Xms512m -Xmx512m" -e xpack.security.enabled=true \
+  -e ELASTIC_PASSWORD "$es_image" >/dev/null
 tries=0
 until es -f -o /dev/null http://localhost:9200/_cluster/health 2>/dev/null; do
   tries=$((tries + 1))
@@ -127,10 +157,36 @@ es -f -o /dev/null -X PUT http://localhost:9200/_index_template/agora-logs \
   < "$elk/elasticsearch/templates/agora-logs.json" \
   || fail "Elasticsearch rejected the index template"
 
+for role in agora_logs_writer agora_logs_reader; do
+  es -f -o /dev/null -X PUT "http://localhost:9200/_security/role/$role" \
+    -H 'Content-Type: application/json' --data-binary @- \
+    < "$elk/elasticsearch/roles/$role.json" \
+    || fail "Elasticsearch rejected the role $role"
+done
+# The same roles as agora_logstash and agora_admin in setup.sh
+jq -n '{password: env.WRITER_PASSWORD, roles: ["agora_logs_writer"]}' \
+  | es -f -o /dev/null -X PUT http://localhost:9200/_security/user/test_writer \
+    -H 'Content-Type: application/json' --data-binary @- \
+  || fail "Elasticsearch rejected the user test_writer"
+jq -n '{password: env.READER_PASSWORD, roles: ["kibana_admin", "agora_logs_reader"]}' \
+  | es -f -o /dev/null -X PUT http://localhost:9200/_security/user/test_reader \
+    -H 'Content-Type: application/json' --data-binary @- \
+  || fail "Elasticsearch rejected the user test_reader"
+
+# status <expected HTTP code> <what> <user> <curl arguments>
+status() {
+  want=$1 what=$2; shift 2
+  got=$(as "$@" -o /dev/null -w '%{http_code}')
+  [ "$got" = "$want" ] || fail "$what: expected HTTP $want, got $got"
+  echo "ok: $what (HTTP $got)"
+}
+status 401 "a request without a login is refused" anonymous http://localhost:9200/agora-logs-*/_search
+status 401 "a wrong password is refused" anonymous -u test_writer:wrong http://localhost:9200/_cluster/health
+
 # "event" is left empty once the filter removed event.original.
 jq -c 'del(.event) | {index: {}}, .' "$work/got.jsonl" > "$work/bulk.ndjson"
 stored=$(jq -s 'length' "$work/got.jsonl")
-es -X POST 'http://localhost:9200/agora-logs-test/_bulk?refresh=true' \
+as writer -X POST 'http://localhost:9200/agora-logs-test/_bulk?refresh=true' \
   -H 'Content-Type: application/x-ndjson' --data-binary @- \
   < "$work/bulk.ndjson" > "$work/bulk.out"
 jq -e 'has("items")' "$work/bulk.out" >/dev/null 2>&1 \
@@ -140,7 +196,15 @@ if [ -n "$rejected" ]; then
   echo "$rejected" >&2
   fail "Elasticsearch rejected documents; each one is a lost log line"
 fi
-echo "ok: Elasticsearch stored all $stored documents"
+echo "ok: Elasticsearch stored all $stored documents, written by the role of Logstash"
+
+status 403 "the role of Logstash cannot read the logs" writer http://localhost:9200/agora-logs-test/_search
+status 403 "the role of Logstash cannot delete an index" writer -X DELETE http://localhost:9200/agora-logs-test
+status 403 "the role of Logstash cannot write outside agora-logs-*" writer -X POST \
+  -H 'Content-Type: application/json' -d '{"a":1}' http://localhost:9200/other/_doc
+status 403 "the Kibana admin cannot write the logs" reader -X POST \
+  -H 'Content-Type: application/json' -d '{"a":1}' http://localhost:9200/agora-logs-test/_doc
+status 403 "the Kibana admin cannot delete an index" reader -X DELETE http://localhost:9200/agora-logs-test
 
 # check_search <title of the saved search> <jq filter that selects the cases it must return>
 check_search() {
@@ -157,7 +221,7 @@ check_search() {
       }}
     }' > "$work/query.json"
 
-  es -X POST http://localhost:9200/agora-logs-test/_search \
+  as reader -X POST http://localhost:9200/agora-logs-test/_search \
     -H 'Content-Type: application/json' --data-binary @- \
     < "$work/query.json" > "$work/search.out"
   jq -e 'has("hits")' "$work/search.out" >/dev/null 2>&1 \

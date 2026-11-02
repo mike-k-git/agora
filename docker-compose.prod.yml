@@ -96,12 +96,22 @@ services:
   elasticsearch:
     volumes:
       - es-prod-data:/usr/share/elasticsearch/data
+      - es-prod-snapshots:/usr/share/elasticsearch/snapshots
     environment:
       - ES_JAVA_OPTS=-Xms1g -Xmx1g   # more memory in prod
     deploy:
       resources:
         limits:
           memory: 2g
+    restart: unless-stopped
+
+  elk-init:
+    volumes:
+      - es-prod-snapshots:/usr/share/elasticsearch/snapshots
+
+  kibana:
+    ports:
+      - "127.0.0.1:5601:5601"      # Kibana over HTTPS, login page, on this machine only
     restart: unless-stopped
 
   mailpit:
@@ -119,3 +129,4 @@ volumes:
   core-db-prod-data:
   vms-db-prod-data:
   es-prod-data:
+  es-prod-snapshots:

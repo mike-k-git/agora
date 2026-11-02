@@ -1,0 +1,3 @@
+{{ with secret "secret/data/elasticsearch/app" -}}
+ELASTIC_PASSWORD='{{ .Data.data.elastic_password | replaceAll "'" "'\\''" }}'
+{{ end -}}

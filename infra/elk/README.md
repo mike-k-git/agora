@@ -1,6 +1,6 @@
 # Logs: the standard and the ELK pipeline
 
-Every container's output is collected by Filebeat, parsed by Logstash (`logstash.conf`) and stored in Elasticsearch, where Kibana (http://localhost:5601) searches it. This page defines what a log line must look like so that all services can be searched the same way.
+Every container's output is collected by Filebeat, parsed by Logstash (`logstash.conf`) and stored in Elasticsearch, where Kibana (https://localhost:5601, login below) searches it. This page defines what a log line must look like so that all services can be searched the same way.
 
 ## What is collected
 
@@ -10,12 +10,57 @@ Two containers of the project are left out on purpose: Logstash and Filebeat. A 
 
 Blank lines are dropped.
 
+## Access
+
+Every ELK component needs a login, and only the ELK services can reach each other.
+
+| Who | Login | May |
+| --- | --- | --- |
+| You, in Kibana (https://localhost:5601) | `agora_admin`, password `KIBANA_ADMIN_PASSWORD` | Use Kibana and read the logs. Not write or delete them. |
+| Logstash | `agora_logstash`, password `LOGSTASH_ES_PASSWORD` | Create the log indices and write to them (`elasticsearch/roles/agora_logs_writer.json`). Not read or delete them. |
+| Kibana itself | `kibana_system`, password `KIBANA_SYSTEM_PASSWORD` | What Elasticsearch's built-in user allows. |
+| `elasticsearch-setup` | `elastic`, password `ELASTIC_PASSWORD` | Everything. Used by `elasticsearch/setup.sh` only, at each start, to apply the users, roles and policies. |
+
+- **Where the passwords come from.** From Vault, like every other secret (README.md, "Secrets delivered by Vault"): each service gets only its own. Dev: `make init` generates all four into `.env.dev`. Prod: `make prod` generates the first three inside Vault and asks once for `KIBANA_ADMIN_PASSWORD` (README.md, Vault, Prod). A lost Kibana password: `make vault-rotate-prod NAME=KIBANA_ADMIN_PASSWORD`, then log in with the new one.
+- **The elastic password does not change.** Elasticsearch takes it at the first start of its volume and keeps it, so Vault keeps its value too. If Vault and the Elasticsearch volume ever disagree (a new Vault with an old `es-data` volume, for example), `elasticsearch-setup` stops with "did not accept the elastic login": remove the Elasticsearch volume (`docker volume rm agora_es-data`, prod `agora_es-prod-data`), which deletes the stored logs, and start again.
+- **The network.** Elasticsearch, Logstash, Kibana, Filebeat and the setup are on the network `agora-elk-network` only. The app containers (Core, VMS, the frontend, nginx) are not on it and cannot reach them.
+- **HTTPS.** Kibana serves HTTPS with the certificate of `infra/certs` (`make certs`), made for `localhost`. Inside the elk network the services talk plain HTTP: the network is closed to the app containers, and someone with root on the host could read the certificates and the Vault files anyway.
+- **Ports.** Dev publishes Kibana on `127.0.0.1:5601` and Elasticsearch on `127.0.0.1:9200`; prod publishes Kibana only, on `127.0.0.1:5601`. Nothing is reachable from another machine.
+
+`make test-elk-access` checks this on the running dev stack (`tests/access.sh`): no request without a login, the app containers cannot reach the ELK services, Kibana answers HTTPS and no plain HTTP, and the `agora_admin` login reads the logs and cannot delete them.
+
+## Retention and archive
+
+Elasticsearch and its archive keep no log line longer than 14 days, the limit of the privacy policy (`core/frontend/content/legal/privacy-policy.md`). Docker's own log files, which Filebeat reads, are not limited yet: they keep every line until the container is removed.
+
+- **In Elasticsearch: 7 days.** The lifecycle policy `agora-logs` (`elasticsearch/policies/ilm-agora-logs.json`) deletes an index 7 days after it was created. Logstash writes one index a day, `agora-logs-YYYY.MM.dd`.
+- **In the archive: until day 14.** The snapshot policy `agora-logs-daily` (`elasticsearch/policies/slm-agora-logs.json`) takes a snapshot of every log index each day at 01:30, and at each start of the stack (a machine that is off at night would otherwise take none). A snapshot is deleted 6 days after it was taken, checked every hour, so its oldest line is at most 13 days and one hour old.
+- **Where the archive is.** In the volume `es-snapshots` (prod `es-prod-snapshots`), on this machine. `make clean-volumes` deletes it with the rest.
+- It holds synthetic data only: `DATA_RETENTION.md` forbids Elasticsearch snapshots wherever real personal data is processed.
+
+`elasticsearch/setup.sh` applies both policies at each start, and gives the lifecycle policy to the indices that existed before it.
+
+To list the snapshots and restore one index, with the elastic login. Dev reads it from `.env.dev`:
+
+```bash
+sh infra/elk/curl-dev.sh -s 'http://localhost:9200/_snapshot/agora-logs-archive/_all?filter_path=snapshots.snapshot,snapshots.state,snapshots.indices'
+sh infra/elk/curl-dev.sh -s --max-time 600 -X POST -H 'Content-Type: application/json' -d '{"indices":"<index>","include_global_state":false}' 'http://localhost:9200/_snapshot/agora-logs-archive/<snapshot>/_restore?wait_for_completion=true'
+```
+
+Prod publishes no Elasticsearch port: run the same request in a one-off `elasticsearch-setup` container, whose Vault agent keeps the password while the stack runs (from the repository folder, on the machine that runs prod):
+
+```bash
+docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod run --rm --no-deps -T elasticsearch-setup sh -c 'printf "user = \"elastic:%s\"\n" "$ELASTIC_PASSWORD" | curl -s --connect-timeout 5 --max-time 30 -K - "http://elasticsearch:9200/_snapshot/agora-logs-archive/_all?filter_path=snapshots.snapshot,snapshots.state,snapshots.indices"'
+```
+
+An index that still exists must be deleted first. A restored index keeps its creation date and its lifecycle policy: if it is older than 7 days, Elasticsearch deletes it again within about 10 minutes. That is the 14-day rule at work; read it in that time.
+
 ## Tests
 
 `make test-logs` checks the pipeline with real services. It needs Docker and `jq`, and takes about three minutes. `make test` and `make test-ci` run it too.
 
 1. **The filter.** Each line of `infra/elk/tests/cases.jsonl` goes through the filter of `logstash.conf` in a real Logstash. It must come out with the level that the case names, with a message, without `event.original` (the raw copy of the line that the input adds, which would store every value twice), and with the tag or the message of the case when it names one. A case marked `dropped` must not come out at all.
-2. **The storage and the search.** The result goes into a real Elasticsearch with the index template of the repo. Elasticsearch must store every document, because a rejected document is a lost log line. The query of the "Error Logs" saved search must then return the `ERROR` and `FATAL` cases, and nothing else.
+2. **The storage and the search.** The result goes into a real Elasticsearch with the index template of the repo and security on, as in the stack. A user with the role of Logstash stores the documents: Elasticsearch must store every one, because a rejected document is a lost log line. That user must then be refused reading, deleting and writing outside `agora-logs-*`; a user with the roles of the Kibana admin must be refused writing and deleting; a request without a login, or with a wrong password, must be refused. The query of the "Error Logs" saved search, run by the Kibana admin's role, must then return the `ERROR` and `FATAL` cases, and nothing else.
 3. **The selection.** A real Filebeat runs with the `filebeat.yml` of the repo next to five containers that each print one line. Two must be collected: one that Compose starts in the project, and one started by hand with the label of the project. Three must not: one of the project that is named like Logstash, one that Compose starts in a project whose name starts with the same text, and one started by hand with a similar name and no label. Compose starts its containers itself (`collect.compose.yml`), because Filebeat reads the label of a container that Compose made differently from a label that stands alone, and a container made by hand does not show that. `sh infra/elk/tests/collect.sh` runs this part alone, in about 30 seconds.
 
 `make test-logs` runs on stand-ins and needs no stack. On a running stack, step 7 of `make test-smoke` (`infra/elk/tests/shipped.sh`) checks that the logs really arrive: every running container of the project that has printed a line since it started must have a document in Elasticsearch that is not older than its start, and at least one document must be from the last five minutes (`SMOKE_LOG_WINDOW`), so that old documents do not hide a Filebeat that has stopped collecting. Logstash and Filebeat are left out, as above. The step says whether lines arrive, not whether they are parsed well.
