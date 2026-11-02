@@ -2,12 +2,14 @@
 // the superuser, and every checkpoint uses what the earlier ones created through
 // the API, so it proves the steps connect and each record has the right status
 // at each point. Each checkpoint names the cases (tests/CASES.md) it exercises.
-// Once a checkpoint fails, the ones after it are BLOCKED. run.sh runs it after
+// A checkpoint whose setup fails or whose route is not built is BLOCKED, not
+// FAIL (its assertions never ran); once a checkpoint fails or is blocked, the
+// ones after it are BLOCKED. run.sh runs it after
 // the checks, or on its own with: sh tests/e2e/run.sh flow
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { PASSWORD, core, email, given, login, record } from "./lib.mjs";
+import { NotBuilt, PASSWORD, SetupError, core, email, given, login, record } from "./lib.mjs";
 
 const ORGANISATION = "E2E Residences";
 
@@ -25,7 +27,8 @@ test("journey, steps 1–3", async () => {
       record({ ...entry, result: "PASS", detail: "" });
     } catch (error) {
       blockedBy = name;
-      record({ ...entry, result: "FAIL", detail: String(error.message).split("\n")[0] });
+      const blocked = error instanceof SetupError || error instanceof NotBuilt;
+      record({ ...entry, result: blocked ? "BLOCKED" : "FAIL", detail: String(error.message).split("\n")[0] });
     }
   };
 
@@ -80,7 +83,8 @@ test("journey, steps 1–3", async () => {
     flow.orgId = org.organizationId;
   });
 
-  await checkpoint(["2.5"], "the admin adds unit 1A", async () => {
+  // Adds one unit; it does not prove 2.5's uniqueness rule, so it cites no case.
+  await checkpoint([], "the admin adds unit 1A", async () => {
     const reply = await core("POST", `/organizations/${flow.orgId}/units`, {
       token: flow.admin.token,
       body: { number: "1A" },

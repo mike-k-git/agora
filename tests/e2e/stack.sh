@@ -13,8 +13,8 @@
 #
 # Each test writes its own records into Core's database through the fixtures
 # container (tests/e2e/fixtures/fixture.ts), which runs Core's tools image with
-# this folder's fixtures mounted, so a test never depends on the routes it does
-# not test.
+# the clone's fixtures mounted, so a test never depends on the routes it does
+# not test, and the fixtures and Core's code come from the same revision.
 set -eu
 
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
@@ -88,9 +88,9 @@ up() {
     fail "SUPERUSER_BOOTSTRAP_ID or CORE_ACCESS_TOKEN_SECRET is empty in $DIR/.env.dev"
   fi
 
-  log "start the fixtures container (Core's tools image, $ROOT/tests/e2e/fixtures mounted)"
+  log "start the fixtures container (Core's tools image, $DIR/tests/e2e/fixtures mounted)"
   dc run -d --no-deps --name "$FIXTURES" \
-    -v "$ROOT/tests/e2e/fixtures:/workspace/core/backend/e2e:ro" \
+    -v "$DIR/tests/e2e/fixtures:/workspace/core/backend/e2e:ro" \
     -e CORE_ACCESS_TOKEN_SECRET="$secret" \
     core-seed-dev sleep infinity > /dev/null
   docker exec "$FIXTURES" sh /usr/local/bin/with-secrets.sh pnpm prisma:generate > "$BASE/fixtures.log" 2>&1 \
