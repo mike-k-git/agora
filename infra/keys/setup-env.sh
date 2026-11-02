@@ -1,13 +1,21 @@
 #!/bin/sh
-# The three development signing key pairs (user, service, erasure).
+# The generated values of the env files, starting with the three development
+# signing key pairs (user, service, erasure).
 #
-#   dev-keys.sh init   create the pairs that do not exist yet, then write each
+#   setup-env.sh init  create the pairs that do not exist yet, then write each
 #                      private key, base64-encoded, into its line of the env file
-#   dev-keys.sh check  verify everything, change nothing (run by `make dev`)
+#   setup-env.sh check verify everything, change nothing (run by `make dev`)
+#   setup-env.sh prod-id
+#                      prod only, with ENV_FILE=.env.prod (run by `make init-prod`):
+#                      a random v4 UUID in SUPERUSER_BOOTSTRAP_ID when it is
+#                      empty.
 #
 # init also fills the dev superuser: a random v4 UUID in SUPERUSER_BOOTSTRAP_ID
 # and a random password in DEV_SUPERUSER_PASSWORD, which the core-seed-dev
-# service turns into an account. A value that is already set is never changed;
+# service turns into an account; and the database passwords,
+# VMS_DB_PASSWORD, VMS_APP_DB_PASSWORD, CORE_DB_PASSWORD and
+# CORE_TEST_DB_PASSWORD, which infra/vault/operator.sh writes into the dev
+# Vault. A value that is already set is never changed;
 # a line that is missing is added, so an older env file only needs `make init`.
 #
 # A pair is either complete or absent. A half on its own, a pair whose halves
@@ -23,6 +31,7 @@ KEYS_DIR=${KEYS_DIR:-infra/keys}
 ENV_FILE=${ENV_FILE:-.env.dev}
 NAMES="user service erasure"
 SUPERUSER_VARS="SUPERUSER_BOOTSTRAP_ID DEV_SUPERUSER_PASSWORD"
+GENERATED_VARS="$SUPERUSER_VARS VMS_DB_PASSWORD VMS_APP_DB_PASSWORD CORE_DB_PASSWORD CORE_TEST_DB_PASSWORD"
 
 fail() { printf '\033[31m >> %s\033[0m\n' "$*" >&2; exit 1; }
 done_msg() { printf '\033[32m >> %s\033[0m\n' "$*"; }
@@ -76,6 +85,44 @@ env_value() {
   grep "^$1=" "$ENV_FILE" | head -n 1 | cut -d= -f2-
 }
 
+# is_lower_uuid <value>: Core compares ids exactly, and the ids in tokens are
+# lowercase
+is_lower_uuid() {
+  printf '%s\n' "$1" \
+    | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+}
+
+# check_id_line: the SUPERUSER_BOOTSTRAP_ID line is written plainly, once,
+# and no shell variable of that name overrides it.
+# Compose also accepts quotes, spaces, comments, `export` and CRLF, and uses
+# the last of two lines; this script reads plain lines and the first one, so
+# any other form would make the two read different ids.
+check_id_line() {
+  # Compose prefers a variable of the shell to the env file, even an empty one.
+  [ -z "${SUPERUSER_BOOTSTRAP_ID+set}" ] \
+    || fail "SUPERUSER_BOOTSTRAP_ID is set in this shell, and Compose would use it instead of $ENV_FILE. Run 'unset SUPERUSER_BOOTSTRAP_ID', then run this again."
+  loose='^[[:space:]]*(export[[:space:]]+)?SUPERUSER_BOOTSTRAP_ID[[:space:]]*='
+  rc=0
+  count=$(grep -c -E "$loose" "$ENV_FILE") || rc=$?
+  [ "$rc" -le 1 ] || fail "Could not read $ENV_FILE."
+  [ "$count" -le 1 ] \
+    || fail "SUPERUSER_BOOTSTRAP_ID appears $count times in $ENV_FILE, and Compose uses the last one. Keep one line."
+  [ "$count" -eq 1 ] || return 0
+  line=$(grep -E "$loose" "$ENV_FILE")
+  case $line in
+    SUPERUSER_BOOTSTRAP_ID=) return 0 ;;
+    SUPERUSER_BOOTSTRAP_ID=*) ! is_lower_uuid "${line#SUPERUSER_BOOTSTRAP_ID=}" || return 0 ;;
+  esac
+  fail "SUPERUSER_BOOTSTRAP_ID in $ENV_FILE must be written as SUPERUSER_BOOTSTRAP_ID=<lowercase UUID>, alone on its line: no quotes, spaces, comment, 'export' or Windows line ending. Fix it by hand; empty it only if no superuser account was created with it yet."
+}
+
+# not_a_link: the env file is replaced in one step, which would turn a
+# symbolic link into a plain file and leave its target unchanged
+not_a_link() {
+  [ ! -L "$ENV_FILE" ] \
+    || fail "$ENV_FILE is a symbolic link; writing it would replace the link with a plain file. Put the file itself in its place, then run this again."
+}
+
 # new_uuid: a random v4 UUID, from openssl because uuidgen and
 # /proc/sys/kernel/random/uuid are not on every machine
 new_uuid() {
@@ -98,6 +145,20 @@ new_password() {
   value=$(openssl rand -hex 24) || fail "OpenSSL could not generate random bytes."
   [ ${#value} -eq 48 ] || fail "OpenSSL returned a password of the wrong length."
   printf '%s' "$value"
+}
+
+# set_var <file> <var> <value>: replaces the first VAR= line of the file, or
+# adds one at the end, and checks it took effect
+set_var() {
+  next=$(mktemp "$ENV_FILE.XXXXXX") || fail "Could not create a temporary file next to $ENV_FILE."
+  awk -v var="$2" -v value="$3" '
+    !done && index($0, var "=") == 1 { print var "=" value; done = 1; next }
+    { print }
+    END { if (!done) print var "=" value }
+  ' "$1" >"$next" || { rm -f "$next"; fail "Could not write $2."; }
+  mv "$next" "$1"
+  [ "$(grep "^$2=" "$1" | head -n 1 | cut -d= -f2-)" = "$3" ] \
+    || fail "Writing $2 did not take effect; $ENV_FILE is unchanged."
 }
 
 generate() {
@@ -130,6 +191,8 @@ require_env_lines() {
 cmd_init() {
   command -v openssl >/dev/null 2>&1 || fail "OpenSSL is required for the development keys."
   require_env_lines
+  not_a_link
+  check_id_line
   # Check every existing pair before creating anything.
   for name in $NAMES; do
     absent "$name" || verify_pair "$name"
@@ -160,22 +223,13 @@ cmd_init() {
       || fail "Writing $var did not take effect; $ENV_FILE is unchanged."
   done
   written=""
-  for var in $SUPERUSER_VARS; do
+  for var in $GENERATED_VARS; do
     [ -z "$(grep "^$var=" "$tmp_env" | head -n 1 | cut -d= -f2-)" ] || continue
     case $var in
       SUPERUSER_BOOTSTRAP_ID) value=$(new_uuid) ;;
-      DEV_SUPERUSER_PASSWORD) value=$(new_password) ;;
+      *) value=$(new_password) ;;
     esac
-    next=$(mktemp "$ENV_FILE.XXXXXX") || fail "Could not create a temporary file next to $ENV_FILE."
-    # Replaces the first empty VAR= line, or adds one at the end.
-    awk -v var="$var" -v value="$value" '
-      !done && index($0, var "=") == 1 { print var "=" value; done = 1; next }
-      { print }
-      END { if (!done) print var "=" value }
-    ' "$tmp_env" >"$next" || { rm -f "$next"; fail "Could not write $var."; }
-    mv "$next" "$tmp_env"
-    [ "$(grep "^$var=" "$tmp_env" | head -n 1 | cut -d= -f2-)" = "$value" ] \
-      || fail "Writing $var did not take effect; $ENV_FILE is unchanged."
+    set_var "$tmp_env" "$var" "$value"
     written="$written $var"
   done
   mv "$tmp_env" "$ENV_FILE"
@@ -183,7 +237,7 @@ cmd_init() {
   for name in $NAMES; do
     done_msg "$(var_of "$name") in $ENV_FILE matches $KEYS_DIR/${name}_priv.pem"
   done
-  for var in $SUPERUSER_VARS; do
+  for var in $GENERATED_VARS; do
     case " $written " in
       *" $var "*) done_msg "generated $var in $ENV_FILE" ;;
       *) note "$var in $ENV_FILE is set, leaving it alone" ;;
@@ -206,17 +260,38 @@ cmd_check() {
   done
   # Checked here as well as by the seed: here it stops `make dev` before
   # anything is built, with this message as its last line.
-  for var in $SUPERUSER_VARS; do
+  for var in $GENERATED_VARS; do
     [ -n "$(env_value "$var")" ] || fail "$var is empty or missing in $ENV_FILE. Run 'make init-keys'."
   done
-  # Core compares ids exactly, and the ids in tokens are lowercase.
-  printf '%s\n' "$(env_value SUPERUSER_BOOTSTRAP_ID)" \
-    | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
-    || fail "SUPERUSER_BOOTSTRAP_ID in $ENV_FILE is not a lowercase UUID. Write it in lowercase, or empty it and run 'make init-keys' for a new one."
+  check_id_line
+}
+
+# Prod: Core lists the id from its first start, so `make superuser-create`
+# can later create the account under it without a restart. No password is
+# written: prod never stores one.
+cmd_prod_id() {
+  command -v openssl >/dev/null 2>&1 || fail "OpenSSL is required to generate the superuser id."
+  [ -f "$ENV_FILE" ] || fail "$ENV_FILE does not exist. Copy it from .env.example first."
+  [ -r "$ENV_FILE" ] || fail "$ENV_FILE cannot be read."
+  not_a_link
+  check_id_line
+  if [ -n "$(env_value SUPERUSER_BOOTSTRAP_ID)" ]; then
+    note "SUPERUSER_BOOTSTRAP_ID in $ENV_FILE is set, leaving it alone"
+    return
+  fi
+  value=$(new_uuid)
+  tmp_env=$(mktemp "$ENV_FILE.XXXXXX") || fail "Could not create a temporary file next to $ENV_FILE."
+  trap 'rm -f "$tmp_env"' EXIT
+  cp "$ENV_FILE" "$tmp_env"
+  set_var "$tmp_env" SUPERUSER_BOOTSTRAP_ID "$value"
+  mv "$tmp_env" "$ENV_FILE"
+  trap - EXIT
+  done_msg "generated SUPERUSER_BOOTSTRAP_ID in $ENV_FILE"
 }
 
 case ${1:-} in
   init) cmd_init ;;
   check) cmd_check ;;
-  *) fail "usage: $0 init|check" ;;
+  prod-id) cmd_prod_id ;;
+  *) fail "usage: $0 init|check|prod-id" ;;
 esac

@@ -13,7 +13,14 @@ import {
 import {
   createSuperuserAccount,
   resetSuperuserPassword,
+  SuperuserInputError,
 } from "../../src/modules/auth/superuser-account";
+
+// The commands print only SuperuserInputError's text, so a refusal thrown as
+// any other error would reach the operator as "unexpected failure".
+function refusal(message: RegExp) {
+  return (error: unknown) => error instanceof SuperuserInputError && message.test(error.message);
+}
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -82,16 +89,18 @@ test("an email held by another account fails and creates nothing", async () => {
 
   await assert.rejects(
     createSuperuserAccount(database.prisma, passwords, input),
-    /belongs to account/,
+    refusal(/belongs to account/),
   );
   assert.equal(await database.prisma.user.findUnique({ where: { id: input.id } }), null);
 });
 
-test("an empty or short password, an empty email, or an id that is not a lowercase UUID fails and creates nothing", async () => {
+test("an empty or short password, an empty or invalid email, or an id that is not a lowercase UUID fails and creates nothing", async () => {
   const cases = [
     { input: { ...newInput(), password: "" }, message: /password is empty/ },
     { input: { ...newInput(), password: "short" }, message: /8 to 128 characters/ },
     { input: { ...newInput(), email: "  " }, message: /email is empty/ },
+    { input: { ...newInput(), email: "admin@agora" }, message: /not an address sign-in accepts/ },
+    { input: { ...newInput(), email: `${"a".repeat(250)}@x.org` }, message: /not an address sign-in accepts/ },
     { input: { ...newInput(), id: "not-a-uuid" }, message: /must be a UUID/ },
     { input: { ...newInput(), id: "" }, message: /must be a UUID/ },
     { input: { ...newInput(), id: randomUUID().toUpperCase() }, message: /in lowercase/ },
@@ -99,9 +108,21 @@ test("an empty or short password, an empty email, or an id that is not a lowerca
   const countBefore = await database.prisma.user.count();
 
   for (const { input, message } of cases) {
-    await assert.rejects(createSuperuserAccount(database.prisma, passwords, input), message);
+    await assert.rejects(createSuperuserAccount(database.prisma, passwords, input), refusal(message));
   }
   assert.equal(await database.prisma.user.count(), countBefore);
+});
+
+test("runs at the same time create one account; the others report it as existing", async () => {
+  const input = newInput();
+  const results = await Promise.all(
+    [1, 2, 3].map((n) =>
+      createSuperuserAccount(database.prisma, passwords, { ...input, password: `concurrent-pass-${n}` }),
+    ),
+  );
+
+  assert.deepEqual([...results].sort(), ["created", "exists", "exists"]);
+  assert.equal(await database.prisma.user.count({ where: { id: input.id } }), 1);
 });
 
 test("a deleted account is reported as erased, not as existing", async () => {

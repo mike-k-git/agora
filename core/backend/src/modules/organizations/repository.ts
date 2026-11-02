@@ -112,7 +112,8 @@ function isUnitNumberUniqueViolation(error: unknown): boolean {
     isRecord(cause) &&
     cause.kind === "UniqueConstraintViolation" &&
     isRecord(constraint) &&
-    constraint.name === "units_organization_id_number_key"
+    (constraint.name === "units_organization_id_number_key" ||
+      targetsOrganizationIdAndNumber(constraint.fields))
   );
 }
 

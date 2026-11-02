@@ -13,6 +13,7 @@ import {
   createMotionsRepository,
   InvalidFrozenRosterError,
 } from "../../src/modules/motions/repository";
+import { createPublicationTestDatabase, publicationDatabaseUrl, publishFixtureMotion } from "../helpers/publication-database";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -90,7 +91,7 @@ async function createFixture(
   voteType: "OWNER_VOTING" | "TENANT_VOTING" = "OWNER_VOTING",
   status: "DRAFT" | "PUBLISHED" = "PUBLISHED",
 ): Promise<MotionFixture> {
-  const database = createDatabaseClient(testDatabaseUrl);
+  const database = await createPublicationTestDatabase();
   const organizationId = randomUUID();
   const otherOrganizationId = randomUUID();
   const motionId = randomUUID();
@@ -116,7 +117,9 @@ async function createFixture(
       email: `roster-${index}-${id}@example.com`,
     })),
   });
-  await database.prisma.motion.create({
+  if (status === "PUBLISHED") {
+    await publishFixtureMotion(database, { motionId, organizationId, actorUserId: userIds[0]!, voteType });
+  } else await database.prisma.motion.create({
     data: {
       id: motionId,
       organizationId,
@@ -192,26 +195,7 @@ async function readRoster(fixture: MotionFixture) {
 }
 
 async function deleteFixture(fixture: MotionFixture): Promise<void> {
-  const { database, motionId, organizationId, otherOrganizationId, userIds } = fixture;
-  try {
-    // Only this disposable test fixture removes history. Transactional DDL
-    // restores every protection even if a cleanup statement fails.
-    await database.prisma.$transaction(async (tx) => {
-      const tables = ["motion_status_transitions", "motions", "motion_commands", "motion_roster_authorizations", "motion_roster_units", "motion_roster_snapshots"];
-      for (const table of tables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${table}_immutable`);
-      await tx.motionStatusTransition.deleteMany({ where: { motionId } });
-      await tx.motionCommand.deleteMany({ where: { motionId } });
-      await tx.motionRosterAuthorization.deleteMany({ where: { rosterUnit: { motionId } } });
-      await tx.motionRosterUnit.deleteMany({ where: { motionId } });
-      await tx.motionRosterSnapshot.deleteMany({ where: { motionId } });
-      await tx.membership.deleteMany({ where: { organizationId: { in: [organizationId, otherOrganizationId] } } });
-      await tx.motion.deleteMany({ where: { id: motionId } });
-      await tx.unit.deleteMany({ where: { organizationId: { in: [organizationId, otherOrganizationId] } } });
-      await tx.organization.deleteMany({ where: { id: { in: [organizationId, otherOrganizationId] } } });
-      await tx.user.deleteMany({ where: { id: { in: userIds } } });
-      for (const table of tables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} ENABLE TRIGGER ${table}_immutable`);
-    });
-  } finally { await database.disconnect(); }
+  await fixture.database.disconnect();
 }
 
 test("owner voting freezes active owners once per active unit", async () => {
@@ -359,7 +343,7 @@ test("open replay preserves the frozen roster after live membership changes", as
   }
 });
 
-test("invalid or empty published motions leave no partial open state", async () => {
+test("empty published motions leave no partial open state and their policy cannot be corrupted", async () => {
   const fixture = await createFixture();
   const repository = createMotionsRepository(fixture.database.prisma);
 
@@ -376,17 +360,10 @@ test("invalid or empty published motions leave no partial open state", async () 
       unitId: fixture.unitIds[0]!,
       userId: fixture.userIds[0]!,
     });
-    await fixture.database.prisma.motion.update({
+    await assert.rejects(fixture.database.prisma.motion.update({
       where: { id: fixture.motionId },
       data: { passingThreshold: "0.50001" },
-    });
-    await assert.rejects(
-      repository.freezeRosterAndEnqueueOpen({
-        motionId: fixture.motionId,
-        frozenAt: FROZEN_AT,
-      }),
-      InvalidFrozenRosterError,
-    );
+    }), (error) => getPostgresErrorCode(error) === "55000");
     assert.equal(
       await fixture.database.prisma.motionRosterSnapshot.count({
         where: { motionId: fixture.motionId },
@@ -402,6 +379,24 @@ test("invalid or empty published motions leave no partial open state", async () 
   } finally {
     await deleteFixture(fixture);
   }
+});
+
+test("a genuinely pre-upgrade invalid published policy still refuses freeze without partial state", async () => {
+  const motionId = randomUUID(), organizationId = randomUUID(), userId = randomUUID(), unitId = randomUUID();
+  const database = await createPublicationTestDatabase(async (legacy) => {
+    await legacy.prisma.organization.create({ data: { id: organizationId, name: "Historical invalid policy" } });
+    await legacy.prisma.user.create({ data: { id: userId, email: `${userId}@example.test` } });
+    await legacy.prisma.unit.create({ data: { id: unitId, organizationId, number: "1" } });
+    await legacy.prisma.membership.create({ data: { id: randomUUID(), userId, organizationId, unitId, type: "OWNER" } });
+    await legacy.prisma.motion.create({ data: { id: motionId, organizationId, status: "PUBLISHED", voteType: "OWNER_VOTING", passingThreshold: "0.50001", quorumThreshold: "0.5000" } });
+  });
+  try {
+    await assert.rejects(createMotionsRepository(database.prisma).freezeRosterAndEnqueueOpen({ motionId, frozenAt: new Date() }), InvalidFrozenRosterError);
+    assert.equal(await database.prisma.motionRosterSnapshot.count({ where: { motionId } }), 0);
+    assert.equal(await database.prisma.motionCommand.count({ where: { motionId } }), 0);
+    assert.equal(await database.prisma.motionStatusTransition.count({ where: { motionId } }), 0);
+    assert.equal((await database.prisma.motion.findUniqueOrThrow({ where: { id: motionId } })).passingThreshold!.toString(), "0.50001");
+  } finally { await database.disconnect(); }
 });
 
 test("non-published motions cannot freeze a roster or enqueue open", async () => {
@@ -570,7 +565,7 @@ test("the database rejects a roster unit from another organization", async () =>
 
 test("concurrent exact opens create one snapshot and command", async () => {
   const fixture = await createFixture();
-  const secondDatabase = createDatabaseClient(testDatabaseUrl);
+  const secondDatabase = createDatabaseClient(publicationDatabaseUrl(fixture.database));
   const first = createMotionsRepository(fixture.database.prisma);
   const second = createMotionsRepository(secondDatabase.prisma);
 
@@ -604,7 +599,7 @@ test("organization coordination timeout rolls back the complete open", async () 
   const repository = createMotionsRepository(fixture.database.prisma, {
     lifecycleTimeouts: { lockTimeoutMs: 50, statementTimeoutMs: 100 },
   });
-  const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+  const pool = new Pool({ connectionString: publicationDatabaseUrl(fixture.database), max: 1 });
   const blocker = await pool.connect();
 
   try {
@@ -645,7 +640,7 @@ test("erasure that holds the user lock first is excluded before freeze", async (
   const [unitId] = fixture.unitIds;
   const [ownerId, tenantId] = fixture.userIds;
   const tenantMembershipId = randomUUID();
-  const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+  const pool = new Pool({ connectionString: publicationDatabaseUrl(fixture.database), max: 1 });
   const erasure = await pool.connect();
 
   try {
@@ -705,10 +700,10 @@ test("erasure that holds the user lock first is excluded before freeze", async (
 test("freeze that holds the user lock first survives later erasure", async () => {
   const fixture = await createFixture("TENANT_VOTING");
   const repository = createMotionsRepository(fixture.database.prisma);
-  const erasureDatabase = createDatabaseClient(testDatabaseUrl);
+  const erasureDatabase = createDatabaseClient(publicationDatabaseUrl(fixture.database));
   const [unitId] = fixture.unitIds;
   const [ownerId, tenantId] = fixture.userIds;
-  const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+  const pool = new Pool({ connectionString: publicationDatabaseUrl(fixture.database), max: 1 });
   const pause = await pool.connect();
   let triggerInstalled = false;
 

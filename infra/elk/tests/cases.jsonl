@@ -43,9 +43,7 @@
 {"name": "postgres rest of a statement", "container": "agora-vms-db-1", "message": "\tFROM example WHERE id = $1", "level": "DEBUG"}
 {"name": "postgres other timezone", "container": "agora-core-db-1", "message": "2026-01-15 11:00:00.123 CET [77] LOG:  checkpoint complete", "level": "INFO"}
 {"name": "postgres start-up text", "container": "agora-core-db-1", "message": "PostgreSQL init process complete; ready for start up.", "level": "UNKNOWN", "tag": "_postgres_parse_failed"}
-{"name": "anvil healthcheck polling", "container": "agora-anvil-1", "message": "eth_blockNumber", "dropped": true}
-{"name": "anvil rpc call", "container": "agora-anvil-1", "message": "eth_sendRawTransaction", "level": "DEBUG", "log_message": "eth_sendRawTransaction"}
-{"name": "anvil banner", "container": "agora-anvil-1", "message": "Listening on 0.0.0.0:8545", "level": "DEBUG"}
+{"name": "anvil error (anvil runs with --quiet and prints only errors)", "container": "agora-anvil-1", "message": "Error: Cannot assign requested address (os error 99)", "level": "UNKNOWN", "log_message": "Error: Cannot assign requested address (os error 99)", "tag": "_no_parser"}
 {"name": "vault info", "container": "agora-vault-1", "message": "2026-01-15T10:00:00.000Z [INFO]  core: post-unseal setup complete", "level": "INFO", "log_message": "core: post-unseal setup complete"}
 {"name": "vault warn", "container": "agora-vault-1", "message": "2026-01-15T10:00:00.000Z [WARN]  storage.raft: heartbeat timeout reached, starting election", "level": "WARN"}
 {"name": "vault error", "container": "agora-vault-1", "message": "2026-01-15T10:00:00.000Z [ERROR] core: failed to read seal configuration: error=\"context canceled\"", "level": "ERROR"}

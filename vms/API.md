@@ -102,6 +102,14 @@ The engine sends each chain call to the node once, and each call ends after 3 s.
 the receipt of a write ends after 30 s. An RPC failure is a chain call that ends without an
 answer, gets no connection, or gets an HTTP error status.
 
+On every chain except Anvil (31337), the engine waits until the contract holds the commitment at
+the `finalized` block. The engine writes the proof row and returns 200 only after that wait. The
+engine waits after its own write and after it adopts an anchor from the chain. On Fuji, a 200 of
+`open` or `seal` therefore means a final anchor.
+
+The wait ends after 15 s. The engine then returns `503 anchoring did not complete`. The motion
+stays in `anchoring` or `sealing`. A retry finds the anchor and waits again.
+
 | Status | `detail` | Trigger |
 | --- | --- | --- |
 | 409 | `local commitment does not match on-chain commitment` | the chain already holds a different commitment for this motion and kind |
@@ -112,7 +120,7 @@ answer, gets no connection, or gets an HTTP error status.
 | 500 | `proof row conflict but no row found` | the proof insert conflicted and the engine could not read the conflicting row back |
 | 500 | none | the write failed on a node of another chain, and a re-read found no anchor |
 | 503 | `anchor wallet has insufficient funds, motion is in '<status>'` | the anchor wallet cannot pay for the write; the motion stays in the named status |
-| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed for another reason, and a re-read found no anchor. On `open`, the engine also returns it when a chain read before or after the write fails with an RPC failure. `seal` returns `chain_unavailable` for that failure |
+| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed for another reason, and a re-read found no anchor. The engine also returns it when the contract does not hold the commitment at the `finalized` block within 15 s. On `open`, the engine also returns it when a chain read before or after the write fails with an RPC failure. `seal` returns `chain_unavailable` for that failure |
 
 The two 503 details include the status of the motion at the point of failure. An open reports
 `anchoring`. A seal reports `sealing`. The caller therefore learns the state in which the engine
@@ -894,6 +902,12 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Version history
 
+- **0.5.0** (amended by #281) – On every chain except Anvil, `open` and `seal` return 200 only
+  after the contract holds the commitment at the `finalized` block. The engine also writes the
+  proof row only after that point. After 15 s, both routes return
+  `503 anchoring did not complete`. The motion stays in `anchoring` or `sealing`. A retry of
+  `open` on a cancelled motion can also return that 503. The paths, the bodies and the statuses
+  do not change.
 - **0.5.0** (amended by #256) – `seal` compares the weight of each live ballot with the anchored
   roster before it writes `sealing`. `seal` gains `500 ballot_weight_disagrees`. A failed
   comparison leaves the status that `seal` read. The paths do not change.

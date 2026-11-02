@@ -49,6 +49,7 @@ async def lifespan(app: FastAPI):
         contract,
         settings.chain_id,
         writer_address(settings.anchor_wallet_private_key),
+        settings.anchor_deploy_block,
     )
 
     user_key = load_es256_public_key(settings.user_token.public_key_file)

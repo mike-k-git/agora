@@ -8,6 +8,9 @@
 *.pem
 infra/vault/unseal.key
 infra/vault/setup.done
+infra/vault/operator.pw
+infra/vault/run/
+infra/keys/prod/
 
 # Dependencies
 node_modules/

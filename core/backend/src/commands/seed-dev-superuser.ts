@@ -2,6 +2,7 @@ import { createDatabaseClient } from "../database/prisma";
 import { createPasswordService } from "../modules/auth/password";
 import {
   createSuperuserAccount,
+  describeSuperuserFailure,
   resetSuperuserPassword,
 } from "../modules/auth/superuser-account";
 
@@ -58,7 +59,6 @@ void main()
     process.exitCode = code;
   })
   .catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`seed-dev-superuser: ${message}\n`);
+    process.stderr.write(`seed-dev-superuser: ${describeSuperuserFailure(error)}\n`);
     process.exitCode = 1;
   });
