@@ -123,13 +123,14 @@ export type AuthProvider = {
   refreshAccess(identity: AuthIdentity): Promise<AuthIdentity>;
 };
 
-/** The credential for a Core call, or the same refusal `proxyJson` gives a 401. */
-async function requireAccessToken(): Promise<string> {
-  const credential = await getUpstreamCredential();
-  if (!credential) {
-    throw new ApiError(401, "Your session has expired. Sign in again.");
-  }
-  return credential.accessToken;
+/**
+ * The credential for a Core call, if there is one. With none the call still goes
+ * out, as `upstreamAuth`'s do: Core answers 401 when it is up, and `proxyJson`
+ * reports no connection when it is not. Refusing here would tell someone whose
+ * backend is down that their session had expired.
+ */
+async function accessToken(): Promise<string | undefined> {
+  return (await getUpstreamCredential())?.accessToken;
 }
 
 /**
@@ -294,12 +295,12 @@ const coreAuthProvider: AuthProvider = {
   },
 
   async createOrganizationRequest(_identity, body) {
-    return coreCreateOrganizationRequest(await requireAccessToken(), body);
+    return coreCreateOrganizationRequest(await accessToken(), body);
   },
 
   async listOrganizationRequests() {
     try {
-      return await coreListOwnOrganizationRequests(await requireAccessToken());
+      return await coreListOwnOrganizationRequests(await accessToken());
     } catch (error) {
       // 501 is `proxyJson` reporting a route Core does not serve. The list is
       // then unknown, which is not a failure of the welcome page: the form still
@@ -310,7 +311,7 @@ const coreAuthProvider: AuthProvider = {
   },
 
   async withdrawOrganizationRequest(_identity, requestId) {
-    await coreWithdrawOrganizationRequest(await requireAccessToken(), requestId);
+    await coreWithdrawOrganizationRequest(await accessToken(), requestId);
   },
 
   async claimInvite(identity, token) {

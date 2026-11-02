@@ -28,6 +28,9 @@ import type {
  * While Core has no read route the list is unknown (`readable: false`). What was
  * sent from this page is kept in `sent`, so it is shown until a reload, and the
  * form then stands in for the list and Core's 409 refuses a second request.
+ *
+ * Withdrawing is always offered and always sends its request, so it works the
+ * moment Core serves the route. Until then the answer is shown as it came.
  */
 export function OrganizationRequests() {
   const [view, setView] = useState<OrganizationRequestsView | null>(null);
@@ -62,7 +65,8 @@ export function OrganizationRequests() {
     setActionError(null);
     setWithdrawing(requestId);
     const result = await withdrawOrganizationRequest(requestId);
-    if (!result.ok) setActionError(result.message);
+    if (result.ok) setSent((current) => current.filter((item) => item.id !== requestId));
+    else setActionError(result.message);
     await load();
     setWithdrawing(null);
   }
@@ -87,9 +91,7 @@ export function OrganizationRequests() {
               key={organization.id}
               organization={organization}
               action={
-                // Withdrawing is a route Core does not serve yet, and `readable`
-                // is the sign that it serves the proposed pair.
-                view?.readable && organization.lifecycle.kind === "awaiting_approval" ? (
+                organization.lifecycle.kind === "awaiting_approval" ? (
                   <Button
                     variant="outline"
                     size="sm"
