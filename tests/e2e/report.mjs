@@ -38,18 +38,46 @@ const journey = records.filter((r) => r.journey);
 const cases = readCases();
 const levelA = citations("A");
 const levelC = citations("C");
+// Level A: Core's own API tests, one record per test (level-a-reporter.mjs),
+// plus one record with the run's exit status (run.sh).
+const aRun = records.find((r) => r.level === "A" && "run" in r);
+const aTests = records.filter((r) => r.level === "A" && r.name);
 
 const cell = (text) => String(text ?? "").replaceAll("|", "\\|");
 const stepOf = (id) => Number(id.split(".")[0]);
 const resultOf = (id) => checks.get(id)?.result ?? "NOT_RUN";
 // An empty cell is explicit (#267): no mapped test is NOT_RUN, never a pass.
 const cited = (found, id) => (found[id] ? `test: ${found[id].join(", ")}` : "NOT_RUN: no mapped test");
+// A cell is PASS only if every test naming "<id>-A" passed (tests/CASES.md).
+// Citations come from this working tree; the tests ran in the stack's image.
+function levelACell(id) {
+  if (!aRun) return "NOT_RUN: level A not run";
+  const pattern = new RegExp(`(?<![\\d.])${id.replace(".", "\\.")}-A\\b`);
+  const named = aTests.filter((t) => pattern.test(t.name));
+  const failed = named.filter((t) => t.outcome === "fail");
+  if (failed.length) return `FAIL: ${failed.map((t) => t.name).join("; ")}`;
+  const skipped = named.filter((t) => t.outcome === "skip");
+  if (skipped.length) return `NOT_RUN: skipped: ${skipped.map((t) => t.name).join("; ")}`;
+  if (named.length) return `PASS (${named.length} test${named.length === 1 ? "" : "s"})`;
+  const files = levelA[id] ?? [];
+  const api = files.filter((f) => f.startsWith("core/backend/tests/api/"));
+  if (api.length) return `NOT_RUN: cited in ${api.join(", ")}, but no test name carries it`;
+  if (files.length) {
+    const dirs = [...new Set(files.map((f) => f.split("/").slice(0, 4).join("/")))];
+    return `NOT_RUN: cited in ${dirs.join(", ")}, not run here`;
+  }
+  return "NOT_RUN: no mapped test";
+}
 
 const lines = [
   `# Flow report — ${new Date().toISOString()} — ${source}`,
   "",
-  "Level B: Core's API through nginx on a throwaway stack. Case IDs, rules and levels: `tests/CASES.md`.",
+  "Level A: Core's own API tests (`core/backend/tests/api`) in the stack's tools image. Level B: Core's API through nginx on a throwaway stack. Case IDs, rules and levels: `tests/CASES.md`.",
 ];
+if (aRun) {
+  const n = (outcome) => aTests.filter((t) => t.outcome === outcome).length;
+  lines.push("", `Level A run: ${n("pass")} pass, ${n("fail")} fail, ${n("skip")} skipped, exit ${aRun.run}.`);
+}
 
 lines.push("", "## Summary", "", "| Step | PASS | FAIL | BLOCKED | NOT_RUN |", "| --- | --- | --- | --- | --- |");
 for (const [step, title] of Object.entries(STEPS)) {
@@ -86,7 +114,7 @@ lines.push(
 lines.push("", "## Cases by level", "", "| ID | Rule | A (Core) | B (API) | C (browser) | #267 |", "| --- | --- | --- | --- | --- | --- |");
 for (const id of ordered) {
   const c = cases.get(id);
-  lines.push(`| ${id} | ${cell(c.rule)} | ${cell(cited(levelA, id))} | ${resultOf(id)} | ${cell(cited(levelC, id))} | ${cell(c.alias)} |`);
+  lines.push(`| ${id} | ${cell(c.rule)} | ${cell(levelACell(id))} | ${resultOf(id)} | ${cell(cited(levelC, id))} | ${cell(c.alias)} |`);
 }
 
 lines.push("", "## Journey", "");
@@ -112,3 +140,11 @@ if (problems.length === 0) {
 
 writeFileSync(reportFile, `${lines.join("\n")}\n`);
 console.log(lines.join("\n"));
+
+// A level A cell that failed, or a level A run that gave no result at all,
+// fails the run (#267: any FAIL fails a rule).
+const aFailed = ordered.filter((id) => levelACell(id).startsWith("FAIL"));
+if (aRun && (aFailed.length || aTests.length === 0)) {
+  console.error(aFailed.length ? `level A failed: ${aFailed.join(", ")}` : "level A gave no result; see the run's output above");
+  process.exitCode = 3;
+}
