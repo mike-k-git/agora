@@ -31,8 +31,6 @@ from app.merkle import (
     commitment,
     inclusion_path,
     merkle_root,
-    policy_leaf,
-    roster_leaf,
 )
 from app.models import (
     BallotEvent,
@@ -45,6 +43,7 @@ from app.models import (
     RosterEntry,
 )
 from app.outcome import collapse, decide, quorum, tally
+from app.proof import roster_tree
 from app.queries import (
     get_live_ballots,
     get_voter_entries,
@@ -82,19 +81,13 @@ def _build_root_and_signature(
     quorum_basis: QuorumBasis,
     quorum_threshold: Decimal,
 ) -> tuple[bytes, bytes]:
-
-    try:
-        units = collapse((e.unit_id, e.weight) for e in entries).items()
-    except ValueError as exc:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="roster_weights_disagree"
-        ) from exc
-
-    leaves = [roster_leaf(motion_id, unit_id, weight) for unit_id, weight in units] + [
-        policy_leaf(motion_id, threshold, quorum_basis, quorum_threshold)
-    ]
-
-    root = merkle_root(leaves)
+    _, root = roster_tree(
+        motion_id,
+        ((e.unit_id, e.weight) for e in entries),
+        threshold,
+        quorum_basis,
+        quorum_threshold,
+    )
 
     roster_digest_primitive = roster_digest(
         motion_id, chain.Kind.ROSTER_ROOT, PREIMAGE_VERSION, root
@@ -877,28 +870,15 @@ async def published_roster(
         )
     ).all()
 
-    try:
-        collapsed_units = collapse((e.unit_id, e.weight) for e in entries)
-    except ValueError as exc:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="roster_weights_disagree"
-        ) from exc
+    units, root = roster_tree(
+        motion_id,
+        ((e.unit_id, e.weight) for e in entries),
+        motion.threshold,
+        motion.quorum_basis,
+        motion.quorum_threshold,
+    )
 
-    if not verify_root(
-        [
-            roster_leaf(motion_id, unit_id, weight)
-            for unit_id, weight in collapsed_units.items()
-        ]
-        + [
-            policy_leaf(
-                motion_id,
-                motion.threshold,
-                motion.quorum_basis,
-                motion.quorum_threshold,
-            )
-        ],
-        roster.merkle_root,
-    ):
+    if root != bytes.fromhex(roster.merkle_root):
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="rebuilt and provided root do not match",
@@ -926,7 +906,7 @@ async def published_roster(
         frozen_at=roster.frozen_at,
         entries=[
             RosterEntryRead(unit_id=unit_id, weight=weight)
-            for unit_id, weight in collapsed_units.items()
+            for unit_id, weight in units.items()
         ],
         roster_root=roster.merkle_root,
         signature=roster.signature,
