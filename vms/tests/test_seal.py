@@ -48,8 +48,6 @@ from app.signing import decision_digest, sign
 from tests.auth_helpers import bearer, service_token, user_token
 from tests.conftest import LogRanges, MakeMotion, commit_stub
 from tests.merkle_helpers import (
-    fold_path,
-    rebuild_leaf,
     rebuild_policy_leaf,
     rebuild_roster_leaf,
 )
@@ -63,7 +61,7 @@ from tests.payloads import (
     TallyResponseBody,
 )
 from tests.shell import needs_shell, run_python_verifier, run_shell_verifier
-from verifier import rebuild_digest
+from verifier import fold_path, rebuild_digest, rebuild_leaf
 
 SHARED_UNIT = uuid.UUID("d189490f-4895-4926-8422-16e958ef681c")
 COOWNER_A = uuid.UUID("8aa0c58e-3f4d-4488-a178-68a855dd17fc")
