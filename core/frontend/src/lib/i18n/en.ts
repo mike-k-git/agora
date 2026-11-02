@@ -139,6 +139,7 @@ export const en = {
     unknownDeployment: "This page does not know the blockchain contract that the receipt names.",
     unsupportedVersion: "This receipt has a newer format than this page can read.",
     unreachable: "The page could not reach the blockchain. Try again later.",
+    notAReceipt: "The file is not a receipt download.",
     steps: {
       file: "This file is a receipt download",
       ballot: "Your ballot is in the final count",

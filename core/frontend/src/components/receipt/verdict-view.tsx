@@ -49,12 +49,16 @@ const CHOICE: Record<Summary["choice"], string> = {
 export function VerdictView({ verdict }: { verdict: Verdict }) {
   const { icon: Icon, title, className } = BANNER[verdict.kind];
   const steps = stepsOf(verdict).filter((s) => s.step !== "file" || s.state === "fail");
+  const reason =
+    verdict.kind === "not_counted" && verdict.failed === "file"
+      ? t.receiptCheck.notAReceipt
+      : REASON[verdict.kind];
   return (
     <section className="mt-8 rounded-xl border border-border bg-card p-5">
       <h2 className={cn("flex items-center gap-2 font-heading text-xl font-semibold", className)}>
         <Icon aria-hidden /> {title}
       </h2>
-      <p className="mt-1 text-sm text-muted-foreground">{REASON[verdict.kind]}</p>
+      <p className="mt-1 text-sm text-muted-foreground">{reason}</p>
       <ol className="mt-4 space-y-2">
         {steps.map((s) => {
           const { icon: StateIcon, className: stateClass } = STATE_ICON[s.state];
