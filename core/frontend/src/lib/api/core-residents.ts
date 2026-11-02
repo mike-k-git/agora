@@ -38,6 +38,8 @@ const organizationDetailSchema = z
     name: z.string().nullable(),
     address: z.string().nullable(),
     units: z.array(unitSchema),
+    /** PROPOSED: Core does not serve it yet, and absent means no deletion. */
+    deletionScheduledAt: z.string().nullish(),
   })
   .loose();
 
@@ -296,6 +298,18 @@ export async function updateOrganization(
 }
 
 /**
+ * Asks Core to delete a building. PROPOSED route: until Core serves it,
+ * `proxyJson` reports it as not available yet. When and whether it happens is
+ * Core's decision, so the answer is passed on as it came.
+ */
+export async function requestOrganizationDeletion(
+  membership: OrgMembership,
+  auth: { accessToken?: string },
+): Promise<unknown> {
+  return proxyJson<unknown>(orgPathOf(membership.orgId), { ...auth, method: "DELETE" });
+}
+
+/**
  * What each administered building looks like, counted.
  *
  * Three reads per building, and they are the same three the directory already
@@ -341,6 +355,7 @@ export async function fetchEstateSummary(
         // whose address is unknown, so falling back to the session's copy would
         // put a cleared address straight back on the screen.
         address: detail.address,
+        scheduledDeletionAt: detail.deletionScheduledAt ?? null,
         units: detail.units.length,
         occupiedUnits: occupied.size,
         vacantUnits: Math.max(0, detail.units.length - occupied.size),

@@ -44,6 +44,8 @@ export type OrganizationRecord = {
    * handling of a missing address has something to render.
    */
   address: string | null;
+  /** Set once an administrator has asked for the building to be deleted. */
+  scheduledDeletionAt?: string | null;
 };
 
 export const BUILDING_1 = "org-1";

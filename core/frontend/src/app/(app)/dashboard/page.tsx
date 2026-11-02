@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Info } from "lucide-react";
 
-import { EditBuildingDialog } from "@/components/dashboard/edit-building-dialog";
 import { MotionCard } from "@/components/motions/motion-card";
 import { MotionAdminRow } from "@/components/motions/motion-admin-row";
 import { NotificationItem } from "@/components/notifications/notification-item";
@@ -299,14 +298,11 @@ function Estate() {
       <div className="flex flex-col gap-4">
         {data.map((building) => (
           <Card key={building.org.id} padding="lg">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="font-heading text-base font-semibold">{building.org.name}</p>
-                {building.address ? (
-                  <p className="mt-0.5 text-xs text-muted-foreground">{building.address}</p>
-                ) : null}
-              </div>
-              <EditBuildingDialog building={building} />
+            <div className="min-w-0">
+              <p className="font-heading text-base font-semibold">{building.org.name}</p>
+              {building.address ? (
+                <p className="mt-0.5 text-xs text-muted-foreground">{building.address}</p>
+              ) : null}
             </div>
 
             <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">

@@ -691,6 +691,8 @@ export type DashboardSummary = ResidentDashboard | AdminDashboard;
 export type EstateSummary = {
   org: OrgRef;
   address: string | null;
+  /** When the building will be deleted, if a deletion is under way. */
+  scheduledDeletionAt: string | null;
   units: number;
   occupiedUnits: number;
   vacantUnits: number;

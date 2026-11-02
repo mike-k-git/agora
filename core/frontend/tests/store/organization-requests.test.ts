@@ -11,6 +11,8 @@ import {
 import {
   ApiError,
   addResident,
+  estateSummary,
+  requestOrganizationDeletion,
   authenticate,
   createOrganizationRequest,
   createUnit,
@@ -126,5 +128,28 @@ describe("deleting a unit in the demo store", () => {
 
     assert.throws(() => deleteUnit(resident, unit.id), ApiError);
     deleteUnit(viewer, unit.id);
+  });
+});
+
+describe("asking to delete a building in the demo store", () => {
+  test("an administrator gets a date, and the summary reports it", () => {
+    const identity = switchPanel(signIn("admin@agora.test"), "admin");
+    const orgId = identity.activeOrgId as string;
+    const viewer = toScopedViewer(identity);
+
+    const answer = requestOrganizationDeletion(viewer, orgId);
+
+    assert.ok(Date.parse(answer.scheduledDeletionAt) > Date.now());
+    const summary = estateSummary(viewer).find((building) => building.org.id === orgId);
+    assert.equal(summary?.scheduledDeletionAt, answer.scheduledDeletionAt);
+  });
+
+  test("somebody who does not administer it is refused", () => {
+    const admin = switchPanel(signIn("admin@agora.test"), "admin");
+    const resident = toScopedViewer(signIn("tenant@agora.test"));
+    assert.throws(
+      () => requestOrganizationDeletion(resident, admin.activeOrgId as string),
+      ApiError,
+    );
   });
 });

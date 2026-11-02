@@ -37,6 +37,7 @@ export const en = {
     chat: "Ask Agora",
     notifications: "Notifications",
     settings: "Settings",
+    organizationSettings: "Organization settings",
     search: "Search",
     signOut: "Sign out",
     account: "Account",
@@ -272,14 +273,6 @@ export const en = {
     estateTenants: "Tenants",
     estatePeopleNote:
       "Counted by person, not by unit. Somebody who owns one unit and rents another is counted in both.",
-    estateSavedNotShown:
-      "Saved, but the rest of the app still shows the old name until you sign in again.",
-    estateEdit: "Edit",
-    estateEditTitle: "Building details",
-    estateEditDescription: "The name and address everyone in this building sees.",
-    estateName: "Name",
-    estateAddress: "Address",
-    estateAddressHint: "Leave empty to remove it.",
     estateInvites: "{count} invitation(s) waiting to be accepted.",
     activeMotions: "Motions you can vote on",
     activeMotionsEmpty: "No motions are open for your unit right now.",
@@ -620,6 +613,30 @@ export const en = {
     ],
     disclaimer:
       "Answers will cite the exact clause version or sealed motion they came from once the backend index is connected.",
+  },
+
+  organizationSettings: {
+    title: "Organization settings",
+    subtitle: "Settings of one building. Switching building shows that building's settings.",
+    chooseBuilding: "Choose which building to open.",
+    notFound: "That building is not available in this panel.",
+    detailsTitle: "Details",
+    name: "Name",
+    address: "Address",
+    addressHint: "Leave empty to remove it.",
+    saved: "Saved.",
+    savedNotShown: "Saved, but the new name could not be shown everywhere yet.",
+    dangerTitle: "Danger zone",
+    deleteHeading: "Delete this organization",
+    deleteWarning:
+      "This asks to delete the organization for everyone in it. Whether it can be deleted, and when, is decided by the rules of the service.",
+    deleteAction: "Delete this organization",
+    deleteDialogTitle: "Delete {name}?",
+    deleteDialogBody:
+      "Everyone in this building depends on it. To confirm, type the building's name.",
+    deleteConfirmLabel: "Building name",
+    deleteConfirm: "I understand, delete this organization",
+    deleteWorking: "Sending…",
   },
 
   settings: {

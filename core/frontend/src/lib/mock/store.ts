@@ -2153,6 +2153,27 @@ export function updateBuilding(
   return summary;
 }
 
+/**
+ * The proposed `DELETE /organizations/:id`, for the showroom only. It always
+ * answers with a date, so the demo can show the waiting screen. The real rules
+ * and the real period are Core's.
+ */
+const DEMO_DELETION_DELAY_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function requestOrganizationDeletion(
+  scoped: ScopedViewer,
+  orgId: string,
+): { scheduledDeletionAt: string } {
+  const viewer = viewerIn(scoped, orgId, "Building not found.");
+  requireCan(viewer, "building:delete");
+
+  const org = db.organizations.find((o) => o.id === orgId);
+  if (!org) throw new ApiError(404, "Building not found.");
+
+  org.scheduledDeletionAt ??= new Date(Date.now() + DEMO_DELETION_DELAY_MS).toISOString();
+  return { scheduledDeletionAt: org.scheduledDeletionAt };
+}
+
 export function estateSummary(scoped: ScopedViewer): EstateSummary[] {
   return acrossScope(scoped, (viewer) => {
     requireCan(viewer, "resident:view");
@@ -2178,6 +2199,7 @@ export function estateSummary(scoped: ScopedViewer): EstateSummary[] {
     return [{
       org: { id: org.orgId, name: record?.name ?? org.orgName ?? "" },
       address: record ? record.address : org.orgAddress,
+      scheduledDeletionAt: record?.scheduledDeletionAt ?? null,
       units: units.length,
       occupiedUnits: held.length,
       vacantUnits: units.length - held.length,

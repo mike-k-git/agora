@@ -43,6 +43,7 @@ export const routes = {
     // switches into, not a place to navigate to. `src/proxy.ts` redirects the
     // retired path.
     settings: '/settings',
+    organizationSettings: '/organization-settings',
 
 
 } as const;

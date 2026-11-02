@@ -49,6 +49,7 @@ const adminNav: NavItem[] = [
   { name: t.nav.bylaws, href: routes.bylaws, icon: BookText },
   { name: t.nav.residents, href: routes.residents, icon: Users },
   { name: t.nav.chat, href: routes.chat, icon: MessageCircle },
+  { name: t.nav.organizationSettings, href: routes.organizationSettings, icon: Settings },
 ];
 
 export function navFor(panel: Panel): NavItem[] {
@@ -58,5 +59,4 @@ export function navFor(panel: Panel): NavItem[] {
 /** Personal surfaces, identical in both panels, pinned to the bottom. */
 export const secondaryNavItems: NavItem[] = [
   { name: t.nav.notifications, href: routes.notifications, icon: Bell },
-  { name: t.nav.settings, href: routes.settings, icon: Settings },
 ];

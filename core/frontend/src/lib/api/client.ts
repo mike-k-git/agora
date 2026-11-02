@@ -1,3 +1,4 @@
+import type { OrganizationDeletionResult } from "@/lib/schemas/organization-settings";
 import type {
   EstateSummary,
   AccountSettings,
@@ -134,6 +135,11 @@ export const api = {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
+    }),
+
+  deleteOrganization: (orgId: string) =>
+    request<OrganizationDeletionResult>(`/api/organizations/${orgId}`, {
+      method: "DELETE",
     }),
 
   getMotions: (scope: "active" | "past") =>

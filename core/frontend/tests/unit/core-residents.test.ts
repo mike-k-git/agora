@@ -6,6 +6,7 @@ import {
   deleteOrgUnit,
   endUnitMembership,
   fetchOrgUnits,
+  requestOrganizationDeletion,
   revokeUnitInvite,
 } from "@/lib/api/core-residents";
 import { ApiError } from "@/lib/mock/store";
@@ -279,5 +280,17 @@ test("a unit is deleted only after it is found in a readable building", async ()
       (error: unknown) => error instanceof ApiError && error.status === 404,
     );
     assert.equal(requests.some((request) => request.startsWith("DELETE")), false);
+  });
+});
+
+test("a deletion request goes to Core, and its answer comes back unchanged", async () => {
+  const answer = { scheduledDeletionAt: "2026-12-01T00:00:00.000Z" };
+
+  await withCore({ "/organizations/org-a": answer }, async (requests) => {
+    const body = await requestOrganizationDeletion(viewerMemberships[0], {
+      accessToken: "token",
+    });
+    assert.deepEqual(body, answer);
+    assert.ok(requests.includes("DELETE http://core.test/organizations/org-a"));
   });
 });
