@@ -35,26 +35,27 @@ change that is not about the backend.**
 make dev-detach
 ```
 
-Then `http://localhost:81`. Nginx serves the frontend at `/`, Core at
-`/api/core/`, VMS at `/api/vms/`.
+Then `https://localhost:8443`. Nginx serves the frontend at `/`, Core at
+`/api/core/`, VMS at `/api/vms/`. The dev certificate is self-signed,
+so `curl` needs `-k`.
 
 Check it came up:
 
 ```sh
-curl -sI http://localhost:81/         | head -1   # 200
-curl -sI http://localhost:81/login    | head -1   # 200
-curl -s   http://localhost:81/api/core/health
+curl -skI https://localhost:8443/         | head -1   # 200
+curl -skI https://localhost:8443/login    | head -1   # 200
+curl -sk  https://localhost:8443/api/core/health
 ```
 
 Create an account and sign in:
 
 ```sh
-curl -X POST http://localhost:81/api/core/auth/register \
+curl -k -X POST https://localhost:8443/api/core/auth/register \
   -H 'content-type: application/json' \
   -d '{"email":"you@example.com","password":"at-least-8-chars"}'
 ```
 
-Then sign in with it at `http://localhost:81/login`.
+Then sign in with it at `https://localhost:8443/login`.
 
 **A brand-new account lands on a page saying you are not part of a building
 yet.** That is correct — see below.
@@ -180,5 +181,5 @@ cd core/frontend
 npm run check      # lint + typecheck
 ```
 
-For anything touching the stack, verify through `:81` rather than a host dev
+For anything touching the stack, verify through `:8443` rather than a host dev
 server — that is the path that was broken in #49 and the one CI exercises.
