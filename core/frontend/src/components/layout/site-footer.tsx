@@ -17,6 +17,9 @@ export function SiteFooter({className}: {className?: string}) {
         <Link href={routes.terms} className="hover:text-foreground">
           {t.legal.termsTitle}
         </Link>
+        <Link href={routes.verify} className="hover:text-foreground">
+          {t.receiptCheck.title}
+        </Link>
       </nav>
     </footer>
   );
