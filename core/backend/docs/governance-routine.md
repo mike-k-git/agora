@@ -6,11 +6,14 @@ environment setting, migration or provider contract is changed.
 
 ## Current review state
 
-Targets main after #287 and all canonical parents landed. The remaining Core-only
-diff composes the writer/tally/manual services, OPEN transport hardening and the
-strict inactive owner. No migration, dependency, shared fixture or runtime wiring
-change remains. Current validation: 613 API + 79 focused DB checks, typecheck/build,
-fresh 16 migrations/no drift; zero failures/skips/cancellations.
+#295 landed as `7869fef`, composing the writer/tally/manual services, OPEN
+transport hardening and strict inactive owner. No runtime wiring was added.
+Author evidence at approved `e61a29c`: 613 API + 59 focused DB checks, typecheck/
+build, fresh 16 migrations/no drift. Eduardo independently reported 613 API +
+494 full DB checks and fresh migrations/no drift at that head. The actual-main
+merge candidate passed 614 API/typecheck/build and its tree matched the merge.
+These separate runs are not additive. The 79 focused DB checks belong to earlier
+`5c8acf9`, not the final owner composition.
 
 `createInactiveGovernanceOwner` now constructs the five children privately from
 one strict trusted configuration; parent and children are all disabled and expose

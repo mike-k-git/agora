@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import type { PrismaClient } from "../../src/generated/prisma/client";
+import { createGovernanceRoutine } from "../../src/modules/motions/governance-routine";
 import { createInactiveGovernanceOwner } from "../../src/modules/motions/governance-owner";
 
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
@@ -80,4 +81,47 @@ test("governance owner keeps every child disabled and exposes no scheduler or ru
   const source = readFileSync(resolve(__dirname, "../../src/modules/motions/governance-owner.ts"), "utf8");
   assert.doesNotMatch(source, /enabled: true|process\.env|setInterval|\.start\(/u);
   assert.match(source, /fujiAcknowledgementsFinalized: false/u);
+});
+
+test("governance owner: all five real children remain inactive even when their parent runs", async () => {
+  // This CommonJS test replaces only the parent constructor while reloading the
+  // owner. Real child factories, repositories, clients and verifier stay intact.
+  // No production enable flag, exposed child handle or injected service is added.
+  const routinePath = require.resolve("../../src/modules/motions/governance-routine");
+  const ownerPath = require.resolve("../../src/modules/motions/governance-owner");
+  const routineModule = require.cache[routinePath], ownerModule = require.cache[ownerPath];
+  assert.ok(routineModule); assert.ok(ownerModule);
+  let parents = 0;
+  let owner: ReturnType<typeof createInactiveGovernanceOwner>;
+  try {
+    require.cache[routinePath] = { ...routineModule, exports: {
+      ...routineModule.exports,
+      createGovernanceRoutine(options: Parameters<typeof createGovernanceRoutine>[0]) {
+        parents++;
+        assert.equal(options.enabled, false, "the actual owner still constructs a disabled parent");
+        return createGovernanceRoutine({ ...options, enabled: true });
+      },
+    } };
+    delete require.cache[ownerPath];
+    const reloaded = require(ownerPath) as typeof import("../../src/modules/motions/governance-owner");
+    owner = reloaded.createInactiveGovernanceOwner(untouched, configuration(), logger);
+  } finally {
+    require.cache[routinePath] = routineModule;
+    require.cache[ownerPath] = ownerModule;
+  }
+  assert.equal(parents, 1, "exercise the active test parent, not the cached inactive owner");
+  try {
+    for (let pass = 0; pass < 2; pass++) {
+      const summary = await owner.runOnce();
+      assert.deepEqual(Object.keys(summary).sort(),
+        ["prepareOpen", "deliverOpen", "prepareClose", "deliverSeal", "finalizeResults"].sort());
+      for (const [name, phase] of Object.entries(summary)) {
+        assert.equal(phase.kind, "completed", `${name}: parent must actually invoke the real child`);
+        if (phase.kind !== "completed") throw new Error(`Child did not complete: ${name}`);
+        assert.ok(Object.keys(phase.summary).length > 0);
+        for (const value of Object.values(phase.summary)) assert.equal(value, 0, `${name}: inactive child does no work`);
+      }
+    }
+  } finally { assert.equal(await owner.stop(), "drained"); }
+  for (const phase of Object.values(await owner.runOnce())) assert.equal(phase.kind, "not-run");
 });

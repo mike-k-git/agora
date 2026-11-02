@@ -1,10 +1,13 @@
 # Inactive tally-to-result flow
 
-31 October 2026 — #295 / #132. All schema/parser/verifier/sender parents are
-landed. This main-targeted composition remains inactive, with no runtime importer.
-Current validation: 613 API + 79 focused writer/governance/aggregate/schema DB
-checks, typecheck/build, fresh 16 migrations/no drift pass. Older totals below
-retain their original context; no live provider/browser/Fuji acceptance claimed.
+2 November 2026 — #295 / #132. The inactive composition landed in #295 as
+`7869fef`; no runtime importer was added. Author evidence at approved `e61a29c`
+was 613 API + 59 focused DB checks, typecheck/build, fresh 16 migrations/no drift.
+Eduardo independently reported 613 API + 494 full DB checks and fresh migrations/
+no drift at that head. The actual-main merge candidate passed 614 API/typecheck/
+build; its tree matched the merge. These are separate runs, not additive totals.
+The earlier 79 focused DB checks belong to `5c8acf9`, not the final owner
+composition. No live provider/browser/Fuji acceptance is claimed.
 
 `createDecisionResultFlow` composes the existing `37c6cd7` tally transport
 (source unchanged) with the actual capability-owning result writer. Trusted
@@ -51,8 +54,8 @@ earlier guard failure; the final complete command applies migrations first.
 No new production-code defect was found in this review. This is not full
 composed DB/publication, live VMS/Fuji, browser, deployment-role or crash
 acceptance. Parent approvals and finality/runtime configuration remain gates.
-Next: reconcile the existing governance routine with this explicit result pass,
-then separately review startup/shutdown wiring, settings and scoped public DTOs.
+The governance routine now owns this explicit result pass. App-owned startup/
+shutdown wiring, accepted settings and scoped public DTOs remain separate gates.
 
 ## Governance shutdown composition
 

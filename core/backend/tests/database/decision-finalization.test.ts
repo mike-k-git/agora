@@ -7,6 +7,7 @@ import { Pool, type PoolClient } from "pg";
 import { jwtVerify } from "jose";
 import { createDecisionResultFlow } from "../../src/modules/motions/decision-result-flow";
 
+import type { Prisma, PrismaClient } from "../../src/generated/prisma/client";
 import { getPostgresErrorCode } from "../../src/database/errors";
 import { UserLifecycleTimeoutError } from "../../src/modules/auth/user-lifecycle";
 import { createDecisionFinalization } from "../../src/modules/motions/decision-finalization";
@@ -525,4 +526,119 @@ for (const failure of ["upstream", "not-sealed", "signer", "commit"] as const) {
       });
     });
   }
+}
+
+test("decision writer: replay leaves the complete motion row and its native version unchanged", async () => {
+  await fixture(async (f) => {
+    const handle = await verify(f, await capture(f));
+    assert.deepEqual(await f.writer.commit(handle), { kind: "stored" });
+    const snapshot = () => f.pool.query(
+      "SELECT to_jsonb(m) AS row, xmin::text AS version FROM motions m WHERE id=$1", [f.motionId]);
+    const before = (await snapshot()).rows[0], evidence = await stored(f);
+    assert.ok(before.row.updated_at, "include the native timestamp, without JS date rounding");
+    assert.deepEqual(await f.writer.commit(handle), { kind: "replay" });
+    assert.deepEqual((await snapshot()).rows[0], before,
+      "even a same-value UPDATE creates a new row version and violates read-only replay");
+    assert.deepEqual(await stored(f), evidence, "commands, aggregate and journal are also unchanged");
+  });
+});
+
+test("decision result flow: a CANCEL already present at capture refuses before tally or proof I/O", async () => {
+  await fixture(async (f) => {
+    await f.database.prisma.motionCommand.create({ data: {
+      id: randomUUID(), motionId: f.motionId, type: "CANCEL", createdAt: new Date(),
+    } });
+    const before = await stored(f);
+    let tallyReads = 0;
+    const flow = createDecisionResultFlow(f.database.prisma, {
+      tally: { baseUrl: "http://synthetic-vms.invalid", privateKeyBase64: transportPrivateKey,
+        requestTimeoutMs: 1000, fetch: async () => { tallyReads++; return Response.json(f.crypto.tally); } },
+      finalization: { verification: f.crypto.options },
+    });
+    assert.deepEqual(await flow.runOnce(f.motionId), { kind: "operator", errorCode: "decision_capture_refused" });
+    assert.equal(tallyReads, 0); assert.equal(f.crypto.requests.length, 0);
+    assert.deepEqual(await stored(f), before);
+  });
+});
+
+for (const stage of ["capture", "commit"] as const) {
+  test(`decision writer: ${stage} keeps motion-first order against a concurrent command writer`, async () => {
+    await fixture(async (f) => {
+      const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+      let pauseNextLock = false;
+      // Test-only scheduling around real Prisma statements/transactions. Never
+      // replace SQL, transaction isolation, locks or production writer behavior.
+      const prisma = new Proxy(f.database.prisma, {
+        get(target, name, receiver) {
+          if (name !== "$transaction") return Reflect.get(target, name, receiver);
+          return (run: (tx: Prisma.TransactionClient) => Promise<unknown>,
+            options: { maxWait?: number; timeout?: number; isolationLevel?: Prisma.TransactionIsolationLevel }) =>
+            target.$transaction((tx) => run(new Proxy(tx, {
+              get(transaction, method, txReceiver) {
+                if (method !== "$queryRaw") return Reflect.get(transaction, method, txReceiver);
+                return async (strings: TemplateStringsArray, ...values: unknown[]) => {
+                  const result = await transaction.$queryRaw(strings, ...values);
+                  if (pauseNextLock && /SELECT id FROM (motions|motion_commands).*FOR UPDATE/su.test(strings.join("?"))) {
+                    pauseNextLock = false;
+                    entered.resolve(); await release.promise;
+                  }
+                  return result;
+                };
+              },
+            })), options);
+        },
+      }) as PrismaClient;
+      const writer = createDecisionFinalization(prisma, { verification: f.crypto.options });
+      const captured = await writer.capture(f.motionId); assert.ok(captured.kind === "captured");
+      const proof = await writer.verify(captured.handle, f.crypto.tally); assert.ok(proof.kind === "verified");
+      const before = await stored(f), competitor = await f.pool.connect();
+      let results: PromiseSettledResult<unknown>[] | undefined;
+      try {
+        await competitor.query("BEGIN");
+        await competitor.query("SET LOCAL statement_timeout='5s'");
+        const pid = (await competitor.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+        pauseNextLock = true;
+        const running = stage === "capture" ? writer.capture(f.motionId) : writer.commit(proof.handle);
+        // Attach rejection handlers before orchestrating either lock wait.
+        const writerResult = Promise.allSettled([running]);
+        await Promise.race([entered.promise, writerResult.then(() => {
+          throw new Error("Writer completed before the first row-lock pause");
+        })]);
+        const competing = (async () => {
+          try {
+            await competitor.query("SELECT id FROM motions WHERE id=$1 FOR UPDATE", [f.motionId]);
+            await competitor.query("SELECT id FROM motion_commands WHERE motion_id=$1 ORDER BY id FOR UPDATE", [f.motionId]);
+            await competitor.query("UPDATE motion_commands SET next_attempt_at=next_attempt_at WHERE id=$1", [f.sealId]);
+            await competitor.query("COMMIT");
+          } catch (error) { await competitor.query("ROLLBACK"); throw error; }
+        })();
+        const competingResult = Promise.allSettled([competing]);
+        try {
+          let waiting = false;
+          for (let i = 0; i < 100; i++) {
+            waiting = (await f.pool.query("SELECT cardinality(pg_blocking_pids($1))>0 AS waiting", [pid])).rows[0].waiting;
+            if (waiting) break;
+            await delay(10);
+          }
+          assert.equal(waiting, true, "the competing transaction must reach a real row-lock wait");
+        } finally {
+          release.resolve();
+          results = [...await writerResult, ...await competingResult];
+        }
+        assert.deepEqual(results.map((result) => result.status), ["fulfilled", "fulfilled"],
+          `motion-first writers must serialize; rejection codes: ${JSON.stringify(results.map(
+            (result) => result.status === "rejected" ? getPostgresErrorCode(result.reason) : null))}`);
+        const result = results[0]; assert.ok(result?.status === "fulfilled");
+        assert.equal((result.value as { kind: string }).kind, stage === "capture" ? "captured" : "stored");
+        if (stage === "capture") assert.deepEqual(await stored(f), before);
+        else {
+          const after = await stored(f);
+          assert.equal(after.motion.status, "CLOSED_YES"); assert.equal(after.journal.length, 1);
+          assert.deepEqual(after.commands, before.commands);
+        }
+      } finally {
+        release.resolve(); await competitor.query("ROLLBACK"); competitor.release();
+      }
+    });
+  });
 }
