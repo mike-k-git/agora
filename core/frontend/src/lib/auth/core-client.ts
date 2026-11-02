@@ -244,6 +244,39 @@ export async function coreClaimInvite(
 }
 
 /**
+ * Asks for a new building. Answers the stored request, unparsed here because
+ * the mapper is shared with the demo store.
+ */
+export async function coreCreateOrganizationRequest(
+  accessToken: string,
+  body: { name: string; address: string | null },
+): Promise<unknown> {
+  return proxyJson<unknown>("/organizations/requests", {
+    accessToken,
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** PROPOSED: Core does not serve this yet, and answers 404 until it does. */
+export async function coreListOwnOrganizationRequests(
+  accessToken: string,
+): Promise<unknown> {
+  return proxyJson<unknown>("/organizations/requests/mine", { accessToken });
+}
+
+/** PROPOSED: Core does not serve this yet. */
+export async function coreWithdrawOrganizationRequest(
+  accessToken: string,
+  requestId: string,
+): Promise<void> {
+  await proxyJson<unknown>(
+    `/organizations/requests/${encodeURIComponent(requestId)}`,
+    { accessToken, method: "DELETE" },
+  );
+}
+
+/**
  * Creates an account. It has no memberships and no session afterwards, so the
  * viewer still cannot enter any building — see `docs/BACKEND-CONTRACT.md`.
  */

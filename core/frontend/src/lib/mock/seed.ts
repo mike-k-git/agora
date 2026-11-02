@@ -111,6 +111,15 @@ export const accounts: AccountRecord[] = [
     twoFactorEnabled: false,
   },
   // Directory-only accounts: they appear as owners/tenants but never log in.
+  // Belongs to no building, so the demo can reach the welcome page.
+  {
+    id: "a-newcomer",
+    name: "Noa Newcomer",
+    email: "newcomer@agora.test",
+    password: "demo1234",
+    authProvider: "password",
+    twoFactorEnabled: false,
+  },
   { id: "a-elena", name: "Elena Ferrer", email: "elena@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
   { id: "a-pau", name: "Pau Serra", email: "pau@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
   { id: "a-nadia", name: "Nadia Haddad", email: "nadia@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
@@ -125,6 +134,24 @@ export const accounts: AccountRecord[] = [
   { id: "a-hana", name: "Hana Kovac", email: "hana@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
   { id: "a-omar", name: "Omar Diallo", email: "omar@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
 ];
+
+/* ------------------------------------------------------------------ */
+/* Organization requests                                               */
+/* ------------------------------------------------------------------ */
+
+/** The whole Core DTO, so the demo store answers no less and no more than it. */
+export type OrganizationRequestRecord = {
+  id: string;
+  requesterUserId: string;
+  organizationName: string;
+  address: string | null;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  reviewedByUserId: string | null;
+  reviewedAt: string | null;
+  rejectionReason: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+};
 
 /* ------------------------------------------------------------------ */
 /* Memberships — which account belongs to which building               */

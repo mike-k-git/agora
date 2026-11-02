@@ -19,6 +19,17 @@ import {
   issueSession,
   peekRefreshToken,
 } from "@/lib/auth/session";
+import {
+  coreOrganizationRequestSchema,
+  coreOwnOrganizationRequestsSchema,
+  organizationRequestFormSchema,
+  toCreateOrganizationRequestBody,
+  toOrganizationRequestsView,
+  toOrganizationStatusView,
+  type OrganizationRequestFormValues,
+  type OrganizationRequestsView,
+  type OrganizationStatusView,
+} from "@/lib/schemas/organization-request";
 
 export type ActionResult = { ok: true } | { ok: false; message: string };
 
@@ -134,6 +145,76 @@ export async function claimInvite(input: ClaimInviteInput): Promise<ActionResult
   try {
     const next = await authProvider.claimInvite(session, parsed.data.token);
     await issueSession(next, await getUpstreamCredential());
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+/**
+ * Asks for a new building. It changes nothing in the session: the account gains
+ * a building only when a superuser approves it, and `refreshAccess` picks that
+ * up.
+ */
+export async function requestOrganization(
+  input: OrganizationRequestFormValues,
+): Promise<
+  { ok: true; request: OrganizationStatusView | null } | { ok: false; message: string }
+> {
+  const parsed = organizationRequestFormSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, message: "Check the building's name and address." };
+  }
+
+  const session = await getSession();
+  if (!session) return { ok: false, message: "Your session has expired." };
+
+  try {
+    const created = await authProvider.createOrganizationRequest(
+      session,
+      toCreateOrganizationRequestBody(parsed.data),
+    );
+    return {
+      ok: true,
+      request: toOrganizationStatusView(coreOrganizationRequestSchema.parse(created)),
+    };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+/** The account's own requests, for the welcome page. */
+export async function listOrganizationRequests(): Promise<
+  { ok: true; view: OrganizationRequestsView } | { ok: false; message: string }
+> {
+  const session = await getSession();
+  if (!session) return { ok: false, message: "Your session has expired." };
+
+  try {
+    const own = await authProvider.listOrganizationRequests(session);
+    return {
+      ok: true,
+      view: toOrganizationRequestsView(
+        own === null ? null : coreOwnOrganizationRequestsSchema.parse(own),
+      ),
+    };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+/** Takes back a request that nobody has reviewed yet. */
+export async function withdrawOrganizationRequest(
+  requestId: string,
+): Promise<ActionResult> {
+  const session = await getSession();
+  if (!session) return { ok: false, message: "Your session has expired." };
+
+  try {
+    await authProvider.withdrawOrganizationRequest(session, requestId);
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return { ok: false, message: error.message };

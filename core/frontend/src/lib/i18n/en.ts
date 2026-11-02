@@ -222,8 +222,26 @@ export const en = {
     welcomeOwnOrgTitle: "Do you manage a building?",
     welcomeOwnOrgBody:
       "You can ask for a building of your own. Once it is approved you become its administrator and can add units and residents yourself.",
-    welcomeOwnOrgAction: "Request a building",
-    welcomeOwnOrgUnavailable: "Not available yet",
+    requestOrgName: "Building name",
+    requestOrgNameRequired: "Enter the building's name.",
+    requestOrgNameTooLong: "That name is too long.",
+    requestOrgAddress: "Address (optional)",
+    requestOrgAddressTooLong: "That address is too long.",
+    requestOrgAction: "Request a building",
+    requestOrgWorking: "Sending…",
+    requestOrgStatusesTitle: "Your buildings",
+    requestOrgSubmitted: "Sent on {date}",
+    requestOrgAwaitingBadge: "Not active yet",
+    requestOrgAwaitingBody:
+      "A superuser reviews this request. Once it is approved, you become the building's administrator.",
+    requestOrgRejectedBadge: "Rejected",
+    requestOrgRejectedBody: "This request was not approved. You can send a new one.",
+    requestOrgRejectedReason: "Reason: {reason}",
+    requestOrgDeletionBadge: "Will be deleted",
+    requestOrgDeletionBody:
+      "This building is locked and will be deleted on {date}.",
+    requestOrgWithdraw: "Withdraw request",
+    requestOrgWithdrawing: "Withdrawing…",
     welcomeSignOut: "Sign out",
 
     demoAccountsTitle: "Demo accounts",
@@ -232,6 +250,7 @@ export const en = {
     demoRoleOwner: "Owner of 3B",
     demoRoleTenant: "Tenant in 1A",
     demoRoleMultiUnit: "Owner of 1B, tenant in 3A",
+    demoRoleNewcomer: "No building yet",
   },
 
   dashboard: {
@@ -476,6 +495,13 @@ export const en = {
   residents: {
     title: "Residents",
     subtitle: "Who lives in the building and how each unit has participated.",
+    deleteUnit: "Delete unit",
+    deleteUnitTitle: "Delete this unit?",
+    deleteUnitDescription:
+      "Unit {unit} is removed from the building. This cannot be undone.",
+    deleteUnitOccupied:
+      "A unit with residents or pending invitations cannot be deleted.",
+    deleteUnitWorking: "Deleting…",
     empty: "No units have been registered yet.",
     unit: "Unit",
     owner: "Owner",

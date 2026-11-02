@@ -32,6 +32,7 @@ export type Capability =
   | "bylaw:propose"
   /* Residents and the units they live in */
   | "unit:create"
+  | "unit:delete"
   | "resident:view"
   | "resident:assign"
   | "resident:remove"
@@ -58,6 +59,7 @@ const ADMIN: readonly Capability[] = [
   "bylaw:view",
   "bylaw:propose",
   "unit:create",
+  "unit:delete",
   "resident:view",
   "resident:assign",
   "resident:remove",
@@ -124,6 +126,7 @@ const DENIED: Record<Capability, string> = {
   "bylaw:view": "You cannot view the bylaws of this building.",
   "bylaw:propose": "Only an administrator can propose a change to the bylaws.",
   "unit:create": "Only an administrator can add a unit to a building.",
+  "unit:delete": "Only an administrator can remove a unit from a building.",
   "resident:view": "Only an administrator can view the resident directory.",
   "resident:assign": "Only an administrator can assign a resident to a unit.",
   "resident:remove": "Only an administrator can remove a resident from a unit.",
