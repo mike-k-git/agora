@@ -452,9 +452,9 @@ gives the proof for one ballot.
 
 The engine verifies the stored signature on every read of this route. It answers 500 rather than
 serve a decision that it cannot verify. It never signs at read time. The signature that it serves
-is the signature that it wrote at seal. After the signature check, the engine also rebuilds the
-ballot root from the live ballots on every read. It returns 500 when the rebuilt root differs
-from `sealed_root`.
+is the signature that it wrote at seal. Before the signature check, the engine rebuilds the ballot
+root from the live ballots on every read. It returns 500 when the rebuilt root differs from
+`sealed_root`.
 
 `sealed_root` commits to the set of leaves, so it determines `leaf_count`. `leaf_count` equals the
 `leaf_count` of each receipt of the motion. It counts only ballot leaves: one for each unit with
@@ -902,6 +902,10 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Version history
 
+- **0.5.0** (amended by #297) – `/tally` verifies the sealed root before the signature, as
+  `/receipt` does. A row with another `sealed_root` gets
+  `500 rebuilt and provided root do not match` on both routes. The paths, the bodies and the
+  statuses do not change.
 - **0.5.0** (amended by #281) – On every chain except Anvil, `open` and `seal` return 200 only
   after the contract holds the commitment at the `finalized` block. The engine also writes the
   proof row only after that point. After 15 s, both routes return

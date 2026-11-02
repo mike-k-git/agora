@@ -782,6 +782,15 @@ async def published_tally(
             detail="roster root does not exist for sealed motion",
         )
 
+    live_ballots = await get_live_ballots(motion_id, session)
+    leaves = [leaf_of(ballot) for ballot in live_ballots]
+
+    if not verify_root(leaves, decision.sealed_root):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="rebuilt and provided root do not match",
+        )
+
     decision_digest_primitive = decision_digest(
         motion_id,
         chain.Kind.SEALED_ROOT,
@@ -805,15 +814,6 @@ async def published_tally(
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="could not verify decision digest signature",
-        )
-
-    live_ballots = await get_live_ballots(motion_id, session)
-    leaves = [leaf_of(ballot) for ballot in live_ballots]
-
-    if not verify_root(leaves, decision.sealed_root):
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="rebuilt and provided root do not match",
         )
 
     return TallyResponse(
