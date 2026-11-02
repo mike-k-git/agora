@@ -34,14 +34,14 @@ from app.routers import motion as motion_router
 from app.schemas import RosterRow
 from tests.auth_helpers import DEFAULT_EXP_DELTA, bearer, service_token, user_token
 from tests.conftest import MakeMotion
-from tests.merkle_helpers import rebuild_leaf, rebuild_policy_leaf, rebuild_roster_leaf
+from tests.merkle_helpers import rebuild_policy_leaf, rebuild_roster_leaf
 from tests.payloads import (
     BallotReceiptResponseBody,
     MotionPayload,
     ReceiptResponseBody,
     TallyResponseBody,
 )
-from verifier import fold_path
+from verifier import fold_path, rebuild_leaf
 
 
 async def test_cast_ballot_without_auth_header(

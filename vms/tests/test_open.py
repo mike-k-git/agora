@@ -26,13 +26,14 @@ from app.models import Motion, MotionStatus, QuorumBasis, RosterCommitment, Rost
 from app.signing import sign
 from tests.auth_helpers import bearer, service_token
 from tests.conftest import LogRanges, commit_stub
-from tests.merkle_helpers import node, rebuild_policy_leaf, rebuild_roster_leaf
+from tests.merkle_helpers import rebuild_policy_leaf, rebuild_roster_leaf
 from tests.payloads import (
     MotionPayload,
     RosterEntryPayload,
     RosterResponseBody,
     open_motion_payload,
 )
+from verifier import node
 
 
 @pytest.mark.parametrize(

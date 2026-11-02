@@ -35,29 +35,94 @@ change that is not about the backend.**
 make dev-detach
 ```
 
-Then `http://localhost:81`. Nginx serves the frontend at `/`, Core at
-`/api/core/`, VMS at `/api/vms/`.
+Then `https://localhost:8443`. Nginx serves the frontend at `/`, Core at
+`/api/core/`, VMS at `/api/vms/`. The dev certificate is self-signed,
+so `curl` needs `-k`.
 
 Check it came up:
 
 ```sh
-curl -sI http://localhost:81/         | head -1   # 200
-curl -sI http://localhost:81/login    | head -1   # 200
-curl -s   http://localhost:81/api/core/health
+curl -skI https://localhost:8443/         | head -1   # 200
+curl -skI https://localhost:8443/login    | head -1   # 200
+curl -sk  https://localhost:8443/api/core/health
 ```
 
 Create an account and sign in:
 
 ```sh
-curl -X POST http://localhost:81/api/core/auth/register \
+curl -k -X POST https://localhost:8443/api/core/auth/register \
   -H 'content-type: application/json' \
   -d '{"email":"you@example.com","password":"at-least-8-chars"}'
 ```
 
-Then sign in with it at `http://localhost:81/login`.
+Then sign in with it at `https://localhost:8443/login`.
 
 **A brand-new account lands on a page saying you are not part of a building
 yet.** That is correct — see below.
+
+### Check a receipt at /verify
+
+Core does not serve the receipt file yet. The block below opens a motion with
+three voters on anvil, seals it and writes one receipt file.
+
+Do not stop or restart anvil after the block. Anvil starts without `--state`
+(`infra/anvil/Dockerfile:7`), so a stop clears the chain and every receipt.
+To see "Unable to verify", pause it with `docker compose … pause anvil`.
+
+Paste the block whole: a minted token is valid for four minutes.
+
+```sh
+make dev-detach
+until curl -sf localhost:8001/health >/dev/null; do sleep 1; done
+
+DC=(docker compose -f docker-compose.base.yml -f docker-compose.dev.yml \
+    --env-file .env.example --env-file .env.dev)
+mint() { "${DC[@]}" run --rm --no-deps -v ./infra/keys/:/keys:ro vms \
+  python scripts/mint_token.py "$@"; }
+newid() { uuidgen | tr 'A-Z' 'a-z'; }
+
+MOTION=$(newid); S1=$(newid); S2=$(newid); S3=$(newid); U1=$(newid); U2=$(newid); U3=$(newid)
+SERVICE_TOKEN=$(mint service --private-key-file /keys/service_priv.pem)
+T1=$(mint user "$S1" --private-key-file /keys/user_priv.pem)
+T2=$(mint user "$S2" --private-key-file /keys/user_priv.pem)
+T3=$(mint user "$S3" --private-key-file /keys/user_priv.pem)
+
+curl -sS -X POST localhost:8001/motions/open \
+  -H "Authorization: Bearer $SERVICE_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"id\":\"$MOTION\",\"quorum_basis\":\"headcount\",\"quorum_threshold\":\"0.5\",
+      \"threshold\":\"0.5\",\"roster\":[
+      {\"user_id\":\"$S1\",\"unit_id\":\"$U1\",\"weight\":\"1\"},
+      {\"user_id\":\"$S2\",\"unit_id\":\"$U2\",\"weight\":\"2.5\"},
+      {\"user_id\":\"$S3\",\"unit_id\":\"$U3\",\"weight\":\"1\"}]}"; echo
+
+vote() { curl -sS -X POST "localhost:8001/motions/$MOTION/ballots" \
+  -H "Authorization: Bearer $1" -H "Content-Type: application/json" \
+  -d "{\"choice\":\"$2\",\"unit_id\":\"$3\"}"; echo; }
+vote "$T1" yes "$U1"; vote "$T2" yes "$U2"; vote "$T3" no "$U3"
+
+curl -sS -X POST "localhost:8001/motions/$MOTION/seal" -H "Authorization: Bearer $SERVICE_TOKEN"; echo
+TX=$(curl -sS "localhost:8001/motions/$MOTION/tally" -H "Authorization: Bearer $SERVICE_TOKEN" \
+  | jq -r .anchored_tx)
+echo "tx: $TX"
+
+for U in $U1 $U2 $U3; do
+  curl -sS "localhost:8001/motions/$MOTION/receipt/$U" -H "Authorization: Bearer $SERVICE_TOKEN"
+done | jq -s 'map(select(.leaf_index == 2)) | .[0]' > /tmp/receipt-2.json
+jq '{leaf_index, leaf_count, n: (.merkle_path | length), weight, tally_yes, tally_no}' /tmp/receipt-2.json
+
+jq --arg tx "$TX" '{receipt: ., anchored_tx: $tx, chain_id: 31337,
+  contract: "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+  writer: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"}' /tmp/receipt-2.json \
+  > /tmp/verify-receipt.json
+```
+
+The block prints `tx:` with 64 hex digits, then `leaf_index` 2, `leaf_count` 3
+and `n` 1. Open `https://localhost:8443/verify`, give it `/tmp/verify-receipt.json`,
+and the page shows "Counted".
+
+To refresh the unit test fixture, write the last `jq` to
+`tests/unit/fixtures/receipt-3-units.json` instead. The new file has a new
+digest, so also change `COMMITTED` in `tests/unit/receipt-chain.test.ts`.
 
 ---
 
@@ -180,5 +245,5 @@ cd core/frontend
 npm run check      # lint + typecheck
 ```
 
-For anything touching the stack, verify through `:81` rather than a host dev
+For anything touching the stack, verify through `:8443` rather than a host dev
 server — that is the path that was broken in #49 and the one CI exercises.

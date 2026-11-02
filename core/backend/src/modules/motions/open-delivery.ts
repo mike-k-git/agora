@@ -70,6 +70,9 @@ export function createOpenDeliveryService({
         summary.leaseLost += 1;
         continue;
       }
+      // Dispatch permission can wait on DB locks. Stop may have arrived while
+      // awaiting it; retain the durable attempt phase without starting HTTP.
+      if (stopped) break;
       let result: MotionOpenResult;
       if (snapshot === null) {
         result = { kind: "operator", errorCode: "missing_open_snapshot" };
