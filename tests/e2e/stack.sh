@@ -64,7 +64,7 @@ up() {
 
   log "prerequisites, as CI creates them"
   cp .env.example .env.dev
-  sh infra/keys/dev-keys.sh init
+  sh infra/keys/setup-env.sh init
   make certs
   make vault-init
   docker restart agora-e2e-vault-1 > /dev/null
@@ -78,24 +78,25 @@ up() {
     sleep 10
   done
 
+  # In dev, .env.dev is the source Vault is filled from (.env.example, "Signatures").
+  # The fixtures read DATABASE_URL and DEV_SUPERUSER_PASSWORD from core-seed-dev's
+  # Vault agent (with-secrets.sh); the access token secret is not in that
+  # template, so it is passed in from here.
   superuser_id=$(env_value SUPERUSER_BOOTSTRAP_ID)
-  superuser_password=$(env_value DEV_SUPERUSER_PASSWORD)
-  if [ -z "$superuser_id" ] || [ -z "$superuser_password" ]; then
-    fail "SUPERUSER_BOOTSTRAP_ID or DEV_SUPERUSER_PASSWORD is empty in $DIR/.env.dev"
+  secret=$(env_value CORE_ACCESS_TOKEN_SECRET)
+  if [ -z "$superuser_id" ] || [ -z "$secret" ]; then
+    fail "SUPERUSER_BOOTSTRAP_ID or CORE_ACCESS_TOKEN_SECRET is empty in $DIR/.env.dev"
   fi
-  secret=$(docker exec agora-e2e-core-backend-1 printenv CORE_ACCESS_TOKEN_SECRET) \
-    || fail "cannot read CORE_ACCESS_TOKEN_SECRET from core-backend"
-  [ -n "$secret" ] || fail "CORE_ACCESS_TOKEN_SECRET is empty in core-backend"
 
   log "start the fixtures container (Core's tools image, $ROOT/tests/e2e/fixtures mounted)"
   dc run -d --no-deps --name "$FIXTURES" \
     -v "$ROOT/tests/e2e/fixtures:/workspace/core/backend/e2e:ro" \
     -e CORE_ACCESS_TOKEN_SECRET="$secret" \
     core-seed-dev sleep infinity > /dev/null
-  docker exec "$FIXTURES" pnpm prisma:generate > "$BASE/fixtures.log" 2>&1 \
+  docker exec "$FIXTURES" sh /usr/local/bin/with-secrets.sh pnpm prisma:generate > "$BASE/fixtures.log" 2>&1 \
     || fail "prisma generate failed in the fixtures container; see $BASE/fixtures.log"
-  printf '{}' | docker exec -i "$FIXTURES" pnpm --silent exec tsx e2e/fixture.ts > /dev/null \
-    || fail "the fixtures container cannot reset Core's database; run: docker exec -i $FIXTURES pnpm exec tsx e2e/fixture.ts"
+  printf '{}' | docker exec -i "$FIXTURES" sh /usr/local/bin/with-secrets.sh pnpm --silent exec tsx e2e/fixture.ts > /dev/null \
+    || fail "the fixtures container cannot reset Core's database; run: printf '{}' | docker exec -i $FIXTURES sh /usr/local/bin/with-secrets.sh pnpm exec tsx e2e/fixture.ts"
 
   cat >> "$STATE" <<EOF
 E2E_BASE_URL=$URL

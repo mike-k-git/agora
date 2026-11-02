@@ -100,7 +100,12 @@ export const PASSWORD = "e2e-password-123";
 export function given(spec = {}) {
   const run = spawnSync(
     "docker",
-    ["exec", "-i", config.E2E_FIXTURES, "pnpm", "--silent", "exec", "tsx", "e2e/fixture.ts"],
+    [
+      "exec", "-i", config.E2E_FIXTURES,
+      // Loads DATABASE_URL and DEV_SUPERUSER_PASSWORD from the Vault agent's file
+      "sh", "/usr/local/bin/with-secrets.sh",
+      "pnpm", "--silent", "exec", "tsx", "e2e/fixture.ts",
+    ],
     { input: JSON.stringify(spec), encoding: "utf8", timeout: FIXTURE_TIMEOUT_MS },
   );
   if (run.status !== 0) {
