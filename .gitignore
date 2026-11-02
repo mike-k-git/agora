@@ -47,3 +47,6 @@ infra/anvil/out/
 infra/anvil/cache/
 infra/anvil/broadcast/
 soljson-*.js
+
+# End-to-end flow report (make test-e2e)
+tests/e2e/report.md
