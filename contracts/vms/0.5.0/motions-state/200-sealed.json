@@ -1,0 +1,20 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "200-sealed",
+  "state": "sealed",
+  "request": {
+    "method": "GET",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e",
+    "auth": "service"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "motion_id": "b032b3e2-5ed0-4875-9b39-4fea2fa5c86e",
+      "motion_status": "sealed",
+      "anchored_tx": { "$match": "^[0-9a-f]{64}$" },
+      "on_chain": null
+    }
+  },
+  "core": "success"
+}

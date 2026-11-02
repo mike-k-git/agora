@@ -1,0 +1,15 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "503-chain-unavailable",
+  "state": "roster_anchor_unreadable",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/seal",
+    "auth": "service"
+  },
+  "response": {
+    "status": 503,
+    "body": { "detail": "chain_unavailable" }
+  },
+  "core": "retry"
+}

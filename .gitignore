@@ -8,6 +8,9 @@
 *.pem
 infra/vault/unseal.key
 infra/vault/setup.done
+infra/vault/operator.pw
+infra/vault/run/
+infra/keys/prod/
 
 # Dependencies
 node_modules/
@@ -44,3 +47,6 @@ infra/anvil/out/
 infra/anvil/cache/
 infra/anvil/broadcast/
 soljson-*.js
+
+# End-to-end flow report (make test-e2e)
+tests/e2e/report.md

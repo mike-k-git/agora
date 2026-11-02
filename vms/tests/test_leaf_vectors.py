@@ -1,8 +1,11 @@
 import uuid
 from decimal import Decimal
 
+import pytest
+
 from app.merkle import (
     ballot_leaf,
+    canonical_decimal,
     commitment,
     inclusion_path,
     merkle_root,
@@ -11,7 +14,8 @@ from app.merkle import (
     roster_leaf,
 )
 from app.models import Choice, QuorumBasis
-from tests.vectors import VECTORS
+from tests.merkle_helpers import rebuild_policy_leaf, rebuild_roster_leaf
+from tests.vectors import VECTORS, VectorsPolicyLeaf, VectorsRosterLeaf
 
 
 def test_commitment_known_value():
@@ -166,3 +170,30 @@ def test_merkle_inclusion():
 
     got = inclusion_path(sorted_leaves2, index2)
     assert got == [bytes.fromhex(leaf) for leaf in rows[1]["path"]]
+
+
+@pytest.mark.parametrize(
+    "row",
+    VECTORS["roster_leaf"],
+    ids=[f"roster_leaf[{i}]" for i, _ in enumerate(VECTORS["roster_leaf"])],
+)
+def test_roster_helper_vectors(row: VectorsRosterLeaf):
+    got = rebuild_roster_leaf(
+        row["motion_id"], row["unit_id"], canonical_decimal(Decimal(row["weight"]))
+    )
+    assert got.hex() == row["expected_hex"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    VECTORS["policy_leaf"],
+    ids=[f"policy_leaf[{i}]" for i, _ in enumerate(VECTORS["policy_leaf"])],
+)
+def test_policy_helper_vectors(row: VectorsPolicyLeaf):
+    got = rebuild_policy_leaf(
+        row["motion_id"],
+        canonical_decimal(Decimal(row["threshold"])),
+        row["quorum_basis"],
+        canonical_decimal(Decimal(row["quorum_threshold"])),
+    )
+    assert got.hex() == row["expected_hex"]

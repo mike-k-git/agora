@@ -1,0 +1,15 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "500-roster-weights-disagree",
+  "state": "co_owner_weights_disagree",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/seal",
+    "auth": "service"
+  },
+  "response": {
+    "status": 500,
+    "body": { "detail": "roster_weights_disagree" }
+  },
+  "core": "operator"
+}

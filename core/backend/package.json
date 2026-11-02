@@ -15,14 +15,21 @@
     "prisma:format": "prisma format",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
+    "prisma:check-publication": "prisma generate && tsx prisma/publication-migration.ts --check",
     "start": "node dist/index.js",
     "recovery": "node dist/commands/outbox-recovery.js",
+    "seed:dev-superuser": "tsx src/commands/seed-dev-superuser.ts",
+    "seed:scenario": "tsx src/commands/seed-scenario.ts",
     "test": "tsx --test --test-concurrency=1 tests/api/*.test.ts",
     "test:db": "prisma generate && tsx --test --test-concurrency=1 tests/database/*.test.ts",
+    "test:db:publication": "prisma generate && tsx tests/publication-compatibility.ts",
+    "probe:publication": "prisma generate && tsx tests/performance/publication.ts",
     "test:erasure-integration": "prisma generate && tsx --test --test-concurrency=1 tests/integration/erasure.test.ts",
-    "typecheck": "prisma generate && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit"
+    "typecheck": "prisma generate && tsx prisma/publication-migration.ts --check && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit"
   },
   "dependencies": {
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
     "@fastify/swagger": "9.8.1",
     "@fastify/swagger-ui": "6.1.0",
     "@fastify/type-provider-zod": "1.0.0",
@@ -32,6 +39,7 @@
     "dotenv": "17.4.2",
     "fastify": "5.10.0",
     "jose": "6.2.6",
+    "nodemailer": "10.0.16",
     "openapi-types": "12.1.3",
     "pg": "8.22.0",
     "zod": "4.4.3"

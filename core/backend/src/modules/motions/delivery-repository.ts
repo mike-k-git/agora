@@ -62,12 +62,13 @@ export function createMotionDeliveryRepository(prisma: PrismaClient) {
       return outbox.withTransaction(async (tx) => {
         // Domain row before command row, consistent with publication/freeze and
         // cancellation enqueue. No transaction or lifecycle lock spans HTTP.
-        const motions = await tx.$queryRaw<Array<{ status: string | null }>>`
-          SELECT status::text AS status FROM motions WHERE id = ${claim.motionId}::uuid FOR UPDATE
+        const motions = await tx.$queryRaw<Array<{ status: string | null; closesAt: Date | null }>>`
+          SELECT status::text AS status, closes_at AS "closesAt" FROM motions WHERE id = ${claim.motionId}::uuid FOR UPDATE
         `;
         const motion = motions[0];
-        const commands = await tx.$queryRaw<Array<{ motionId: string; type: string; txHash: string | null }>>`
-          SELECT motion_id AS "motionId", type::text AS type, provider_tx_hash AS "txHash"
+        const commands = await tx.$queryRaw<Array<{ motionId: string; type: string; txHash: string | null; confirmedAt: Date | null; legacy: boolean }>>`
+          SELECT motion_id AS "motionId", type::text AS type, provider_tx_hash AS "txHash", first_confirmed_at AS "confirmedAt",
+            EXISTS (SELECT 1 FROM delivery_attempts WHERE motion_command_id = motion_commands.id AND legacy) AS legacy
           FROM motion_commands WHERE id = ${claim.commandId}::uuid FOR UPDATE
         `;
         const command = commands[0];
@@ -83,7 +84,9 @@ export function createMotionDeliveryRepository(prisma: PrismaClient) {
             kind = "blocked"; errorCode = "invalid_open_response";
           } else if (command.txHash !== null && command.txHash !== result.txHash) {
             kind = "blocked"; errorCode = "open_receipt_conflict";
-          } else if (motion.status === null || ["DRAFT", "IN_PROGRESS"].includes(motion.status)) {
+          } else if (command.confirmedAt === null && (command.txHash !== null || command.legacy)) {
+            kind = "blocked"; errorCode = "unknown_open_confirmation";
+          } else if (motion.status === null || motion.closesAt === null || ["DRAFT", "IN_PROGRESS"].includes(motion.status)) {
             kind = "blocked"; errorCode = "invalid_open_motion_state";
           } else {
             kind = "delivered";
@@ -104,16 +107,26 @@ export function createMotionDeliveryRepository(prisma: PrismaClient) {
 
         const applied = await outbox.finishInTransaction(
           tx, claim.commandId, claim.leaseToken, outcome, retrySeconds,
-          () => withMotionStatusActor(tx, null, async () => {
+          (acceptedAt) => withMotionStatusActor(tx, null, async () => {
             if (kind === "delivered" && result.kind === "success") {
-              await tx.motionCommand.update({ where: { id: claim.commandId }, data: { providerTxHash: result.txHash } });
+              // SQL retains microsecond precision. The sample comes from the
+              // accepted lease update after all completion locks, not HTTP time.
+              await tx.$executeRaw`
+                UPDATE motion_commands SET provider_tx_hash = ${result.txHash},
+                  first_confirmed_at = COALESCE(first_confirmed_at, ${acceptedAt}::timestamptz),
+                  first_confirmation_timely = COALESCE(first_confirmation_timely,
+                    open_confirmation_is_timely(${acceptedAt}::timestamptz, (SELECT closes_at FROM motions WHERE id = ${claim.motionId}::uuid)))
+                WHERE id = ${claim.commandId}::uuid
+              `;
               // A durable CANCEL command is the intent marker, even before its
               // delivery. The motion lock serializes enqueue with this check.
               await tx.$executeRaw`
                 UPDATE motions SET status = 'OPEN', updated_at = clock_timestamp()
                 WHERE id = ${claim.motionId}::uuid AND status = 'PUBLISHED'
+                  AND EXISTS (SELECT 1 FROM motion_commands WHERE id = ${claim.commandId}::uuid AND first_confirmation_timely)
                   AND NOT EXISTS (SELECT 1 FROM motion_commands
                     WHERE motion_id = ${claim.motionId}::uuid AND type = 'cancel')
+                  AND NOT EXISTS (SELECT 1 FROM motion_cancellation_requests WHERE motion_id = ${claim.motionId}::uuid)
               `;
             } else if (kind === "cancelled") {
               // Preserve the Core-owned reason, actor and cancellation time;

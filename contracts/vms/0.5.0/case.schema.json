@@ -6,7 +6,10 @@
         "none",
         "service-unknown-key",
         "erasure",
-        "erasure-unknown-key"
+        "erasure-unknown-key",
+        "user",
+        "user-unknown-key",
+        "user-not-on-roster"
       ],
       "title": "Auth",
       "type": "string"
@@ -19,7 +22,9 @@
         "conflict",
         "cancelled",
         "operator",
-        "rejected"
+        "rejected",
+        "reconcile",
+        "fresh-token"
       ],
       "title": "CoreClass",
       "type": "string"
@@ -31,7 +36,9 @@
         "method": {
           "enum": [
             "POST",
-            "PUT"
+            "PUT",
+            "DELETE",
+            "GET"
           ],
           "title": "Method",
           "type": "string"

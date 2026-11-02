@@ -1,0 +1,15 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "409-proof-row-mismatch",
+  "state": "decision_row_with_another_digest",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/seal",
+    "auth": "service"
+  },
+  "response": {
+    "status": 409,
+    "body": { "detail": "motion already has a proof row with a different commitment" }
+  },
+  "core": "operator"
+}

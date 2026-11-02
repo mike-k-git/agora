@@ -1,5 +1,49 @@
 # Core startup/shutdown log sanitization — #171
 
+## Current-main reconciliation — 2 November 2026
+
+#239 is landed on main `c84b7a7`. This revision merges main `c772feb` into #259 and reconciles its old explicit
+entrypoint harness. The preceding published head was `463fc64`. [Eduardo's review](https://github.com/mike-k-git/agora/pull/259#pullrequestreview-5740343079)
+is COMMENTED and asks to approve the actual reconciled head after publication.
+It is not a formal approval transferred from the parent.
+
+The main-relative production change remains one existing helper import and the
+metadata argument at all six error outputs. No message, severity, exit status,
+shutdown order, duplicate-signal handling or mail/service registration changes.
+Main's existing "Mail service configured" info record is retained.
+
+The original test harness reproduces 42/42 failures against current main because
+`./modules/mail/setup` is missing. The corrected harness explicitly models that
+constructor, checks its borrowed app logger and synthetic host/port, and adds
+five mail-setup failure scenarios. A throw before mail construction completes
+uses the existing outer initialization catch. Healthy output now checks the
+mail-configuration and shutdown records, matching main rather than dropping a
+legitimate log to satisfy the old assertion. Unknown imports still fail loudly.
+
+Validation on Node 24.18.0 / pnpm 10.14.0: **47 focused lifecycle cases and 661
+full API cases pass**, zero failures/skips/cancellations; typecheck and build
+pass. Thirteen disposable controls are caught: raw errors at all six sites, both
+shutdown-order reversals, removed duplicate-signal guard, removed startup/outer/
+refresh-stop exit status and missing failed-start disconnect. Source is restored
+after every control. The harness uses VM signals and real Fastify/Pino/console
+formatting; no DB/socket/SMTP, real process signal, worker timer, ELK, browser,
+hosted CI or deployment acceptance is claimed by these tests.
+
+Known pending compositions also add entrypoint imports: #279's erasure-notice
+constructor and the locally tested metadata/publication service factory. Source
+merge probes are conflict-free, but each still fails these 47 log cases until
+its constructor is named in the strict harness. Separate companion deltas were
+proved with 47/47 VM checks; they belong with those composition changes, not an
+unrestricted dependency fallback in this current-main correction.
+
+The wider #171 source-plus-narrow-pipeline policy has recorded 22 October owner
+decisions; pipeline implementation/real-data ingestion gates remain separate.
+Anvil quiet and event.original removal are already on main. This source-side
+fix does not establish pipeline redaction or authorize real personal data.
+
+<details>
+<summary>Historical branch baseline and original 42/266 verification</summary>
+
 Follow-up to [Eduardo's #239 review](https://github.com/mike-k-git/agora/pull/239#pullrequestreview-5613691448).
 Based on the unchanged approved worker-log head `7ccb7e1`; this branch does not
 replace that approval or silently alter the reviewed #253 stack.
@@ -39,3 +83,5 @@ This is source-side Core
 protection, not ELK/pipeline redaction acceptance. The #171 infra work, source
 responsibility and real-personal-data ingestion/retention gates remain unchanged.
 No push, merge, deployment or voting activation is authorized.
+
+</details>

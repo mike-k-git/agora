@@ -10,13 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Decision, Outcome, QuorumBasis
 from tests.auth_helpers import bearer, service_token, user_token
-from tests.merkle_helpers import fold_path, rebuild_leaf
 from tests.payloads import (
     MotionPayload,
     ReceiptResponseBody,
     RosterResponseBody,
     TallyResponseBody,
 )
+from verifier import fold_path, rebuild_leaf
 
 
 @pytest.mark.usefixtures("chain")
@@ -178,6 +178,7 @@ async def test_lifecycle(client: AsyncClient, db_session: AsyncSession):
         "tally_no",
         "quorum_met",
         "sealed_root",
+        "leaf_count",
         "anchored_tx",
         "sealed_at",
         "signed_decision",

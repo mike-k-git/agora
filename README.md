@@ -84,6 +84,8 @@ All 13 checks should pass. If anything fails, see Troubleshooting below.
 ```bash
 make dev          # start everything (attached, shows logs)
 make dev-detach   # start everything (background)
+make seed         # add demo buildings and an account per role (password 12345678)
+make seed-reset   # empty Core's dev database, then seed again
 make migrate-core # reapply pending Core Prisma migrations
 make migrate-vms  # reapply pending VMS Alembic migrations
 make down         # stop without removing containers
@@ -118,10 +120,31 @@ through `docker compose exec vault`.
 ### Dev
 
 Run `make vault-init` once for each new volume. The target initializes Vault,
-writes the unseal key to `infra/vault/unseal.key` and creates an AppRole for
-each service. It writes the key immediately after `vault operator init`. It
-writes the marker `infra/vault/setup.done` after it creates the AppRoles. On
-an initialized Vault with both files, the target does not change anything.
+writes the unseal key to `infra/vault/unseal.key`, creates an AppRole for
+each service and the operator login, whose password it writes to
+`infra/vault/operator.pw`. It writes the key immediately after `vault operator
+init`. It writes the marker `infra/vault/setup.done` after it creates the
+AppRoles. On an initialized Vault with all three files, the target does not
+change anything.
+
+A dev Vault set up before the operator login existed has no
+`infra/vault/operator.pw`; `make dev` then stops and says so. Run
+`make vault-reset`, then `make vault-init`, once. The dev Vault holds nothing
+that `make dev` does not write again.
+
+A dev setup from before the Core database logins has no
+`CORE_TEST_DB_PASSWORD` in `.env.dev` and no AppRole for `core-seed-dev`,
+`core-test-db` or `core-db-test` in its Vault; `make dev` then stops, first
+with "CORE_TEST_DB_PASSWORD is empty or missing in .env.dev", then, after
+`make init`, with "Could not read the role_id of core-seed-dev". Run
+`make init` (it adds `CORE_TEST_DB_PASSWORD` and keeps every value already
+set), `make vault-reset` and `make vault-init`, once. The databases keep their data:
+their passwords come from `.env.dev` again.
+
+A dev Vault from before the token secrets and the wallet key moved to Vault
+has no AppRole for `anvil-deployer`; `make dev` then stops with "Could not
+read the role_id of anvil-deployer". Run `make vault-reset` and
+`make vault-init`, once; every value comes from `.env.dev` again.
 
 The key file lies beside the Vault data, on the same disk. A key beside the
 data is acceptable only in dev. The `vault-unseal` service reads the key file
@@ -134,22 +157,157 @@ container uses that volume, the target stops and keeps the key.
 
 ### Prod
 
-`make vault-init-prod` prints the unseal key once. Store the key outside this
-machine before you continue.
+`make vault-init-prod` prints the unseal key and the operator password once.
+Store both outside this machine before you continue.
 
 Run `make vault-init-prod` once for each new volume, on the machine that runs
-the stack. The target does not write the key to a file. The target then asks
-for the key. That prompt shows that the operator stored the key. `make prod`
-asks for the key on every start. `make vault-unseal-prod` asks for the key
-again after a Vault restart.
+the stack. The target writes neither to a file. The target then asks for the
+key. That prompt shows that the operator stored the key. It then generates the
+services' secrets inside Vault: they are never in `.env.prod`. `make prod`
+asks for the key, then for the operator password, on every start.
+`make vault-unseal-prod` asks for the key again after a Vault restart.
+
+Two values cannot be generated: the anchor wallet key, and `SMTP_PASSWORD`
+when `SMTP_USER` is set in `.env.prod`. While Vault has no value for them,
+`make vault-init-prod` and `make prod` ask for both at once: paste
+`NAME=value` lines (hidden), then an empty line, for example
+
+```text
+ANCHOR_WALLET_PRIVATE_KEY=0x<64 hex digits>
+SMTP_PASSWORD=<the SMTP server's password>
+```
+
+A name that is not asked stops it, and nothing is stored. Without a terminal
+(CI) the variables of the same names are read instead. Once stored, they are
+not asked again. Their lines in `.env.prod`, and those of the other secrets,
+are not used; `make prod` says so.
+
+The three signing key pairs are generated inside Vault too. Their public
+halves, which VMS reads, are written to `infra/keys/prod/` (git-ignored; dev
+uses `infra/keys/`). On every start each file is checked against its private
+key in Vault. A missing file is written again from Vault. A file that does not
+match stops the start, and nothing is changed. A file left from a Vault that
+is gone (new or reset Vault) also stops it: the lost private key cannot be
+rebuilt, so move the folder aside (`mv infra/keys/prod infra/keys/prod.old`)
+and run `make prod` again: it makes new pairs, and writes the public file of
+any key Vault still has from Vault.
+
+#### Rotating a value
+
+`make vault-rotate-prod NAME=<variable>` replaces one value in Vault and
+recreates the containers that read it:
+
+| NAME | New value | Restarted |
+|---|---|---|
+| `JWT_SECRET` | generated; every frontend session ends | core-frontend |
+| `CORE_ACCESS_TOKEN_SECRET` | generated; every access token ends | core-backend |
+| `SMTP_PASSWORD` | asked, as above | core-backend |
+| `VMS_USER_PRIVATE_KEY_BASE64`, `VMS_SERVICE_PRIVATE_KEY_BASE64`, `VMS_ERASURE_PRIVATE_KEY_BASE64` | a new pair; the public file is replaced | core-backend, vms |
+
+It refuses two kinds of value. `ANCHOR_WALLET_PRIVATE_KEY`: the anchor
+contract accepts writes only from the wallet that deployed it
+(`infra/anvil/src/Anchors.sol`), so a new key needs a new contract first
+(new `ANCHOR_CONTRACT_ADDRESS` and `ANCHOR_DEPLOY_BLOCK` in `.env.prod`), then
+the new key in Vault. The database passwords: the database must be changed at
+the same time (`ALTER USER ... PASSWORD`), or every login fails. Neither is
+automated.
+
+Prod keeps its data in volumes of its own: `vault-prod-data`,
+`core-db-prod-data`, `vms-db-prod-data` and `es-prod-data`. Nothing written
+while the dev stack runs reaches prod, on the same machine too, and prod's
+generated passwords always meet a database created with them.
+
+A prod Vault set up before the Core database logins existed stops `make prod`
+with "Could not read the role_id of core-seed-dev". Its generated passwords
+belong to the prod databases, so the Vault and those databases go together.
+This deletes the prod data:
+
+```bash
+docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod down
+docker volume rm agora_vault-prod-data agora_core-db-prod-data agora_vms-db-prod-data
+make vault-init-prod   # prints the new unseal key and operator password once
+make prod
+```
 
 ### The root token
 
-`setup.sh` revokes the root token after it creates the AppRoles. The operator
-needs a new root token to change a policy or a role. Do not remove the volume
-to get one, because that also removes every secret. Create the token with
-`vault operator generate-root` and the unseal key. Keep the unseal key for this
-step.
+`setup.sh` revokes the root token after it creates the AppRoles and the
+operator login. The operator login writes secrets and issues logins; it cannot
+change a policy, a role or the audit log. Changing those needs a new root
+token. Vault 2.1.1 refuses `vault operator generate-root` by default (403,
+even with the unseal key); it accepts it only with
+`enable_unauthenticated_access = ["generate-root"]` in `infra/vault/config.hcl`,
+which this repository does not set. Without it, a policy change means a new
+Vault: `make vault-reset` and `make vault-init` in dev. In prod that also
+loses the generated database passwords, so plan it with the volume of the
+databases.
+
+### Secrets delivered by Vault
+
+Vault delivers every secret, and no Compose file holds one:
+
+- the database passwords: VMS's to `vms-db`, `vms-migrate` and `vms`; Core's
+  to `core-db`, `core-migrate`, `core-backend`, and in dev to `core-seed-dev`
+  and to the database of `make test-core-db` (`core-test-db`, `core-db-test`).
+  The agents build the database URLs;
+- to `core-backend`: `CORE_ACCESS_TOKEN_SECRET`, the three signing keys
+  (`VMS_*_PRIVATE_KEY_BASE64`) and `SMTP_PASSWORD`;
+- to `core-frontend`: `JWT_SECRET`;
+- to `vms`, and in dev to `anvil-deployer`: `ANCHOR_WALLET_PRIVATE_KEY`;
+- in dev to `core-seed-dev`: `DEV_SUPERUSER_PASSWORD`.
+
+On every start (`make dev`, `make dev-detach`, `make dev-vms`, `make prod`,
+`make prod-vms`, `make migrate-vms`, `make migrate-check-vms`,
+`make migrate-core`, `make test-core-db`):
+
+1. The images are built.
+2. `infra/vault/operator.sh` logs in as the operator and writes the secrets
+   to `secret/<service>/db` (database passwords) and `secret/<service>/app`
+   (the others). Dev takes them from `.env.dev` (`make init` generates the
+   passwords and keys). Prod generates them inside Vault, or asks for the two
+   it cannot generate (see Prod). A database password already in Vault is
+   never changed; a different one stops the start with an error. In dev the
+   other values follow `.env.dev`; in prod a value in Vault is kept.
+3. It issues each service's agent a role_id and a fresh secret_id under
+   `infra/vault/run/<service>/` (git-ignored, owner-only). A secret_id logs
+   in once, within 10 minutes.
+4. The agent `<service>-vault` logs in with that service's own AppRole and
+   renders `/run/vault/env` into a tmpfs volume that only it and its service
+   mount. Its policy reads `secret/<service>/*` and nothing else.
+5. The agents and their services are recreated, so each one renders and
+   reads the current template and values (`make dev` recreates everything).
+6. The service starts through `infra/vault/with-secrets.sh`, which loads that
+   file. The values are in no Compose file and in no `docker inspect` output.
+   The file belongs to the user of the service's image: uid 100 for
+   `core-backend` (pinned in `core/backend/Dockerfile.prod`), uid 1001 for
+   `core-frontend` (`core/frontend/Dockerfile.prod`), uid 1000 for
+   `anvil-deployer` (the Foundry image).
+
+A command started with `docker compose exec` skips the wrapper and has none
+of the service's secrets: put `sh /usr/local/bin/with-secrets.sh` in front of
+it, as `make test-core`, `make shell-core` and `make superuser-create` do.
+
+A crashed agent cannot log in again with its spent secret_id: run the same
+`make` target again. A service that restarts while its agent runs reads the
+file again.
+
+To see it: after `make dev-detach`,
+
+```bash
+# no password or database URL in the configuration of vms
+docker inspect agora-vms-1 --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -c -E 'PASSWORD|DATABASE_URL'
+# 0
+docker logs agora-vms-vault-1 2>&1 | grep rendered
+# ... (runner) rendered "/vault/agent/env.ctmpl" => "/run/vault/env"
+docker logs agora-vault-1 2>&1 | grep '"path":"secret/data/vms/db"' | grep '"type":"response"' \
+  | grep -m1 '"display_name":"approle"' | jq -c '{policies: .auth.policies, values: .response.data.data}'
+# {"policies":["default","vms"],"values":{"app_password":"hmac-sha256:...", ...}}
+# the agent's read, logged in as vms; Vault logs each value as a hash only
+make test-vault
+# RESULT: all passed
+```
+
+In Kibana the same audit lines are under the container `agora-vault-1`.
 
 ---
 
@@ -167,7 +325,7 @@ step.
 | Core DB | localhost:5434 | PostgreSQL (Core) |
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
 | Blockchain | localhost:8545 | Local Anvil node (dev only) |
-| Vault | not published | Secret store, with one AppRole for each service |
+| Vault | not published | Secret store, with one AppRole for each service; delivers every secret (database passwords, token and signing keys, SMTP password, wallet key) |
 
 Every dev port binds to `127.0.0.1`.
 
@@ -196,8 +354,8 @@ broad service capability.
 
 `CORE_ACCESS_TOKEN_SECRET` must be base64 that decodes to at least 32 random
 bytes; weak and placeholder values fail startup. The value in `.env.example`
-is development-only; generate a distinct production value with
-`openssl rand -base64 32`. This secret belongs only to Core and must not reuse
+is development-only; prod generates its own inside Vault (`make prod`).
+This secret belongs only to Core and must not reuse
 the frontend `JWT_SECRET` or any VMS key.
 
 ---
@@ -293,6 +451,10 @@ runs its leak check as check 8.
 The `methods` mode of the script sends PATCH, PUT and DELETE through the WAF
 and checks that the WAF rejects PROPFIND. `make test-smoke` runs it as
 check 13, and `make test-smoke-prod` runs it as check 9.
+
+**A `429 Too Many Requests` on login or register**
+
+nginx limits Server Action calls (POSTs with a `Next-Action` header, such as login and register) per client IP, twice. First, all actions of one IP share one budget (the `actions` zone): 31 calls at once pass, then one more every second. Second, each action has its own budget per IP (the `auth` zone): 10 calls at once pass, then one more every 6 seconds. The shared budget is checked first, so a flood of made-up action ids is refused before it can push the login count out of the `auth` zone. A refused call shows "The request didn't go through…". The limit follows the action, not the path, because Next runs an action on whatever path it is posted to. Pages, assets and POSTs without that header are never limited, and the dev-only `/api/core/` routes are not limited either. Locally every client shares one IP (Docker's gateway), so a test that logs in more than 10 times in a row, or makes more than 31 action calls in a burst across all browsers, hits the limit: reuse one session or wait a minute. Refusals appear as `429` lines in `make logs-nginx`. The rules are the `actions` and `auth` zones in `infra/nginx/nginx.conf` and `nginx.prod.conf`. `infra/nginx/rate-limit-smoke.sh` proves it: `make test-rate-limit` runs it on dev (also the last step of `make test`), and `make test-smoke-prod` runs it as its last check (10). It uses up the limit for a minute, so it is not part of `make test-smoke`, which CI runs more than once.
 
 **Core migration reports that the database is not empty (`P3005`)**
 

@@ -86,6 +86,7 @@ export function createRecoveryRepository(prisma: PrismaClient): RecoveryReposito
       // Request-before-job order serializes duplicate request IDs even when they
       // name different jobs. Workers never acquire this request lock.
       await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${`core.delivery-recovery:${request.requestId}`}::text, 0::bigint))`;
+      if (await tx.motionCancellationRequest.findUnique({ where: { id: request.requestId } })) throw new RecoveryRefusedError("request_conflict");
       const previous = await tx.deliveryRecoveryRequest.findUnique({ where: { id: request.requestId } });
       if (previous) {
         if (previous.motionCommandId !== (request.kind === "open" ? request.jobId : null)

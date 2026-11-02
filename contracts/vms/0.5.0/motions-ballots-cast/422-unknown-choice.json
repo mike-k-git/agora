@@ -1,0 +1,26 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "422-unknown-choice",
+  "state": "opened",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/ballots",
+    "auth": "user",
+    "body": { "$ref": "request.json", "choice": "abstain" }
+  },
+  "response": {
+    "status": 422,
+    "body": {
+      "detail": [
+        {
+          "type": "enum",
+          "loc": ["body", "choice"],
+          "msg": "Input should be 'yes' or 'no'",
+          "input": "abstain",
+          "ctx": { "expected": "'yes' or 'no'" }
+        }
+      ]
+    }
+  },
+  "core": "operator"
+}

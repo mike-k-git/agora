@@ -1,0 +1,15 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "503-insufficient-funds",
+  "state": "opened_with_a_drained_wallet",
+  "request": {
+    "method": "POST",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/seal",
+    "auth": "service"
+  },
+  "response": {
+    "status": 503,
+    "body": { "detail": "anchor wallet has insufficient funds, motion is in 'sealing'" }
+  },
+  "core": "retry"
+}

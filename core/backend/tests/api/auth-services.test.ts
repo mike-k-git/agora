@@ -65,6 +65,7 @@ test("environment requires a strong base64 Core access-token secret", () => {
     NODE_ENV: "production",
     DATABASE_URL: "postgresql://localhost/agora",
     CORE_ACCESS_TOKEN_SECRET: strongPrintableSecret.toString("base64"),
+    PUBLIC_APP_ORIGIN: "https://agora.example",
   });
   assert.deepEqual(
     productionEnvironment.CORE_ACCESS_TOKEN_SECRET,
@@ -110,6 +111,7 @@ test("environment accepts a generated Core access-token secret", () => {
     NODE_ENV: "production",
     DATABASE_URL: "postgresql://localhost/agora",
     CORE_ACCESS_TOKEN_SECRET: generatedSecret.toString("base64"),
+    PUBLIC_APP_ORIGIN: "https://agora.example",
   });
 
   assert.deepEqual(environment.CORE_ACCESS_TOKEN_SECRET, generatedSecret);

@@ -3,7 +3,7 @@ import logging
 import secrets
 import uuid
 from collections.abc import AsyncIterator
-from typing import NoReturn, cast, final
+from typing import NoReturn, cast
 
 import pytest
 import pytest_asyncio
@@ -23,7 +23,7 @@ from app.deps import get_contract
 from app.main import app
 from app.models import Decision, Motion, MotionStatus, QuorumBasis, RosterCommitment
 from tests.auth_helpers import bearer, service_token
-from tests.conftest import commit_stub
+from tests.conftest import DeadContract, commit_stub
 from tests.payloads import MotionPayload
 
 
@@ -35,21 +35,6 @@ class _SpyContract:
     def functions(self) -> NoReturn:
         self.touched = True
         raise AssertionError("chain touched on a sealed motion")
-
-
-class _DeadCall:
-    async def call(self) -> NoReturn:
-        raise ConnectionError("rpc down")
-
-
-class _DeadFunction:
-    def commitments(self, _subject_id: bytes, _kind: int) -> _DeadCall:
-        return _DeadCall()
-
-
-@final
-class _DeadContract:
-    functions = _DeadFunction()
 
 
 def _payload(motion_id: uuid.UUID) -> MotionPayload:
@@ -338,6 +323,14 @@ async def test_sealing_motion_with_nothing_on_chain(
     assert r3.json()["anchored_tx"] is None
     assert r3.json()["on_chain"] is False
 
+    app.dependency_overrides[get_contract] = DeadContract
+
+    r4 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))
+    assert r4.status_code == 200
+    assert r4.json()["motion_status"] == MotionStatus.sealing
+    assert r4.json()["anchored_tx"] is None
+    assert r4.json()["on_chain"] is None
+
 
 @pytest.mark.usefixtures("chain")
 async def test_rpc_raises_during_anchoring(
@@ -357,7 +350,7 @@ async def test_rpc_raises_during_anchoring(
     )
     assert r1.status_code == 503
 
-    app.dependency_overrides[get_contract] = _DeadContract
+    app.dependency_overrides[get_contract] = DeadContract
 
     r2 = await client.get(f"/motions/{motion_id!s}", headers=bearer(service_token()))
     assert r2.status_code == 200
@@ -451,3 +444,289 @@ async def test_anchor_insufficient_funds(
 
     motion = await db_session.get(Motion, motion_id, populate_existing=True)
     assert motion and motion.motion_status == MotionStatus.anchoring
+
+
+async def _wait_like_fuji(
+    monkeypatch: pytest.MonkeyPatch, chain: AsyncWeb3[AsyncHTTPProvider]
+):
+    _ = await chain.provider.make_request(RPCEndpoint("anvil_mine"), [64])
+    monkeypatch.setattr(real_chain, "CHAINS_WITHOUT_FINALITY", set[int]())
+    monkeypatch.setattr(real_chain, "FINALITY_TIMEOUT_SECONDS", 2)
+    monkeypatch.setattr(real_chain, "FINALITY_POLL_SECONDS", 0.1)
+
+
+async def _mine_past_finality(chain: AsyncWeb3[AsyncHTTPProvider]):
+    _ = await chain.provider.make_request(RPCEndpoint("anvil_mine"), [64])
+
+
+async def test_open_waits_for_the_finalized_anchor(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    await _wait_like_fuji(monkeypatch, chain)
+
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r1.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+
+    state = await client.get(f"/motions/{motion_id}", headers=bearer(service_token()))
+    assert state.status_code == status.HTTP_200_OK
+    assert state.json()["motion_status"] == MotionStatus.anchoring
+    assert state.json()["anchored_tx"] is None
+    assert state.json()["on_chain"] is True
+
+    roster_commitment = await db_session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    assert roster_commitment is None
+
+    await _mine_past_finality(chain)
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r2.status_code == status.HTTP_200_OK
+
+    roster_commitment = await db_session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    assert (
+        roster_commitment is not None
+        and roster_commitment.anchored_tx == r2.json()["tx_hash"]
+    )
+
+    state = await client.get(f"/motions/{motion_id}", headers=bearer(service_token()))
+    assert state.status_code == status.HTTP_200_OK
+    assert state.json()["motion_status"] == MotionStatus.open
+    assert state.json()["anchored_tx"] == r2.json()["tx_hash"]
+
+
+async def test_seal_waits_for_the_finalized_anchor(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+    opened = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert opened.status_code == status.HTTP_200_OK
+
+    await _wait_like_fuji(monkeypatch, chain)
+
+    r1 = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert r1.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r1.json()["detail"] == "anchoring did not complete, motion is in 'sealing'"
+
+    state = await client.get(f"/motions/{motion_id}", headers=bearer(service_token()))
+    assert state.status_code == status.HTTP_200_OK
+    assert state.json()["motion_status"] == MotionStatus.sealing
+    assert state.json()["anchored_tx"] is None
+    assert state.json()["on_chain"] is True
+
+    decision = await db_session.scalar(
+        select(Decision).where(Decision.motion_id == motion_id)
+    )
+    assert decision is None
+
+    await _mine_past_finality(chain)
+
+    r2 = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert r2.status_code == status.HTTP_200_OK
+
+    decision = await db_session.scalar(
+        select(Decision).where(Decision.motion_id == motion_id)
+    )
+    assert decision is not None and decision.anchored_tx == r2.json()["tx_hash"]
+
+    state = await client.get(f"/motions/{motion_id}", headers=bearer(service_token()))
+    assert state.status_code == status.HTTP_200_OK
+    assert state.json()["motion_status"] == MotionStatus.sealed
+    assert state.json()["anchored_tx"] == r2.json()["tx_hash"]
+
+
+async def test_adoption_waits_for_the_finalized_anchor(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    real_commit: real_chain.Commit = real_chain.commit
+
+    @commit_stub
+    async def anchor_then_die(
+        w3: AsyncWeb3[AsyncHTTPProvider],
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: real_chain.Kind,
+        value: bytes,
+        private_key: str,
+        chain_id: int,
+        *,
+        nonce_lock: asyncio.Lock,
+    ) -> NoReturn:
+        _ = await real_commit(
+            w3,
+            contract,
+            motion_id,
+            kind,
+            value,
+            private_key,
+            chain_id,
+            nonce_lock=nonce_lock,
+        )
+        raise RuntimeError("receipt lost")
+
+    monkeypatch.setattr(real_chain, "commit", anchor_then_die)
+
+    await _wait_like_fuji(monkeypatch, chain)
+
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r1.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+
+    roster_commitment = await db_session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    assert roster_commitment is None
+
+    await _mine_past_finality(chain)
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r2.status_code == status.HTTP_200_OK
+
+
+async def test_the_missing_log_names_the_deploy_block(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == 200
+
+    tip = await chain.eth.get_block_number()
+    _ = await chain.provider.make_request(RPCEndpoint("anvil_mine"), [1])
+
+    _ = await db_session.execute(
+        delete(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    await db_session.commit()
+
+    monkeypatch.setattr(settings, "anchor_deploy_block", tip + 1)
+
+    r2 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r2.status_code == 500
+    assert (
+        r2.json()["detail"]
+        == "local commitment matches on-chain commitment but no Committed log found"
+    )
+    assert f"motion {motion_id}, ANCHOR_DEPLOY_BLOCK: {tip + 1}" in caplog.text
+
+
+def _kill_the_finality_read(monkeypatch: pytest.MonkeyPatch):
+    real_wait = real_chain.wait_until_final
+
+    async def wait_on_a_dead_node(
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        kind: real_chain.Kind,
+        commitment: bytes,
+    ) -> bool:
+        _ = contract
+        return await real_wait(
+            cast(AsyncContract, cast(object, DeadContract())),
+            motion_id,
+            kind,
+            commitment,
+        )
+
+    monkeypatch.setattr(real_chain, "wait_until_final", wait_on_a_dead_node)
+
+
+async def test_open_a_failed_finality_read_returns_503(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    await _wait_like_fuji(monkeypatch, chain)
+    _kill_the_finality_read(monkeypatch)
+
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r1.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert "not final after" not in caplog.text
+    assert (
+        f"anchoring did not complete, motion {motion_id} is in 'anchoring'"
+        in caplog.text
+    )
+
+    roster_commitment = await db_session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    assert roster_commitment is None
+
+
+async def test_seal_a_failed_finality_read_returns_503(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    motion_id = uuid.uuid4()
+    payload = _payload(motion_id)
+    r1 = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r1.status_code == status.HTTP_200_OK
+
+    await _wait_like_fuji(monkeypatch, chain)
+    _kill_the_finality_read(monkeypatch)
+
+    r2 = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert r2.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r2.json()["detail"] == "chain_unavailable"
+    assert "not final after" not in caplog.text
+    assert (
+        f"anchoring did not complete, motion {motion_id} is in 'sealing'" in caplog.text
+    )
+
+    decision = await db_session.scalar(
+        select(Decision).where(Decision.motion_id == motion_id)
+    )
+    assert decision is None

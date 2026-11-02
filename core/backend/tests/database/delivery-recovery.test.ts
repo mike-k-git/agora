@@ -15,19 +15,16 @@ import { createRecoveryService, RecoveryRefusedError, type RecoveryRequest } fro
 import { runRecoveryCli } from "../../src/modules/delivery/recovery-cli";
 import { createMotionDeliveryRepository } from "../../src/modules/motions/delivery-repository";
 import { createMotionsRepository } from "../../src/modules/motions/repository";
+import { createPublicationTestDatabase, publicationDatabaseUrl, publishFixtureMotion } from "../helpers/publication-database";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !decodeURIComponent(new URL(url).pathname.slice(1)).endsWith("_test")) throw new Error("Recovery tests require TEST_DATABASE_URL ending in _test");
-const databaseUrl = url;
 const actor = { uid: 1000, gid: 1000 };
 const initialTime = new Date("2026-08-01T12:00:00.000Z");
 type Kind = "open" | "erasure";
 interface Fixture { database: DatabaseClient; motionId: string; commandId: string; eventId: string }
-async function fixture(callback: (input: Fixture) => Promise<void>, sameIds = false) {
-  const database = createDatabaseClient(databaseUrl);
-  const journalInstalled = (await database.prisma.$queryRaw<Array<{ journalInstalled: boolean }>>`
-    SELECT to_regclass('motion_status_transitions') IS NOT NULL AS "journalInstalled"
-  `)[0]?.journalInstalled === true;
+async function fixture(callback: (input: Fixture) => Promise<void>, sameIds = false, shared?: DatabaseClient) {
+  const database = shared ?? await createPublicationTestDatabase();
   const userId = randomUUID(), organizationId = randomUUID(), unitId = randomUUID(), motionId = randomUUID();
   let eventId: string = randomUUID();
   try {
@@ -35,38 +32,14 @@ async function fixture(callback: (input: Fixture) => Promise<void>, sameIds = fa
     await database.prisma.organization.create({ data: { id: organizationId, name: "Recovery fixture" } });
     await database.prisma.unit.create({ data: { id: unitId, organizationId, number: "R1" } });
     await database.prisma.membership.create({ data: { id: randomUUID(), userId, organizationId, unitId, type: "OWNER" } });
-    await database.prisma.motion.create({ data: { id: motionId, organizationId, status: "PUBLISHED", voteType: "OWNER_VOTING", passingThreshold: "0.5000", quorumThreshold: "0.5000" } });
+    await publishFixtureMotion(database, { motionId, organizationId, actorUserId: userId });
     await createMotionsRepository(database.prisma).freezeRosterAndEnqueueOpen({ motionId, frozenAt: initialTime });
     const command = await database.prisma.motionCommand.findFirstOrThrow({ where: { motionId, type: "OPEN" } });
     if (sameIds) eventId = command.id;
     await database.prisma.accountErasureEvent.create({ data: { id: eventId, type: "core.account-erased.v1", schemaVersion: 1, subjectId: userId, erasedAt: initialTime, delivery: { create: { status: "PENDING", nextAttemptAt: initialTime } } } });
     await callback({ database, motionId, commandId: command.id, eventId });
   } finally {
-    // Only the isolated test fixture removes immutable history, atomically.
-    const protectedTables = ["delivery_recovery_requests", "delivery_attempts", "motion_commands", "account_erasure_deliveries", "account_erasure_events", "motion_roster_authorizations", "motion_roster_units", "motion_roster_snapshots"];
-    // #177 can land before this branch. Keep standalone and combined acceptance
-    // compatible without weakening the journal or non-draft deletion guards.
-    if (journalInstalled) protectedTables.push("motion_status_transitions", "motions");
-    try {
-      await database.prisma.$transaction(async (tx) => {
-        for (const table of protectedTables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${table}_immutable`);
-        if (journalInstalled) await tx.$executeRaw`DELETE FROM motion_status_transitions WHERE motion_id = ${motionId}::uuid`;
-        await tx.deliveryRecoveryRequest.deleteMany({ where: { OR: [{ motionCommand: { motionId } }, { erasureEventId: eventId }] } });
-        await tx.deliveryAttempt.deleteMany({ where: { OR: [{ motionCommand: { motionId } }, { erasureEventId: eventId }] } });
-        await tx.motionCommand.deleteMany({ where: { motionId } });
-        await tx.accountErasureDelivery.deleteMany({ where: { eventId } });
-        await tx.accountErasureEvent.deleteMany({ where: { id: eventId } });
-        await tx.motionRosterAuthorization.deleteMany({ where: { rosterUnit: { motionId } } });
-        await tx.motionRosterUnit.deleteMany({ where: { motionId } });
-        await tx.motionRosterSnapshot.deleteMany({ where: { motionId } });
-        await tx.motion.deleteMany({ where: { id: motionId } });
-        await tx.membership.deleteMany({ where: { organizationId } });
-        await tx.unit.deleteMany({ where: { organizationId } });
-        await tx.organization.deleteMany({ where: { id: organizationId } });
-        await tx.user.deleteMany({ where: { id: userId } });
-        for (const table of protectedTables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} ENABLE TRIGGER ${table}_immutable`);
-      });
-    } finally { await database.disconnect(); }
+    if (!shared) await database.disconnect();
   }
 }
 function outbox(input: Fixture, kind: Kind) { return createFencedOutbox(input.database.prisma, kind === "open" ? "motion" : "erasure"); }
@@ -115,7 +88,7 @@ for (const kind of ["open", "erasure"] as const) {
   test(`${kind} recovery deduplicates concurrent request IDs and never requeues on retry`, async () => {
     await fixture(async (input) => {
       await finish(input, kind);
-      const other = createDatabaseClient(databaseUrl);
+      const other = createDatabaseClient(publicationDatabaseUrl(input.database));
       try {
         const operation = request(input, kind);
         const first = createRecoveryService(createRecoveryRepository(input.database.prisma));
@@ -202,7 +175,7 @@ test("delivered and historical duplicate erasure replay requires explicit action
 test("distinct concurrent operator requests apply once and a shared request ID cannot name two targets", async () => {
   await fixture(async (input) => {
     await finish(input, "open"); await finish(input, "erasure");
-    const other = createDatabaseClient(databaseUrl);
+    const other = createDatabaseClient(publicationDatabaseUrl(input.database));
     try {
       const first = createRecoveryService(createRecoveryRepository(input.database.prisma));
       const second = createRecoveryService(createRecoveryRepository(other.prisma));
@@ -270,29 +243,31 @@ test("recovery refuses delivered OPEN and SEAL/CANCEL; pending leases remain unt
 });
 
 test("OPEN recovery preserves a verified receipt and durable cancel intent across later completion", async () => {
-  await fixture(async (input) => {
+  for (const cancelBeforeReceipt of [true, false]) await fixture(async (input) => {
     const delivery = createMotionDeliveryRepository(input.database.prisma);
     const [first] = await delivery.claimPending(1, 60); assert.ok(first);
     await delivery.beginDispatch(first);
     const txHash = "a".repeat(64);
+    const cancel = () => input.database.prisma.motionCommand.create({ data: { id: randomUUID(), motionId: input.motionId, type: "CANCEL", createdAt: initialTime } });
+    if (cancelBeforeReceipt) await cancel();
     await delivery.applyResult(first, { kind: "success", txHash }, 30);
     await delivery.requeueTerminal(first.commandId);
     await finish(input, "open");
-    await input.database.prisma.motionCommand.create({ data: { id: randomUUID(), motionId: input.motionId, type: "CANCEL", createdAt: initialTime } });
-    await input.database.prisma.motion.update({ where: { id: input.motionId }, data: { status: "PUBLISHED" } });
+    if (!cancelBeforeReceipt) await cancel();
     await createRecoveryService(createRecoveryRepository(input.database.prisma)).recover(request(input, "open", { expectedAttemptCount: 2 }), actor);
     const [second] = await delivery.claimPending(1, 60); assert.ok(second);
     await delivery.beginDispatch(second);
     await delivery.applyResult(second, { kind: "success", txHash }, 30);
     assert.equal((await input.database.prisma.motionCommand.findUniqueOrThrow({ where: { id: first.commandId } })).providerTxHash, txHash);
-    assert.equal((await input.database.prisma.motion.findUniqueOrThrow({ where: { id: input.motionId } })).status, "PUBLISHED");
+    assert.equal((await input.database.prisma.motion.findUniqueOrThrow({ where: { id: input.motionId } })).status, cancelBeforeReceipt ? "PUBLISHED" : "OPEN");
+    assert.equal(await input.database.prisma.motionCommand.count({ where: { motionId: input.motionId, type: "CANCEL" } }), 1);
   });
 });
 
 test("recovery rechecks state after waiting for the job lock and has bounded waits", async () => {
   await fixture(async (input) => {
     await finish(input, "open");
-    const pool = new Pool({ connectionString: databaseUrl, max: 1 }), blocker = await pool.connect();
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(input.database), max: 1 }), blocker = await pool.connect();
     const service = createRecoveryService(createRecoveryRepository(input.database.prisma));
     try {
       await blocker.query("BEGIN");
@@ -386,7 +361,7 @@ test("discovery continues by UUID within a kind and across a full-page kind boun
       const lastPage = await service.list({ limit: 2, after: firstPage.nextCursor });
       assert.deepEqual(lastPage.items.map((row) => row.jobId), openIds);
       assert.equal(lastPage.nextCursor, null);
-    });
+    }, false, first.database);
   });
 });
 
@@ -408,7 +383,7 @@ test("discovery explicitly lists replay-eligible erasures while excluding delive
 test("discovery reads committed state without waiting for a held job lock and the real CLI returns only metadata", async () => {
   await fixture(async (input) => {
     await finish(input, "erasure");
-    const pool = new Pool({ connectionString: databaseUrl, max: 1 }), blocker = await pool.connect();
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(input.database), max: 1 }), blocker = await pool.connect();
     try {
       await blocker.query("BEGIN");
       await blocker.query("UPDATE account_erasure_deliveries SET status = 'pending' WHERE event_id = $1", [input.eventId]);

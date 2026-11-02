@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
-import { jwtVerify } from "jose";
+import { jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
 
 import { Prisma } from "../../src/generated/prisma/client";
@@ -266,4 +266,113 @@ test("invalid snapshots and signing configuration fail before HTTP delivery", as
     privateKeyBase64: Buffer.from(wrongKey.export({ format: "pem", type: "pkcs8" })).toString("base64"),
   }));
   assert.equal(calls, 0);
+});
+
+test("OPEN settles despite an abort-ignoring fetch and cancels its late response", { timeout: 2_000 }, async () => {
+  let release!: (value: Response) => void;
+  let cancelled = false;
+  let signal: AbortSignal | undefined;
+  const result = await client(async (_url, init) => {
+    signal = init?.signal as AbortSignal;
+    return new Promise<Response>((resolve) => { release = resolve; });
+  }, { requestTimeoutMs: 50 }).open(snapshot);
+  assert.deepEqual(result, { kind: "retry", errorCode: "transport_failure" });
+  assert.equal(signal?.aborted, true);
+  release(new Response(new ReadableStream({ cancel() { cancelled = true; } })));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(cancelled, true);
+});
+
+test("OPEN bounds stalled body reads and does not accept late body success", { timeout: 2_000 }, async () => {
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  let cancelled = false;
+  const result = await client(async () => new Response(new ReadableStream({
+    start(controller) { body = controller; },
+    cancel() { cancelled = true; },
+  })), { requestTimeoutMs: 50 }).open(snapshot);
+  assert.deepEqual(result, { kind: "retry", errorCode: "response_transport_failure" });
+  assert.equal(cancelled, true);
+  assert.throws(() => body.enqueue(new TextEncoder().encode(JSON.stringify({ tx_hash: txHash }))));
+});
+
+test("OPEN byte cap is exact, cumulative, and independent of Content-Length", async () => {
+  const valid = JSON.stringify({ tx_hash: txHash });
+  for (const size of [16_384, 16_385, 32_846]) {
+    const bytes = new TextEncoder().encode(valid.padEnd(size));
+    let cancelled = false;
+    const result = await client(async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, 8_000));
+        controller.enqueue(bytes.slice(8_000));
+        if (size <= 16_384) controller.close();
+      },
+      cancel() { cancelled = true; },
+    }), { headers: { "content-length": "1" } })).open(snapshot);
+    assert.deepEqual(result, size === 16_384
+      ? { kind: "success", txHash }
+      : { kind: "operator", errorCode: "invalid_open_response" });
+    if (size > 16_384) assert.equal(cancelled, true);
+  }
+});
+
+test("OPEN rejects invalid UTF-8 rather than accepting replacement decoding", async () => {
+  // Invalid UTF-8 inside JSON whitespace/string content must not be repaired.
+  const bytes = new Uint8Array([0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]);
+  for (const status of [200, 409, 503]) {
+    assert.deepEqual(await client(async () => new Response(bytes, { status })).open(snapshot), {
+      kind: "operator", errorCode: "invalid_open_response",
+    });
+  }
+});
+
+test("OPEN rejects stale or backwards credentials before any send", async () => {
+  for (const second of [new Date(now.getTime() + 240_000), new Date(now.getTime() - 1_000), new Date(NaN)]) {
+    let clocks = 0, sends = 0;
+    await assert.rejects(client(async () => {
+      sends += 1;
+      return Response.json({ tx_hash: txHash });
+    }, { now: () => ++clocks === 1 ? now : second }).open(snapshot));
+    assert.equal(sends, 0);
+  }
+});
+
+test("OPEN checks the preparation deadline after synchronous work before sending", async () => {
+  let sends = 0;
+  await assert.rejects(client(async () => {
+    sends += 1;
+    return Response.json({ tx_hash: txHash });
+  }, { requestTimeoutMs: 5, now: () => {
+    const until = performance.now() + 15;
+    while (performance.now() < until) { /* Delay the event loop past the deadline. */ }
+    return now;
+  } }).open(snapshot));
+  assert.equal(sends, 0);
+});
+
+test("OPEN rejects late headers even before the abort timer can run", async () => {
+  let cancelled = false;
+  const result = await client(async () => {
+    const until = performance.now() + 60;
+    while (performance.now() < until) { /* Simulate synchronous transport delay. */ }
+    return new Response(new ReadableStream({ cancel() { cancelled = true; } }));
+  }, { requestTimeoutMs: 50 }).open(snapshot);
+  assert.deepEqual(result, { kind: "retry", errorCode: "transport_failure" });
+  assert.equal(cancelled, true);
+});
+
+
+test("OPEN deadline includes an uncooperative signer and never sends its late token", { timeout: 2_000 }, async () => {
+  const original = SignJWT.prototype.sign;
+  let release!: (token: string) => void;
+  let sends = 0;
+  SignJWT.prototype.sign = () => new Promise<string>((resolve) => { release = resolve; });
+  try {
+    await assert.rejects(client(async () => {
+      sends += 1;
+      return Response.json({ tx_hash: txHash });
+    }, { requestTimeoutMs: 50 }).open(snapshot));
+    release("late-token");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(sends, 0);
+  } finally { SignJWT.prototype.sign = original; }
 });

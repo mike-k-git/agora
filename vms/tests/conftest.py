@@ -5,10 +5,12 @@ import uuid
 from collections.abc import AsyncIterator
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol, cast
+from typing import NoReturn, Protocol, cast, final
 
+import aiohttp
 import pytest
 import pytest_asyncio
+from eth_typing import BlockIdentifier
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import URL, make_url, text
 from sqlalchemy.ext.asyncio import (
@@ -20,7 +22,9 @@ from sqlalchemy.ext.asyncio import (
 from web3 import AsyncWeb3
 from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
+from web3.types import EventData
 
+from app import chain as real_chain
 from app import main as app_main
 from app.base import Base
 from app.chain import Commit, connect, verify, writer_address
@@ -41,6 +45,22 @@ from tests.payloads import DEFAULT_QUORUM_THRESHOLD, DEFAULT_THRESHOLD
 from tests.shell import run_alembic
 
 TEST_DATABASE_URL = os.environ["TEST_DATABASE_URL"]
+
+
+class _DeadCall:
+    async def call(self, block_identifier: BlockIdentifier = "latest") -> NoReturn:
+        _ = block_identifier
+        raise aiohttp.ClientConnectionError("rpc down")
+
+
+class _DeadFunction:
+    def commitments(self, _subject_id: bytes, _kind: int) -> _DeadCall:
+        return _DeadCall()
+
+
+@final
+class DeadContract:
+    functions = _DeadFunction()
 
 
 @pytest.fixture(scope="session")
@@ -132,6 +152,7 @@ async def anvil() -> AsyncIterator[tuple[AsyncWeb3[AsyncHTTPProvider], AsyncCont
         contract,
         settings.chain_id,
         writer_address(settings.anchor_wallet_private_key),
+        settings.anchor_deploy_block,
     )
     app.state.w3, app.state.contract = w3, contract
     app.state.nonce_lock = asyncio.Lock()
@@ -249,3 +270,31 @@ def dead_url() -> str:
         s.bind(("127.0.0.1", 0))
         port = cast(int, s.getsockname()[1])
     return f"http://127.0.0.1:{port}"
+
+
+type LogRanges = list[tuple[BlockIdentifier, BlockIdentifier]]
+
+
+@pytest.fixture
+def log_ranges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> LogRanges:
+    real = real_chain.committed_logs
+
+    ranges: LogRanges = []
+
+    async def spy(
+        contract: AsyncContract,
+        motion_id: uuid.UUID,
+        *,
+        kind: real_chain.Kind | None = None,
+        from_block: BlockIdentifier = 0,
+        to_block: BlockIdentifier = "latest",
+    ) -> list[EventData]:
+        ranges.append((from_block, to_block))
+        return await real(
+            contract, motion_id, kind=kind, from_block=from_block, to_block=to_block
+        )
+
+    monkeypatch.setattr(real_chain, "committed_logs", spy)
+    return ranges

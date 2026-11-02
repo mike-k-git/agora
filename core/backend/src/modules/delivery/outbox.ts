@@ -66,7 +66,7 @@ export function createFencedOutbox(prisma: PrismaClient, kind: "motion" | "erasu
     token: string,
     outcome: OutboxOutcome,
     retrySeconds = 1,
-    onApplied?: () => Promise<void>,
+    onApplied?: (acceptedAt: string) => Promise<void>,
   ): Promise<boolean> {
     if (outcome.kind === "duplicate" && motion) throw new Error("Motion delivery cannot be duplicate");
     if (outcome.kind === "retry") seconds(retrySeconds);
@@ -91,17 +91,20 @@ export function createFencedOutbox(prisma: PrismaClient, kind: "motion" | "erasu
     const completion = motion
       ? Prisma.sql`, completed_at = ${outcome.kind === "retry" ? Prisma.sql`NULL` : Prisma.sql`clock_timestamp()`}`
       : Prisma.empty;
-    const changed = await tx.$executeRaw`
+    const changed = await tx.$queryRaw<Array<{ acceptedAt: string }>>`
+      WITH acceptance AS MATERIALIZED (SELECT clock_timestamp() AS now)
       UPDATE ${table}
       SET status = ${status}::${statusType}, last_error_code = ${errorCode},
           lease_token = NULL, lease_expires_at = NULL
           ${outcome.kind === "retry" ? Prisma.sql`, next_attempt_at = clock_timestamp() + ${retrySeconds} * interval '1 second'` : Prisma.empty}
           ${completion}
+      FROM acceptance
       WHERE ${key} = ${jobId}::uuid AND status = 'pending'
-        AND lease_token = ${token}::uuid AND lease_expires_at > clock_timestamp()
+        AND lease_token = ${token}::uuid AND lease_expires_at > acceptance.now
+      RETURNING acceptance.now::text AS "acceptedAt"
     `;
-    if (changed !== 1) return false;
-    await onApplied?.();
+    if (changed.length !== 1) return false;
+    await onApplied?.(changed[0]!.acceptedAt);
     return true;
   }
 
@@ -121,6 +124,7 @@ export function createFencedOutbox(prisma: PrismaClient, kind: "motion" | "erasu
             AND next_attempt_at <= clock_timestamp()
             AND (lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp())
             ${motion ? Prisma.sql`AND type = 'open'` : Prisma.empty}
+            ${motion ? Prisma.sql`AND NOT EXISTS (SELECT 1 FROM motion_cancellation_requests r WHERE r.motion_id = motion_commands.motion_id)` : Prisma.empty}
           ORDER BY next_attempt_at, ${key}
           FOR UPDATE SKIP LOCKED
           LIMIT ${limit}
@@ -177,6 +181,7 @@ export function createFencedOutbox(prisma: PrismaClient, kind: "motion" | "erasu
               SELECT 1 FROM ${table} WHERE ${key} = ${jobId}::uuid
                 AND status = 'pending' AND lease_token = ${token}::uuid
                 AND lease_expires_at > clock_timestamp() + ${minimumRemainingSeconds} * interval '1 second'
+                ${motion ? Prisma.sql`AND NOT EXISTS (SELECT 1 FROM motion_cancellation_requests r WHERE r.motion_id = motion_commands.motion_id)` : Prisma.empty}
             )
         `;
         return changed === 1;

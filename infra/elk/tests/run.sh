@@ -2,7 +2,8 @@
 # Tests of the log pipeline. See infra/elk/README.md, section "Tests".
 #
 #   1. Each line of cases.jsonl goes through the filter of logstash.conf in
-#      a real Logstash and must come out with the level that the case names.
+#      a real Logstash and must come out with the level that the case names,
+#      and without event.original, the raw copy that the input adds.
 #   2. The result goes into a real Elasticsearch with the index template of
 #      the repo. Elasticsearch must store every document. The query of the
 #      "Error Logs" saved search must return the ERROR and FATAL cases, and
@@ -87,6 +88,8 @@ jq -rn --slurpfile exp "$cases" --slurpfile got "$work/got.jsonl" '
          then "\($e.name): level is \($g["log.level"]), expected \($e.level)" else empty end),
       (if (($g["log.message"] // "") | length) == 0
          then "\($e.name): no log.message" else empty end),
+      (if $g.event.original
+         then "\($e.name): the raw line is still in event.original" else empty end),
       (if $e.log_message and $g["log.message"] != $e.log_message
          then "\($e.name): message is \($g["log.message"] | tojson), expected \($e.log_message | tojson)" else empty end),
       (if $e.tag and ((($g.tags // []) | index($e.tag)) == null)
@@ -124,7 +127,7 @@ es -f -o /dev/null -X PUT http://localhost:9200/_index_template/agora-logs \
   < "$elk/elasticsearch/templates/agora-logs.json" \
   || fail "Elasticsearch rejected the index template"
 
-# "event" holds the test's own input line, not something the stack stores.
+# "event" is left empty once the filter removed event.original.
 jq -c 'del(.event) | {index: {}}, .' "$work/got.jsonl" > "$work/bulk.ndjson"
 stored=$(jq -s 'length' "$work/got.jsonl")
 es -X POST 'http://localhost:9200/agora-logs-test/_bulk?refresh=true' \

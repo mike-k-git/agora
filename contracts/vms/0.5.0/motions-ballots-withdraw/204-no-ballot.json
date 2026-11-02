@@ -1,0 +1,15 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "204-no-ballot",
+  "state": "opened",
+  "request": {
+    "method": "DELETE",
+    "path": "/motions/b032b3e2-5ed0-4875-9b39-4fea2fa5c86e/ballots/674d9051-de44-48a2-970d-b76e506a4567",
+    "auth": "user"
+  },
+  "response": {
+    "status": 204,
+    "body": null
+  },
+  "core": "success"
+}

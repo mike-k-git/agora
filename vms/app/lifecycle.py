@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from web3 import AsyncWeb3
 from web3.contract import AsyncContract
+from web3.exceptions import Web3RPCError
 from web3.providers import AsyncHTTPProvider
 
 from app import chain
@@ -38,11 +39,12 @@ async def anchor_and_record(
 
     async def look_at_chain() -> str | None:
         try:
+            head = await w3.eth.get_block_number()
             existing = cast(
                 bytes,
                 await contract.functions.commitments(
                     chain.to_subject_id(motion_id), kind
-                ).call(),
+                ).call(block_identifier=head),
             )
             if existing == bytes(32):
                 return None
@@ -55,18 +57,22 @@ async def anchor_and_record(
                     status.HTTP_409_CONFLICT,
                     "local commitment does not match on-chain commitment",
                 )
-            logs = await chain.committed_logs(
-                contract, motion_id, from_block=settings.anchor_deploy_block
+            block = await chain.first_block_with(
+                w3, contract, motion_id, kind, settings.anchor_deploy_block, head
             )
-        except chain.RPC_FAILURES as exc:
+            logs = await chain.committed_logs(
+                contract, motion_id, from_block=block, to_block=block
+            )
+        except (*chain.RPC_FAILURES, Web3RPCError) as exc:
             raise chain.ChainUnavailableError("anchor read failed") from exc
 
         anchored = [log for log in logs if log["args"]["kind"] == kind]
         if not anchored:
             logger.error(
                 "local commitment matches on-chain commitment but no Committed "
-                + "log found for motion %s",
+                + "log found for motion %s, ANCHOR_DEPLOY_BLOCK: %d",
                 motion_id,
+                settings.anchor_deploy_block,
             )
             raise HTTPException(
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -131,6 +137,15 @@ async def anchor_and_record(
             logger.warning(
                 "adopted on-chain anchor for motion %s, tx %s", motion_id, tx
             )
+
+    if (
+        settings.chain_id not in chain.CHAINS_WITHOUT_FINALITY
+        and not await chain.wait_until_final(contract, motion_id, kind, commitment)
+    ):
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            f"anchoring did not complete, motion is in '{motion.motion_status.value}'",
+        )
 
     motion = await lock_motion(motion_id, session)
     cancelled = motion.motion_status is MotionStatus.cancelled

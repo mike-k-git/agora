@@ -1,0 +1,125 @@
+// Controls for how the flow report treats level A. They need no stack:
+//
+//   node --test tests/e2e/report.test.mjs
+//
+// (1) Any failed level A test fails the run, with or without a case ID, and so
+//     does a level A run that exited non-zero; cells without a mapped test stay
+//     NOT_RUN. (2) Level A failures reach no channel with their values: a test
+//     that fails on a marker leaves the marker out of the reporter's output,
+//     stderr and the report.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const MARKER = "PRIVATE_REPORT_CONTROL_20261102";
+
+const pass = { level: "A", name: "passes", file: "tests/api/a.test.ts", outcome: "pass" };
+const unmappedFail = {
+  level: "A",
+  name: "fails without a case ID",
+  file: "tests/api/a.test.ts",
+  outcome: "fail",
+  failure: { at: "tests/api/a.test.ts:9:3", failureType: "testCodeFailure", error: "AssertionError", operator: "strictEqual" },
+};
+
+function withDir(fn) {
+  const dir = mkdtempSync(join(tmpdir(), "agora-report-"));
+  try {
+    return fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Runs report.mjs on the given result records (a hang fails after 30 s); returns its exit code, output and report.
+function report(records) {
+  return withDir((dir) => {
+    const results = join(dir, "results.jsonl");
+    const md = join(dir, "report.md");
+    writeFileSync(results, records.map((r) => `${JSON.stringify(r)}\n`).join(""));
+    const run = spawnSync(process.execPath, [join(here, "report.mjs"), results, md, "control"], { encoding: "utf8", timeout: 30000 });
+    return { code: run.status, stdout: run.stdout, stderr: run.stderr, md: readFileSync(md, "utf8") };
+  });
+}
+
+// The A column of "Cases by level", one entry per case.
+const levelAColumn = (md) =>
+  md
+    .split("## Cases by level")[1]
+    .split("## Journey")[0]
+    .split("\n")
+    .filter((line) => /^\| \d+\.\d+ \|/.test(line))
+    .map((line) => line.split(" | ")[2]);
+
+test("a clean level A run passes", () => {
+  assert.equal(report([pass, { level: "A", run: 0 }]).code, 0);
+});
+
+test("a failed level A test without a case ID fails the run; unmapped cells stay NOT_RUN", () => {
+  const r = report([pass, unmappedFail, { level: "A", run: 1 }]);
+  assert.equal(r.code, 3);
+  assert.match(r.md, /\| fails without a case ID \| tests\/api\/a\.test\.ts:9:3 \| testCodeFailure, AssertionError, operator strictEqual \|/);
+  const cells = levelAColumn(r.md);
+  assert.ok(cells.length > 0);
+  for (const c of cells) assert.match(c, /^NOT_RUN/);
+});
+
+test("a level A run that exited non-zero without a failed test fails the run", () => {
+  const r = report([pass, { level: "A", run: 1 }]);
+  assert.equal(r.code, 3);
+  assert.match(r.md, /None reported, but the level A run exited 1\./);
+});
+
+test("a level A run with no result fails the run", () => {
+  assert.equal(report([{ level: "A", run: 0 }]).code, 3);
+});
+
+test("run.sh gives level A no reporter but the level A one", () => {
+  const reporters = [...readFileSync(join(here, "run.sh"), "utf8").matchAll(/--test-reporter=(\S+)/g)].map((m) => m[1]);
+  assert.deepEqual(reporters, ["./e2e/level-a-reporter.mjs"]);
+});
+
+test("level A failures leave their values out of every channel", () => {
+  withDir((dir) => {
+    const failing = join(dir, "marker.test.mjs");
+    writeFileSync(
+      failing,
+      [
+        'import assert from "node:assert";',
+        'import test from "node:test";',
+        `test("asserts", () => { assert.equal("${MARKER}", "other"); });`,
+        `test("throws", () => { throw new TypeError("${MARKER}"); });`,
+        `test("logs", () => { console.log("${MARKER}"); console.error("${MARKER}"); assert.fail("${MARKER}"); });`,
+        'test("hangs", { timeout: 100 }, () => new Promise(() => {}));',
+        "",
+      ].join("\n"),
+    );
+    // The same reporter setup as run.sh: the level A reporter alone, on stdout.
+    const run = spawnSync(
+      process.execPath,
+      ["--test", `--test-reporter=${join(here, "fixtures/level-a-reporter.mjs")}`, "--test-reporter-destination=stdout", failing],
+      // Without NODE_TEST_CONTEXT, which would make it a child of this run.
+      { cwd: dir, encoding: "utf8", timeout: 30000, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "NODE_TEST_CONTEXT")) },
+    );
+    assert.notEqual(run.status, 0);
+    assert.ok(!run.stdout.includes(MARKER), "marker on the reporter's stdout");
+    assert.ok(!run.stderr.includes(MARKER), "marker on stderr");
+    const records = run.stdout
+      .split("\n")
+      .filter((line) => line.startsWith('{"level":"A",'))
+      .map((line) => JSON.parse(line));
+    assert.equal(records.filter((r) => r.outcome === "fail").length, 4);
+    assert.ok(records.every((r) => r.failure?.at && r.failure.failureType));
+
+    const r = report([...records, { level: "A", run: run.status }]);
+    assert.equal(r.code, 3);
+    for (const channel of [r.md, r.stdout, r.stderr]) assert.ok(!channel.includes(MARKER), "marker in the report");
+    assert.match(r.md, /\| asserts \| marker\.test\.mjs:3:\d+ \| testCodeFailure, AssertionError, operator == \|/);
+    assert.match(r.md, /\| hangs \| marker\.test\.mjs:6 \(test start\) \| testTimeoutFailure \|/);
+  });
+});
