@@ -88,10 +88,25 @@ up() {
     fail "SUPERUSER_BOOTSTRAP_ID or CORE_ACCESS_TOKEN_SECRET is empty in $DIR/.env.dev"
   fi
 
+  # The fixtures empty a database only if it carries this run's mark
+  # (tests/e2e/fixtures/fixture.ts); the dev database never does.
+  log "mark this run's Core database"
+  run_id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  [ -n "$run_id" ] || fail "cannot generate a run id from /dev/urandom"
+  db_user=$(env_value CORE_DB_USER)
+  db_name=$(env_value CORE_DB_NAME)
+  if [ -z "$db_user" ] || [ -z "$db_name" ]; then
+    fail "CORE_DB_USER or CORE_DB_NAME is empty in $DIR/.env.dev"
+  fi
+  docker exec agora-e2e-core-db-1 psql -U "$db_user" -d "$db_name" -v ON_ERROR_STOP=1 -q \
+    -c "COMMENT ON DATABASE \"$db_name\" IS 'agora-e2e:$run_id'" \
+    || fail "cannot mark Core's database in agora-e2e-core-db-1"
+
   log "start the fixtures container (Core's tools image, $DIR/tests/e2e/fixtures mounted)"
   dc run -d --no-deps --name "$FIXTURES" \
     -v "$DIR/tests/e2e/fixtures:/workspace/core/backend/e2e:ro" \
     -e CORE_ACCESS_TOKEN_SECRET="$secret" \
+    -e E2E_RUN_ID="$run_id" \
     core-seed-dev sleep infinity > /dev/null
   docker exec "$FIXTURES" sh /usr/local/bin/with-secrets.sh pnpm prisma:generate > "$BASE/fixtures.log" 2>&1 \
     || fail "prisma generate failed in the fixtures container; see $BASE/fixtures.log"

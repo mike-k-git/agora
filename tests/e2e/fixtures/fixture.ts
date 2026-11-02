@@ -74,10 +74,22 @@ async function main(): Promise<void> {
   const accessTokens = createAccessTokenService(
     Buffer.from(required("CORE_ACCESS_TOKEN_SECRET"), "base64"),
   );
+  const runId = required("E2E_RUN_ID");
   const database = createDatabaseClient(required("DATABASE_URL"));
   const prisma = database.prisma;
 
   try {
+    // Fails closed (#267, condition a): only a database that stack.sh marked
+    // for this run is emptied; the dev database never carries the mark.
+    const [mark] = await prisma.$queryRaw<{ comment: string | null }[]>`
+      SELECT shobj_description(oid, 'pg_database') AS comment
+      FROM pg_database WHERE datname = current_database()`;
+    if (mark?.comment !== `agora-e2e:${runId}`) {
+      throw new Error(
+        "refusing to reset: this database is not the one tests/e2e/stack.sh up created for this run",
+      );
+    }
+
     // Every table but Prisma's migration history: the next test starts empty.
     const tables = await prisma.$queryRaw<{ tablename: string }[]>`
       SELECT tablename FROM pg_tables
