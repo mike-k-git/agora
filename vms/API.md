@@ -402,8 +402,8 @@ never voted or withdrew`.
 | 409 | `motion is not sealed` | the status is not `sealed` |
 | 500 | `decision does not exist for sealed motion` | the motion is sealed and no `Decision` exists |
 | 500 | `roster root does not exist for sealed motion` | the motion is sealed and no `RosterCommitment` exists for the decision |
-| 500 | `could not verify decision digest signature` | the digest rebuilt from the stored row does not verify against the stored signature |
 | 500 | `rebuilt and provided root do not match` | the leaves rebuilt from the database do not hash to the stored sealed root |
+| 500 | `could not verify decision digest signature` | the digest rebuilt from the stored row does not verify against the stored signature |
 
 ---
 
@@ -461,8 +461,8 @@ root from the live ballots on every read. It returns 500 when the rebuilt root d
 a live ballot. Co-owners count once, and a withdrawal does not count.
 
 **Errors:** 401; 404 `unknown motion`; 409 `motion is not sealed`; 500 `decision does not exist
-for sealed motion`; 500 `roster root does not exist for sealed motion`; 500 `could not verify
-decision digest signature`; 500 `rebuilt and provided root do not match`.
+for sealed motion`; 500 `roster root does not exist for sealed motion`;
+500 `rebuilt and provided root do not match`; 500 `could not verify decision digest signature`.
 
 ---
 
@@ -904,8 +904,9 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 - **0.5.0** (amended by #297) – `/tally` verifies the sealed root before the signature, as
   `/receipt` does. A row with another `sealed_root` gets
-  `500 rebuilt and provided root do not match` on both routes. The paths, the bodies and the
-  statuses do not change.
+  `500 rebuilt and provided root do not match` on both routes. Both routes load the `Decision` row
+  and the roster root first, then verify the sealed root and the signature. The paths, the
+  bodies and the statuses do not change.
 - **0.5.0** (amended by #281) – On every chain except Anvil, `open` and `seal` return 200 only
   after the contract holds the commitment at the `finalized` block. The engine also writes the
   proof row only after that point. After 15 s, both routes return

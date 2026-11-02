@@ -43,7 +43,7 @@ from app.models import (
     RosterEntry,
 )
 from app.outcome import collapse, decide, quorum, tally
-from app.proof import roster_tree
+from app.proof import roster_tree, verify_decision
 from app.queries import (
     get_live_ballots,
     get_voter_entries,
@@ -67,7 +67,7 @@ from app.schemas import (
     TxHash,
 )
 from app.signing import PREIMAGE_VERSION, decision_digest, roster_digest, sign
-from app.verify import verify_root, verify_signature
+from app.verify import verify_signature
 
 logger = logging.getLogger(__name__)
 
@@ -668,12 +668,6 @@ async def receipt(
             detail="decision does not exist for sealed motion",
         )
 
-    if not verify_root(leaves, decision.sealed_root):
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="rebuilt and provided root do not match",
-        )
-
     roster_root = await session.scalar(
         select(RosterCommitment.merkle_root).where(
             RosterCommitment.id == decision.roster_commitment_id
@@ -686,30 +680,7 @@ async def receipt(
             detail="roster root does not exist for sealed motion",
         )
 
-    decision_digest_primitive = decision_digest(
-        motion_id,
-        chain.Kind.SEALED_ROOT,
-        decision.preimage_version,
-        bytes.fromhex(roster_root),
-        bytes.fromhex(decision.sealed_root),
-        motion.threshold,
-        motion.quorum_basis,
-        motion.quorum_threshold,
-        decision.tally_yes,
-        decision.tally_no,
-        decision.quorum_met,
-        decision.outcome,
-    )
-
-    if not verify_signature(
-        decision_digest_primitive,
-        bytes.fromhex(decision.signature),
-        chain.writer_address(settings.anchor_wallet_private_key),
-    ):
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="could not verify decision digest signature",
-        )
+    decision_digest_primitive = verify_decision(motion, decision, roster_root, leaves)
 
     return Receipt(
         motion_id=motion_id,
@@ -778,36 +749,7 @@ async def published_tally(
     live_ballots = await get_live_ballots(motion_id, session)
     leaves = [leaf_of(ballot) for ballot in live_ballots]
 
-    if not verify_root(leaves, decision.sealed_root):
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="rebuilt and provided root do not match",
-        )
-
-    decision_digest_primitive = decision_digest(
-        motion_id,
-        chain.Kind.SEALED_ROOT,
-        decision.preimage_version,
-        bytes.fromhex(roster_root),
-        bytes.fromhex(decision.sealed_root),
-        motion.threshold,
-        motion.quorum_basis,
-        motion.quorum_threshold,
-        decision.tally_yes,
-        decision.tally_no,
-        decision.quorum_met,
-        decision.outcome,
-    )
-
-    if not verify_signature(
-        decision_digest_primitive,
-        bytes.fromhex(decision.signature),
-        chain.writer_address(settings.anchor_wallet_private_key),
-    ):
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="could not verify decision digest signature",
-        )
+    decision_digest_primitive = verify_decision(motion, decision, roster_root, leaves)
 
     return TallyResponse(
         motion_id=motion_id,

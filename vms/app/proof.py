@@ -2,9 +2,13 @@ import uuid
 from collections.abc import Iterable
 from decimal import Decimal
 
+from app import chain
+from app.config import settings
 from app.merkle import merkle_root, policy_leaf, roster_leaf
-from app.models import QuorumBasis
+from app.models import Decision, Motion, QuorumBasis
 from app.outcome import collapse
+from app.signing import decision_digest
+from app.verify import verify_root, verify_signature
 
 
 class ProofError(Exception):
@@ -31,3 +35,31 @@ def roster_tree(
     ]
     leaves.append(policy_leaf(motion_id, threshold, quorum_basis, quorum_threshold))
     return units, merkle_root(leaves)
+
+
+def verify_decision(
+    motion: Motion, decision: Decision, roster_root: str, leaves: list[bytes]
+) -> bytes:
+    if not verify_root(leaves, decision.sealed_root):
+        raise ProofError("rebuilt and provided root do not match")
+    primitive = decision_digest(
+        motion.id,
+        chain.Kind.SEALED_ROOT,
+        decision.preimage_version,
+        bytes.fromhex(roster_root),
+        bytes.fromhex(decision.sealed_root),
+        motion.threshold,
+        motion.quorum_basis,
+        motion.quorum_threshold,
+        decision.tally_yes,
+        decision.tally_no,
+        decision.quorum_met,
+        decision.outcome,
+    )
+    if not verify_signature(
+        primitive,
+        bytes.fromhex(decision.signature),
+        chain.writer_address(settings.anchor_wallet_private_key),
+    ):
+        raise ProofError("could not verify decision digest signature")
+    return primitive
