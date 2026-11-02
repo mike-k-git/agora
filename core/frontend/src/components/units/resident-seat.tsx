@@ -30,18 +30,18 @@ import { fill, t } from "@/lib/i18n";
 
 const COPY = {
   owner: {
-    label: t.residents.owner,
-    invite: t.residents.inviteOwner,
-    remove: t.residents.removeOwner,
-    removeDescription: t.residents.removeDescriptionOwner,
-    empty: t.residents.noOwner,
+    label: t.units.owner,
+    invite: t.units.inviteOwner,
+    remove: t.units.removeOwner,
+    removeDescription: t.units.removeDescriptionOwner,
+    empty: t.units.noOwner,
   },
   tenant: {
-    label: t.residents.tenant,
-    invite: t.residents.inviteTenant,
-    remove: t.residents.removeTenant,
-    removeDescription: t.residents.removeDescriptionTenant,
-    empty: t.residents.noTenant,
+    label: t.units.tenant,
+    invite: t.units.inviteTenant,
+    remove: t.units.removeTenant,
+    removeDescription: t.units.removeDescriptionTenant,
+    empty: t.units.noTenant,
   },
 } as const;
 
@@ -71,7 +71,7 @@ function ClaimLink({ token }: { token: string }) {
         }}
       >
         {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-        {copied ? t.residents.inviteCopied : t.residents.inviteCopy}
+        {copied ? t.units.inviteCopied : t.units.inviteCopy}
       </Button>
     </div>
   );
@@ -114,7 +114,7 @@ export function ResidentSeat({
   });
 
   function onChanged() {
-    queryClient.invalidateQueries({ queryKey: queryKeys.resident(unit.id) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.unit(unit.id) });
     queryClient.invalidateQueries({ queryKey: ["residents"] });
     // The register feeds the roster of every vote, and a change to it is
     // announced to the building, so both the dashboard and the bell go stale.
@@ -139,7 +139,7 @@ export function ResidentSeat({
   const revoke = useMutation({
     mutationFn: (inviteId: string) => api.revokeInvite(unit.id, inviteId),
     onSuccess: (updated) => {
-      queryClient.setQueryData(queryKeys.resident(unit.id), updated);
+      queryClient.setQueryData(queryKeys.unit(unit.id), updated);
       onChanged();
     },
   });
@@ -147,7 +147,7 @@ export function ResidentSeat({
   const remove = useMutation({
     mutationFn: (membershipId: string) => api.endMembership(unit.id, membershipId),
     onSuccess: (updated) => {
-      queryClient.setQueryData(queryKeys.resident(unit.id), updated);
+      queryClient.setQueryData(queryKeys.unit(unit.id), updated);
       onChanged();
       setRemoving(null);
     },
@@ -203,10 +203,10 @@ export function ResidentSeat({
           className="mt-2 flex flex-wrap items-center gap-2 pl-16 text-xs text-muted-foreground"
         >
           <span className="rounded-full bg-muted px-2 py-0.5">
-            {t.residents.invitePending}
+            {t.units.invitePending}
           </span>
           <span className="min-w-0 flex-1 truncate">
-            {fill(t.residents.invitePendingHint, { email: entry.email })}
+            {fill(t.units.invitePendingHint, { email: entry.email })}
           </span>
           <Button
             variant="ghost"
@@ -214,7 +214,7 @@ export function ResidentSeat({
             loading={revoke.isPending}
             onClick={() => revoke.mutate(entry.inviteId)}
           >
-            {t.residents.inviteRevoke}
+            {t.units.inviteRevoke}
           </Button>
         </div>
       ))}
@@ -231,9 +231,9 @@ export function ResidentSeat({
           {added?.outcome === "assigned" ? (
             <>
               <DialogHeader>
-                <DialogTitle>{t.residents.assignedTitle}</DialogTitle>
+                <DialogTitle>{t.units.assignedTitle}</DialogTitle>
                 <DialogDescription>
-                  {fill(t.residents.assignedWho, {
+                  {fill(t.units.assignedWho, {
                     email: added.occupant.email ?? t.common.notAvailable,
                     role: copy.label.toLowerCase(),
                     unit: unit.unitNumber,
@@ -242,19 +242,19 @@ export function ResidentSeat({
               </DialogHeader>
 
               <DialogFooter>
-                <Button onClick={closeInvite}>{t.residents.inviteDone}</Button>
+                <Button onClick={closeInvite}>{t.units.inviteDone}</Button>
               </DialogFooter>
             </>
           ) : added?.outcome === "invited" ? (
             <>
               <DialogHeader>
-                <DialogTitle>{t.residents.inviteCreatedTitle}</DialogTitle>
+                <DialogTitle>{t.units.inviteCreatedTitle}</DialogTitle>
                 <DialogDescription>
-                  {fill(t.residents.inviteCreatedFor, {
+                  {fill(t.units.inviteCreatedFor, {
                     email: added.invite.email,
                     role: copy.label.toLowerCase(),
                   })}{" "}
-                  {fill(t.residents.inviteExpires, {
+                  {fill(t.units.inviteExpires, {
                     date: formatDate(added.invite.expiresAt),
                   })}
                 </DialogDescription>
@@ -263,18 +263,18 @@ export function ResidentSeat({
               <ClaimLink token={added.claimToken} />
 
               <p className="text-xs text-destructive text-pretty">
-                {t.residents.inviteLinkWarning}
+                {t.units.inviteLinkWarning}
               </p>
 
               <DialogFooter>
-                <Button onClick={closeInvite}>{t.residents.inviteDone}</Button>
+                <Button onClick={closeInvite}>{t.units.inviteDone}</Button>
               </DialogFooter>
             </>
           ) : (
             <>
               <DialogHeader>
-                <DialogTitle>{t.residents.inviteTitle}</DialogTitle>
-                <DialogDescription>{t.residents.inviteDescription}</DialogDescription>
+                <DialogTitle>{t.units.inviteTitle}</DialogTitle>
+                <DialogDescription>{t.units.inviteDescription}</DialogDescription>
               </DialogHeader>
 
               <form
@@ -284,9 +284,9 @@ export function ResidentSeat({
                 className="flex flex-col gap-1.5"
               >
                 <FormInput
-                  label={t.residents.inviteEmail}
+                  label={t.units.inviteEmail}
                   type="email"
-                  placeholder={t.residents.inviteEmailPlaceholder}
+                  placeholder={t.units.inviteEmailPlaceholder}
                   error={errors.email?.message}
                   {...register("email")}
                 />
@@ -302,7 +302,7 @@ export function ResidentSeat({
                   form={`invite-${role}`}
                   loading={add.isPending}
                 >
-                  {add.isPending ? t.common.saving : t.residents.inviteConfirm}
+                  {add.isPending ? t.common.saving : t.units.inviteConfirm}
                 </Button>
               </DialogFooter>
             </>
@@ -316,10 +316,10 @@ export function ResidentSeat({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t.residents.removeTitle}</DialogTitle>
+            <DialogTitle>{t.units.removeTitle}</DialogTitle>
             <DialogDescription>
               {removing
-                ? fill(t.residents.removeWho, {
+                ? fill(t.units.removeWho, {
                     who: removing.email ?? t.common.notAvailable,
                   })
                 : null}{" "}
@@ -338,7 +338,7 @@ export function ResidentSeat({
               loading={remove.isPending}
               onClick={() => removing && remove.mutate(removing.membershipId)}
             >
-              {t.residents.removeConfirm}
+              {t.units.removeConfirm}
             </Button>
           </DialogFooter>
         </DialogContent>

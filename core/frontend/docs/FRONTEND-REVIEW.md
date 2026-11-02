@@ -138,7 +138,7 @@ pure and cheap to test:
 | `isAuthIdentity` in `types.ts` | forged cookie accepted |
 | `panelMemberships`, `activeMembership` | one building's data rendered under another |
 | `toViewer` / `toScopedViewer` | scope widened silently |
-| `inForce` in `core-residents.ts` | ended tenancies shown as current |
+| `inForce` in `core-units.ts` | ended tenancies shown as current |
 | `selectScope` in `identity.ts` | a session lands in a panel it cannot act in |
 
 None of these need a DOM, a server, or a database. Vitest plus twenty test

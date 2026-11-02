@@ -11,7 +11,7 @@ const PROTECTED_PREFIXES = [
   routes.motions,
   routes.bylaws,
   routes.proposals,
-  routes.residents,
+  routes.units,
   routes.chat,
   routes.search,
   routes.notifications,
@@ -25,7 +25,7 @@ const PROTECTED_PREFIXES = [
  * administrative rather than neighbourly information.
  */
 const ADMIN_PANEL_PATHS = [
-  routes.residents,
+  routes.units,
   routes.motionsNew,
   routes.organizationSettings,
 ];
@@ -143,7 +143,7 @@ export const config = {
     "/motions/:path*",
     "/bylaws/:path*",
     "/proposals/:path*",
-    "/residents/:path*",
+    "/units/:path*",
     "/chat/:path*",
     "/search/:path*",
     "/notifications/:path*",

@@ -1,4 +1,4 @@
-import { requestOrganizationDeletion as requestDeletionFromCore } from "@/lib/api/core-residents";
+import { requestOrganizationDeletion as requestDeletionFromCore } from "@/lib/api/core-units";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { withScope } from "@/lib/api/handler";
 import { upstreamAuth } from "@/lib/api/upstream";

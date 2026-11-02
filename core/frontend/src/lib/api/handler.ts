@@ -83,7 +83,7 @@ export async function withSession<T>(
  * panel's coarse role: in the aggregate scope `roleOf` sees no membership and
  * answers "admin" for the admin panel. Rights are held per building, so a
  * handler that needs a capability must resolve it against each membership —
- * `roleOf(viewer.panel, membership)` — the way `src/app/api/residents/route.ts`
+ * `roleOf(viewer.panel, membership)` — the way `src/app/api/units/route.ts`
  * does. Checking `viewer.role` once would wave through buildings where the
  * account administers nothing.
  */

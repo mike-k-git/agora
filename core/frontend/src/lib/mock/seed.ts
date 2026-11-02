@@ -1250,7 +1250,7 @@ export const notifications: NotificationRecord[] = [
     type: "UNIT_LIST_CHANGED",
     title: "Unit list updated",
     body: "Unit 4B was marked inactive pending the completion of its sale.",
-    href: "/residents",
+    href: "/units",
     createdAt: at(-27),
   },
   {

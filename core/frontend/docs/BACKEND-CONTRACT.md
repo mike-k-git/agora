@@ -199,7 +199,7 @@ others there is no single correct answer to "which units are mine". Answering
 it needs either a `scope` parameter — which §3.2 rules out — or a session,
 which Core deliberately does not have.
 
-The frontend does have one. `src/app/api/residents/route.ts` resolves
+The frontend does have one. `src/app/api/units/route.ts` resolves
 `resident:view` against **each membership** and issues one upstream read per
 building the viewer actually administers. §3.2 still holds: the browser names
 no organization, and the org id in the upstream path is derived server-side
@@ -220,7 +220,7 @@ from the session.
 | `PATCH /memberships/{id}` | ending a tenure by setting `validTo` | administrator only |
 | `POST /organizations/{id}/memberships` | seating somebody the building already knows, by the `userId` its membership list now serves | see below |
 
-The join lives in `src/lib/api/core-residents.ts`: units from the organization
+The join lives in `src/lib/api/core-units.ts`: units from the organization
 detail, occupants from the membership list, matched on `unitId` and filtered to
 the memberships in force right now (`validFrom`/`validTo`). Ended memberships
 stay in the response — they are governance history — and the directory shows
@@ -360,7 +360,7 @@ What is true, and is the part that matters: **spanning buildings never widens
 rights.** Rights are held per building, so a handler resolves each capability
 against each membership — see the note on `withScope` in
 `src/lib/api/handler.ts` and the worked example in
-`src/app/api/residents/route.ts`. An endpoint scoped to one building is the
+`src/app/api/units/route.ts`. An endpoint scoped to one building is the
 narrower case, not the safe default.
 
 ### 2.6 Chat
@@ -401,8 +401,8 @@ boundary and not the other:
 | browser → this app | **never** names a building. The session does. A page that could pass an org id could pass someone else's |
 | this app → Core | **may** name one, because the id was derived server-side from the session, not accepted from the caller |
 
-`src/app/api/residents/route.ts` is the worked example: the browser calls
-`/api/residents` with no parameters, and the handler fans out to
+`src/app/api/units/route.ts` is the worked example: the browser calls
+`/api/units` with no parameters, and the handler fans out to
 `/organizations/{id}/…` for each building the viewer administers.
 
 So org-scoped paths on Core are correct, and in fact preferable — they make the
@@ -413,7 +413,7 @@ that the caller may see the organization named in the path, which
 Creation is the exception at the browser boundary, and it is unavoidable: a
 motion or a unit that does not exist yet cannot carry its own building, and the
 session may be pointed at every building at once. `POST /api/motions` and
-`POST /api/residents` therefore take an `orgId` in the body — and immediately
+`POST /api/units` therefore take an `orgId` in the body — and immediately
 resolve it against the viewer's own memberships (`membershipFor` in
 `src/lib/auth/viewer.ts`, `viewerIn` in the demo store), so the id is a request
 and never a grant. A building the account does not hold answers `404`.

@@ -5,7 +5,7 @@
 There are exactly two reasons for a folder to exist here.
 
 **A product domain** — a section of the app's navigation: `motions`, `bylaws`,
-`proposals`, `residents`, `notifications`, `auth`. The folder exists even when
+`proposals`, `units`, `notifications`, `auth`. The folder exists even when
 it holds one file. It is a slot that matches a section of the product, so
 "where is the component about proposals" has one answer, always.
 

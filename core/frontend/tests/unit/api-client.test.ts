@@ -6,7 +6,7 @@ import { api, ApiClientError, queryKeys } from "@/lib/api/client";
 test("API client exposes stable query keys", () => {
   assert.deepEqual(queryKeys.motions("active"), ["motions", "active"]);
   assert.deepEqual(queryKeys.bylaws(true), ["bylaws", { includeRepealed: true }]);
-  assert.deepEqual(queryKeys.resident("unit/1"), ["residents", "detail", "unit/1"]);
+  assert.deepEqual(queryKeys.unit("unit/1"), ["units", "detail", "unit/1"]);
 });
 
 test("API client sends every endpoint through same-origin fetch", async () => {

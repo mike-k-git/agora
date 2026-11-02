@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
-import { AddUnitDialog } from "@/components/residents/add-unit-dialog";
+import { AddUnitDialog } from "@/components/units/add-unit-dialog";
 import { OrgBadge } from "@/components/org-badge";
 import { PageContainer, PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
@@ -31,7 +31,7 @@ function UnitRow({
 
   return (
     <Link
-      href={routes.resident(unit.id)}
+      href={routes.unit(unit.id)}
       className={cn(
         "group grid gap-2 rounded-xl border bg-card p-4 transition-colors sm:grid-cols-[8rem_1fr_1fr_auto] sm:items-center sm:gap-4",
         "hover:border-primary/40 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
@@ -49,22 +49,22 @@ function UnitRow({
       </div>
 
       <div className="min-w-0 text-sm">
-        <span className="text-xs text-muted-foreground">{t.residents.owner}: </span>
-        <span className="truncate">{unit.ownerName ?? t.residents.noOwner}</span>
+        <span className="text-xs text-muted-foreground">{t.units.owner}: </span>
+        <span className="truncate">{unit.ownerName ?? t.units.noOwner}</span>
       </div>
 
       <div className="min-w-0 text-sm">
-        <span className="text-xs text-muted-foreground">{t.residents.tenant}: </span>
-        <span className="truncate">{unit.tenantName ?? t.residents.noTenant}</span>
+        <span className="text-xs text-muted-foreground">{t.units.tenant}: </span>
+        <span className="truncate">{unit.tenantName ?? t.units.noTenant}</span>
       </div>
 
       <div className="flex items-center gap-2 justify-self-start sm:justify-self-end">
         {isOwnUnit ? (
-          <Badge variant="secondary">{t.residents.yourUnit}</Badge>
+          <Badge variant="secondary">{t.units.yourUnit}</Badge>
         ) : null}
         {inactive ? (
           <Badge variant="outline" className="text-muted-foreground">
-            {t.residents.statusInactive}
+            {t.units.statusInactive}
           </Badge>
         ) : null}
         {/* A quota means little on its own; a share of the whole vote reads
@@ -73,13 +73,13 @@ function UnitRow({
           className="text-xs tabular-nums text-muted-foreground"
           aria-label={
             share === null
-              ? t.residents.weightUnknownLabel
-              : fill(t.residents.weightShareLabel, { value: share })
+              ? t.units.weightUnknownLabel
+              : fill(t.units.weightShareLabel, { value: share })
           }
         >
           {inactive || share === null
             ? t.common.notAvailable
-            : fill(t.residents.weightShare, { value: share })}
+            : fill(t.units.weightShare, { value: share })}
         </span>
       </div>
     </Link>
@@ -92,7 +92,7 @@ export default function ResidentsPage() {
   const canAddUnit = useCan("unit:create");
 
   const { data, isPending, isError, error, refetch } = useQuery({
-    queryKey: queryKeys.residents,
+    queryKey: queryKeys.units,
     queryFn: api.getUnits,
     enabled: canView,
   });
@@ -111,7 +111,7 @@ export default function ResidentsPage() {
   if (!canView) {
     return (
       <PageContainer>
-        <PageHeader title={t.residents.title} />
+        <PageHeader title={t.units.title} />
         <div className="mt-6">
           <WrongPanel />
         </div>
@@ -122,8 +122,8 @@ export default function ResidentsPage() {
   return (
     <PageContainer>
       <PageHeader
-        title={t.residents.title}
-        description={t.residents.subtitle}
+        title={t.units.title}
+        description={t.units.subtitle}
         actions={canAddUnit ? <AddUnitDialog /> : null}
       />
 
@@ -132,7 +132,7 @@ export default function ResidentsPage() {
         {isError ? (
           <ErrorState error={error} onRetry={() => refetch()} />
         ) : null}
-        {data?.length === 0 ? <EmptyState title={t.residents.empty} /> : null}
+        {data?.length === 0 ? <EmptyState title={t.units.empty} /> : null}
 
         {data && data.length > 0 ? (
           <div className="flex flex-col gap-2">

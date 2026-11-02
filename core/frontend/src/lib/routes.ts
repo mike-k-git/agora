@@ -30,8 +30,8 @@ export const routes = {
     proposals: '/proposals',
     proposal: (proposalId: string) => `/proposals/${proposalId}`,
 
-    residents: '/residents',
-    resident: (unitId: string) => `/residents/${unitId}`,
+    units: '/units',
+    unit: (unitId: string) => `/units/${unitId}`,
 
     notifications: '/notifications',
 

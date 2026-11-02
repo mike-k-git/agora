@@ -588,7 +588,7 @@ async function explainInviteConflict(
 
   return new ApiError(
     409,
-    fill(t.residents.invitePendingElsewhere, {
+    fill(t.units.invitePendingElsewhere, {
       email,
       unit: unit?.number ?? unit?.name ?? t.common.notAvailable,
     }),

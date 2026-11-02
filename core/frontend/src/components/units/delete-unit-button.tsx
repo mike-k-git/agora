@@ -37,12 +37,12 @@ export function DeleteUnitButton({ unit }: { unit: UnitDetail }) {
   const remove = useMutation({
     mutationFn: () => api.deleteUnit(unit.id),
     onSuccess: () => {
-      queryClient.removeQueries({ queryKey: queryKeys.resident(unit.id) });
-      queryClient.invalidateQueries({ queryKey: queryKeys.residents });
+      queryClient.removeQueries({ queryKey: queryKeys.unit(unit.id) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.units });
       queryClient.invalidateQueries({ queryKey: queryKeys.estate });
       queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
       queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
-      router.replace(routes.residents);
+      router.replace(routes.units);
     },
   });
 
@@ -58,18 +58,18 @@ export function DeleteUnitButton({ unit }: { unit: UnitDetail }) {
         }}
       >
         <Trash2 aria-hidden />
-        {t.residents.deleteUnit}
+        {t.units.deleteUnit}
       </Button>
       {occupied ? (
-        <p className="text-xs text-muted-foreground">{t.residents.deleteUnitOccupied}</p>
+        <p className="text-xs text-muted-foreground">{t.units.deleteUnitOccupied}</p>
       ) : null}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t.residents.deleteUnitTitle}</DialogTitle>
+            <DialogTitle>{t.units.deleteUnitTitle}</DialogTitle>
             <DialogDescription>
-              {fill(t.residents.deleteUnitDescription, { unit: unit.unitNumber })}
+              {fill(t.units.deleteUnitDescription, { unit: unit.unitNumber })}
             </DialogDescription>
           </DialogHeader>
 
@@ -84,7 +84,7 @@ export function DeleteUnitButton({ unit }: { unit: UnitDetail }) {
               loading={remove.isPending}
               onClick={() => remove.mutate()}
             >
-              {remove.isPending ? t.residents.deleteUnitWorking : t.residents.deleteUnit}
+              {remove.isPending ? t.units.deleteUnitWorking : t.units.deleteUnit}
             </Button>
           </DialogFooter>
         </DialogContent>

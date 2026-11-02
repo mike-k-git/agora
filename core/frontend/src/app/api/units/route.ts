@@ -2,7 +2,7 @@ import {
   createOrgUnit,
   fetchOrgUnits,
   readableBuildings,
-} from "@/lib/api/core-residents";
+} from "@/lib/api/core-units";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { parseBody, withScope } from "@/lib/api/handler";
 import { byBuildingThen, compareRecordNumber } from "@/lib/api/ordering";

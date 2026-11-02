@@ -34,7 +34,7 @@ Three consequences worth internalising:
 2. **The session lives here, not in Core.** Core holds a JWT and nothing else —
    it cannot tell which panel the viewer is standing in. Anything that depends
    on "which hat is the viewer wearing" is decided in a Route Handler.
-   `src/app/api/residents/route.ts` is the worked example.
+   `src/app/api/units/route.ts` is the worked example.
 3. **Swapping the data source is one environment variable.** `USE_MOCK_DATA`
    picks between the in-memory demo store and the real backend, and it is the
    *only* switch — there is no per-endpoint opt-in.
@@ -69,7 +69,7 @@ src/
     │   ├── client.ts       Browser → /api/**. Every call the UI can make
     │   ├── handler.ts      withSession / withScope. Wraps every Route Handler
     │   ├── upstream.ts     BFF → Core. proxyJson, error translation
-    │   ├── core-residents.ts  Adapter: Core's organization/membership/invite reads → units
+    │   ├── core-units.ts  Adapter: Core's organization/membership/invite reads → units
     │   ├── ordering.ts     Cross-building sorting, shared by both data paths
     │   └── data-mode.ts    The USE_MOCK_DATA switch
     │
@@ -124,7 +124,7 @@ Every Route Handler is wrapped in exactly one of these:
 *panel's* coarse role — in the aggregate scope `roleOf` sees no membership and
 answers `"admin"` for the admin panel. Rights are held per building, so a
 handler needing a capability resolves it against each membership:
-`readableBuildings` in `core-residents.ts` for a list, `membershipFor` in
+`readableBuildings` in `core-units.ts` for a list, `membershipFor` in
 `viewer.ts` when the request names one building. Checking `viewer.role` once
 would wave through buildings where the account administers nothing.
 
@@ -187,7 +187,7 @@ Breaking these is a review comment, not a preference.
 
 `loading` / `empty` / `error` / `content`. `src/components/states.tsx` has
 `LoadingState`, `EmptyState` and `ErrorState` — use them rather than inventing
-a spinner. `src/app/(app)/residents/page.tsx` is the canonical example.
+a spinner. `src/app/(app)/units/page.tsx` is the canonical example.
 
 ---
 
@@ -332,7 +332,7 @@ Adding a screen? In this order:
 1. `src/lib/api/types.ts` — what shape you are rendering
 2. `src/lib/auth/permissions.ts` — who is allowed to see it
 3. `src/app/api/<domain>/route.ts` — the closest existing handler
-4. `src/app/(app)/residents/page.tsx` — a page with all four states and
+4. `src/app/(app)/units/page.tsx` — a page with all four states and
    cross-building rendering handled
 
 Two files repay reading even when you are not changing them:

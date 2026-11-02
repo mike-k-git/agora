@@ -6,8 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Check, Minus } from "lucide-react";
 
 import { PageContainer, Section } from "@/components/page-header";
-import { DeleteUnitButton } from "@/components/residents/delete-unit-button";
-import { ResidentSeat } from "@/components/residents/resident-seat";
+import { DeleteUnitButton } from "@/components/units/delete-unit-button";
+import { ResidentSeat } from "@/components/units/resident-seat";
 import { ErrorState, LoadingState } from "@/components/states";
 import { WrongPanel } from "@/components/wrong-panel";
 import { Badge } from "@/components/ui/badge";
@@ -53,13 +53,13 @@ function ParticipationRow({ entry }: { entry: UnitParticipation }) {
 
       {entry.ownChoice ? (
         <Badge variant="secondary">
-          {fill(t.residents.detail.yourChoice, { choice: VOTE_LABEL[entry.ownChoice] })}
+          {fill(t.units.detail.yourChoice, { choice: VOTE_LABEL[entry.ownChoice] })}
         </Badge>
       ) : (
         <span className="text-xs text-muted-foreground">
           {entry.participated
-            ? t.residents.detail.participated
-            : t.residents.detail.didNotParticipate}
+            ? t.units.detail.participated
+            : t.units.detail.didNotParticipate}
         </span>
       )}
 
@@ -83,7 +83,7 @@ export default function UnitDetailPage({
   const canDelete = useCan("unit:delete");
 
   const { data, isPending, isError, error, refetch } = useQuery({
-    queryKey: queryKeys.resident(unitId),
+    queryKey: queryKeys.unit(unitId),
     queryFn: () => api.getUnit(unitId),
     enabled: canView,
   });
@@ -91,7 +91,7 @@ export default function UnitDetailPage({
   // The share is a proportion of the building, so it needs the other units.
   // Usually already in cache from the directory the viewer arrived through.
   const { data: units } = useQuery({
-    queryKey: queryKeys.residents,
+    queryKey: queryKeys.units,
     queryFn: api.getUnits,
     enabled: canView,
   });
@@ -115,9 +115,9 @@ export default function UnitDetailPage({
 
   return (
     <PageContainer className="max-w-3xl">
-      <Button variant="ghost" size="sm" render={<Link href={routes.residents} />}>
+      <Button variant="ghost" size="sm" render={<Link href={routes.units} />}>
         <ArrowLeft aria-hidden />
-        {t.residents.title}
+        {t.units.title}
       </Button>
 
       {isPending ? <LoadingState className="mt-4" rows={2} /> : null}
@@ -130,37 +130,37 @@ export default function UnitDetailPage({
           <header>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">
-                {t.residents.unit} {data.unitNumber}
+                {t.units.unit} {data.unitNumber}
               </h1>
               {data.isOwnUnit ? (
-                <Badge variant="secondary">{t.residents.yourUnit}</Badge>
+                <Badge variant="secondary">{t.units.yourUnit}</Badge>
               ) : null}
               {data.status === "inactive" ? (
                 <Badge variant="outline" className="text-muted-foreground">
-                  {t.residents.statusInactive}
+                  {t.units.statusInactive}
                 </Badge>
               ) : null}
             </div>
 
             <Card render={<dl />} className="mt-4 grid gap-4 sm:grid-cols-3">
               <div>
-                <dt className="text-xs text-muted-foreground">{t.residents.owner}</dt>
+                <dt className="text-xs text-muted-foreground">{t.units.owner}</dt>
                 <dd className="mt-0.5 text-sm">
-                  {data.ownerName ?? t.residents.noOwner}
+                  {data.ownerName ?? t.units.noOwner}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-muted-foreground">{t.residents.tenant}</dt>
+                <dt className="text-xs text-muted-foreground">{t.units.tenant}</dt>
                 <dd className="mt-0.5 text-sm">
-                  {data.tenantName ?? t.residents.noTenant}
+                  {data.tenantName ?? t.units.noTenant}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-muted-foreground">{t.residents.weight}</dt>
+                <dt className="text-xs text-muted-foreground">{t.units.weight}</dt>
                 <dd className="mt-0.5 text-sm tabular-nums">
                   {data.status === "inactive" || data.votingWeight === null
                     ? t.common.notAvailable
-                    : fill(t.residents.weightShare, {
+                    : fill(t.units.weightShare, {
                         value: percentage(data.votingWeight, totalWeight),
                       })}
                 </dd>
@@ -169,14 +169,14 @@ export default function UnitDetailPage({
           </header>
 
           {canAssign ? (
-            <Section title={t.residents.manage}>
+            <Section title={t.units.manage}>
               {data.status === "inactive" ? (
                 <Card
                   render={<p />}
                   variant="subtle"
                   className="text-sm text-muted-foreground text-pretty"
                 >
-                  {t.residents.inactiveNotice}
+                  {t.units.inactiveNotice}
                 </Card>
               ) : null}
               <Card padding="none">
@@ -187,10 +187,10 @@ export default function UnitDetailPage({
             </Section>
           ) : null}
 
-          <Section title={t.residents.detail.participation}>
+          <Section title={t.units.detail.participation}>
             {data.participation.length === 0 ? (
               <Card render={<p />} className="text-sm text-muted-foreground">
-                {t.residents.detail.participationEmpty}
+                {t.units.detail.participationEmpty}
               </Card>
             ) : (
               <>
@@ -201,7 +201,7 @@ export default function UnitDetailPage({
                 </Card>
                 {!data.isOwnUnit ? (
                   <p className="text-xs text-muted-foreground">
-                    {t.residents.detail.choicePrivate}
+                    {t.units.detail.choicePrivate}
                   </p>
                 ) : null}
               </>

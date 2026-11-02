@@ -38,7 +38,7 @@ const residentNav: NavItem[] = [
   // rents every unit, which a neighbour does not need in order to take part in
   // governance. Restore this line if the building ever gets a resident-to-
   // resident chat, which would need a way to find the person you are writing to:
-  // { name: t.nav.residents, href: routes.residents, icon: Users },
+  // { name: t.nav.units, href: routes.units, icon: Users },
 ];
 
 const adminNav: NavItem[] = [
@@ -46,7 +46,7 @@ const adminNav: NavItem[] = [
   { name: t.nav.motions, href: routes.motions, icon: Vote },
   { name: t.nav.proposals, href: routes.proposals, icon: Lightbulb },
   { name: t.nav.bylaws, href: routes.bylaws, icon: BookText },
-  { name: t.nav.residents, href: routes.residents, icon: Users },
+  { name: t.nav.units, href: routes.units, icon: Users },
   { name: t.nav.chat, href: routes.chat, icon: MessageCircle },
 ];
 

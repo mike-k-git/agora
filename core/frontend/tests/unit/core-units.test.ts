@@ -8,7 +8,7 @@ import {
   fetchOrgUnits,
   requestOrganizationDeletion,
   revokeUnitInvite,
-} from "@/lib/api/core-residents";
+} from "@/lib/api/core-units";
 import { ApiError } from "@/lib/mock/store";
 
 const viewerMemberships: OrgMembership[] = [

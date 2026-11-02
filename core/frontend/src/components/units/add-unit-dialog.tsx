@@ -47,7 +47,7 @@ export function AddUnitDialog() {
   const create = useMutation({
     mutationFn: (values: CreateUnitValues) => api.createUnit(values),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.residents });
+      queryClient.invalidateQueries({ queryKey: queryKeys.units });
       // The register feeds the roster of every vote, and adding to it is
       // announced to the building.
       queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
@@ -61,14 +61,14 @@ export function AddUnitDialog() {
     <>
       <Button onClick={() => setOpen(true)}>
         <Plus aria-hidden />
-        {t.residents.addUnit}
+        {t.units.addUnit}
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t.residents.addUnitTitle}</DialogTitle>
-            <DialogDescription>{t.residents.addUnitDescription}</DialogDescription>
+            <DialogTitle>{t.units.addUnitTitle}</DialogTitle>
+            <DialogDescription>{t.units.addUnitDescription}</DialogDescription>
           </DialogHeader>
 
           <form
@@ -84,16 +84,16 @@ export function AddUnitDialog() {
             ) : null}
 
             <FormInput
-              label={t.residents.unitNumber}
-              placeholder={t.residents.unitNumberPlaceholder}
-              description={t.residents.unitNumberHint}
+              label={t.units.unitNumber}
+              placeholder={t.units.unitNumberPlaceholder}
+              description={t.units.unitNumberHint}
               error={errors.number?.message}
               {...register("number")}
             />
 
             <FormInput
-              label={t.residents.unitName}
-              placeholder={t.residents.unitNamePlaceholder}
+              label={t.units.unitName}
+              placeholder={t.units.unitNamePlaceholder}
               error={errors.name?.message}
               {...register("name")}
             />
@@ -106,7 +106,7 @@ export function AddUnitDialog() {
               {t.common.cancel}
             </Button>
             <Button type="submit" form="add-unit" loading={create.isPending}>
-              {create.isPending ? t.common.saving : t.residents.addUnitConfirm}
+              {create.isPending ? t.common.saving : t.units.addUnitConfirm}
             </Button>
           </DialogFooter>
         </DialogContent>

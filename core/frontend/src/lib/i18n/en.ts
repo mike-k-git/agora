@@ -33,7 +33,7 @@ export const en = {
     motions: "Motions",
     bylaws: "Bylaws",
     proposals: "Proposals",
-    residents: "Residents",
+    units: "Units",
     chat: "Ask Agora",
     settings: "Settings",
     organizationSettings: "Organization settings",
@@ -484,9 +484,9 @@ export const en = {
     reactionLocked: "Archived proposals cannot be reacted to.",
   },
 
-  residents: {
-    title: "Residents",
-    subtitle: "Who lives in the building and how each unit has participated.",
+  units: {
+    title: "Units",
+    subtitle: "The building's units, who holds them and how each has participated.",
     deleteUnit: "Delete unit",
     deleteUnitTitle: "Delete this unit?",
     deleteUnitDescription:

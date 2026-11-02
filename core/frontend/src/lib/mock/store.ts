@@ -1486,7 +1486,7 @@ function createInviteIn(
     const blocking = db.units.find((u) => u.id === pending.unitId);
     throw new ApiError(
       409,
-      fill(t.residents.invitePendingElsewhere, {
+      fill(t.units.invitePendingElsewhere, {
         email,
         unit: blocking?.unitNumber ?? t.common.notAvailable,
       }),
@@ -1602,7 +1602,7 @@ function claimInviteIn(identity: AuthIdentity, token: string): AuthIdentity {
     type: "UNIT_LIST_CHANGED",
     title: `Unit ${unit.unitNumber} was updated`,
     body: "The register of owners and tenants has changed.",
-    href: routes.residents,
+    href: routes.units,
     createdAt: new Date().toISOString(),
   });
   db.adminLog.unshift({
@@ -1706,7 +1706,7 @@ function recordUnitChange(
     type: "UNIT_LIST_CHANGED",
     title: `Unit ${unit.unitNumber} was updated`,
     body: "The register of owners and tenants has changed.",
-    href: routes.residents,
+    href: routes.units,
     createdAt: now,
   });
   db.adminLog.unshift({
@@ -2403,7 +2403,7 @@ function searchIn(viewer: Viewer, rawQuery: string): SearchResult[] {
         unit.ownerName ? `Owner: ${unit.ownerName}` : "No owner assigned",
         unit.tenantName ? `Tenant: ${unit.tenantName}` : "No tenant",
       ].join(" · "),
-      href: routes.resident(unit.id),
+      href: routes.unit(unit.id),
     });
   }
 
