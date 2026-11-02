@@ -1,7 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
   BookText,
-  Bell,
   LayoutDashboard,
   Lightbulb,
   MessageCircle,
@@ -49,14 +48,20 @@ const adminNav: NavItem[] = [
   { name: t.nav.bylaws, href: routes.bylaws, icon: BookText },
   { name: t.nav.residents, href: routes.residents, icon: Users },
   { name: t.nav.chat, href: routes.chat, icon: MessageCircle },
-  { name: t.nav.organizationSettings, href: routes.organizationSettings, icon: Settings },
 ];
 
 export function navFor(panel: Panel): NavItem[] {
   return panel === "admin" ? adminNav : residentNav;
 }
 
-/** Personal surfaces, identical in both panels, pinned to the bottom. */
-export const secondaryNavItems: NavItem[] = [
-  { name: t.nav.notifications, href: routes.notifications, icon: Bell },
+/**
+ * Managing the building, set apart from the daily work above and pinned to the
+ * bottom. A resident manages nothing, so their panel has no such block.
+ */
+const adminManagementNav: NavItem[] = [
+  { name: t.nav.organizationSettings, href: routes.organizationSettings, icon: Settings },
 ];
+
+export function managementNavFor(panel: Panel): NavItem[] {
+  return panel === "admin" ? adminManagementNav : [];
+}

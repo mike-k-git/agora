@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 
 import { OrganizationSwitcher } from "@/components/sidebar/organization-switcher";
 import { PanelSwitch } from "@/components/sidebar/panel-switch";
-import { navFor, secondaryNavItems, type NavItem } from "@/config/nav";
+import { managementNavFor, navFor, type NavItem } from "@/config/nav";
 import { useAuth } from "@/context/auth-context";
 import { routes } from "@/lib/routes";
 import { t } from "@/lib/i18n";
@@ -47,6 +47,7 @@ function SidebarLink({
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { panel } = useAuth();
   const pathname = usePathname();
+  const managementNav = managementNavFor(panel);
 
   return (
     <div className="flex h-full w-64 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar">
@@ -82,25 +83,29 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         ))}
       </nav>
 
+      {/* `empty:hidden`: a resident who cannot switch panel has neither child,
+          and an empty block would still draw its border. */}
       <div
         className={cn(
-          "flex shrink-0 flex-col gap-3 border-t border-sidebar-border px-2.5 py-3",
+          "flex shrink-0 flex-col gap-3 border-t border-sidebar-border px-2.5 py-3 empty:hidden",
         )}
       >
         {/* Changing panel changes what the app is, so it sits with the other
             scope control rather than among the destinations. */}
         <PanelSwitch onNavigate={onNavigate} />
 
-        <nav aria-label={t.nav.account} className="flex flex-col gap-0.5">
-          {secondaryNavItems.map((item) => (
-            <SidebarLink
-              key={item.href}
-              item={item}
-              active={isActive(pathname, item.href)}
-              onNavigate={onNavigate}
-            />
-          ))}
-        </nav>
+        {managementNav.length > 0 ? (
+          <nav aria-label={t.nav.management} className="flex flex-col gap-0.5">
+            {managementNav.map((item) => (
+              <SidebarLink
+                key={item.href}
+                item={item}
+                active={isActive(pathname, item.href)}
+                onNavigate={onNavigate}
+              />
+            ))}
+          </nav>
+        ) : null}
       </div>
     </div>
   );
