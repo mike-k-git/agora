@@ -103,11 +103,17 @@ up() {
     || fail "cannot mark Core's database in agora-e2e-core-db-1"
 
   log "start the fixtures container (Core's tools image, $DIR/tests/e2e/fixtures mounted)"
-  dc run -d --no-deps --name "$FIXTURES" \
-    -v "$DIR/tests/e2e/fixtures:/workspace/core/backend/e2e:ro" \
-    -e CORE_ACCESS_TOKEN_SECRET="$secret" \
-    -e E2E_RUN_ID="$run_id" \
-    core-seed-dev sleep infinity > /dev/null
+  # The secret goes through the environment, never the command line (ps shows
+  # argv); a subshell, since VAR=x before a function leaks on macOS /bin/sh.
+  (
+    CORE_ACCESS_TOKEN_SECRET=$secret
+    export CORE_ACCESS_TOKEN_SECRET
+    dc run -d --no-deps --name "$FIXTURES" \
+      -v "$DIR/tests/e2e/fixtures:/workspace/core/backend/e2e:ro" \
+      -e CORE_ACCESS_TOKEN_SECRET \
+      -e E2E_RUN_ID="$run_id" \
+      core-seed-dev sleep infinity > /dev/null
+  )
   docker exec "$FIXTURES" sh /usr/local/bin/with-secrets.sh pnpm prisma:generate > "$BASE/fixtures.log" 2>&1 \
     || fail "prisma generate failed in the fixtures container; see $BASE/fixtures.log"
   printf '{}' | docker exec -i "$FIXTURES" sh /usr/local/bin/with-secrets.sh pnpm --silent exec tsx e2e/fixture.ts > /dev/null \
