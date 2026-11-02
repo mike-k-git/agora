@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Check, Minus } from "lucide-react";
 
 import { PageContainer, Section } from "@/components/page-header";
+import { DeleteUnitButton } from "@/components/residents/delete-unit-button";
 import { ResidentSeat } from "@/components/residents/resident-seat";
 import { ErrorState, LoadingState } from "@/components/states";
 import { WrongPanel } from "@/components/wrong-panel";
@@ -79,6 +80,7 @@ export default function UnitDetailPage({
   const { unitId } = use(params);
   const canView = useCan("resident:view");
   const canAssign = useCan("resident:assign");
+  const canDelete = useCan("unit:delete");
 
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.resident(unitId),
@@ -181,6 +183,7 @@ export default function UnitDetailPage({
                 <ResidentSeat unit={data} role="owner" />
                 <ResidentSeat unit={data} role="tenant" />
               </Card>
+              {canDelete ? <DeleteUnitButton unit={data} /> : null}
             </Section>
           ) : null}
 

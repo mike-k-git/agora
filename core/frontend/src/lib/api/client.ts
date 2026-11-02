@@ -168,6 +168,8 @@ export const api = {
   createUnit: (input: CreateUnitInput) =>
     post<UnitSummary>("/api/residents", input),
   getUnit: (unitId: string) => request<UnitDetail>(`/api/residents/${unitId}`),
+  deleteUnit: (unitId: string) =>
+    request<{ id: string }>(`/api/residents/${unitId}`, { method: "DELETE" }),
   addResident: (unitId: string, role: ResidentRole, email: string) =>
     post<ResidentAdded>(`/api/residents/${unitId}`, { email, role }),
   revokeInvite: (unitId: string, inviteId: string) =>

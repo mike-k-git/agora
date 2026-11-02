@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   addUnitResident,
+  deleteOrgUnit,
   fetchUnitDetail,
   readableBuildings,
 } from "@/lib/api/core-residents";
@@ -9,7 +10,7 @@ import { mockDataEnabled } from "@/lib/api/data-mode";
 import { parseBody, withScope } from "@/lib/api/handler";
 import { upstreamAuth } from "@/lib/api/upstream";
 import { inviteResidentSchema } from "@/lib/schemas/resident";
-import { addResident, getUnit } from "@/lib/mock/store";
+import { addResident, deleteUnit, getUnit } from "@/lib/mock/store";
 
 /**
  * One unit of the resident directory.
@@ -68,5 +69,20 @@ export async function POST(
       input,
       await upstreamAuth(viewer),
     );
+  });
+}
+
+/** Removes this unit. Answers its id: the unit itself no longer exists to send. */
+export async function DELETE(
+  _request: Request,
+  { params }: { params: Promise<{ unitId: string }> },
+) {
+  const { unitId } = await params;
+
+  return withScope(async (viewer) => {
+    if (mockDataEnabled()) deleteUnit(viewer, unitId);
+    else await deleteOrgUnit(readableBuildings(viewer), unitId, await upstreamAuth(viewer));
+
+    return { id: unitId };
   });
 }

@@ -615,6 +615,22 @@ export async function endUnitMembership(
 }
 
 /**
+ * Removes a unit. Core refuses with 409 when a membership or invite names it,
+ * including an ended one, and that sentence reaches the screen as it is.
+ */
+export async function deleteOrgUnit(
+  memberships: OrgMembership[],
+  unitId: string,
+  auth: { accessToken?: string },
+): Promise<void> {
+  await findUnitBuilding(memberships, unitId, auth);
+  await proxyJson<unknown>(`/units/${encodeURIComponent(unitId)}`, {
+    ...auth,
+    method: "DELETE",
+  });
+}
+
+/**
  * Withdraws an invitation that has not been accepted.
  *
  * Upstream this is `DELETE /invites/{id}`, which needs no building — the id is

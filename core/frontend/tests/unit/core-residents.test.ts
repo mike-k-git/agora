@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import type { OrgMembership } from "@/lib/api/types";
 import {
+  deleteOrgUnit,
   endUnitMembership,
   fetchOrgUnits,
   revokeUnitInvite,
@@ -254,4 +255,29 @@ test("revoking an invitation never deletes an invite from another unit", async (
       );
     },
   );
+});
+
+test("a unit is deleted only after it is found in a readable building", async () => {
+  const responses = {
+    "/organizations/org-a": {
+      id: "org-a",
+      name: "Building A",
+      address: null,
+      units: [{ id: "unit-1", name: null, number: "1" }],
+    },
+    "/units/unit-1": null,
+  };
+
+  await withCore(responses, async (requests) => {
+    await deleteOrgUnit(viewerMemberships, "unit-1", { accessToken: "token" });
+    assert.ok(requests.includes("DELETE http://core.test/units/unit-1"));
+  });
+
+  await withCore(responses, async (requests) => {
+    await assert.rejects(
+      deleteOrgUnit(viewerMemberships, "unit-foreign", { accessToken: "token" }),
+      (error: unknown) => error instanceof ApiError && error.status === 404,
+    );
+    assert.equal(requests.some((request) => request.startsWith("DELETE")), false);
+  });
 });
