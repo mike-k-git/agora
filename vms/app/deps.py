@@ -15,6 +15,7 @@ from web3 import AsyncWeb3
 from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 
+from app import chain
 from app.auth import Claims, verify_token
 from app.config import USER_TOKEN_MAX_LIFETIME, TokenPolicy, settings
 from app.db import AsyncSessionLocal
@@ -98,6 +99,22 @@ def get_nonce_lock(request: Request) -> asyncio.Lock:
 
 
 NonceLockDep = Annotated[asyncio.Lock, Depends(get_nonce_lock)]
+
+
+def get_chain(
+    w3: W3Dep, contract: ContractDep, nonce_lock: NonceLockDep
+) -> chain.Chain:
+    return chain.Web3Chain(
+        w3,
+        contract,
+        settings.anchor_wallet_private_key,
+        settings.chain_id,
+        settings.anchor_deploy_block,
+        nonce_lock=nonce_lock,
+    )
+
+
+ChainDep = Annotated[chain.Chain, Depends(get_chain)]
 
 
 async def get_motion(motion_id: uuid.UUID, session: SessionDep) -> Motion:

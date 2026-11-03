@@ -15,12 +15,11 @@ from app import chain
 from app.ballot import record_choice
 from app.config import ANCHOR_READ_TIMEOUT_SECONDS, settings
 from app.deps import (
+    ChainDep,
     ContractDep,
     CurrentUserDep,
     MotionDep,
-    NonceLockDep,
     SessionDep,
-    W3Dep,
     current_service,
 )
 from app.lifecycle import anchor_and_record
@@ -106,9 +105,7 @@ def _build_root_and_signature(
 async def open_motion(
     body: MotionOpen,
     session: SessionDep,
-    w3: W3Dep,
-    contract: ContractDep,
-    nonce_lock: NonceLockDep,
+    anchors: ChainDep,
 ):
     if not body.roster:
         raise HTTPException(
@@ -179,12 +176,10 @@ async def open_motion(
         return {
             "tx_hash": await anchor_and_record(
                 session=session,
-                w3=w3,
-                contract=contract,
+                chain=anchors,
                 motion=motion,
                 kind=chain.Kind.ROSTER_ROOT,
                 commitment=root,
-                terminal_status=MotionStatus.open,
                 build_proof=lambda tx: RosterCommitment(
                     motion_id=body.id,
                     merkle_root=root.hex(),
@@ -193,7 +188,6 @@ async def open_motion(
                     anchored_tx=tx,
                 ),
                 load_proof=load_proof,
-                nonce_lock=nonce_lock,
                 broadcast=False,
             )
         }
@@ -298,12 +292,10 @@ async def open_motion(
     try:
         tx = await anchor_and_record(
             session=session,
-            w3=w3,
-            contract=contract,
+            chain=anchors,
             motion=motion,
             kind=chain.Kind.ROSTER_ROOT,
             commitment=root,
-            terminal_status=MotionStatus.open,
             build_proof=lambda tx: RosterCommitment(
                 motion_id=motion_id,
                 merkle_root=root.hex(),
@@ -312,7 +304,6 @@ async def open_motion(
                 anchored_tx=tx,
             ),
             load_proof=load_proof,
-            nonce_lock=nonce_lock,
         )
     except chain.ChainUnavailableError as exc:
         logger.error(
@@ -393,10 +384,9 @@ async def withdraw(
 async def seal(
     motion_id: uuid.UUID,
     session: SessionDep,
-    w3: W3Dep,
     contract: ContractDep,
     motion: MotionDep,
-    nonce_lock: NonceLockDep,
+    anchors: ChainDep,
 ):
     try:
         roster_anchor = await asyncio.wait_for(
@@ -515,12 +505,10 @@ async def seal(
     try:
         tx = await anchor_and_record(
             session=session,
-            w3=w3,
-            contract=contract,
+            chain=anchors,
             motion=motion,
             kind=chain.Kind.SEALED_ROOT,
             commitment=decision_digest_primitive,
-            terminal_status=MotionStatus.sealed,
             build_proof=lambda tx: Decision(
                 motion_id=motion_id,
                 roster_commitment_id=roster_commitment_id,
@@ -535,7 +523,6 @@ async def seal(
                 preimage_version=PREIMAGE_VERSION,
             ),
             load_proof=load_proof,
-            nonce_lock=nonce_lock,
         )
     except chain.ChainUnavailableError as exc:
         logger.error(

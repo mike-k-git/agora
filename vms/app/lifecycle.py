@@ -1,73 +1,53 @@
-import asyncio
 import logging
 from collections.abc import Awaitable
-from typing import Callable, cast
+from typing import Callable
 
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from web3 import AsyncWeb3
-from web3.contract import AsyncContract
-from web3.exceptions import Web3RPCError
-from web3.providers import AsyncHTTPProvider
 
-from app import chain
+from app import chain as chain_mod
 from app.base import Base
 from app.config import settings
 from app.models import Motion, MotionStatus
 from app.queries import lock_motion
 
 logger = logging.getLogger(__name__)
+TERMINAL = {
+    chain_mod.Kind.ROSTER_ROOT: MotionStatus.open,
+    chain_mod.Kind.SEALED_ROOT: MotionStatus.sealed,
+}
 
 
 async def anchor_and_record(
     *,
     session: AsyncSession,
-    w3: AsyncWeb3[AsyncHTTPProvider],
-    contract: AsyncContract,
+    chain: chain_mod.Chain,
     motion: Motion,
-    kind: chain.Kind,
+    kind: chain_mod.Kind,
     commitment: bytes,
-    terminal_status: MotionStatus,
     build_proof: Callable[[str], Base],
     load_proof: Callable[[], Awaitable[tuple[str, str] | None]],
-    nonce_lock: asyncio.Lock,
     broadcast: bool = True,
 ) -> str:
 
     motion_id = motion.id
 
     async def look_at_chain() -> str | None:
-        try:
-            head = await w3.eth.get_block_number()
-            existing = cast(
-                bytes,
-                await contract.functions.commitments(
-                    chain.to_subject_id(motion_id), kind
-                ).call(block_identifier=head),
+        head, existing = await chain.slot(motion_id, kind)
+        if existing == bytes(32):
+            return None
+        if existing != commitment:
+            logger.error(
+                "local commitment does not match on-chain commitment for motion %s",
+                motion_id,
             )
-            if existing == bytes(32):
-                return None
-            if existing != commitment:
-                logger.error(
-                    "local commitment does not match on-chain commitment for motion %s",
-                    motion_id,
-                )
-                raise HTTPException(
-                    status.HTTP_409_CONFLICT,
-                    "local commitment does not match on-chain commitment",
-                )
-            block = await chain.first_block_with(
-                w3, contract, motion_id, kind, settings.anchor_deploy_block, head
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "local commitment does not match on-chain commitment",
             )
-            logs = await chain.committed_logs(
-                contract, motion_id, from_block=block, to_block=block
-            )
-        except (*chain.RPC_FAILURES, Web3RPCError) as exc:
-            raise chain.ChainUnavailableError("anchor read failed") from exc
-
-        anchored = [log for log in logs if log["args"]["kind"] == kind]
-        if not anchored:
+        tx = await chain.anchor_tx(motion_id, kind, head)
+        if tx is None:
             logger.error(
                 "local commitment matches on-chain commitment but no Committed "
                 + "log found for motion %s, ANCHOR_DEPLOY_BLOCK: %d",
@@ -79,32 +59,21 @@ async def anchor_and_record(
                 "local commitment matches on-chain commitment "
                 + "but no Committed log found",
             )
-
-        return anchored[-1]["transactionHash"].hex()
+        return tx
 
     tx = await look_at_chain()
     if tx is None and not broadcast:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is cancelled")
     if tx is None:
         try:
-            receipt = await chain.commit(
-                w3,
-                contract,
-                motion_id,
-                kind,
-                commitment,
-                settings.anchor_wallet_private_key,
-                settings.chain_id,
-                nonce_lock=nonce_lock,
-            )
-            tx = receipt["transactionHash"].hex()
+            tx = await chain.commit(motion_id, kind, commitment)
         except Exception as exc:
             logger.exception("anchoring failed for motion %s", motion_id)
             tx = await look_at_chain()
             if tx is None:
-                if isinstance(exc, chain.WrongChainError):
+                if isinstance(exc, chain_mod.WrongChainError):
                     raise
-                if isinstance(exc, chain.AnchorRevertedError):
+                if isinstance(exc, chain_mod.AnchorRevertedError):
                     logger.error(
                         "anchor transaction reverted for motion %s",
                         motion_id,
@@ -113,7 +82,7 @@ async def anchor_and_record(
                         status.HTTP_500_INTERNAL_SERVER_ERROR,
                         detail="anchor transaction reverted",
                     ) from exc
-                if isinstance(exc, chain.InsufficientFundsError):
+                if isinstance(exc, chain_mod.InsufficientFundsError):
                     logger.critical(
                         "anchor wallet has insufficient funds, motion %s is in '%s'",
                         motion_id,
@@ -138,10 +107,7 @@ async def anchor_and_record(
                 "adopted on-chain anchor for motion %s, tx %s", motion_id, tx
             )
 
-    if (
-        settings.chain_id not in chain.CHAINS_WITHOUT_FINALITY
-        and not await chain.wait_until_final(contract, motion_id, kind, commitment)
-    ):
+    if not await chain.is_final(motion_id, kind, commitment):
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             f"anchoring did not complete, motion is in '{motion.motion_status.value}'",
@@ -151,7 +117,7 @@ async def anchor_and_record(
     cancelled = motion.motion_status is MotionStatus.cancelled
     session.add(build_proof(tx))
     if not cancelled:
-        motion.motion_status = terminal_status
+        motion.motion_status = TERMINAL[kind]
 
     try:
         await session.commit()
