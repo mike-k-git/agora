@@ -122,6 +122,8 @@ export const en = {
     privacyTitle: "Privacy Policy",
     termsTitle: "Terms of Service",
     footerLabel: "Legal",
+    prototypeNotice:
+      "Agora is a student prototype from 42 Berlin. Use test data only, and do not rely on it for real decisions.",
   },
 
   receiptCheck: {

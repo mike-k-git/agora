@@ -7,6 +7,7 @@ import { OrganizationSwitcher } from "@/components/sidebar/organization-switcher
 import { PanelSwitch } from "@/components/sidebar/panel-switch";
 import { managementNavFor, navFor, type NavItem } from "@/config/nav";
 import { useAuth } from "@/context/auth-context";
+import { isDemoOnlyPath } from "@/lib/demo-only";
 import { routes } from "@/lib/routes";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -45,7 +46,7 @@ function SidebarLink({
 }
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const { panel } = useAuth();
+  const { panel, demoData } = useAuth();
   const pathname = usePathname();
   const managementNav = managementNavFor(panel);
 
@@ -73,7 +74,9 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         aria-label={panel === "admin" ? t.panel.admin : t.panel.resident}
         className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2.5"
       >
-        {navFor(panel).map((item) => (
+        {navFor(panel)
+          .filter((item) => demoData || !isDemoOnlyPath(item.href))
+          .map((item) => (
           <SidebarLink
             key={item.href}
             item={item}

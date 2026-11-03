@@ -38,9 +38,12 @@ import { cn } from "@/lib/utils";
 import { t } from "@/lib/i18n";
 
 function useUnreadCount(): number {
+  const { demoData } = useAuth();
   const { data } = useQuery({
     queryKey: queryKeys.notifications,
     queryFn: api.getNotifications,
+    // Core serves no notifications, and this runs on every page.
+    enabled: demoData,
   });
   return data?.filter((n) => !n.read).length ?? 0;
 }
@@ -124,7 +127,7 @@ function HeaderSearch() {
 }
 
 export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
-  const { session } = useAuth();
+  const { session, demoData } = useAuth();
   const panelSwitch = usePanelSwitch();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -157,33 +160,37 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
           content column, roughly over the results it leads to, instead of
           against the edge. `useSearchParams` needs the boundary. */}
       <div className="mx-auto w-full max-w-md min-w-0">
-        <Suspense fallback={<Skeleton className="h-9 w-full rounded-lg" />}>
-          <HeaderSearch />
-        </Suspense>
+        {demoData ? (
+          <Suspense fallback={<Skeleton className="h-9 w-full rounded-lg" />}>
+            <HeaderSearch />
+          </Suspense>
+        ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        <Button
-          variant="ghost"
-          size="icon"
-          render={<Link href={routes.notifications} />}
-          aria-label={
-            unreadCount > 0
-              ? `${t.nav.openNotifications} (${unreadCount})`
-              : t.nav.openNotifications
-          }
-          className="relative"
-        >
-          <Bell className="size-4" aria-hidden />
-          {unreadCount > 0 ? (
-            <span
-              aria-hidden
-              className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-primary text-[10px] leading-none font-semibold text-primary-foreground"
-            >
-              {unreadCount > 9 ? "9+" : unreadCount}
-            </span>
-          ) : null}
-        </Button>
+        {demoData ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            render={<Link href={routes.notifications} />}
+            aria-label={
+              unreadCount > 0
+                ? `${t.nav.openNotifications} (${unreadCount})`
+                : t.nav.openNotifications
+            }
+            className="relative"
+          >
+            <Bell className="size-4" aria-hidden />
+            {unreadCount > 0 ? (
+              <span
+                aria-hidden
+                className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-primary text-[10px] leading-none font-semibold text-primary-foreground"
+              >
+                {unreadCount > 9 ? "9+" : unreadCount}
+              </span>
+            ) : null}
+          </Button>
+        ) : null}
 
         <DropdownMenu>
           <DropdownMenuTrigger

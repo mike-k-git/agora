@@ -332,12 +332,55 @@ function Estate() {
   );
 }
 
-export default function DashboardPage() {
-  const { panel } = useAuth();
+/**
+ * What a resident holds, read from the session, so it works against Core today.
+ * An administrator's equivalent is `Estate`.
+ */
+function ResidentBuildings() {
+  const { panel, scope } = useAuth();
+  if (panel !== "resident") return null;
 
-  const { data, isPending, isError, error, refetch } = useQuery({
+  return (
+    <Section className="mt-8" title={t.settings.accessTitle}>
+      <div className="flex flex-col gap-4">
+        {scope.map((building) => (
+          <Card key={building.orgId} padding="lg" className="flex flex-col gap-1">
+            <p className="font-heading text-base font-semibold">{buildingLabel(building)}</p>
+            {building.orgAddress ? (
+              <p className="text-xs text-muted-foreground">{building.orgAddress}</p>
+            ) : null}
+            <p className="text-sm text-muted-foreground">
+              {building.units.length === 0
+                ? t.settings.accessNoUnit
+                : building.units
+                    .map((held) =>
+                      fill(t.organization.unitLine, {
+                        unit: held.unit ?? t.common.notAvailable,
+                        role:
+                          held.unitRole === "OWNER"
+                            ? t.units.owner.toLowerCase()
+                            : t.units.tenant.toLowerCase(),
+                      }),
+                    )
+                    .join(" · ")}
+            </p>
+          </Card>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+export default function DashboardPage() {
+  const { panel, demoData } = useAuth();
+
+  // Motions, proposals and the action log have no Core endpoint yet, so this read
+  // is for the demo store. The sections above and below it work from what Core does
+  // serve, and asking anyway would only put an error on the first screen.
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: queryKeys.dashboard,
     queryFn: api.getDashboard,
+    enabled: demoData,
   });
 
   return (
@@ -351,8 +394,9 @@ export default function DashboardPage() {
 
       <ActiveUnit />
       <Estate />
+      {demoData ? null : <ResidentBuildings />}
 
-      {isPending ? <LoadingState className="mt-6" rows={4} /> : null}
+      {isLoading ? <LoadingState className="mt-6" rows={4} /> : null}
 
       {/* Everything above this line was assembled from endpoints that exist and
           stays on screen either way. `ErrorState` renders the backend's "not

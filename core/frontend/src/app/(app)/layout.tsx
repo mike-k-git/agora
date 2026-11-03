@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 
 import { AppShell } from "@/components/layout/app-shell";
 import { Providers } from "@/components/layout/providers";
+import { mockDataEnabled } from "@/lib/api/data-mode";
 import { hasBuilding } from "@/lib/api/types";
 import { getSession } from "@/lib/auth/session";
 import { routes } from "@/lib/routes";
@@ -27,7 +28,7 @@ export default async function AppLayout({
   if (!hasBuilding(session)) redirect(routes.welcome);
 
   return (
-    <Providers session={session}>
+    <Providers session={session} demoData={mockDataEnabled()}>
       <AppShell>{children}</AppShell>
     </Providers>
   );
