@@ -1,63 +1,43 @@
 # What the frontend needs from Core
 
-Written from the frontend side, for whoever builds the endpoints — or for us,
-if we end up serving them from Next.js instead.
+Written from the frontend side, for whoever builds the endpoints.
 
 Every route below already exists as a Route Handler under `src/app/api/**`, and
 every one of them **already calls the backend**. There is no per-domain opt-in:
 the single switch is `USE_MOCK_DATA`, and unless it is `true` each handler
 forwards upstream and reports what came back. An endpoint that does not exist
 yet therefore surfaces as a `501` naming the method and path, not as a screen
-that quietly shows invented data. `src/app/api/bylaws/route.ts` is the worked
-example of the shape.
+that quietly shows invented data.
 
 That is what makes this document a to-do list rather than a wish: anything
 below that is still unbuilt is already visible in the running app and in its
 logs.
 
-**Payload shapes are not repeated here.** `src/lib/api/types.ts` is the source
-of truth and is kept exhaustive. This document covers what each endpoint is
-*for*, what it must *enforce*, and where the current backend falls short.
+**Payload shapes are not repeated here.** New contracts live in `src/lib/schemas/`,
+older shapes in `src/lib/api/types.ts`. This document covers what each endpoint is
+*for*, what it must *enforce*, and where the current backend falls short. Once
+Core publishes an accepted contract for a domain, that contract wins (§2.2).
 
 ---
 
 ## Where things stand
 
-Last checked against `origin/main` (`db14dbd`) on 2026-08-29.
+Last checked against `origin/main` (`c772feb`) on 2026-11-03. The endpoint list is
+in `docs/INTEGRATION-STATUS.md` §1.
 
-| | |
-|---|---|
-| Auth | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/account-erasure`, `GET /auth/me`, `GET /health`, `GET /ready` |
-| Organizations | `GET /organizations`, `GET /organizations/{id}`, `PATCH /organizations/{id}`, `POST /organizations/{id}/units`, `PATCH /units/{id}`, `DELETE /units/{id}` |
-| Memberships | `GET`/`POST /organizations/{id}/memberships`, `PATCH /memberships/{id}` |
-| Invites | `POST`/`GET /organizations/{id}/invites`, `DELETE /invites/{id}`, `POST /invites/claim` |
-| Onboarding | `POST /organizations/requests`, `GET /organization-requests`, `PATCH /organization-requests/{id}` |
-| Frontend connector | the full auth cycle — login, refresh, logout (§1.2, §1.3), the session identity (§1.1) and the resident directory (§2.1) |
-| Blocking | nothing in auth. Superuser status is still unreported, which blocks §5 alone |
-| Governance endpoints | none — motions, proposals, bylaws, aggregates and chat all answer `501` |
+A real login reaches the app: the account, its name and every building it may act
+in. Building administration works end to end.
 
-| Memberships | `GET`/`POST /organizations/{id}/memberships`, `PATCH /memberships/{id}` |
+**What is missing is governance.** The motion routes are written and accepted, but
+not registered. The ballot routes are written too (#300) and also not registered.
+Results and receipts wait on B07 (#276).
+Proposals, bylaws and notifications have no endpoints, so they exist only in the
+demo store.
 
-The frontend authenticates against the real backend and takes the identity
-exactly as Core gives it. That is now the account, its name, and every building
-it may act in, so a real login reaches the app: the panels are decided, the
-switcher has entries, and §2.1's fan-out has buildings to fan out over.
-
-Membership responses include `accountActive`, derived from the linked user's
-`anonymizedAt`. The frontend uses it to derive `UnitSummary.status`; it does
-not use `userEmail` as an account-lifecycle signal.
-
-An earlier version filled the gap from the demo store, matched by email. It is
-gone: `POST /auth/register` is public and unverified, so guessing a seeded
-address was enough to be handed that account's administrator rights. Guessing an
-email is not authorisation. Memberships come from Core or they do not come at
-all — which is now a statement about where they come from rather than about
-their absence.
-
-**What is missing has changed in kind.** It is no longer identity but
-governance: motions, proposals, bylaws and notifications have no endpoints, so
-the half of the product that votes exists only in the demo store. Sections 2.2
-to 2.6 are that list.
+An earlier version filled the identity gap from the demo store, matched by email.
+It is gone: `POST /auth/register` is public and unverified, so guessing a seeded
+address was enough to be handed that account's administrator rights. Memberships
+come from Core or they do not come at all.
 
 ---
 
@@ -134,7 +114,6 @@ only new accounts, which is what it was built for.
 
 | | |
 |---|---|
-| **Superuser status** | `/auth/me` says nothing about it, so §5's review dashboard cannot decide whether to render and the whole onboarding flow stays unbuilt. Third time of asking |
 | **Names in the membership serializer** | `name` arrives for the *caller*; `GET /organizations/{id}/memberships` still selects only `userEmail`, so the resident directory names neighbours by address |
 | **A validity window on `organization_admins`** | `memberships` has `valid_from`/`valid_to`; the admin relation has neither, so revoking rights deletes the row and leaves no record they were held. For a product whose point is an auditable decision trail, worth a second look before it matters |
 
@@ -176,7 +155,7 @@ sign in and reach nothing. Two paths lead out, for different people:
 | Who | Path | State |
 |---|---|---|
 | joining an existing building | `POST /organizations/{id}/invites` → `POST /invites/claim` | **wired.** An administrator invites, the person claims from `/welcome` |
-| nobody's building yet | `POST /organizations/requests` → superuser review (§5) | **not wired**, and cannot be: nothing reports superuser status |
+| nobody's building yet | `POST /organizations/requests` → superuser review from a terminal (§5) | **wired.** The form is on `/welcome`, and an approval arrives without a new login |
 
 ---
 
@@ -209,7 +188,7 @@ from the session.
 
 | Endpoint | Serves | Must enforce |
 |---|---|---|
-| `GET /organizations` | the building switcher | only buildings the caller belongs to. **Needs §1.1's four extra fields** |
+| `GET /organizations` | the building list | only buildings the caller belongs to |
 | `GET /organizations/{id}` | the unit spine of the directory — every unit, including empty ones | administrator or member only |
 | `GET /organizations/{id}/memberships` | who occupies those units | **administrator only** — a resident of the same building must not receive it |
 | `POST /organizations/{id}/units` | building setup | |
@@ -226,16 +205,15 @@ the memberships in force right now (`validFrom`/`validTo`). Ended memberships
 stay in the response — they are governance history — and the directory shows
 the present.
 
-#### Three fields of `UnitSummary` that Core cannot answer
+#### Three fields of `UnitSummary` that Core does not send
 
-These are filled in the least dishonest way available and every one of them is
-a real gap, not a frontend preference.
+These are filled in the least dishonest way available.
 
 | Field | Filled with today | What it needs |
 |---|---|---|
 | `ownerName` / `tenantName` | the **email** from `memberships.userEmail` | `users.first_name` / `last_name` exist but the membership serializer does not select them. An email renders acceptably under the "Owner"/"Tenant" label, but it is not what the field is called |
-| `status` | always `"active"` | Core has no notion of a decommissioned unit. Deriving it from "has no members" would be wrong — a vacant unit is one an administrator still has to fill, not one that left the building |
-| `votingWeight` | `null`, and the screen prints "—" instead of a share | **no weight column exists anywhere in `schema.prisma`** |
+| `status` | derived: `"active"` while an owner's account and tenure are in force | Core has no status column, and needs none: a unit with no owner takes part in no vote until one is assigned |
+| `votingWeight` | `null`, and the screen prints "—" instead of a share | `units` has no weight column. Only the frozen roster holds one (`motion_roster_units.weight`) |
 
 `votingWeight` is the one that matters. A share of the vote is a governance
 fact; `1`, `0` or an equal split would each render as a claim nothing stored
@@ -272,12 +250,13 @@ rather than being placed.
 
 Two consequences to close:
 
-- **Nothing delivers the token.** Core has no mailer, so the claim credential
-  comes back in the response body and an administrator passes it on by hand.
+- **Nothing delivers the token.** Invitations do not use Core's mail service yet,
+  so the claim credential comes back in the response body and an administrator
+  passes it on by hand.
 - **The token is a bearer credential.** `claimInvite` finds the invite by token
   hash and never compares the invited address with the caller's, so whoever
   opens the link joins the unit under whatever account they are signed into.
-  The UI labels it as one; that is a mitigation, not a fix.
+  The UI labels it as one; that is a mitigation, not a fix (#219).
 
 #### Still missing
 
@@ -288,23 +267,29 @@ Two consequences to close:
   (§2.2) existing.
 - `POST /organizations/{id}/admins` — granting administrator rights. The table
   is there, no endpoint writes it.
-- Nothing reports **superuser status**, which blocks §5 entirely.
 
 ### 2.2 Motions — the centre of the product
 
-| Endpoint | Serves | Must enforce |
-|---|---|---|
-| `GET /motions?scope=active\|past` | `getMotions` | drafts visible **only** to accounts that may publish; see §3.4 for the scope split |
-| `GET /motions/{id}` | `getMotion` | another building's motion → **404, not 403** |
-| `POST /motions` | `createMotion({...,publish})` | admin panel only; `closesAt > opensAt`; quorum 1–100 |
-| `POST /motions/{id}/vote` | `vote` | **resident panel only**; unit must be eligible for the vote type; motion must be `OPEN`; one ballot per unit, re-votable while open |
-| `POST /motions/{id}/cancel` | `cancelMotion` | admin only; only from `PUBLISHED` or `OPEN`; reason required |
-| `POST /motions/{id}/seal` | `sealMotion` | admin only; refuse while voting is open; on a passing amendment, apply it to the bylaws in the same transaction |
+**This section no longer specifies motions: Core's accepted contracts do.**
 
-**The status enum is shared.** `MotionStatus` in `src/lib/api/types.ts` now
-mirrors `motion_status` in `schema.prisma` exactly — ten values. A value the
-backend emits that the frontend does not know is a blank badge, so any change
-to that enum needs both sides.
+| Topic | Contract | Frontend |
+|---|---|---|
+| Drafts, editing, list, publication | `core/backend/docs/motion-frontend-handoff.md` | `src/lib/schemas/motion-draft.ts`, `src/lib/api/motions.ts` |
+| Cast, change, withdraw | `core/backend/docs/resident-ballot-route-candidate.md`, routes not registered | its own branch, not started |
+| Results, receipt download | B07 on #276, not agreed yet | not started |
+
+Rules from those contracts that the screens rely on:
+
+- Thresholds are four-decimal ratio strings, dates are UTC ISO, and the window is
+  at least 30 minutes: exactly 30:00 passes, 29:59.999 does not.
+- Create makes a draft and nothing else. Publishing is a separate `{}`.
+- A list names one building and pages by an opaque cursor, in no date order.
+- `PUBLISHED` is a reading period. Only a confirmed `OPEN` starts a vote.
+- Vote, turnout, eligibility and result fields are absent, never zero.
+- A lost write is read back, never replayed.
+
+**The status enum is shared.** It mirrors `motion_status` in `schema.prisma`: ten
+values. Any change to that enum needs both sides.
 
 Two rules the frontend already assumes:
 
@@ -313,20 +298,19 @@ Two rules the frontend already assumes:
 - `CANCELLED_BY_ADMIN` and `CANCELLED_NO_QUORUM` are separate because they have
   different authors — one is the rules, one is a person.
 
-### 2.3 Bylaws — the worked example
+### 2.3 Bylaws
 
 | Endpoint | Serves | Must enforce |
 |---|---|---|
 | `GET /bylaws?includeRepealed=` | `getClauses` | scope from session |
 | `GET /bylaws/{clauseId}` | `getClause` | other building → **404** |
-| `GET /bylaws/options?orgId=` | the amendment picker on the create-motion form | active clauses only; caller administers `orgId` |
-
-`orgId` is a query parameter here and **nowhere else** — a form that can raise a
-motion in any building the administrator covers has to say which one first.
+| `GET /bylaws/options?orgId=` | choosing a clause to change | active clauses only; caller administers `orgId` |
 
 A clause carries `status` (`active` / `superseded` / `repealed`) and a version
 history. The rulebook changes **only** through a sealed motion; there is no
-endpoint that edits a clause directly, and there should not be.
+endpoint that edits a clause directly, and there should not be. Motions cannot
+carry an amendment yet: the accepted draft contract has none, and the motion form
+has no clause picker. It returns with a bylaws contract.
 
 ### 2.4 Proposals
 
@@ -351,10 +335,10 @@ endpoint that edits a clause directly, and there should not be.
 **Correction to an earlier draft.** This document used to say that the
 dashboard and notifications were the only two endpoints that may span
 buildings. That was never true of the code and is not the rule. The building
-switcher offers "all buildings" to anyone with more than one, so every *list*
-the switcher can be pointed at spans them: motions, proposals, bylaws, the
-resident directory, the dashboard and notifications. In `src/app/api/**`,
-eighteen handlers take `withScope` and three take `withSession`.
+switcher offers "all buildings" to anyone with more than one, so a list the
+switcher can be pointed at may span them: proposals, bylaws, the resident
+directory, the dashboard and notifications. Motions are the exception: Core lists
+one building at a time, so that screen asks which one.
 
 What is true, and is the part that matters: **spanning buildings never widens
 rights.** Rights are held per building, so a handler resolves each capability
@@ -398,7 +382,7 @@ boundary and not the other:
 
 | Boundary | Rule |
 |---|---|
-| browser → this app | **never** names a building. The session does. A page that could pass an org id could pass someone else's |
+| browser → this app | names a building only where it has to, and the server checks the name against the session. A page that could pass an org id unchecked could pass someone else's |
 | this app → Core | **may** name one, because the id was derived server-side from the session, not accepted from the caller |
 
 `src/app/api/units/route.ts` is the worked example: the browser calls
@@ -410,15 +394,16 @@ scope explicit rather than implicit in a token. What Core must still enforce is
 that the caller may see the organization named in the path, which
 `findOrganizationForAdmin` already does.
 
-Creation is the exception at the browser boundary, and it is unavoidable: a
-motion or a unit that does not exist yet cannot carry its own building, and the
-session may be pointed at every building at once. `POST /api/motions` and
-`POST /api/units` therefore take an `orgId` in the body — and immediately
-resolve it against the viewer's own memberships (`membershipFor` in
-`src/lib/auth/viewer.ts`, `viewerIn` in the demo store), so the id is a request
-and never a grant. A building the account does not hold answers `404`.
+Two things have to name a building at the browser boundary. Creation: a motion or
+a unit that does not exist yet cannot carry its own building, and the session may
+be pointed at every building at once. And the motion list, because Core lists one
+building at a time. `POST /api/motions`, `GET /api/motions` and
+`POST /api/units` therefore take a building id and immediately resolve it
+against the viewer's own memberships (`membershipFor` in `src/lib/auth/viewer.ts`,
+`viewerIn` in the demo store), so the id is a request and never a grant. A
+building the account does not hold answers `404`.
 
-`/bylaws/options?orgId=` (§2.3) is the one read that does the same.
+`/bylaws/options?orgId=` (§2.3) does the same.
 
 ### 3.3 Cross-building access returns 404
 
@@ -491,92 +476,49 @@ What survives the test is short.
 
 ### 4.2 What is actually missing
 
-Re-checked against `schema.prisma` on PR #90.
+Re-checked against `schema.prisma` on `c772feb`.
 
 | | | Derivable by the BFF? |
 |---|---|---|
-| **no voting weight anywhere** | not on `units`, not on `memberships`. The residents screen shows a share of the vote and prints "—" for all of it | **No.** Nothing stored implies it. The pure case: assembly cannot conjure a governance fact |
-| **`super_user` holds only `id`** | no relation to `users`, and nothing in a token or in `GET /auth/me` reports it. §5's superuser dashboard cannot decide whether to render | **No.** The fact exists in a table nothing exposes, so there is no input to derive from |
-| `motions.quorum_threshold` is `Decimal` | the frontend sends an integer percentage, 1–100 | Not a gap — a **unit question**. Confirm it and this closes |
+| **no voting weight on a unit** | not on `units`, not on `memberships`; only the frozen roster holds one. The residents screen prints "—" for the share | **No.** Nothing stored implies it. The pure case: assembly cannot conjure a governance fact |
 
 Closed by PR #90 and struck from the old list: `organizations.address` now
 exists, `memberships.type` is a `MembershipType` enum, `invites` is in use.
 
-### 4.3 One the frontend should probably drop instead
+### 4.3 One that needs nothing from Core
 
-`units` has no status column, and the frontend's `UnitStatus`
-(`"active" | "inactive"`) has no product requirement behind it that anyone has
-named. The Core adapter fills `"active"` unconditionally.
-
-Rather than ask Core for a column to satisfy a type, the question belongs the
-other way round: **does a retired unit mean anything to this product?** If not,
-deleting `UnitStatus` removes a field from the wire type, a branch from two
-screens and a fixture from the demo store, and asks Core for nothing at all.
+`units` has no status column, and the frontend derives `UnitStatus` from whether
+an owner is in force. That needs nothing from Core. If a retired unit ever comes
+to mean something to this product, that is when it needs a column.
 
 ---
 
 ## 5. Onboarding: decided
 
-**Settled at the meeting of Monday 2026-08-10.** This section used to be an
-open question; it is now a specification of agreed behaviour, and PR #90 has
-already built the backend half.
+Settled on 2026-08-10, and the review moved to a terminal in RFC D10.
 
-### The decision
-
-**The superuser creates the first organization.** Not an administrator, not a
-self-service form, and not SQL.
-
-1. Someone with no building submits a request from the public site —
-   `POST /organizations/requests`.
-2. It lands in a **superuser dashboard**: a minimal surface with full access,
-   whose first and for now only job is reviewing those requests.
+1. Someone with no building submits a request from behind sign-in —
+   `POST /organizations/requests`. The requester has an account, just no building.
+2. The superuser reviews it from a terminal: `make superuser`, described in
+   `docs/OPERATIONS.md` at the repository root.
 3. On approval the organization exists and the requester becomes its
-   administrator — `PATCH /organization-requests/{requestId}`.
-4. From there the building administrator is self-sufficient: they create units
-   and invite residents without us. The superuser is never in that loop again.
+   administrator.
+4. From there the building administrator is self-sufficient. The superuser is a
+   bootstrap role, not an operator role.
 
-The superuser is a **bootstrap role, not an operator role**. Anything it has to
-do routinely is a missing administrator capability, and should be reported as
-one.
+So `POST /organizations` is never called by this app, and no review dashboard is
+planned, which also removes the need for `GET /auth/me` to report superuser status.
+The request form is on `/welcome` (#186).
 
-### What that means for this frontend
+### Proposed, and not accepted by Core
 
-| | |
+Core's review of #305 confirmed these are proposals. The screens send the requests
+and report an unavailable route, so each works once its route exists.
+
+| Proposed | Purpose |
 |---|---|
-| `POST /organizations` | not called by this app, ever. Organizations come into existence through review |
-| the `superuser` role in `permissions.ts` | stops being a placeholder. It is the role the dashboard renders under |
-| the request form | behind sign-in. `POST /organizations/requests` requires a session — the requester has an account, just no building — so the public-site placement this section originally assumed is wrong |
-| the review dashboard | a third surface. Not the resident panel, not the admin panel — panels are per building, and this is above buildings |
-
-### What Core still owes
-
-| | |
-|---|---|
-| how a superuser is **identified** | `super_user` is a table with one column and no relation to `users`. Nothing in a token or in `GET /auth/me` says the caller is one, so the frontend cannot decide whether to offer the dashboard at all |
-| how the **first** superuser is created | out-of-band by definition. Say which way, so it is a documented step and not folklore |
-
-The identification gap is the same shape as §1.1's `isAdmin`: the fact is
-stored, and no endpoint reports it. Both should be answered by the same change
-to `GET /auth/me`.
-
----
-
-## 6. If we serve these from Next.js instead
-
-Everything above stays true as a specification; only the host changes. The
-Route Handlers in `src/app/api/**` already have the right shape — session
-resolution, per-building scoping and the `{detail}` envelope are done in
-`src/lib/api/handler.ts` and would be reused as-is.
-
-What a BFF would have to take on that the store currently fakes:
-
-- a database and migrations of its own, or shared access to `core-db`
-- the sealing transaction (tally, apply the amendment, write the anchor)
-- notification fan-out on publish, open, closing-soon and result
-
-What it would **not** need to duplicate: auth. `POST /auth/login` already works
-and the token flow is wired. A BFF would keep calling it.
-
-The honest trade: this is faster to a working product and puts governance logic
-in a Node process that was meant to render pages. If the split happens, it
-should be a deliberate decision with a date on it, not a drift.
+| `GET /organizations/requests/mine` → `{items, canRequestMore}` | a requester reads their own requests |
+| `DELETE /organizations/requests/{id}` | withdraw a pending request |
+| up to 2 pending requests per account | RFC D10 and Core allow one today |
+| `DELETE /organizations/{id}` → 204, or 202 `{scheduledDeletionAt}` | delete an organization under Core's rules |
+| `deletionScheduledAt` on `GET /organizations/{id}` | keep a waiting state after a reload |

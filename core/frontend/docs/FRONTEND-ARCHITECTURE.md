@@ -13,8 +13,8 @@ Read the first two sections before writing code. The rest is lookup.
 *is* an API.**
 
 Everything under `src/app/api/**` is a Backend-for-Frontend. The browser only
-ever calls this origin. It never sees the Core backend, never holds a Core
-token, and never sends an organization id.
+ever calls this origin. It never sees the Core backend and never holds a Core
+token. Where it names a building, the server checks that name against the session.
 
 ```
 browser  ──fetch("/api/motions")──▶  Route Handler        ──▶  Core backend
@@ -38,6 +38,9 @@ Three consequences worth internalising:
 3. **Swapping the data source is one environment variable.** `USE_MOCK_DATA`
    picks between the in-memory demo store and the real backend, and it is the
    *only* switch — there is no per-endpoint opt-in.
+4. **We build for the live path first.** A feature is written against the real
+   Core route, so it works the moment that route exists. The demo store is a
+   showroom: it follows Core's shape and never leads it.
 
 ---
 
@@ -58,7 +61,7 @@ src/
 │   ├── ui/                 shadcn primitives. Do not hand-write an equivalent
 │   ├── layout/             Shell, header, providers
 │   ├── sidebar/            Navigation, building switcher, panel switcher
-│   └── <domain>/           motions/, bylaws/, proposals/, residents/, notifications/
+│   └── <domain>/           motions/, bylaws/, proposals/, units/, organization/, notifications/
 │
 ├── config/nav.ts           Navigation is generated from here, never written in JSX
 ├── context/auth-context.tsx  Session → panel, active building, role. Client side
@@ -69,6 +72,9 @@ src/
     │   ├── client.ts       Browser → /api/**. Every call the UI can make
     │   ├── handler.ts      withSession / withScope. Wraps every Route Handler
     │   ├── upstream.ts     BFF → Core. proxyJson, error translation
+    │   ├── motions.ts      Gateway: every motion operation, Core or demo store, one mapper
+    │   ├── motion-cache.ts What a motion write makes stale, and when to read back
+    │   ├── unit-cache.ts   What a resident change makes stale
     │   ├── core-units.ts  Adapter: Core's organization/membership/invite reads → units
     │   ├── ordering.ts     Cross-building sorting, shared by both data paths
     │   └── data-mode.ts    The USE_MOCK_DATA switch
@@ -85,7 +91,7 @@ src/
     │
     ├── mock/               The demo store: seed.ts (fixtures) + store.ts (selectors)
     ├── i18n/               en.ts is the dictionary. No UI string in JSX
-    ├── schemas/            zod schemas for forms
+    ├── schemas/            zod: forms, Core DTOs, UI models and their mappers
     └── routes.ts           Every path in the app. No string literal paths in JSX
 ```
 
@@ -99,16 +105,17 @@ Follow `/motions` from click to pixel. Every screen works this way.
 |---|---|---|
 | 1 | `src/proxy.ts` | Runs before anything. Verifies the cookie, redirects if absent, refuses admin-panel paths to a resident session |
 | 2 | `src/app/(app)/layout.tsx` | Server component. Reads the session again and hands it to `<Providers>` — so no client render ever happens without an identity |
-| 3 | `src/app/(app)/motions/page.tsx` | `'use client'`. `useQuery({ queryKey: queryKeys.motions(scope), queryFn: ... })` |
-| 4 | `src/lib/api/client.ts` | `api.getMotions(scope)` → `fetch("/api/motions?scope=…")` |
-| 5 | `src/app/api/motions/route.ts` | `withScope(...)`: resolves the session into a `ScopedViewer` |
-| 6a | `src/lib/mock/store.ts` | if `USE_MOCK_DATA=true` — selectors return the API-facing shape directly |
-| 6b | `src/lib/api/upstream.ts` | otherwise `proxyJson("/motions", auth)` with the bearer token |
-| 7 | `src/lib/api/handler.ts` | Wraps the result in JSON, converts `ApiError` into `{ detail }`, catches anything unexpected |
+| 3 | `src/app/(app)/motions/page.tsx` | `'use client'`. `useInfiniteQuery` on `queryKeys.motions(orgId, scope)` |
+| 4 | `src/lib/api/client.ts` | `api.getMotionPage(query)` → `fetch("/api/motions?organizationId=…&scope=…")` |
+| 5 | `src/app/api/motions/route.ts` | `withScope(...)`: resolves the session into a `ScopedViewer`, validates the query |
+| 6 | `src/lib/api/motions.ts` | Checks the building, then asks the demo store if `USE_MOCK_DATA=true`, otherwise Core through `proxyJson` |
+| 7 | `src/lib/schemas/motion-draft.ts` | Either answer is parsed as Core's DTO and mapped to the `MotionView` the screen reads |
+| 8 | `src/lib/api/handler.ts` | Wraps the result in JSON, converts `ApiError` into `{ detail }`, catches anything unexpected |
 
-**Nothing downstream of step 5 can tell which branch ran.** That is the design
-goal of the mock store: the client wrapper, the query key and the page are
-identical either way.
+**Nothing downstream of step 6 can tell which source ran.** That is why a new
+domain gets a schema and a mapper first: the demo store cannot show a field Core
+does not send. Older domains still return their API-facing shape straight from
+the store, and move to this pattern when they get their Core contract.
 
 ### The two wrappers
 
@@ -117,8 +124,8 @@ Every Route Handler is wrapped in exactly one of these:
 - **`withScope`** — the viewer may be looking at *all* their buildings. Most
   handlers use it. The building switcher offers "all buildings" to anyone with
   more than one, so every list it can be pointed at spans them.
-- **`withSession`** — meaningless without exactly one building: chat, settings,
-  the session itself, the dashboard. It refuses the aggregate scope with `409`.
+- **`withSession`** — meaningless without exactly one building, such as chat. It
+  refuses the aggregate scope with `409`.
 
 **A `ScopedViewer` is not a licence to read everything.** Its `role` is the
 *panel's* coarse role — in the aggregate scope `roleOf` sees no membership and
@@ -177,7 +184,7 @@ Breaking these is a review comment, not a preference.
 | Paths come from `src/lib/routes.ts` | A renamed route is one edit, not a grep |
 | Navigation is generated from `src/config/nav.ts` | The sidebar cannot drift from the panel model |
 | UI strings come from `src/lib/i18n/en.ts` | A second language is a new file, not a rewrite |
-| API types come from `src/lib/api/types.ts` | It is the contract with Core. Hand-written divergence is how two services stop agreeing |
+| A new Core contract gets a schema and a mapper in `src/lib/schemas/`, with tests | Screens read the UI model, so a Core change is one edit, and a mismatch fails at the parse. Older shapes are in `src/lib/api/types.ts` |
 | UI primitives come from `src/components/ui/` (shadcn) | Write your own only when no analogue exists |
 | `any` is banned, TypeScript is strict | |
 | Every fetch and Server Action handles its errors | An unhandled rejection becomes a blank screen |
@@ -200,8 +207,11 @@ that all look like "it broke" but call for different people:
 |---|---|---|
 | Nothing listening at the backend address | `503` | "cannot reach its backend right now — usually temporary" |
 | Backend up, route not built | `501` | says so plainly, so nobody debugs working code |
-| Backend refused with `{detail}` | passthrough | the backend's own sentence |
+| Backend refused with `{detail}` | passthrough | the backend's own sentence and its HTTP status, except on sign-in routes |
 | Backend refused without `{detail}` | passthrough | a sentence about what to do, not which layer failed |
+| A motion write whose outcome is unknown: no answer, another 5xx, or an unreadable success | `504` | "could not confirm". The screen reads the motion back and sends nothing again |
+| Core's own `503` on a write | `503` | Core's sentence. A refusal, so it is safe to try again |
+| The WAF refused the request (a `403` that is not JSON) | `403` | which kinds of text to remove |
 | Token rejected, or the session can no longer act | `401` | "Your session has expired. Sign in again." |
 
 Two audiences, told different things. The user gets no hostnames, no variable
@@ -211,6 +221,11 @@ bundle those branches collapse and cannot leak.
 
 Route-not-found is distinguished from record-not-found by the error envelope:
 every real endpoint answers `{detail}`, a framework's own 404 does not.
+
+**A write is never sent twice, by anything.** Not by the BFF, and not by a double
+click: `MotionDraftForm` holds one write at a time, because the button turns off
+only after a render. A replay could overwrite a colleague's newer save, and a
+second create is a second draft nobody can tell apart.
 
 ### The credential cycle, which is invisible on purpose
 
@@ -265,20 +280,17 @@ abolish one.
 
 ## 7. The demo store
 
-`src/lib/mock/` is not a test fixture. It is a full second implementation:
-`seed.ts` holds the fixtures, `store.ts` holds ~1800 lines of selectors that
-enforce the same permission matrix and the same per-building scoping as the
-real thing.
+`src/lib/mock/` holds `seed.ts` (fixtures) and `store.ts` (selectors that enforce
+the same permission matrix and per-building scoping as the real thing).
 
-It exists so the product can be demonstrated and the UI developed against every
-state — including ones the backend cannot produce yet.
+It is a showroom: it lets you try a screen before its backend exists. It does not
+decide anything. Motion drafts already follow the target shape: the store answers
+Core's exact DTO through the same schema and mapper. Other domains still have a
+richer store shape, which is the debt.
 
-**It is also a liability.** Every behaviour change has to be made twice, and the
-two paths can silently disagree.
-
-It earns that cost today: a Core login now carries its buildings and units, but
-motions, bylaws, proposals and notifications have no endpoints upstream at all,
-so the demo store is the only way to see the governance half of the product.
+**It is also a liability.** Behaviour lives in two places and can disagree, so
+`tests/store` asserts what both sides must share. Retire a domain's old selectors
+when that domain moves to Core.
 
 ---
 
@@ -287,7 +299,7 @@ so the demo store is the only way to see the governance half of the product.
 ```sh
 npm run dev                       # backend mode; unreachable calls fail loudly
 USE_MOCK_DATA=true npm run dev    # demo store, no backend needed
-npm run check                     # lint + typecheck. Run before every commit
+npm run check                     # lint, typecheck, tests. Run before every commit
 ```
 
 | Variable | Meaning |
@@ -344,5 +356,4 @@ Two files repay reading even when you are not changing them:
 ## 10. Related documents
 
 - `docs/BACKEND-CONTRACT.md` — what this app needs from Core, and what is missing
-- `docs/INTEGRATION-STATUS.md` — what is wired today, endpoint by endpoint
-- `docs/FRONTEND-REVIEW.md` — known risks and maintainability work
+- `docs/INTEGRATION-STATUS.md` — what is wired today, and the known limits

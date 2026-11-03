@@ -24,20 +24,25 @@ You get the whole product: dashboard, motions, bylaws, proposals, the resident
 directory, notifications, both panels, the building switcher. Data lives in
 memory and resets when the server restarts.
 
-**This is the right mode for design work, screenshots, demos, and any frontend
-change that is not about the backend.**
+**This is a showroom: the right mode for trying a screen before its backend
+exists.** New work is written against the real endpoint first, and the store
+follows Core's shape, so what you see here is not a promise of what Core serves.
 
 ---
 
 ## 2. The full stack — to see the integration
 
+First time, see the root `README.md` (`make init`). Then:
+
 ```sh
 make dev-detach
+make seed          # demo buildings and an account per role, password 12345678
 ```
 
 Then `https://localhost:8443`. Nginx serves the frontend at `/`, Core at
 `/api/core/`, VMS at `/api/vms/`. The dev certificate is self-signed,
-so `curl` needs `-k`.
+so `curl` needs `-k`. The system `curl` on macOS fails the TLS 1.3 handshake with
+`tlsv1 alert decode error`: add `--tlsv1.2 --tls-max 1.2`.
 
 Check it came up:
 
@@ -140,7 +145,7 @@ The frontend learns that from `GET /auth/me`, which reports the account and
 every building it may act in. An account that was created a minute ago belongs
 to nowhere, so there is no building to show a dashboard for. Rather than render
 an app-shaped page with nothing in it, the app sends you to `/welcome`: who you
-are signed in as, that an administrator has to add you to a building, and a way
+are signed in as, how to request a building or accept an invitation, and a way
 to sign out.
 
 **This is the backend's actual knowledge, made visible.** It used to be where
@@ -163,9 +168,10 @@ you paste it on `/welcome`.
   cookie
 - an administrator can run the building: add units, invite residents, withdraw
   an invitation, end a tenure
-- everything governance-shaped — motions, bylaws, proposals, notifications,
-  search, the dashboard — answers `501`, because Core has no endpoints for any
-  of it. That half runs only in the demo store
+- motion screens are written to Core's contract and say "not available yet"
+  until Core registers those routes
+- bylaws, proposals, notifications, search and the dashboard answer `501`,
+  because Core has no endpoints for them. They run only in the demo store
 
 ---
 
@@ -177,14 +183,19 @@ you paste it on `/welcome`.
 | Session identity | ✅ name, every building, every unit held in it, admin rights per building |
 | Building and panel switching | ✅ rights re-read from Core on each switch |
 | Session refresh | ✅ rotates every 15 minutes, invisibly; idle window slides on activity |
-| Resident directory and unit detail | ✅ assembled from the organization, membership and invite reads |
-| Add a unit, invite, withdraw, end a tenure | ✅ |
+| Units directory and unit detail | ✅ assembled from the organization, membership and invite reads |
+| Add or delete a unit, invite, withdraw, end a tenure | ✅ |
+| Request a building, rename it in organization settings | ✅ |
+| Withdraw a request, delete an organization | 🟡 sends the request; Core's routes are proposed, not accepted |
 | Accept an invitation | ✅ from `/welcome`, by link or pasted code |
-| Everything governance-shaped | ❌ no endpoints exist |
+| Motion drafts, editing, list, publishing | 🟡 written to the contract; routes not registered yet |
+| Voting, results, receipts | 🟡 "not available yet"; contracts on #300 and #276 |
+| Bylaws, proposals, notifications, search, dashboard | ❌ no endpoints exist |
 
-Two things to know before you use invitations: **nothing sends the link** — Core
-has no mailer, so the administrator copies it — and **the link is a credential**,
-because Core does not check the invited address when it is claimed.
+Two things to know before you use invitations: **nothing sends the link** —
+invitations do not use Core's mail service yet, so the administrator copies it —
+and **the link is a credential**, because Core does not check the invited address
+when it is claimed.
 
 ### Acceptance checklist
 
@@ -225,6 +236,22 @@ docker exec agora-core-frontend-1 sh -c 'rm -rf /app/.next/*'
 docker restart agora-core-frontend-1
 ```
 
+**`Cannot find module` from `tsc` under `.next/types` after switching branch.**
+The generated route types are from the other branch. Run `npm run clean`.
+
+**`make dev-detach` stops on the Vault or on `password authentication failed`.**
+An older dev setup. The root `README.md` has the Vault steps. A database volume
+keeps the password it was created with, so if the migrations refuse it, the
+volumes have to go: `make clean-volumes && make vault-init && make dev-detach &&
+make seed`. That deletes all dev data.
+
+**`make dev-detach` fails only on Kibana, with Elasticsearch `red`.** Docker's
+disk is over 90% full, so Elasticsearch places no index. The app is fine. Free
+space with `docker builder prune -f`.
+
+**A save answers "The security filter refused this text".** The WAF refused HTML
+tags, `onload=` or a `../` path in the text. It is not an app failure.
+
 **A session cookie outlives a deploy.** It lives up to an idle hour, so a
 change to what the session carries leaves an old cookie verifying but useless —
 a membership now carries `units[]` rather than one role and unit, so every
@@ -242,7 +269,8 @@ has sign-out, and `/welcome` has one too.
 
 ```sh
 cd core/frontend
-npm run check      # lint + typecheck
+npm run check      # lint, typecheck, tests with the 80% coverage gate
+npm run build
 ```
 
 For anything touching the stack, verify through `:8443` rather than a host dev
