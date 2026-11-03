@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { emailSchema } from "@/lib/auth/schemas";
 import { t } from "@/lib/i18n";
 
 /**
@@ -10,7 +11,7 @@ import { t } from "@/lib/i18n";
  * something the person typed.
  */
 export const inviteResidentSchema = z.object({
-  email: z.email("Enter a valid email address."),
+  email: emailSchema,
 });
 
 export type InviteResidentValues = z.infer<typeof inviteResidentSchema>;
