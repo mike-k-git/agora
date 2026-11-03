@@ -60,7 +60,9 @@ Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 de
 | `createMotionDraft` | `POST /api/motions` | `POST /motions` | 🟡 strict body, no publish flag |
 | `saveMotionDraft` | `PATCH /api/motions/{id}` | `PATCH /motions/{id}` | 🟡 only what changed |
 | `publishMotion` | `POST /api/motions/{id}/publish` | `POST /motions/{id}/publish` with `{}` | 🟡 |
-| `getMotionShowroom`, `vote`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 voting moves to #300's routes on its own branch |
+| `castBallot` | `POST /api/motions/{id}/ballots` | `POST /motions/{id}/ballots` | 🟡 `salt` stops at the BFF; 501 until the route is registered |
+| `withdrawBallot` | `POST /api/motions/{id}/ballots/withdrawal` | `DELETE /motions/{id}/ballots/{unitId}` | 🟡 the unit stays out of nginx's log; 501 until the route is registered |
+| `getMotionShowroom`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 demo only; results wait for B07 |
 | proposals, bylaws, notifications, search, settings, dashboard, chat | `/api/…` | — | 🎭 no upstream |
 
 🟡 needs no frontend change once the route exists. Until then the BFF answers
@@ -87,9 +89,10 @@ so the link is a bearer credential. The UI says so.
 | Limit | Consequence | Where it gets fixed |
 |---|---|---|
 | Motion screens have not run against real Core routes | Contract tests use a fake Core; the live run waits for registration | #132, then `tests/live` |
-| Results, receipts and ballots show "not available" on a live motion | Honest, but no vote can finish in the browser yet | ballot registration (#132), #276 |
-| No CSP, no `frame-ancestors`, no `Origin` check on mutating `/api/*` | `SameSite=Lax` is the only cross-site guard | security headers work, before live voting |
-| No timeout on BFF → Core calls | A hung Core means a long wait, and a timed-out write has to count as unknown | with the ballot "outcome unknown" work |
+| A ballot on a live motion says "not available yet", and results and receipts show nothing | Honest, but no vote can finish in the browser yet | ballot registration (#132), #276 |
+| Ballots have not run against a registered Core route | The contract was checked by running the real `ballot-routes.ts` in the Core container, against a synthetic ballot service | #132, then a live run |
+| No CSP or `frame-ancestors`. `Origin` is checked only on the ballot routes | Every other mutating `/api/*` has `SameSite=Lax` as its only cross-site guard | security headers work, before live voting |
+| No timeout on BFF → Core calls | A hung Core means a long wait. A ballot that loses its connection already counts as unknown | once #132 G2 has measured what a ballot may take |
 | WAF refuses HTML tags, `onload=`, and `../` paths in free text | Motion text with those gets a 403. Apostrophes, `select`, `union`, `&`, `<` and long text pass (checked on the dev stack, 2026-11-03) | infra's decision; the screen explains the refusal |
 | Refresh collapse is per Node process | Several instances can race; the worst case is a forced sign-in | if the deployment scales out |
 | API types are hand-written | Two services can drift until a schema parse fails | Core publishes OpenAPI; generating types is open |
@@ -119,12 +122,11 @@ bundle; the dev gallery is a 404 in production; login is rate-limited in nginx.
 
 | | |
 |---|---|
-| 1 | Ballots on #300's contract |
-| 2 | Account erasure screen: `POST /auth/account-erasure` exists |
-| 3 | Export and profile screens, once their routes exist |
-| 4 | Security headers and `Origin` checks, before live voting |
-| 5 | Clean console and validation table; hide demo-only sections on live (#198) |
-| 6 | Browser flow tests on the runner from #270 (#197) |
+| 1 | A live run of ballots, once Core registers the routes |
+| 2 | Export and profile screens, once their routes exist |
+| 3 | Security headers, and `Origin` checks on the other mutating routes, before live voting |
+| 4 | Clean console and validation table (#198) |
+| 5 | Browser flow tests on the runner from #270 (#197) |
 
 ### Both
 

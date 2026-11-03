@@ -275,7 +275,7 @@ Two consequences to close:
 | Topic | Contract | Frontend |
 |---|---|---|
 | Drafts, editing, list, publication | `core/backend/docs/motion-frontend-handoff.md` | `src/lib/schemas/motion-draft.ts`, `src/lib/api/motions.ts` |
-| Cast, change, withdraw | `core/backend/docs/resident-ballot-route-candidate.md`, routes not registered | its own branch, not started |
+| Cast, change, withdraw | `core/backend/docs/resident-ballot-route-candidate.md`, routes not registered | `src/lib/schemas/ballot.ts`, `src/lib/api/ballots.ts` |
 | Results, receipt download | B07 on #276, not agreed yet | not started |
 
 Rules from those contracts that the screens rely on:
