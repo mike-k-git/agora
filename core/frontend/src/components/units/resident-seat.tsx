@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
+import { invalidateAfterResidentChange } from "@/lib/api/unit-cache";
 import type {
   ResidentAdded,
   ResidentRole,
@@ -114,12 +115,7 @@ export function ResidentSeat({
   });
 
   function onChanged() {
-    queryClient.invalidateQueries({ queryKey: queryKeys.unit(unit.id) });
-    queryClient.invalidateQueries({ queryKey: ["residents"] });
-    // The register feeds the roster of every vote, and a change to it is
-    // announced to the building, so both the dashboard and the bell go stale.
-    queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
-    queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
+    invalidateAfterResidentChange(queryClient, unit.id);
   }
 
   const add = useMutation({
