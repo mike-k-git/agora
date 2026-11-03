@@ -1,0 +1,213 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+
+import { Button } from "@/components/ui/button";
+import { FormError } from "@/components/ui/form-field";
+import { useAuth } from "@/context/auth-context";
+import {
+  ballotUnitsIn,
+  castConfirmedBallot,
+  describeBallotFailure,
+  type BallotFailureView,
+} from "@/lib/api/ballot-client";
+import { api } from "@/lib/api/client";
+import { invalidateAfterMotionWrite } from "@/lib/api/motion-cache";
+import { formatDuration } from "@/lib/format";
+import { fill, t } from "@/lib/i18n";
+import type { BallotChoice } from "@/lib/schemas/ballot";
+import type { MotionView } from "@/lib/schemas/motion-draft";
+
+const CHOICES: { value: BallotChoice; label: string }[] = [
+  { value: "yes", label: t.motions.detail.voteYes },
+  { value: "no", label: t.motions.detail.voteNo },
+];
+
+const CHOICE_LABEL: Record<BallotChoice, string> = {
+  yes: t.motions.detail.voteYes,
+  no: t.motions.detail.voteNo,
+};
+
+type Intent =
+  | { operation: "cast"; unitId: string; choice: BallotChoice }
+  | { operation: "withdraw"; unitId: string };
+
+type Outcome =
+  | { operation: "cast"; choice: BallotChoice; leafHash: string }
+  | { operation: "withdraw" };
+
+async function deliver(motionId: string, intent: Intent): Promise<Outcome> {
+  if (intent.operation === "withdraw") {
+    await api.withdrawBallot(motionId, intent.unitId);
+    return { operation: "withdraw" };
+  }
+  const { leafHash } = await castConfirmedBallot(motionId, intent.unitId, intent.choice);
+  return { operation: "cast", choice: intent.choice, leafHash };
+}
+
+/**
+ * The ballot of an open motion, for the units the viewer holds in its building.
+ *
+ * What a vote returned lives in this component's state and nowhere else, which is why
+ * this is not `useMutation`: its cache keeps the result and what was sent. So a reload
+ * forgets the confirmation, and the panel says that up front. There is no way to read
+ * a ballot back.
+ *
+ * The unit has no default, because voting for the wrong flat is the mistake to prevent.
+ * A click sends once, and only the voter sends again.
+ */
+export function BallotPanel({ motion }: { motion: MotionView }) {
+  const { scope } = useAuth();
+  const queryClient = useQueryClient();
+  const units = ballotUnitsIn(scope, motion.orgId);
+
+  const [unitId, setUnitId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
+  const [failure, setFailure] = useState<{ view: BallotFailureView; intent: Intent } | null>(null);
+  // The state above reaches the buttons a render later, which is too late for a double click.
+  const sending = useRef(false);
+
+  async function send(intent: Intent) {
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setFailure(null);
+    // Whatever comes back, an older confirmation for this unit is no longer the news.
+    setOutcomes(({ [intent.unitId]: _replaced, ...rest }) => rest);
+
+    try {
+      const outcome = await deliver(motion.id, intent);
+      setOutcomes((current) => ({ ...current, [intent.unitId]: outcome }));
+      invalidateAfterMotionWrite(queryClient);
+    } catch (error) {
+      const view = describeBallotFailure(error, intent.operation);
+      setFailure({ view, intent });
+      if (view.needsReadBack) invalidateAfterMotionWrite(queryClient);
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section
+      aria-labelledby="ballot-title"
+      className="rounded-xl border border-primary/30 bg-accent/40 p-4 sm:p-5"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="ballot-title" className="font-heading text-sm font-semibold">
+          {t.ballots.title}
+        </h2>
+        <span className="text-xs text-muted-foreground">
+          {fill(t.motions.closesIn, { duration: formatDuration(motion.closesAt) })}
+        </span>
+      </div>
+
+      {units.length === 0 ? (
+        <p className="mt-3 text-sm text-muted-foreground text-pretty">{t.ballots.noUnit}</p>
+      ) : (
+        <>
+          <fieldset className="mt-3" disabled={busy}>
+            <legend className="text-xs font-medium text-muted-foreground">
+              {t.ballots.unitLegend}
+            </legend>
+            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-2">
+              {units.map((unit) => (
+                <label key={unit.unitId} className="flex min-h-6 items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="ballot-unit"
+                    value={unit.unitId}
+                    checked={unitId === unit.unitId}
+                    onChange={() => setUnitId(unit.unitId)}
+                    className="size-4 accent-primary"
+                  />
+                  {fill(t.ballots.unitOption, { unit: unit.label })}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            {CHOICES.map((choice) => (
+              <Button
+                key={choice.value}
+                size="lg"
+                variant="outline"
+                className="min-w-24 flex-1 sm:flex-none"
+                disabled={unitId === null}
+                loading={busy}
+                onClick={() => {
+                  if (unitId) void send({ operation: "cast", unitId, choice: choice.value });
+                }}
+              >
+                {choice.label}
+              </Button>
+            ))}
+            <Button
+              size="lg"
+              variant="ghost"
+              disabled={unitId === null}
+              loading={busy}
+              onClick={() => {
+                if (unitId) void send({ operation: "withdraw", unitId });
+              }}
+            >
+              {t.ballots.withdraw}
+            </Button>
+          </div>
+
+          {unitId === null ? (
+            <p className="mt-2 text-xs text-muted-foreground">{t.ballots.chooseUnitFirst}</p>
+          ) : null}
+
+          {failure ? (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <FormError>{failure.view.message}</FormError>
+              {failure.view.canResend ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={busy}
+                  onClick={() => void send(failure.intent)}
+                >
+                  {t.ballots.resend}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+
+          <ul aria-live="polite" className="mt-3 flex flex-col gap-2 empty:hidden">
+            {units.flatMap((unit) => {
+              const outcome = outcomes[unit.unitId];
+              if (!outcome) return [];
+              return (
+                <li key={unit.unitId} className="text-sm text-pretty">
+                  {outcome.operation === "cast" ? (
+                    <>
+                      {fill(t.ballots.castConfirmed, {
+                        unit: unit.label,
+                        choice: CHOICE_LABEL[outcome.choice],
+                      })}
+                      <span className="mt-0.5 block text-xs break-all text-muted-foreground">
+                        {t.ballots.confirmationCode}: <code>{outcome.leafHash}</code>
+                      </span>
+                    </>
+                  ) : (
+                    fill(t.ballots.withdrawConfirmed, { unit: unit.label })
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          <p className="mt-3 text-xs text-muted-foreground text-pretty">
+            {t.ballots.stateNotShown}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}

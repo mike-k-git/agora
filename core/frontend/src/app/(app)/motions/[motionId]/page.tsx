@@ -7,10 +7,10 @@ import { ArrowLeft, Ban, Paperclip } from "lucide-react";
 
 import { MotionStatusBadge, MotionTypeBadge } from "@/components/badges";
 import { AmendmentView } from "@/components/motions/amendment-view";
+import { BallotPanel } from "@/components/motions/ballot-panel";
 import { MotionAdminActions } from "@/components/motions/motion-admin-actions";
 import { MotionDraftActions } from "@/components/motions/motion-draft-actions";
 import { MotionResult } from "@/components/motions/motion-result";
-import { VotingPanel } from "@/components/motions/voting-panel";
 import { PageContainer, Section } from "@/components/page-header";
 import { RelativeTime } from "@/components/relative-time";
 import { ErrorState, LoadingState } from "@/components/states";
@@ -53,7 +53,6 @@ function ChoiceMeaning({ motion }: { motion: MotionDetail }) {
  * its draft says plainly that this part is not available, not that nobody voted.
  */
 function MotionShowroom({ motion }: { motion: MotionView }) {
-  const canVote = useCan("motion:vote");
   const canAdminister = useCan("motion:cancel");
 
   const { data, isError } = useQuery({
@@ -63,7 +62,8 @@ function MotionShowroom({ motion }: { motion: MotionView }) {
   });
 
   if (isError) {
-    return motion.status === "DRAFT" ? null : (
+    // An open motion has its ballot on the page, and that says for itself what works.
+    return motion.status === "DRAFT" || motion.status === "OPEN" ? null : (
       <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
         {t.motions.detail.votingNotAvailable}
       </Card>
@@ -101,16 +101,6 @@ function MotionShowroom({ motion }: { motion: MotionView }) {
         </Section>
       ) : null}
 
-      {/* Voting is a resident act. Administration runs the vote and does not take
-          part in it, so the ballot is absent here, with a line saying where it went. */}
-      {canVote ? (
-        <VotingPanel motion={data} />
-      ) : data.status === "OPEN" ? (
-        <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
-          {t.motions.detail.votingIsResidentOnly}
-        </Card>
-      ) : null}
-
       {data.decision ? <MotionResult decision={data.decision} /> : null}
 
       {canAdminister ? <MotionAdminActions motion={data} /> : null}
@@ -126,6 +116,7 @@ export default function MotionDetailPage({
   // `use` unwraps the params promise inside a client component.
   const { motionId } = use(params);
   const canCreate = useCan("motion:create");
+  const canVote = useCan("motion:vote");
 
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.motion(motionId),
@@ -197,6 +188,18 @@ export default function MotionDetailPage({
           <p className="font-doc text-base leading-relaxed text-pretty">{data.description}</p>
 
           {data.isEditableDraft && canCreate ? <MotionDraftActions motion={data} /> : null}
+
+          {/* Voting is a resident act. Administration runs the vote and does not take
+              part in it, so the ballot is absent here, with a line saying where it went. */}
+          {data.status === "OPEN" ? (
+            canVote ? (
+              <BallotPanel motion={data} />
+            ) : (
+              <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
+                {t.motions.detail.votingIsResidentOnly}
+              </Card>
+            )
+          ) : null}
 
           <MotionShowroom motion={data} />
         </article>

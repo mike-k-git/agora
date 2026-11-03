@@ -30,7 +30,8 @@ test("API client sends every endpoint through same-origin fetch", async () => {
       api.createMotionDraft({} as never),
       api.saveMotionDraft("motion", { title: "New" }),
       api.publishMotion("motion"),
-      api.vote("motion", "YES", "unit"),
+      api.castBallot("motion", { unitId: "unit", choice: "yes" }),
+      api.withdrawBallot("motion", "unit"),
       api.cancelMotion("motion", "reason"),
       api.sealMotion("motion"),
       api.getClauses(false),
@@ -59,7 +60,7 @@ test("API client sends every endpoint through same-origin fetch", async () => {
     globalThis.fetch = previousFetch;
   }
 
-  assert.equal(requests.length, 35);
+  assert.equal(requests.length, 36);
   assert.equal(requests[0].credentials, "include");
   assert.equal(
     requests.find((request) => request.url.includes("/api/search"))?.url,
