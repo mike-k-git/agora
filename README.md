@@ -1,14 +1,29 @@
+*This project has been created as part of the 42 curriculum by [login-eduardo], [login-mikhail], [login-matthias], [login-oleksandr].*
+
 # Agora
 
-A condo governance and voting platform built for the 42 Transcendence project.
+## Description
 
-Residents vote on building decisions. Results are cryptographically anchored
-on-chain. Bylaws are versioned and append-only. Nobody rewrites history.
+Agora is a governance and voting platform for residential buildings (condominiums and homeowners' associations). A building's administrator manages its units and residents; residents vote on the building's decisions; every result is sealed and anchored on a public test blockchain, so any resident can check, with a receipt and without trusting us, that their vote was counted and that nobody changed the result afterwards.
 
-Full design decisions and architecture: see `RFC.md`,
-`PRODUCT_ARCHITECTURE.md`, and `DATA_RETENTION.md`.
+Goal: show that a small community can take binding decisions online with the guarantees of a paper ballot box: one vote per unit, a count anyone can check, a result nobody can rewrite.
+
+Key features:
+- Accounts with email and password; a building is created on request and approved by a platform operator (superuser).
+- Building administration: units, invitations for owners and tenants, memberships, roles (administrator, owner, tenant).
+- Motions: draft, publish, scheduled opening, voting with change of mind until the close, automatic close and seal. *(Core runtime not active yet.)*
+- Verifiable results: a Merkle commitment of the ballots is anchored on Avalanche; each voter gets a receipt that a browser page (`/verify`) or an offline script (`vms/verifier.py`) checks against the chain.
+- Append-only history: decisions and their corrections are new records, never edits.
+- Security: HTTPS only, a web application firewall (ModSecurity, OWASP CRS), every secret held in HashiCorp Vault, centralised logs in ELK.
+- Privacy: Privacy Policy and Terms of Service pages; account deletion that also erases the person's link to their ballots.
+
+Full design: `RFC.md` (invariants, decisions), `PRODUCT_ARCHITECTURE.md` (pages and flows), `DATA_RETENTION.md`, `CONTRACTS.md` (API).
 
 ---
+
+## Instructions
+
+Prerequisites, setup, daily commands, Vault and services follow; Troubleshooting is at the end.
 
 ## Prerequisites
 
@@ -318,7 +333,7 @@ In Kibana the same audit lines are under the container `agora-vault-1`.
 | Core backend | via NGINX at `/api/core/` | Node/TypeScript Fastify REST API |
 | VMS | via NGINX at `/api/vms/` | Python/FastAPI voting engine |
 | VMS (direct) | http://localhost:8001 | Same engine, bypasses NGINX for curl (dev only) |
-| Frontend | http://localhost:3000 | React/TypeScript |
+| Frontend | http://localhost:3000 | Next.js (React, TypeScript) |
 | NGINX | https://localhost:8443 | Entry point, WAF (ModSecurity, OWASP CRS), routes to services. Port 81 redirects to 8443 |
 | Kibana | http://localhost:5601 | Log search and dashboards ([log standard](infra/elk/README.md)) |
 | Elasticsearch | http://localhost:9200 | Log storage (also used by Kibana) |
@@ -365,7 +380,7 @@ the frontend `JWT_SECRET` or any VMS key.
 agora/
 ├── core/
 │ ├── backend/ # Core pnpm workspace, Prisma, and Fastify runtime
-│ └── frontend/ # React/TS — all user-facing pages
+│ └── frontend/ # Next.js (React, TypeScript) — all user-facing pages
 ├── vms/ # Python/FastAPI — voting engine, Merkle, blockchain
 ├── infra/
 │ ├── nginx/ # NGINX config
@@ -384,14 +399,78 @@ agora/
 
 ---
 
-## Team roles
+## Team information
 
-| Name | Role |
-|---|---|
-| Eduardo | Product Owner, Infrastructure |
-| Mikhail | Technical Lead, VMS / Voting Engine |
-| Matthias | Core Backend, Auth, User Management |
-| Oleksandr | Frontend, Search, Proposals |
+| Member | 42 login | Role(s) | Responsibilities |
+| --- | --- | --- | --- |
+| Eduardo | [login] | Product Owner, Infrastructure | product scope and priorities; infrastructure (Vault, ELK, nginx/WAF), mail service, end-to-end flow tests *(to confirm)* |
+| Mikhail | [login] | Technical Lead, VMS / Voting Engine | architecture; VMS (voting engine), smart contract and chain anchoring, production deployment *(to confirm)* |
+| Matthias | [login] | Core Backend, Auth, User Management | Core API: authentication, organisations, memberships, motions lifecycle, data model *(to confirm)* |
+| Oleksandr | [login] | Frontend, Search, Proposals | Next.js application, its server-side API layer (BFF), screens and forms *(to confirm)* |
+
+## Project management
+
+- **Planning:** the work is split into epics with proposed owners, grouped in dated GitHub Milestones; each epic has a definition of done (for the governance steps: an end-to-end flow test that passes).
+- **Tools:** GitHub Issues (epics and tasks), Milestones (dates), Pull Requests with at least one review from another member before merge, and `RFC.md` as the living record of design decisions.
+- **Meetings:** Bi-weekly meetings to discuss direction and solve dependencies across responsibilities.
+- **Communication:** a Slack channel for quick questions; any design decision is moved to a GitHub Issue or PR so it can be referenced from the code (`CONTRIBUTING.md`).
+- **Conventions:** branch naming, Conventional Commits and PR rules in `CONTRIBUTING.md`; CI workflows run the smoke tests of the dev and prod stacks and the VMS suite both on each member's computer AND on Github.
+
+## Technical stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | Next.js 16 (React 19, TypeScript), Tailwind CSS 4, zod for form validation |
+| Core backend | Node.js 24, TypeScript, Fastify 5, Prisma 7 |
+| Voting engine (VMS) | Python 3.14, FastAPI, SQLAlchemy 2 (async) + Alembic, web3.py |
+| Databases | PostgreSQL 18, one for Core and one for the VMS |
+| Blockchain | Solidity contract on Avalanche Fuji (test network); local Anvil node in development |
+| Edge | nginx with ModSecurity and the OWASP Core Rule Set, HTTPS only |
+| Secrets | HashiCorp Vault, one AppRole per service |
+| Logs | Filebeat, Logstash, Elasticsearch, Kibana |
+| Deployment | Docker Compose, started with `make` (one command per environment) |
+| Tests | Node test runner (Core), pytest (VMS), end-to-end flow tests through the running stack |
+
+**Why these choices:**
+- **Two services, Core and VMS.** Core knows who people are (accounts, buildings, roles); the VMS knows how they voted. Keeping ballots in a separate service with its own database means a bug or leak in the identity side doesn't expose votes, and the VMS can be checked on its own. They talk over REST with signed tokens, one key pair per capability (user, service, erasure), so a leaked key can't be used for anything beyond its own capability.
+- **PostgreSQL.** The rules that matter most are enforced by the database itself, not only by the code: for example, the database refuses to delete a motion once it has left draft (append-only history, `RFC.md` I1). That needs transactions, constraints and triggers; PostgreSQL gives all three.
+- **Next.js.** One framework for the pages and for a server-side layer (BFF) that keeps the user's tokens out of the browser: the browser only holds an HttpOnly session cookie.
+- **Fastify + Prisma for Core.** [team: confirm reason; e.g. typed schemas per route and a typed data model shared with the tests].
+- **Python + FastAPI for the VMS.** [team: confirm reason; e.g. the cryptography and chain libraries (web3.py) and a typed API from Pydantic models].
+- **Avalanche Fuji.** A public test network: anyone can read the anchored result without our servers, at no cost. The chain stores only a fingerprint of each result, never votes or personal data.
+- **Vault, ModSecurity, ELK.** No secret in the repository or in Compose files; requests filtered before they reach the services; one place to search every service's logs, with a retention limit.
+
+## Resources
+
+[classic references: each member adds what they used; suggestions:]
+- Next.js, React, Fastify, Prisma, FastAPI, SQLAlchemy, PostgreSQL documentation
+- Solidity and Avalanche documentation (Fuji test network)
+- HashiCorp Vault, ModSecurity / OWASP CRS, Elastic Stack documentation
+- [papers or articles on verifiable voting and Merkle trees the team used]
+
+### How AI was used
+
+[each member: which tasks, which parts. Draft for Eduardo:]
+- Eduardo: Claude (Claude Code) as an assistant for reading and reviewing pull requests, drafting test plans and controls, writing infrastructure scripts and documentation (Vault, ELK, CI), checking claims against the code.
+- Mikhail: […]
+- Matthias: […]
+- Oleksandr: […]
+
+## Database schema
+
+*To be completed when the data model is final.*
+
+## Features list
+
+*To be completed: each feature with the member(s) who built it.*
+
+## Modules
+
+*To be completed when the team agrees the module list: each module with its points, why it was chosen, how it was built and who built it.*
+
+## Individual contributions
+
+*To be completed by each member: what they built and the challenges they met.*
 
 ---
 
