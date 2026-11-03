@@ -9,9 +9,11 @@ instances. Each instance must use its own wallet. Separate wallets have
 independent nonce sequences.
 
 `verify` runs at startup. It checks the chain id first, the deployed code
-second, and `writer()` third. A wrong chain explains an empty address. A
-call to `writer()` against an address with no code raises a web3 error, and
-that error names two possible causes at once.
+second, the state at the deploy block third, and `writer()` fourth. A wrong
+chain explains an empty address. A call to `writer()` against an address
+with no code raises a web3 error, and that error names two possible causes
+at once. The search for a lost anchor reads the storage at past blocks, so
+a node without the state of the deploy block stops the startup.
 
 This module classifies a failure and never retries it. `commit` raises
 `InsufficientFundsError` when the node reports insufficient funds. `commit`
@@ -24,6 +26,7 @@ no backoff and no nonce.
 import asyncio
 import enum
 import json
+import logging
 import uuid
 from pathlib import Path
 from typing import Protocol, cast
@@ -33,13 +36,22 @@ import aiohttp
 from eth_account.datastructures import SignedTransaction
 from eth_account.signers.local import LocalAccount
 from eth_typing import ABI, URI, BlockIdentifier, ChecksumAddress
-from web3 import Account, AsyncWeb3
+from web3 import Account, AsyncWeb3, Web3
 from web3.contract import AsyncContract
+from web3.exceptions import Web3RPCError
 from web3.providers import AsyncHTTPProvider
 from web3.types import EventData, TxReceipt
 
-from app.config import ANCHOR_READ_TIMEOUT_SECONDS, RECEIPT_TIMEOUT_SECONDS
+from app.config import (
+    ANCHOR_READ_TIMEOUT_SECONDS,
+    FINALITY_POLL_SECONDS,
+    FINALITY_TIMEOUT_SECONDS,
+    RECEIPT_TIMEOUT_SECONDS,
+)
 
+logger = logging.getLogger(__name__)
+
+CHAINS_WITHOUT_FINALITY = {31337}
 RPC_FAILURES = (aiohttp.ClientError, TimeoutError)
 
 
@@ -75,12 +87,41 @@ def to_subject_id(motion_id: uuid.UUID) -> bytes:
     return motion_id.bytes.ljust(32, b"\x00")
 
 
+async def wait_until_final(
+    contract: AsyncContract, motion_id: uuid.UUID, kind: Kind, commitment: bytes
+) -> bool:
+    limit = asyncio.timeout(FINALITY_TIMEOUT_SECONDS)
+    try:
+        async with limit:
+            while True:
+                slot = cast(
+                    bytes,
+                    await contract.functions.commitments(
+                        to_subject_id(motion_id), kind
+                    ).call(block_identifier="finalized"),
+                )
+                if slot == commitment:
+                    return True
+                await asyncio.sleep(FINALITY_POLL_SECONDS)
+    except RPC_FAILURES as exc:
+        if limit.expired():
+            logger.warning(
+                "anchor of motion %s not final after %d s",
+                motion_id,
+                FINALITY_TIMEOUT_SECONDS,
+            )
+            return False
+
+        raise ChainUnavailableError("finality read failed") from exc
+
+
 async def committed_logs(
     contract: AsyncContract,
     motion_id: uuid.UUID,
     *,
     kind: Kind | None = None,
     from_block: BlockIdentifier = 0,
+    to_block: BlockIdentifier = "latest",
 ) -> list[EventData]:
     argument_filters: dict[str, Kind | bytes] = {"subjectId": to_subject_id(motion_id)}
     if kind is not None:
@@ -88,7 +129,7 @@ async def committed_logs(
     return cast(
         list[EventData],
         await contract.events.Committed().get_logs(
-            from_block=from_block, argument_filters=argument_filters
+            from_block=from_block, to_block=to_block, argument_filters=argument_filters
         ),
     )
 
@@ -110,6 +151,7 @@ async def verify(
     contract: AsyncContract,
     expected_chain_id: int,
     expected_writer: ChecksumAddress,
+    deploy_block: int,
 ) -> None:
     if not await w3.is_connected():
         raise ChainVerificationError(
@@ -124,6 +166,12 @@ async def verify(
         raise ChainVerificationError(
             f"no contract at {contract.address} on chain {expected_chain_id}"
         )
+    try:
+        _ = await w3.eth.get_code(contract.address, block_identifier=deploy_block)
+    except Web3RPCError as exc:
+        raise ChainVerificationError(
+            f"the node has no state at block {deploy_block} (ANCHOR_DEPLOY_BLOCK)"
+        ) from exc
     writer = cast(ChecksumAddress, await contract.functions.writer().call())
     if writer != expected_writer:
         raise ChainVerificationError(
@@ -216,6 +264,7 @@ def connect(
             },
         )
     )
+    w3.middleware_onion.remove("validation")
     abi = cast(ABI, json.loads(abi_path.read_text())["abi"])
     contract = w3.eth.contract(address=contract_address, abi=abi)
     return w3, contract
@@ -231,6 +280,54 @@ async def read_roster_anchor(contract: AsyncContract, motion_id: uuid.UUID) -> b
         )
     except RPC_FAILURES as exc:
         raise ChainUnavailableError("roster anchor unreadable") from exc
+
+
+# `forge inspect Anchors storageLayout` puts `commitments` at this slot.
+# A state variable added before it in Anchors.sol moves it.
+COMMITMENTS_SLOT = 0
+
+
+def slot_of(subject_id: bytes, kind: Kind) -> int:
+    inner = Web3.keccak(subject_id + (COMMITMENTS_SLOT).to_bytes(32, "big"))
+    slot = Web3.keccak(int(kind).to_bytes(32, "big") + inner)
+    return int.from_bytes(slot, "big")
+
+
+async def read_commitment(
+    w3: AsyncWeb3[AsyncHTTPProvider],
+    contract: AsyncContract,
+    motion_id: uuid.UUID,
+    kind: Kind,
+    block: int,
+) -> bytes:
+    position = slot_of(to_subject_id(motion_id), kind)
+    return await w3.eth.get_storage_at(contract.address, position, block)
+
+
+async def first_block_with(
+    w3: AsyncWeb3[AsyncHTTPProvider],
+    contract: AsyncContract,
+    motion_id: uuid.UUID,
+    kind: Kind,
+    low: int,
+    high: int,
+) -> int:
+    if low > high:
+        raise ChainUnavailableError(f"empty search range {low}...{high}")
+    while low < high:
+        mid = (low + high) // 2
+        try:
+            slot = await read_commitment(w3, contract, motion_id, kind, mid)
+        except Exception:
+            logger.exception(
+                "storage read failed read for motion %s at block %d", motion_id, mid
+            )
+            raise
+        if slot != bytes(32):
+            high = mid
+        else:
+            low = mid + 1
+    return low
 
 
 # Fails when Commit and commit drift apart.

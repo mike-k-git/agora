@@ -7,13 +7,15 @@ from cryptography.hazmat.primitives.asymmetric.ec import (
     EllipticCurvePublicKey,
 )
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from app.chain import connect, verify, writer_address
 from app.config import settings
 from app.deps import AppState, SessionDep, set_app_state
+from app.proof import ProofError
 from app.routers import erasure, motion
 
 
@@ -49,6 +51,7 @@ async def lifespan(app: FastAPI):
         contract,
         settings.chain_id,
         writer_address(settings.anchor_wallet_private_key),
+        settings.anchor_deploy_block,
     )
 
     user_key = load_es256_public_key(settings.user_token.public_key_file)
@@ -109,6 +112,13 @@ app = create_app(openapi_enabled=settings.openapi_enabled)
 
 app.include_router(motion.router)
 app.include_router(erasure.router)
+
+
+@app.exception_handler(ProofError)
+async def proof_error(_request: Request, exc: ProofError) -> JSONResponse:
+    return JSONResponse(
+        {"detail": exc.detail}, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+    )
 
 
 @app.get("/health")

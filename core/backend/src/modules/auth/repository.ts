@@ -818,6 +818,13 @@ export function createAuthRepository(
               where: { userId: input.userId, validTo: null },
               data: { validTo: erasedAt, updatedAt: erasedAt },
             });
+            // Retain notice/publication evidence like its membership history,
+            // but erase personal read timing across ALL of this user's tenures,
+            // including already-ended ones. Never clear another recipient.
+            await transaction.notification.updateMany({
+              where: { recipientMembership: { userId: input.userId }, readAt: { not: null } },
+              data: { readAt: null },
+            });
             await transaction.accountErasureEvent.create({
               data: {
                 id: input.eventId,

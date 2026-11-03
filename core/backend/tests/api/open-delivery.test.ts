@@ -149,3 +149,11 @@ test("one operator-blocked OPEN does not prevent a later command from progressin
     : { kind: "success", txHash }).service.runOnce();
   assert.equal(summary.blocked, 1); assert.equal(summary.delivered, 1); assert.equal(summary.claimed, 2);
 });
+
+test("OPEN delivery stop during dispatch permission never starts a later HTTP send",async()=>{
+ const {repository,calls}=fakeRepository();const entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();let sends=0;
+ repository.beginDispatch=async()=>{entered.resolve();await release.promise;return true;};
+ const {service}=create(repository,async()=>{sends++;return {kind:"success",txHash};},{stopTimeoutMs:5});
+ const running=service.runOnce();await entered.promise;await service.stop();release.resolve();
+ const result=await running;assert.equal(sends,0);assert.equal(result.delivered,0);assert.ok(!calls.some(call=>call.method==="apply"));
+});

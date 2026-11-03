@@ -11,11 +11,17 @@ set -eu
 url=${1:-https://127.0.0.1:9443/api/core}
 here=$(cd "$(dirname "$0")" && pwd)
 cert=${SUPERUSER_CACERT:-$here/../certs/cert.pem}
+# Seconds a request may take before it counts as "no answer" (tests set it
+# lower); the sign-out on exit gets at most 10, so quitting never hangs.
+limit=${SUPERUSER_MAX_TIME:-30}
 
 fail() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
 command -v curl >/dev/null 2>&1 || fail "curl is not installed"
 command -v jq >/dev/null 2>&1 || fail "jq is not installed"
+# 00 is a number too, and curl reads --max-time 0 as no limit
+case $limit in '' | *[!0-9]*) limit=0 ;; esac
+[ "$limit" -gt 0 ] || fail "SUPERUSER_MAX_TIME must be a whole number of seconds above 0"
 [ -r "$cert" ] || fail "cannot read the certificate $cert (run 'make init-certs', or set SUPERUSER_CACERT)"
 
 umask 077
@@ -27,6 +33,7 @@ finish() {
   [ "$echo_off" = no ] || stty echo
   if [ -n "$refresh" ]; then
     R=$refresh jq -n '{refreshToken: env.R}' >"$work/req"
+    [ "$limit" -le 10 ] || limit=10
     if [ "$(call POST /auth/logout "$work/req")" = 204 ]; then
       echo "Signed out."
     else
@@ -39,15 +46,16 @@ trap finish EXIT
 trap 'exit 130' INT TERM
 
 # call <method> <path> [body file]: prints the HTTP status, body in $work/body;
-# 000 when there was no answer (curl prints its own reason on stderr)
+# 000 when there was no answer within $limit seconds (curl prints its own
+# reason on stderr)
 call() {
   set -- "$1" "$2" "${3:-}"
   if [ -n "$3" ]; then
-    code=$(curl -sS --cacert "$cert" -X "$1" -o "$work/body" -w '%{http_code}' \
+    code=$(curl -sS --connect-timeout 5 --max-time "$limit" --cacert "$cert" -X "$1" -o "$work/body" -w '%{http_code}' \
       -H @"$work/auth" -H 'Content-Type: application/json' \
       --data-binary @"$3" "$url$2") || code=000
   else
-    code=$(curl -sS --cacert "$cert" -X "$1" -o "$work/body" -w '%{http_code}' \
+    code=$(curl -sS --connect-timeout 5 --max-time "$limit" --cacert "$cert" -X "$1" -o "$work/body" -w '%{http_code}' \
       -H @"$work/auth" "$url$2") || code=000
   fi
   printf '%s' "$code"
@@ -127,6 +135,8 @@ review() {
   case $status in
     200) echo "Done: $(jq -r '"\(.organizationName) is \(.status)"' "$work/body")." ;;
     404 | 409) echo "Not changed: $(jq -r '.detail' "$work/body")" ;;
+    # Never sent again: Core may have applied it before the answer was lost.
+    000) fail "review: no answer from $url; the change may or may not have been made. Start again and list the requests before deciding again" ;;
     *) unexpected "$status" "review" ;;
   esac
 }

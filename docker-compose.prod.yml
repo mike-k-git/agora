@@ -29,6 +29,7 @@ services:
   core-frontend:
     build:
       dockerfile: Dockerfile.prod  # builds static files, served by nginx
+    command: ["node", "server.js"]
     restart: unless-stopped
 
   vms-preflight:
@@ -65,6 +66,12 @@ services:
     # does not span processes, so two workers sharing ANCHOR_WALLET_PRIVATE_KEY
     # would each serialize only their own nonce read.
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
+    # Prod's public keys, made with their private halves inside prod's Vault
+    # (infra/vault/operator.sh); infra/keys/ holds dev's
+    volumes:
+      - ./infra/keys/prod/user_pub.pem:/run/keys/user_pub.pem:ro
+      - ./infra/keys/prod/service_pub.pem:/run/keys/service_pub.pem:ro
+      - ./infra/keys/prod/erasure_pub.pem:/run/keys/erasure_pub.pem:ro
     depends_on:
       vms-preflight:
         condition: service_completed_successfully
@@ -75,7 +82,20 @@ services:
       args:
         - REVISION=${VMS_REVISION:-unknown}
 
+  # Prod keeps its data in volumes of its own (the *-prod-data volumes at the
+  # end): nothing written with the dev stack up ever reaches prod, and prod's
+  # passwords, generated inside its Vault, meet a database created with them.
+  core-db:
+    volumes:
+      - core-db-prod-data:/var/lib/postgresql
+
+  vms-db:
+    volumes:
+      - vms-db-prod-data:/var/lib/postgresql
+
   elasticsearch:
+    volumes:
+      - es-prod-data:/usr/share/elasticsearch/data
     environment:
       - ES_JAVA_OPTS=-Xms1g -Xmx1g   # more memory in prod
     deploy:
@@ -96,3 +116,6 @@ services:
 
 volumes:
   vault-prod-data:
+  core-db-prod-data:
+  vms-db-prod-data:
+  es-prod-data:

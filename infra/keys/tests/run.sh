@@ -1,13 +1,13 @@
 #!/bin/sh
 # Tests for the first-time setup and the checks run before every start:
-# infra/keys/dev-keys.sh (init, check, prod-id), infra/certs/check-certs.sh
+# infra/keys/setup-env.sh (init, check, prod-id), infra/certs/check-certs.sh
 # and the `make init-certs` and `make init-prod` steps. Each case runs in its own temporary folder; nothing
 # of the working copy is read or changed except the scripts under test.
 # Needs openssl, make and awk. Run with `make test-init`.
 set -eu
 
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-keys_script="$root/infra/keys/dev-keys.sh"
+keys_script="$root/infra/keys/setup-env.sh"
 certs_script="$root/infra/certs/check-certs.sh"
 work=$(mktemp -d "${TMPDIR:-/tmp}/agora-init-tests.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -351,7 +351,7 @@ expect_fail "dev init on a symbolic link" "is a symbolic link" keys init
 # make stops when .env.prod is missing
 new_case
 mkdir -p "$sb/infra/keys"
-cp "$keys_script" "$sb/infra/keys/dev-keys.sh"
+cp "$keys_script" "$sb/infra/keys/setup-env.sh"
 cp "$root/Makefile" "$sb/Makefile"
 cp "$root/.env.example" "$sb/.env.prod"
 ENV_FILE="$sb/.env.prod"
@@ -367,5 +367,37 @@ else
 fi
 rm "$sb/.env.prod"
 expect_fail "make init-prod without .env.prod" "Missing env file" make -s -C "$sb" init-prod
+
+# 20. the VMS and Core database passwords, which operator.sh writes into the
+# dev Vault: a fresh init writes four different 48-digit hex values; an older
+# .env.dev keeps the value its database was created with; check stops when
+# one is missing
+DB_VARS="VMS_DB_PASSWORD VMS_APP_DB_PASSWORD CORE_DB_PASSWORD CORE_TEST_DB_PASSWORD"
+for var in $DB_VARS; do
+  if ! ENV_FILE="$fresh/.env.dev" value_of "$var" | grep -Eq '^[0-9a-f]{48}$'; then
+    bad "fresh init did not write a hex $var: $(ENV_FILE="$fresh/.env.dev" value_of "$var")"
+  fi
+done
+distinct=$(for var in $DB_VARS; do printf '%s\n' "$(ENV_FILE="$fresh/.env.dev" value_of "$var")"; done | sort -u | wc -l)
+if [ "$distinct" -eq 4 ]; then
+  pass "fresh init writes four different database passwords"
+else
+  bad "fresh init wrote $distinct different values for the four database passwords"
+fi
+new_case
+printf 'VMS_DB_PASSWORD=changeme\nVMS_APP_DB_PASSWORD=changeme\nCORE_DB_PASSWORD=changeme\n' >>"$ENV_FILE"
+if keys init && [ "$(value_of VMS_DB_PASSWORD)" = changeme ] && [ "$(value_of VMS_APP_DB_PASSWORD)" = changeme ] \
+  && [ "$(value_of CORE_DB_PASSWORD)" = changeme ]; then
+  pass "init keeps the database passwords of an older .env.dev"
+else
+  bad "init changed an older database password: $(cat "$sb/out")"
+fi
+if value_of CORE_TEST_DB_PASSWORD | grep -Eq '^[0-9a-f]{48}$'; then
+  pass "init adds CORE_TEST_DB_PASSWORD to an older .env.dev that has no line for it"
+else
+  bad "init did not add CORE_TEST_DB_PASSWORD to an older .env.dev: $(value_of CORE_TEST_DB_PASSWORD)"
+fi
+grep -v '^VMS_APP_DB_PASSWORD=' "$ENV_FILE" >"$sb/env" && mv "$sb/env" "$ENV_FILE"
+expect_fail "check with the VMS app password missing" "VMS_APP_DB_PASSWORD is empty or missing" keys check
 
 if [ "$fails" -eq 0 ]; then echo "RESULT: all passed"; else echo "RESULT: $fails failed" >&2; exit 1; fi

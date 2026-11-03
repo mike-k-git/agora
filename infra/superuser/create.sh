@@ -38,7 +38,7 @@ node_env=$(dc exec -T core-backend printenv NODE_ENV </dev/null 2>/dev/null) || 
 [ "$node_env" = production ] \
   || fail "the running core-backend is not the prod one (NODE_ENV=${node_env:-unset}). Stop the dev stack with 'make stop', start prod with 'make prod', then run this again."
 # Every check before the password is asked for; it says what is wrong.
-dc exec -T core-backend node dist/commands/create-superuser.js --check </dev/null || exit 1
+dc exec -T core-backend sh /usr/local/bin/with-secrets.sh node dist/commands/create-superuser.js --check </dev/null || exit 1
 
 # read_secret <prompt>: one line, without echo on a terminal
 read_secret() {
@@ -60,4 +60,4 @@ read_secret 'Password again: '
 
 # printf is built into the shell: the password never appears in a process list.
 printf '%s\n%s\n' "$email" "$password" \
-  | dc exec -T core-backend node dist/commands/create-superuser.js
+  | dc exec -T core-backend sh /usr/local/bin/with-secrets.sh node dist/commands/create-superuser.js

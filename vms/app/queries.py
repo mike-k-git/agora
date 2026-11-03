@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.merkle import ballot_leaf, commitment, policy_leaf, roster_leaf
+from app.merkle import ballot_leaf, commitment
 from app.models import (
     BallotEvent,
     Choice,
@@ -18,8 +18,7 @@ from app.models import (
     RosterCommitment,
     RosterEntry,
 )
-from app.outcome import collapse
-from app.verify import verify_root
+from app.proof import roster_tree
 
 LATEST_FIRST = (BallotEvent.seq.desc(),)
 
@@ -146,24 +145,21 @@ async def verify_seal(
         )
     ).all()
 
-    try:
-        collapsed_units = collapse((e.unit_id, e.weight) for e in roster_entries)
-    except ValueError as exc:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="roster_weights_disagree"
-        ) from exc
+    units, root = roster_tree(
+        motion_id,
+        ((e.unit_id, e.weight) for e in roster_entries),
+        threshold,
+        quorum_basis,
+        quorum_threshold,
+    )
 
-    roster_leaves = [
-        roster_leaf(motion_id, unit_id, weight)
-        for unit_id, weight in collapsed_units.items()
-    ] + [policy_leaf(motion_id, threshold, quorum_basis, quorum_threshold)]
-
-    if not verify_root(roster_leaves, roster_anchor.hex()):
+    if root != roster_anchor:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             detail="roster_diverged_from_anchor",
         )
-    return roster_commitment.id, collapsed_units
+
+    return roster_commitment.id, units
 
 
 async def tombstoned_subjects(

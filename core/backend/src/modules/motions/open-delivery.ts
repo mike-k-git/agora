@@ -1,3 +1,4 @@
+import { getSafeErrorMetadata } from "../../middleware/log-safety";
 import { USER_LIFECYCLE_TRANSACTION_OPTIONS } from "../auth/user-lifecycle";
 import type { MotionOpenDeliveryRepository } from "./delivery-repository";
 import type { MotionOpenResult, VmsOpenClient } from "./vms-open-client";
@@ -69,6 +70,9 @@ export function createOpenDeliveryService({
         summary.leaseLost += 1;
         continue;
       }
+      // Dispatch permission can wait on DB locks. Stop may have arrived while
+      // awaiting it; retain the durable attempt phase without starting HTTP.
+      if (stopped) break;
       let result: MotionOpenResult;
       if (snapshot === null) {
         result = { kind: "operator", errorCode: "missing_open_snapshot" };
@@ -103,7 +107,7 @@ export function createOpenDeliveryService({
   function tick(): void {
     if (running !== undefined || stopped) return;
     void runOnce().catch((error: unknown) => {
-      logger.error({ errorType: error instanceof Error ? error.name : typeof error }, "Motion OPEN delivery pass failed");
+      logger.error(getSafeErrorMetadata(error), "Motion OPEN delivery pass failed");
     });
   }
   return {

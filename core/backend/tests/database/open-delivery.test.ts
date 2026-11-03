@@ -5,12 +5,14 @@ import { test } from "node:test";
 
 import { Pool } from "pg";
 
-import { createDatabaseClient, type DatabaseClient } from "../../src/database/prisma";
+import type { DatabaseClient } from "../../src/database/prisma";
 import { getPostgresErrorCode } from "../../src/database/errors";
 import { createMotionDeliveryRepository } from "../../src/modules/motions/delivery-repository";
 import { createOpenDeliveryService } from "../../src/modules/motions/open-delivery";
 import { createMotionsRepository } from "../../src/modules/motions/repository";
 import type { VmsOpenClient } from "../../src/modules/motions/vms-open-client";
+import { createPublicationTestDatabase, publicationDatabaseUrl, publishFixtureMotion } from "../helpers/publication-database";
+import { syntheticDecisionAggregate } from "../helpers/decision-aggregate";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (databaseUrl === undefined) throw new Error("TEST_DATABASE_URL is required");
@@ -20,36 +22,19 @@ const txHash = "ab".repeat(32);
 interface Fixture { database: DatabaseClient; motionId: string; commandId: string; userId: string; unitId: string; organizationId: string }
 
 async function withFixture(callback: (fixture: Fixture) => Promise<void>): Promise<void> {
-  const database = createDatabaseClient(testDatabaseUrl);
+  const database = await createPublicationTestDatabase();
   const userId = randomUUID(), organizationId = randomUUID(), unitId = randomUUID(), motionId = randomUUID();
   try {
     await database.prisma.user.create({ data: { id: userId, email: `open-${userId}@example.com` } });
     await database.prisma.organization.create({ data: { id: organizationId, name: "OPEN delivery" } });
     await database.prisma.unit.create({ data: { id: unitId, organizationId, number: "1A" } });
     await database.prisma.membership.create({ data: { id: randomUUID(), userId, organizationId, unitId, type: "OWNER", validFrom: null } });
-    await database.prisma.motion.create({ data: { id: motionId, organizationId, status: "PUBLISHED", voteType: "OWNER_VOTING", passingThreshold: "0.5000", quorumThreshold: "0.5000" } });
+    await publishFixtureMotion(database, { motionId, organizationId, actorUserId: userId });
     await createMotionsRepository(database.prisma).freezeRosterAndEnqueueOpen({ motionId, frozenAt: new Date("2026-08-01T12:00:00.000Z") });
     const commandId = (await database.prisma.motionCommand.findFirstOrThrow({ where: { motionId, type: "OPEN" } })).id;
     await callback({ database, motionId, commandId, userId, organizationId, unitId });
   } finally {
-    const tables = ["motion_status_transitions", "motions", "delivery_attempts", "motion_commands", "motion_roster_authorizations", "motion_roster_units", "motion_roster_snapshots"];
-    try {
-      await database.prisma.$transaction(async (tx) => {
-        for (const table of tables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${table}_immutable`);
-        await tx.motionStatusTransition.deleteMany({ where: { motionId } });
-        await tx.deliveryAttempt.deleteMany({ where: { motionCommand: { motionId } } });
-        await tx.motionCommand.deleteMany({ where: { motionId } });
-        await tx.motionRosterAuthorization.deleteMany({ where: { rosterUnit: { motionId } } });
-        await tx.motionRosterUnit.deleteMany({ where: { motionId } });
-        await tx.motionRosterSnapshot.deleteMany({ where: { motionId } });
-        await tx.motion.deleteMany({ where: { id: motionId } });
-        await tx.membership.deleteMany({ where: { organizationId } });
-        await tx.unit.deleteMany({ where: { id: unitId } });
-        await tx.organization.deleteMany({ where: { id: organizationId } });
-        await tx.user.deleteMany({ where: { id: userId } });
-        for (const table of tables) await tx.$executeRawUnsafe(`ALTER TABLE ${table} ENABLE TRIGGER ${table}_immutable`);
-      });
-    } finally { await database.disconnect(); }
+    await database.disconnect();
   }
 }
 
@@ -67,7 +52,7 @@ async function expire(database: DatabaseClient, commandId: string): Promise<void
 test("OPEN worker sends only the frozen roster without holding database/lifecycle locks and commits receipt plus OPEN", async () => {
   await withFixture(async ({ database, motionId, commandId, userId, unitId }) => {
     await database.prisma.membership.updateMany({ where: { userId }, data: { validTo: new Date("2026-08-02T12:00:00.000Z"), type: "TENANT" } });
-    const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 });
     try {
       const summary = await worker(database, async (snapshot) => {
         assert.equal(snapshot.motionId, motionId);
@@ -213,7 +198,10 @@ test("exact replay retains the receipt and a contradictory receipt is operator-b
 test("successful replay cannot reopen a newer closed motion", async () => {
   await withFixture(async ({ database, commandId, motionId }) => {
     assert.equal((await worker(database, async () => ({ kind: "success", txHash })).runOnce()).delivered, 1);
-    await database.prisma.motion.update({ where: { id: motionId }, data: { status: "CLOSED_YES" } });
+    await database.prisma.$transaction(async (tx) => {
+      await syntheticDecisionAggregate(tx, motionId);
+      await tx.motion.update({ where: { id: motionId }, data: { status: "CLOSED_YES" } });
+    });
     await createMotionDeliveryRepository(database.prisma).requeueTerminal(commandId);
     assert.equal((await worker(database, async () => ({ kind: "success", txHash })).runOnce()).delivered, 1);
     assert.equal((await database.prisma.motion.findUniqueOrThrow({ where: { id: motionId } })).status, "CLOSED_YES");
@@ -224,7 +212,7 @@ test("OPEN completion rechecks expiry after waiting for the motion lock", async 
   await withFixture(async ({ database, commandId, motionId }) => {
     const repository = createMotionDeliveryRepository(database.prisma);
     const [claim] = await repository.claimPending(1, 120); await repository.beginDispatch(claim!);
-    const pool = new Pool({ connectionString: testDatabaseUrl, max: 1 });
+    const pool = new Pool({ connectionString: publicationDatabaseUrl(database), max: 1 });
     const blocker = await pool.connect();
     try {
       await blocker.query("BEGIN");

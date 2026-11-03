@@ -123,14 +123,22 @@ def canonical(value: str) -> str:
     return value
 
 
-def rebuild_leaf(receipt: ReceiptResponseBody) -> bytes:
+def ballot_leaf(
+    motion_id: str, commitment_hash: bytes, vote: str, weight: str
+) -> bytes:
     return sha256(
         b"\x00"
-        + receipt["motion_id"].encode()
-        + commitment(receipt)
-        + choice(receipt["choice"]).encode()
-        + canonical(receipt["weight"]).encode()
+        + motion_id.encode()
+        + commitment_hash
+        + choice(vote).encode()
+        + canonical(weight).encode()
     ).digest()
+
+
+def rebuild_leaf(receipt: ReceiptResponseBody) -> bytes:
+    return ballot_leaf(
+        receipt["motion_id"], commitment(receipt), receipt["choice"], receipt["weight"]
+    )
 
 
 class RpcError(TypedDict):

@@ -275,15 +275,18 @@ model Membership {
 }
 
 model Notification {
-  id                    String      @id @db.Uuid
-  recipientMembershipId String?     @map("recipient_membership_id") @db.Uuid
-  type                  String?     @db.VarChar(255)
-  title                 String?     @db.VarChar(255)
-  message               String?     @db.Text
-  payload               Json?
-  readAt                DateTime?   @map("read_at") @db.Timestamptz(6)
-  createdAt             DateTime?   @map("created_at") @db.Timestamptz(6)
-  recipientMembership   Membership? @relation(fields: [recipientMembershipId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notifications_recipient_membership_id_fkey")
+  id                      String                  @id @db.Uuid
+  recipientMembershipId   String?                 @map("recipient_membership_id") @db.Uuid
+  type                    String?                 @db.VarChar(255)
+  title                   String?                 @db.VarChar(255)
+  message                 String?                 @db.Text
+  payload                 Json?
+  readAt                  DateTime?               @map("read_at") @db.Timestamptz(6)
+  createdAt               DateTime?               @map("created_at") @db.Timestamptz(6)
+  recipientMembership     Membership?             @relation(fields: [recipientMembershipId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notifications_recipient_membership_id_fkey")
+  publicationTransitionId BigInt?                 @map("publication_transition_id")
+  publicationMotionId     String?                 @map("publication_motion_id") @db.Uuid
+  publicationTransition   MotionStatusTransition? @relation(fields: [publicationTransitionId, publicationMotionId], references: [id, motionId], onDelete: NoAction, onUpdate: NoAction, map: "publication_notice_same_motion")
 
   @@map("notifications")
 }
@@ -359,21 +362,27 @@ model Motion {
   createdClauses    Clause[]                 @relation("ClauseCreatedByMotion")
   rosterSnapshot    MotionRosterSnapshot?
   commands          MotionCommand[]
+  operatorCancellation MotionCancellationRequest?
   statusTransitions MotionStatusTransition[]
+  decisionAggregate MotionDecisionAggregate?
 
   @@map("motions")
 }
 
 model MotionStatusTransition {
-  id             BigInt        @id @default(autoincrement())
-  motionId       String        @map("motion_id") @db.Uuid
-  previousStatus MotionStatus? @map("previous_status")
-  newStatus      MotionStatus? @map("new_status")
-  actorUserId    String?       @map("actor_user_id") @db.Uuid
-  changedAt      DateTime      @map("changed_at") @db.Timestamptz(6)
-  motion         Motion        @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_status_transitions_motion_id_fkey")
-  actor          User?         @relation(fields: [actorUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_status_transitions_actor_user_id_fkey")
+  id                 BigInt         @id @default(autoincrement())
+  motionId           String         @map("motion_id") @db.Uuid
+  previousStatus     MotionStatus?  @map("previous_status")
+  newStatus          MotionStatus?  @map("new_status")
+  actorUserId        String?        @map("actor_user_id") @db.Uuid
+  changedAt          DateTime       @map("changed_at") @db.Timestamptz(6)
+  publicationFormat  Int?           @map("publication_format") @db.SmallInt
+  publicationFence   String?        @map("publication_fence") @db.Uuid
+  motion             Motion         @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_status_transitions_motion_id_fkey")
+  actor              User?          @relation(fields: [actorUserId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_status_transitions_actor_user_id_fkey")
+  publicationNotices Notification[]
 
+  @@unique([id, motionId], map: "publication_transition_identity")
   @@index([motionId, id], map: "motion_status_transitions_motion_id_id_idx")
   @@map("motion_status_transitions")
 }
@@ -388,6 +397,7 @@ model MotionRosterSnapshot {
   motion           Motion             @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_roster_snapshots_motion_id_fkey")
   organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_roster_snapshots_organization_id_fkey")
   units            MotionRosterUnit[]
+  decisionAggregate MotionDecisionAggregate?
 
   @@map("motion_roster_snapshots")
 }
@@ -428,15 +438,53 @@ model MotionCommand {
   createdAt     DateTime            @map("created_at") @db.Timestamptz(6)
   completedAt   DateTime?           @map("completed_at") @db.Timestamptz(6)
   providerTxHash String?            @map("provider_tx_hash") @db.VarChar(255)
+  firstConfirmedAt DateTime?        @map("first_confirmed_at") @db.Timestamptz(6)
+  firstConfirmationTimely Boolean?  @map("first_confirmation_timely")
   leaseToken    String?             @map("lease_token") @db.Uuid
   leaseExpiresAt DateTime?          @map("lease_expires_at") @db.Timestamptz(6)
   motion        Motion              @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_commands_motion_id_fkey")
   attempts      DeliveryAttempt[]
   recoveryRequests DeliveryRecoveryRequest[]
+  decisionAggregate MotionDecisionAggregate?
 
   @@unique([motionId, type], map: "motion_commands_motion_id_type_key")
   @@index([status, nextAttemptAt, id], map: "motion_commands_status_next_attempt_id_idx")
   @@map("motion_commands")
+}
+
+// Internal evidence only; SQL shape/binding checks are not cryptographic proof.
+// Exact wire strings deliberately avoid Decimal/DateTime normalization.
+model MotionDecisionAggregate {
+  motionId          String   @id @map("motion_id") @db.Uuid
+  sealCommandId     String   @unique(map: "motion_decision_aggregates_seal_command_key") @map("seal_command_id") @db.Uuid
+  outcome           String   @db.VarChar(16)
+  tallyYes          String   @map("tally_yes") @db.Text
+  tallyNo           String   @map("tally_no") @db.Text
+  quorumMet         Boolean  @map("quorum_met")
+  sealedRoot        String   @map("sealed_root") @db.VarChar(64)
+  anchoredTx        String   @map("anchored_tx") @db.VarChar(64)
+  sealedAt          String   @map("sealed_at") @db.Text
+  decisionDigest    String   @map("decision_digest") @db.VarChar(64)
+  signature         String   @db.VarChar(130)
+  preimageVersion   Int      @map("preimage_version") @db.SmallInt
+  rosterRoot        String   @map("roster_root") @db.VarChar(64)
+  passingThreshold  String   @map("passing_threshold") @db.Text
+  quorumBasis       QuorumBasis @map("quorum_basis")
+  quorumThreshold   String   @map("quorum_threshold") @db.Text
+  leafCount         BigInt   @map("leaf_count")
+  chainId           Int      @map("chain_id")
+  contractAddress   String   @map("contract_address") @db.VarChar(42)
+  writerAddress     String   @map("writer_address") @db.VarChar(42)
+  blockTag          String   @map("block_tag") @db.VarChar(9)
+  blockNumber       String   @map("block_number") @db.VarChar(66)
+  blockHash         String   @map("block_hash") @db.VarChar(66)
+  blockTimestamp    String   @map("block_timestamp") @db.VarChar(66)
+  verifiedAt        DateTime @map("verified_at") @db.Timestamptz(6)
+  motion            Motion @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_decision_aggregates_motion_fkey")
+  snapshot          MotionRosterSnapshot @relation(fields: [motionId], references: [motionId], onDelete: NoAction, onUpdate: NoAction, map: "motion_decision_aggregates_snapshot_fkey")
+  sealCommand       MotionCommand @relation(fields: [sealCommandId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_decision_aggregates_seal_fkey")
+
+  @@map("motion_decision_aggregates")
 }
 
 model DeliveryAttempt {
@@ -476,6 +524,20 @@ model DeliveryRecoveryRequest {
   @@index([motionCommandId, createdAt], map: "delivery_recovery_requests_motion_created_idx")
   @@index([erasureEventId, createdAt], map: "delivery_recovery_requests_erasure_created_idx")
   @@map("delivery_recovery_requests")
+}
+
+model MotionCancellationRequest {
+  id String @id @db.Uuid
+  motionId String @unique(map: "motion_cancellation_requests_motion_id_key") @map("motion_id") @db.Uuid
+  expectedFence String @map("expected_fence") @db.VarChar(64)
+  reasonCode String @map("reason_code") @db.VarChar(64)
+  actorUid Int @map("actor_uid")
+  actorGid Int @map("actor_gid")
+  route String @db.VarChar(16)
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  motion Motion @relation(fields: [motionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "motion_cancellation_requests_motion_id_fkey")
+
+  @@map("motion_cancellation_requests")
 }
 
 model Clause {

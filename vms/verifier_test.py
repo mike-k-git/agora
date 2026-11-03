@@ -1,10 +1,12 @@
 import json
 import secrets
 from copy import deepcopy
+from decimal import Decimal
 from typing import cast, get_args
 
 import pytest
 
+from app.merkle import canonical_decimal
 from app.models import Choice, Outcome, QuorumBasis
 from tests.payloads import (
     ChoiceResponseBody,
@@ -18,9 +20,21 @@ from tests.vectors import (
     DIGEST_VECTORS,
     VECTORS,
     DigestVectorsDecision,
+    DigestVectorsRejected,
+    VectorsBallotLeaf,
+    VectorsCommitment,
     VectorsVerifyInclusion,
 )
-from verifier import CHOICES, OUTCOMES, QUORUM_BASIS, fold_path, rebuild_digest
+from verifier import (
+    CHOICES,
+    OUTCOMES,
+    QUORUM_BASIS,
+    ballot_leaf,
+    commitment,
+    fold_path,
+    rebuild_digest,
+    scaled,
+)
 
 
 @pytest.mark.parametrize("v", VECTORS["verify_inclusion"])
@@ -453,3 +467,46 @@ def test_quorum_basis_declaration_does_not_drift():
 
 def test_outcome_declaration_does_not_drift():
     assert OUTCOMES == {c.value for c in Outcome} == set(get_args(OutcomeResponseBody))
+
+
+REASONS = {1: "exactly 4 fractional digits", 3: r"exceeds 2\^64 limit"}
+
+
+@pytest.mark.parametrize(
+    "rejected_decimal",
+    DIGEST_VECTORS["rejected_decimal"],
+    ids=[
+        f"rejected_decimal[{i}]"
+        for i, _ in enumerate(DIGEST_VECTORS["rejected_decimal"])
+    ],
+)
+def test_the_verifier_rejects_the_vector(rejected_decimal: DigestVectorsRejected):
+    with pytest.raises(ValueError, match=REASONS[rejected_decimal["rule"]]):
+        _ = scaled(rejected_decimal["value"])
+
+
+@pytest.mark.parametrize(
+    "row",
+    VECTORS["ballot_leaf"],
+    ids=[f"ballot_leaf[{i}]" for i, _ in enumerate(VECTORS["ballot_leaf"])],
+)
+def test_ballot_leaf_vectors(row: VectorsBallotLeaf):
+    weight = canonical_decimal(Decimal(row["weight"]))
+    got = ballot_leaf(
+        row["motion_id"],
+        bytes.fromhex(row["commitment_hex"]),
+        row["choice"],
+        weight,
+    )
+    assert got.hex() == row["expected_hex"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    VECTORS["commitment"],
+    ids=[f"commitment[{i}]" for i, _ in enumerate(VECTORS["commitment"])],
+)
+def test_commitment_vector(row: VectorsCommitment):
+    receipt = receipt_for(DIGEST_VECTORS["decision_digest"][0])
+    receipt["unit_id"], receipt["salt"] = row["unit_id"], row["salt_hex"]
+    assert commitment(receipt).hex() == row["expected_hex"]

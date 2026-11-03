@@ -18,6 +18,8 @@ if (!databaseName.endsWith("_test")) {
 
 const pool = new Pool({ connectionString: databaseUrl });
 
+// One exact expectation for the current migrated schema; no opt-in profile.
+
 function isDatabaseError(
   error: unknown,
   expected: { code: string; column?: string; constraint?: string },
@@ -80,7 +82,15 @@ const expectedColumnSpecs: Record<string, string> = {
     "id:uuid motion_id:uuid type:motion_command_type " +
     "status:motion_command_status next_attempt_at:timestamptz attempt_count:int4 " +
     "last_error_code:varchar created_at:timestamptz completed_at:timestamptz " +
-    "lease_token:uuid lease_expires_at:timestamptz provider_tx_hash:varchar",
+    "lease_token:uuid lease_expires_at:timestamptz provider_tx_hash:varchar first_confirmed_at:timestamptz first_confirmation_timely:bool",
+  motion_cancellation_requests:
+    "id:uuid motion_id:uuid expected_fence:varchar reason_code:varchar actor_uid:int4 actor_gid:int4 route:varchar created_at:timestamptz",
+  motion_decision_aggregates:
+    "motion_id:uuid seal_command_id:uuid outcome:varchar tally_yes:text tally_no:text quorum_met:bool " +
+    "sealed_root:varchar anchored_tx:varchar sealed_at:text decision_digest:varchar signature:varchar preimage_version:int2 " +
+    "roster_root:varchar passing_threshold:text quorum_basis:quorum_basis quorum_threshold:text leaf_count:int8 " +
+    "chain_id:int4 contract_address:varchar writer_address:varchar block_tag:varchar block_number:varchar block_hash:varchar " +
+    "block_timestamp:varchar verified_at:timestamptz",
   motion_roster_authorizations: "id:uuid roster_unit_id:uuid user_id:uuid",
   motion_roster_snapshots:
     "motion_id:uuid organization_id:uuid passing_threshold:numeric " +
@@ -135,6 +145,12 @@ const expectedColumns = Object.entries(expectedColumnSpecs)
   .flatMap(([table, columns]) =>
     columns.split(" ").map((column) => `${table}.${column}`),
   )
+  .concat([
+    "motion_status_transitions.publication_format:int2",
+    "motion_status_transitions.publication_fence:uuid",
+    "notifications.publication_transition_id:int8",
+    "notifications.publication_motion_id:uuid",
+  ])
   .sort();
 
 const expectedPrimaryKeys: Record<string, string> = Object.fromEntries(
@@ -142,8 +158,10 @@ const expectedPrimaryKeys: Record<string, string> = Object.fromEntries(
 );
 expectedPrimaryKeys.account_erasure_deliveries = "event_id";
 expectedPrimaryKeys.motion_roster_snapshots = "motion_id";
+expectedPrimaryKeys.motion_decision_aggregates = "motion_id";
 
 const requiredColumns = new Set([
+  ...expectedColumnSpecs.motion_decision_aggregates!.split(" ").map((column) => `motion_decision_aggregates.${column.split(":")[0]}`),
   ...Object.entries(expectedPrimaryKeys).map(
     ([table, column]) => `${table}.${column}`,
   ),
@@ -181,6 +199,13 @@ const requiredColumns = new Set([
   "motion_commands.next_attempt_at",
   "motion_commands.attempt_count",
   "motion_commands.created_at",
+  "motion_cancellation_requests.motion_id",
+  "motion_cancellation_requests.expected_fence",
+  "motion_cancellation_requests.reason_code",
+  "motion_cancellation_requests.actor_uid",
+  "motion_cancellation_requests.actor_gid",
+  "motion_cancellation_requests.route",
+  "motion_cancellation_requests.created_at",
   "motion_roster_authorizations.roster_unit_id",
   "motion_roster_authorizations.user_id",
   "motion_roster_snapshots.organization_id",
@@ -211,11 +236,12 @@ const expectedColumnDefaults: Record<string, string> = {
   "motion_commands.status": "'pending'::motion_command_status",
   "motion_commands.next_attempt_at": "CURRENT_TIMESTAMP",
   "motion_commands.attempt_count": "0",
+  "motion_cancellation_requests.created_at": "clock_timestamp()",
   "motion_status_transitions.id": "nextval('motion_status_transitions_id_seq'::regclass)",
   "organization_requests.status": "'PENDING'::organization_request_status",
 };
 
-test("migration matches the approved tables, columns, keys, and types", async () => {
+test("migrated schema matches exact tables, columns, keys, types, defaults and nullability", async () => {
   const columns = await pool.query<{
     characterMaximumLength: number | null;
     columnDefault: string | null;
@@ -271,6 +297,23 @@ test("migration matches the approved tables, columns, keys, and types", async ()
         "delivery_recovery_requests.action": 32,
         "delivery_recovery_requests.reason_code": 64,
         "delivery_recovery_requests.previous_status": 16,
+        "motion_cancellation_requests.expected_fence": 64,
+        "motion_cancellation_requests.reason_code": 64,
+        "motion_cancellation_requests.route": 16,
+        "motion_decision_aggregates.outcome": 16,
+        "motion_decision_aggregates.sealed_root": 64,
+        "motion_decision_aggregates.anchored_tx": 64,
+        "motion_decision_aggregates.decision_digest": 64,
+        "motion_decision_aggregates.signature": 130,
+        "motion_decision_aggregates.roster_root": 64,
+        "motion_decision_aggregates.passing_threshold": 6,
+        "motion_decision_aggregates.quorum_threshold": 6,
+        "motion_decision_aggregates.contract_address": 42,
+        "motion_decision_aggregates.writer_address": 42,
+        "motion_decision_aggregates.block_tag": 9,
+        "motion_decision_aggregates.block_number": 66,
+        "motion_decision_aggregates.block_hash": 66,
+        "motion_decision_aggregates.block_timestamp": 66,
       };
       assert.equal(column.characterMaximumLength, recoveryLengths[columnKey] ?? 255);
     }
@@ -381,7 +424,7 @@ test("migration defines the required enum values", async () => {
   });
 });
 
-test("migration defines the approved foreign-key relationships", async () => {
+test("migrated schema defines exact foreign-key relationships", async () => {
   const result = await pool.query<{
     definition: string;
     name: string;
@@ -433,6 +476,14 @@ test("migration defines the approved foreign-key relationships", async () => {
         "FOREIGN KEY (user_id) REFERENCES users(id)",
       motion_commands_motion_id_fkey:
         "FOREIGN KEY (motion_id) REFERENCES motions(id)",
+      motion_cancellation_requests_motion_id_fkey:
+        "FOREIGN KEY (motion_id) REFERENCES motions(id)",
+      motion_decision_aggregates_motion_fkey:
+        "FOREIGN KEY (motion_id) REFERENCES motions(id)",
+      motion_decision_aggregates_snapshot_fkey:
+        "FOREIGN KEY (motion_id) REFERENCES motion_roster_snapshots(motion_id)",
+      motion_decision_aggregates_seal_fkey:
+        "FOREIGN KEY (seal_command_id) REFERENCES motion_commands(id)",
       motion_roster_authorizations_roster_unit_id_fkey:
         "FOREIGN KEY (roster_unit_id) REFERENCES motion_roster_units(id)",
       motion_roster_authorizations_user_id_fkey:
@@ -483,8 +534,58 @@ test("migration defines the approved foreign-key relationships", async () => {
         "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
       units_organization_id_fkey:
         "FOREIGN KEY (organization_id) REFERENCES organizations(id)",
+      publication_notice_same_motion:
+        "FOREIGN KEY (publication_transition_id, publication_motion_id) REFERENCES motion_status_transitions(id, motion_id)",
     },
   );
+});
+
+test("migrated schema has exactly its expected publication indexes", async () => {
+  const result = await pool.query(`
+    SELECT index_class.relname AS name, table_class.relname AS table_name,
+      access_method.amname AS method, i.indisunique AS unique,
+      i.indisvalid AS valid, i.indisready AS ready,
+      i.indnkeyatts::integer AS key_count, i.indnatts::integer AS attribute_count,
+      ARRAY(SELECT pg_get_indexdef(i.indexrelid, position, true)
+        FROM generate_series(1, i.indnatts) position) AS columns,
+      pg_get_expr(i.indpred, i.indrelid) AS predicate
+    FROM pg_index i
+    JOIN pg_class index_class ON index_class.oid = i.indexrelid
+    JOIN pg_class table_class ON table_class.oid = i.indrelid
+    JOIN pg_namespace ns ON ns.oid = table_class.relnamespace
+    JOIN pg_am access_method ON access_method.oid = index_class.relam
+    WHERE ns.nspname = 'public' AND starts_with(index_class.relname, 'publication_')
+    ORDER BY index_class.relname
+  `);
+  const index = (name: string, table_name: string, columns: string[], unique: boolean, predicate: string | null) => ({
+    name, table_name, columns, unique, predicate, method: "btree", valid: true,
+    ready: true, key_count: columns.length, attribute_count: columns.length,
+  });
+  assert.deepEqual(result.rows, [
+    index("publication_notice_membership_identity", "notifications", ["recipient_membership_id"], false, "(publication_transition_id IS NOT NULL)"),
+    index("publication_notice_recipient_once", "notifications", ["publication_transition_id", "recipient_membership_id"], true, "(publication_transition_id IS NOT NULL)"),
+    index("publication_transition_identity", "motion_status_transitions", ["id", "motion_id"], true, null),
+    index("publication_transition_once", "motion_status_transitions", ["motion_id"], true, "(publication_format = 1)"),
+  ]);
+});
+
+test("migrated schema preserves publication FK and unique-constraint enforcement modes", async () => {
+  const result = await pool.query(`
+    SELECT conname AS name, convalidated AS validated, condeferrable AS deferrable,
+      condeferred AS deferred, confupdtype::text AS update_action,
+      confdeltype::text AS delete_action, confmatchtype::text AS match_type,
+      pg_get_constraintdef(oid) AS definition
+    FROM pg_constraint WHERE connamespace = 'public'::regnamespace
+      AND contype IN ('f', 'u') AND starts_with(conname, 'publication_')
+    ORDER BY conname
+  `);
+  assert.deepEqual(result.rows, [
+    { name: "publication_notice_same_motion", validated: true, deferrable: false, deferred: false,
+      update_action: "a", delete_action: "a", match_type: "s",
+      definition: "FOREIGN KEY (publication_transition_id, publication_motion_id) REFERENCES motion_status_transitions(id, motion_id)" },
+    { name: "publication_transition_identity", validated: true, deferrable: false, deferred: false,
+      update_action: " ", delete_action: " ", match_type: " ", definition: "UNIQUE (id, motion_id)" },
+  ]);
 });
 
 test("migration defines the authentication lookup indexes", async () => {

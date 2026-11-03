@@ -1,0 +1,6 @@
+{{ with secret "secret/data/vms-migrate/db" -}}
+DATABASE_URL=postgresql+asyncpg://{{ env "VMS_DB_USER" }}:{{ .Data.data.owner_password }}@vms-db:5432/{{ env "VMS_DB_NAME" }}
+{{- if eq (env "VMS_DEV_DATABASES") "true" }}
+CHECK_DATABASE_URL=postgresql+asyncpg://{{ env "VMS_DB_USER" }}:{{ .Data.data.owner_password }}@vms-db:5432/{{ env "VMS_DB_NAME" }}_check
+{{- end }}
+{{ end -}}

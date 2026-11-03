@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 
-import type {
-  SuperuserAccountInput,
-  SuperuserAccountResult,
+import { Prisma } from "../../src/generated/prisma/client";
+import {
+  SuperuserInputError,
+  type SuperuserAccountInput,
+  type SuperuserAccountResult,
 } from "../../src/modules/auth/superuser-account";
 import { runCreateSuperuserCli } from "../../src/modules/auth/superuser-create-cli";
 
@@ -123,7 +125,28 @@ test("a deleted account and a refused input fail with the reason", async () => {
   assert.equal(erased.exit, 1);
   assert.match(erased.stderr, /was deleted and cannot sign in/);
 
-  const refused = await cli([], { error: new Error("The superuser password must have 8 to 128 characters") });
+  const refused = await cli([], { error: new SuperuserInputError("The superuser password must have 8 to 128 characters") });
   assert.equal(refused.exit, 1);
   assert.match(refused.stderr, /8 to 128 characters/);
+});
+
+test("any other failure prints a fixed line, never the error's own text", async () => {
+  const sentinel = "sentinel-7f3a-stored-value";
+  const failures = [
+    new Error(`database said ${sentinel}`),
+    new Prisma.PrismaClientKnownRequestError(`query failed near ${sentinel}`, { code: "P2010", clientVersion: "test" }),
+  ];
+  for (const error of failures) {
+    const run = await cli([], { error });
+    assert.equal(run.exit, 1);
+    assert.match(run.stderr, /^create-superuser: unexpected failure; its details are not printed/);
+    assert.ok(!run.stderr.includes(sentinel));
+  }
+
+  const unreachable = await cli([], {
+    error: new Prisma.PrismaClientKnownRequestError(`Can't reach database server ${sentinel}`, { code: "P1001", clientVersion: "test" }),
+  });
+  assert.equal(unreachable.exit, 1);
+  assert.match(unreachable.stderr, /^create-superuser: cannot reach the database/);
+  assert.ok(!unreachable.stderr.includes(sentinel));
 });

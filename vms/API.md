@@ -102,6 +102,14 @@ The engine sends each chain call to the node once, and each call ends after 3 s.
 the receipt of a write ends after 30 s. An RPC failure is a chain call that ends without an
 answer, gets no connection, or gets an HTTP error status.
 
+On every chain except Anvil (31337), the engine waits until the contract holds the commitment at
+the `finalized` block. The engine writes the proof row and returns 200 only after that wait. The
+engine waits after its own write and after it adopts an anchor from the chain. On Fuji, a 200 of
+`open` or `seal` therefore means a final anchor.
+
+The wait ends after 15 s. The engine then returns `503 anchoring did not complete`. The motion
+stays in `anchoring` or `sealing`. A retry finds the anchor and waits again.
+
 | Status | `detail` | Trigger |
 | --- | --- | --- |
 | 409 | `local commitment does not match on-chain commitment` | the chain already holds a different commitment for this motion and kind |
@@ -112,7 +120,7 @@ answer, gets no connection, or gets an HTTP error status.
 | 500 | `proof row conflict but no row found` | the proof insert conflicted and the engine could not read the conflicting row back |
 | 500 | none | the write failed on a node of another chain, and a re-read found no anchor |
 | 503 | `anchor wallet has insufficient funds, motion is in '<status>'` | the anchor wallet cannot pay for the write; the motion stays in the named status |
-| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed for another reason, and a re-read found no anchor. On `open`, the engine also returns it when a chain read before or after the write fails with an RPC failure. `seal` returns `chain_unavailable` for that failure |
+| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed for another reason, and a re-read found no anchor. The engine also returns it when the contract does not hold the commitment at the `finalized` block within 15 s. On `open`, the engine also returns it when a chain read before or after the write fails with an RPC failure. `seal` returns `chain_unavailable` for that failure |
 
 The two 503 details include the status of the motion at the point of failure. An open reports
 `anchoring`. A seal reports `sealing`. The caller therefore learns the state in which the engine
@@ -394,8 +402,8 @@ never voted or withdrew`.
 | 409 | `motion is not sealed` | the status is not `sealed` |
 | 500 | `decision does not exist for sealed motion` | the motion is sealed and no `Decision` exists |
 | 500 | `roster root does not exist for sealed motion` | the motion is sealed and no `RosterCommitment` exists for the decision |
-| 500 | `could not verify decision digest signature` | the digest rebuilt from the stored row does not verify against the stored signature |
 | 500 | `rebuilt and provided root do not match` | the leaves rebuilt from the database do not hash to the stored sealed root |
+| 500 | `could not verify decision digest signature` | the digest rebuilt from the stored row does not verify against the stored signature |
 
 ---
 
@@ -444,17 +452,17 @@ gives the proof for one ballot.
 
 The engine verifies the stored signature on every read of this route. It answers 500 rather than
 serve a decision that it cannot verify. It never signs at read time. The signature that it serves
-is the signature that it wrote at seal. After the signature check, the engine also rebuilds the
-ballot root from the live ballots on every read. It returns 500 when the rebuilt root differs
-from `sealed_root`.
+is the signature that it wrote at seal. Before the signature check, the engine rebuilds the ballot
+root from the live ballots on every read. It returns 500 when the rebuilt root differs from
+`sealed_root`.
 
 `sealed_root` commits to the set of leaves, so it determines `leaf_count`. `leaf_count` equals the
 `leaf_count` of each receipt of the motion. It counts only ballot leaves: one for each unit with
 a live ballot. Co-owners count once, and a withdrawal does not count.
 
 **Errors:** 401; 404 `unknown motion`; 409 `motion is not sealed`; 500 `decision does not exist
-for sealed motion`; 500 `roster root does not exist for sealed motion`; 500 `could not verify
-decision digest signature`; 500 `rebuilt and provided root do not match`.
+for sealed motion`; 500 `roster root does not exist for sealed motion`;
+500 `rebuilt and provided root do not match`; 500 `could not verify decision digest signature`.
 
 ---
 
@@ -894,6 +902,17 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Version history
 
+- **0.5.0** (amended by #297) – `/tally` verifies the sealed root before the signature, as
+  `/receipt` does. A row with another `sealed_root` gets
+  `500 rebuilt and provided root do not match` on both routes. Both routes load the `Decision` row
+  and the roster root first, then verify the sealed root and the signature. The paths, the
+  bodies and the statuses do not change.
+- **0.5.0** (amended by #281) – On every chain except Anvil, `open` and `seal` return 200 only
+  after the contract holds the commitment at the `finalized` block. The engine also writes the
+  proof row only after that point. After 15 s, both routes return
+  `503 anchoring did not complete`. The motion stays in `anchoring` or `sealing`. A retry of
+  `open` on a cancelled motion can also return that 503. The paths, the bodies and the statuses
+  do not change.
 - **0.5.0** (amended by #256) – `seal` compares the weight of each live ballot with the anchored
   roster before it writes `sealing`. `seal` gains `500 ballot_weight_disagrees`. A failed
   comparison leaves the status that `seal` read. The paths do not change.
