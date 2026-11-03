@@ -284,6 +284,10 @@ export const en = {
   },
 
   motions: {
+    notFound: "Motion not found.",
+    invalidRequest: "That motion could not be saved: part of it is not valid.",
+    outcomeUnknown:
+      "We could not confirm whether this went through. It may have been saved, so check the motion before trying again.",
     title: "Motions",
     subtitle: "Every formal decision put to the building.",
     tabActive: "Active",

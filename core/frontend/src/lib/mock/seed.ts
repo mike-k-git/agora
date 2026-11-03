@@ -509,6 +509,11 @@ export type MotionRecord = {
   motionType: MotionType;
   status: MotionStatus;
   quorumThreshold: number;
+  /** Core's ratio string, set by the draft flow. Older records mean "0.5000". */
+  passingThreshold?: string;
+  /** Set by the draft flow. Older records fall back to their opening time. */
+  createdAt?: string;
+  updatedAt?: string;
   publishedAt: string | null;
   opensAt: string;
   closesAt: string;

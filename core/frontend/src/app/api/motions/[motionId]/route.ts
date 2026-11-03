@@ -1,5 +1,6 @@
 import { mockDataEnabled } from "@/lib/api/data-mode";
-import { withScope } from "@/lib/api/handler";
+import { noStore, withScope } from "@/lib/api/handler";
+import { saveMotionDraft } from "@/lib/api/motions";
 import type { MotionDetail } from "@/lib/api/types";
 import { proxyJson, upstreamAuth } from "@/lib/api/upstream";
 import { getMotion } from "@/lib/mock/store";
@@ -20,4 +21,15 @@ export async function GET(
       await upstreamAuth(viewer),
     );
   });
+}
+
+/** Saves part of a draft. The body is checked against Core's contract, not trusted. */
+export async function PATCH(
+  request: Request,
+  { params }: { params: Promise<{ motionId: string }> },
+) {
+  const { motionId } = await params;
+  const body: unknown = await request.json().catch(() => null);
+
+  return noStore(await withScope((viewer) => saveMotionDraft(viewer, motionId, body)));
 }

@@ -56,6 +56,15 @@ import type { ScopedViewer, Viewer } from "@/lib/auth/viewer";
 import * as seed from "@/lib/mock/seed";
 import { fill, t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
+import {
+  hasMinimumVotingWindow,
+  percentToRatio,
+  ratioToPercent,
+  type CoreMotion,
+  type CoreMotionCreateBody,
+  type CoreMotionPatchBody,
+  type MotionScope,
+} from "@/lib/schemas/motion-draft";
 import { MIN_QUERY_LENGTH } from "@/lib/search";
 
 /* ------------------------------------------------------------------ */
@@ -1906,6 +1915,192 @@ export function createMotion(
     input,
     publish,
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* Motion drafts — the shape Core serves, for the showroom             */
+/* ------------------------------------------------------------------ */
+
+/** Exactly the DTO of `catalog-metadata.ts`: no votes, turnout or results. */
+function toCoreMotion(motion: seed.MotionRecord): CoreMotion {
+  const created = motion.createdAt ?? motion.opensAt;
+  return {
+    id: motion.id,
+    organizationId: motion.organizationId,
+    title: motion.title,
+    description: motion.description,
+    status: motion.status as CoreMotion["status"],
+    voteType: motion.motionType,
+    quorumThreshold: percentToRatio(String(motion.quorumThreshold)) ?? "0.0000",
+    passingThreshold: motion.passingThreshold ?? "0.5000",
+    opensAt: motion.opensAt,
+    closesAt: motion.closesAt,
+    createdAt: created,
+    updatedAt: motion.updatedAt ?? created,
+    publishedAt: motion.publishedAt,
+  };
+}
+
+const DRAFT_STATUSES: MotionStatus[] = ["DRAFT", "IN_PROGRESS"];
+const ACTIVE_STATUSES: MotionStatus[] = ["PUBLISHED", "OPEN", "SEAL_IN_PROGRESS", "SEAL_FAILED"];
+
+function inMotionScope(status: MotionStatus, scope: MotionScope): boolean {
+  if (scope === "drafts") return DRAFT_STATUSES.includes(status);
+  if (scope === "active") return ACTIVE_STATUSES.includes(status);
+  return !DRAFT_STATUSES.includes(status) && !ACTIVE_STATUSES.includes(status);
+}
+
+/**
+ * The motion, or the same 404 for a missing one, a foreign one, and a draft the
+ * viewer may not see, so a status cannot reveal which of them it was.
+ */
+function visibleMotion(scoped: ScopedViewer, motionId: string) {
+  const motion = db.motions.find((m) => m.id === motionId);
+  const membership = scoped.memberships.find((m) => m.orgId === motion?.organizationId);
+  if (!motion || !membership) throw new ApiError(404, MOTION_NOT_FOUND);
+
+  const viewer = viewerFor(scoped, membership);
+  if (DRAFT_STATUSES.includes(motion.status) && !can(viewer.role, "motion:create")) {
+    throw new ApiError(404, MOTION_NOT_FOUND);
+  }
+  return { motion, viewer };
+}
+
+/** What an administrator can change: for anyone else it does not exist. */
+function manageableMotion(scoped: ScopedViewer, motionId: string) {
+  const found = visibleMotion(scoped, motionId);
+  if (!can(found.viewer.role, "motion:create")) throw new ApiError(404, MOTION_NOT_FOUND);
+  return found;
+}
+
+export function readCoreMotion(scoped: ScopedViewer, motionId: string): CoreMotion {
+  return toCoreMotion(visibleMotion(scoped, motionId).motion);
+}
+
+const CORE_MOTION_PAGE_SIZE = 50;
+
+/** Ordered by id and paged by an opaque cursor, as Core is, not by date. */
+export function listCoreMotions(
+  scoped: ScopedViewer,
+  orgId: string,
+  scope: MotionScope,
+  cursor?: string,
+): { items: CoreMotion[]; nextCursor: string | null } {
+  const viewer = viewerIn(scoped, orgId, MOTION_NOT_FOUND);
+  if (scope === "drafts" && !can(viewer.role, "motion:create")) {
+    throw new ApiError(404, MOTION_NOT_FOUND);
+  }
+
+  const offset = cursor === undefined ? 0 : Number(Buffer.from(cursor, "base64url").toString());
+  if (!Number.isInteger(offset) || offset < 0) throw new ApiError(400, "The cursor is invalid.");
+
+  const all = db.motions
+    .filter((m) => m.organizationId === orgId && inMotionScope(m.status, scope))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const end = offset + CORE_MOTION_PAGE_SIZE;
+
+  return {
+    items: all.slice(offset, end).map(toCoreMotion),
+    nextCursor: end < all.length ? Buffer.from(String(end)).toString("base64url") : null,
+  };
+}
+
+export function createCoreMotionDraft(
+  scoped: ScopedViewer,
+  body: CoreMotionCreateBody,
+): CoreMotion {
+  const viewer = viewerIn(scoped, body.organizationId, MOTION_NOT_FOUND);
+  if (!can(viewer.role, "motion:create")) throw new ApiError(404, MOTION_NOT_FOUND);
+  if (!hasMinimumVotingWindow(body.opensAt, body.closesAt)) {
+    throw new ApiError(400, "The request contains invalid input.");
+  }
+
+  const now = new Date().toISOString();
+  const motion: seed.MotionRecord = {
+    id: newId("m"),
+    organizationId: body.organizationId,
+    title: body.title,
+    description: body.description,
+    choiceMeaning: { yes: "", no: "", abstain: "" },
+    motionType: body.voteType,
+    status: "DRAFT",
+    quorumThreshold: Number(ratioToPercent(body.quorumThreshold)),
+    passingThreshold: body.passingThreshold,
+    createdAt: now,
+    updatedAt: now,
+    publishedAt: null,
+    opensAt: body.opensAt,
+    closesAt: body.closesAt,
+    amendment: null,
+    attachment: null,
+    cancellationReason: null,
+    decision: null,
+  };
+  db.motions.push(motion);
+  return toCoreMotion(motion);
+}
+
+export function patchCoreMotionDraft(
+  scoped: ScopedViewer,
+  motionId: string,
+  body: CoreMotionPatchBody,
+): CoreMotion {
+  const { motion } = manageableMotion(scoped, motionId);
+  if (motion.status !== "DRAFT") {
+    throw new ApiError(409, "The motion can no longer be edited.");
+  }
+
+  const opensAt = body.opensAt ?? motion.opensAt;
+  const closesAt = body.closesAt ?? motion.closesAt;
+  if (!hasMinimumVotingWindow(opensAt, closesAt)) {
+    throw new ApiError(400, "The request contains invalid input.");
+  }
+
+  if (body.title !== undefined) motion.title = body.title;
+  if (body.description !== undefined) motion.description = body.description;
+  if (body.voteType !== undefined) motion.motionType = body.voteType;
+  if (body.quorumThreshold !== undefined) {
+    motion.quorumThreshold = Number(ratioToPercent(body.quorumThreshold));
+  }
+  if (body.passingThreshold !== undefined) motion.passingThreshold = body.passingThreshold;
+  motion.opensAt = opensAt;
+  motion.closesAt = closesAt;
+  motion.updatedAt = new Date().toISOString();
+  return toCoreMotion(motion);
+}
+
+/** A replay on a published motion answers the same 200 and notifies nobody again. */
+export function publishCoreMotion(scoped: ScopedViewer, motionId: string): CoreMotion {
+  const { motion, viewer } = manageableMotion(scoped, motionId);
+  if (motion.status === "PUBLISHED") return toCoreMotion(motion);
+  if (motion.status !== "DRAFT") {
+    throw new ApiError(409, "The motion can no longer be published.");
+  }
+
+  const now = new Date().toISOString();
+  motion.status = "PUBLISHED";
+  motion.publishedAt = now;
+  motion.updatedAt = now;
+
+  db.notifications.unshift({
+    id: newId("n"),
+    organizationId: motion.organizationId,
+    recipientUnitId: null,
+    type: "MOTION_PUBLISHED",
+    title: `New motion published: ${motion.title}`,
+    body: "Review the motion before voting opens.",
+    href: routes.motion(motion.id),
+    createdAt: now,
+  });
+  db.adminLog.unshift({
+    id: newId("l"),
+    organizationId: motion.organizationId,
+    actor: actorName(viewer),
+    action: `Published motion “${motion.title}”`,
+    createdAt: now,
+  });
+
+  return toCoreMotion(motion);
 }
 
 /* ------------------------------------------------------------------ */

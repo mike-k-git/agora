@@ -1,4 +1,5 @@
 import type { OrganizationDeletionResult } from "@/lib/schemas/organization-settings";
+import type { CoreMotionPatchBody, MotionView } from "@/lib/schemas/motion-draft";
 import type {
   EstateSummary,
   AccountSettings,
@@ -147,6 +148,13 @@ export const api = {
   getMotion: (motionId: string) => request<MotionDetail>(`/api/motions/${motionId}`),
   createMotion: (input: CreateMotionInput & { publish: boolean }) =>
     post<MotionSummary>("/api/motions", input),
+  saveMotionDraft: (motionId: string, body: CoreMotionPatchBody) =>
+    request<MotionView>(`/api/motions/${motionId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  publishMotion: (motionId: string) =>
+    post<MotionView>(`/api/motions/${motionId}/publish`, {}),
   vote: (motionId: string, choice: VoteChoice, unitId: string) =>
     post<MotionDetail>(`/api/motions/${motionId}/vote`, { choice, unitId }),
   cancelMotion: (motionId: string, reason: string) =>
