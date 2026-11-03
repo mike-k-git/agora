@@ -1,6 +1,6 @@
 # Mail service (#183)
 
-Core's account mails go through one module, `src/modules/mail/`. It owns the address limit, the six templates, the links, the SMTP connection and the retries. A route that sends mail makes two calls, `reserve` and `send`, and acts on the result as the tables below say. Nothing calls the module yet: the routes of #219 (confirmation, reset, invites by email) and #124 (export, erasure) are the first users.
+Core's account mails go through one module, `src/modules/mail/`. It owns the address limit, the six templates, the links, the SMTP connection and the retries. A route that sends mail makes two calls, `reserve` and `send`, and acts on the result as the tables below say. Account erasure now uses it for a post-commit notice; #219 confirmation/reset/invites and #124 export integration remain separate work.
 
 In the stack every mail goes to Mailpit, a catcher that delivers nothing and shows each mail on http://127.0.0.1:8025 (dev and prod, on the machine running the stack only). Real delivery needs a real SMTP server and comes with the public server (#204).
 
@@ -58,6 +58,34 @@ Resend is always a new action: a new token, the old one revoked, and a new `rese
 - **Send after the commit, outside every database lock.** If the commit fails, there is no mail. If Core stops between the commit and the send, that one mail is lost and the person or admin asks again (no outbox, agreed 19/10 on #183).
 - **Account erased:** read the address before the erasure transaction nulls it, `reserve` before the transaction, `send` after its commit.
 - Rendering the mail needs no database access; `send` touches only the SMTP server.
+
+## Account-erasure integration
+
+`POST /auth/account-erasure` remains authenticated and current-password-confirmed,
+with the same empty, no-store 204 response. There is no authorization email,
+confirmation link, new public API or mail-delivery status in that response.
+
+Core captures credential primitives before awaiting password verification, then
+reserves the notice only after verification succeeds and before entering the
+erasure transaction. The repository captures the recipient under the exclusive
+user lifecycle lock and returns it with the actual erasure timestamp only after
+commit. If that recipient differs from the reserved preflight address, Core
+skips the notice rather than sending to a stale address. Rollback or a losing
+credential race never sends a notice; an unused reservation still consumes its
+in-memory budget until expiry.
+
+The recipient is ephemeral: it is not added to the erasure event, delivery
+outbox, HTTP response or logs. After commit Core schedules one detached send,
+outside database locks, without awaiting SMTP. Missing/invalid/limited addresses,
+SMTP outcomes and unexpected notice errors cannot fail the committed erasure.
+The existing mail service alone owns safe SMTP retries; Core never replays an
+unknown acceptance. Unexpected hook failures produce only a fixed diagnostic,
+not a raw exception or recipient.
+
+There is deliberately no mail outbox, resend route or shutdown-drain guarantee.
+A crash between commit and send, or shutdown during detached delivery, can lose
+the notice. Successful erasure is not proof that SMTP accepted the mail. This
+integration does not activate the separate VMS erasure-delivery worker.
 
 ## Links and the frontend
 

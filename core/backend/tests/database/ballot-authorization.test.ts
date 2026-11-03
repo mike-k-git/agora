@@ -1,3 +1,4 @@
+import { assertAccountErased } from "../helpers/account-erasure-result";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -236,7 +237,7 @@ test("ballot DB: real erasure queued first is observed after lifecycle wait", as
       const erased = f.erase(); await waiting(f.pool);
       const assertion = assert.rejects(f.repository.authorize(f.target), refused("access_refused"));
       await waiting(f.pool, 2); await blocker.query("COMMIT");
-      assert.equal(await erased, "erased"); await assertion;
+      assertAccountErased(await erased); await assertion;
     });
   });
 });

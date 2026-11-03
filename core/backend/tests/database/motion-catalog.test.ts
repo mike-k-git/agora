@@ -1,3 +1,4 @@
+import { assertAccountErased } from "../helpers/account-erasure-result";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -210,7 +211,7 @@ test("an account erased after HTTP authentication cannot create a draft with sta
       } });
       void creating.catch((error: unknown) => authenticated.reject(error));
       await authenticated.promise;
-      assert.equal(await createAuthRepository(database.prisma, () => now).eraseAccount({ userId: adminId, passwordHash, eventId: randomUUID() }), "erased");
+      assertAccountErased(await createAuthRepository(database.prisma, () => now).eraseAccount({ userId: adminId, passwordHash, eventId: randomUUID() }));
       release.resolve();
       const response = await creating;
       assert.equal(response.statusCode, 401);
@@ -397,7 +398,7 @@ test("an erasure ahead of draft creation prevents a stale authorized insert", as
       operations.push(creating, rejected);
       await waitFor(2);
       await blocker.query("COMMIT");
-      assert.equal(await erasing, "erased");
+      assertAccountErased(await erasing);
       await rejected;
       assert.equal(await database.prisma.motion.count({ where: { organizationId } }), 0);
     } finally {
@@ -695,9 +696,9 @@ test("actual D11 erasure and PATCH serialize in both lifecycle-lock orders", asy
       }
       await blocker.query("COMMIT");
       if (order === "edit-first") {
-        assert.ok(await first); assert.equal(await second, "erased");
+        assert.ok(await first); assertAccountErased(await second);
       } else {
-        assert.equal(await first, "erased"); await assert.rejects(second, InactiveUserError);
+        assertAccountErased(await first); await assert.rejects(second, InactiveUserError);
       }
       const stored = await database.prisma.motion.findUniqueOrThrow({ where: { id: created.id } });
       assert.equal(stored.title, order === "edit-first" ? "Edit won before erasure" : created.title);

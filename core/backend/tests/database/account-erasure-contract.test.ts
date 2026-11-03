@@ -1,3 +1,4 @@
+import { assertAccountErased } from "../helpers/account-erasure-result";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -365,13 +366,13 @@ test("account erasure atomically pseudonymizes Core and queues one immutable eve
 
   try {
     const noticeFixture = await createNoticeFixture(database, fixture);
-    assert.equal(
+    assert.deepEqual(
       await repository.eraseAccount({
         eventId: fixture.eventId,
         passwordHash: fixture.passwordHash,
         userId: fixture.userId,
       }),
-      "erased",
+      { kind: "erased", recipient: fixture.email, erasedAt },
     );
 
     const user = await database.prisma.user.findUniqueOrThrow({
@@ -686,9 +687,13 @@ test("notice read timing is untouched by refused erasure and is cleared once und
     const repository = createAuthRepository(database.prisma);
     assert.equal(await repository.eraseAccount({ userId: fixture.userId, passwordHash: "wrong", eventId: randomUUID() }), "not-authorized");
     assert.deepEqual(await database.prisma.notification.findMany({ orderBy: { id: "asc" } }), notices.notices);
-    assert.deepEqual((await Promise.all([1, 2].map(() => repository.eraseAccount({
+    const results = await Promise.all([1, 2].map(() => repository.eraseAccount({
       userId: fixture.userId, passwordHash: fixture.passwordHash, eventId: randomUUID(),
-    })))).sort(), ["erased", "not-authorized"]);
+    })));
+    assert.equal(results.filter((result) => result === "not-authorized").length, 1);
+    const erased = results.find((result) => result !== "not-authorized");
+    assertAccountErased(erased);
+    assert.equal(erased.recipient, fixture.email);
     assert.deepEqual(await database.prisma.notification.findMany({ orderBy: { id: "asc" } }), notices.notices.map((notice) =>
       notice.recipientMembershipId !== null && notices.ownMembershipIds.has(notice.recipientMembershipId)
         ? { ...notice, readAt: null } : notice));
@@ -718,7 +723,12 @@ test("concurrent account erasures produce one event and one generic loser", asyn
       }),
     ]);
 
-    assert.deepEqual(results.sort(), ["erased", "not-authorized"]);
+    assert.equal(results.filter((result) => result === "not-authorized").length, 1);
+    const winner = results.find((result) => result !== "not-authorized");
+    assert.ok(winner);
+    assert.equal(winner.kind, "erased");
+    assert.equal(winner.recipient, fixture.email);
+    assert.ok(Number.isFinite(winner.erasedAt.getTime()));
     assert.equal(
       await database.prisma.accountErasureEvent.count({
         where: { subjectId: fixture.userId },
@@ -810,7 +820,10 @@ test("production erasure prevents waiting login and refresh from recreating cred
     });
 
     heldPause.release();
-    assert.equal(await erasure, "erased");
+    const erased = await erasure;
+    assert.ok(erased && erased !== "not-authorized");
+    assert.equal(erased.kind, "erased");
+    assert.equal(erased.recipient, fixture.email);
     const [loginResult, refreshResult] = await Promise.all([
       login,
       refresh,
@@ -907,7 +920,7 @@ test("production erasure waits for rotation and deletes its successor", async ()
 
     heldFamily.release();
     assert.equal((await rotation).kind, "rotated");
-    assert.equal(await erasure, "erased");
+    assert.deepEqual(await erasure, { kind: "erased", recipient: fixture.email, erasedAt: operationAt });
     await heldFamily.done;
     assert.equal(
       await database.prisma.refreshToken.count({

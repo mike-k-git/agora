@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { ApplicationError } from "../../errors/application-error";
 import type { AccessTokenService } from "./access-token";
 import { createAccountErasureService } from "./account-erasure";
+import type { AccountErasureNotices } from "./account-erasure-notice";
 import type { PasswordService } from "./password";
 import type { RefreshCredentialService } from "./refresh-credential";
 import {
@@ -60,6 +61,7 @@ interface AuthServiceDependencies {
   passwords: PasswordService;
   accessTokens: AccessTokenService;
   refreshCredentials: RefreshCredentialService;
+  erasureNotices?: AccountErasureNotices;
   createId?: () => string;
   now?: () => Date;
 }
@@ -109,6 +111,7 @@ export function createAuthService({
   passwords,
   accessTokens,
   refreshCredentials,
+  erasureNotices,
   createId = randomUUID,
   now = () => new Date(),
 }: AuthServiceDependencies): AuthService {
@@ -116,6 +119,7 @@ export function createAuthService({
     repository,
     passwords,
     createId,
+    notices: erasureNotices,
   });
 
   return {
