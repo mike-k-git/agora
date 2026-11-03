@@ -27,6 +27,11 @@ export type AuthContextValue = {
   scope: OrgMembership[];
   /** What the viewer may do right now. Mirrors the server's matrix. */
   role: Role;
+  /**
+   * Whether this deployment runs on the demo store. Read on the server, because
+   * `USE_MOCK_DATA` is not available in the browser.
+   */
+  demoData: boolean;
 };
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -42,9 +47,11 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
  */
 export function AuthProvider({
   session,
+  demoData,
   children,
 }: {
   session: AuthIdentity;
+  demoData: boolean;
   children: ReactNode;
 }) {
   const value = useMemo<AuthContextValue>(() => {
@@ -55,8 +62,9 @@ export function AuthProvider({
       org,
       scope: panelMemberships(session.memberships, session.panel),
       role: roleOf(session.panel, org),
+      demoData,
     };
-  }, [session]);
+  }, [session, demoData]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

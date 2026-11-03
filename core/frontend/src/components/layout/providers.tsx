@@ -33,9 +33,11 @@ function createQueryClient() {
 
 export function Providers({
   session,
+  demoData,
   children,
 }: {
   session: AuthIdentity;
+  demoData: boolean;
   children: ReactNode;
 }) {
   // Created once per browser session — a new client on every render would
@@ -44,7 +46,9 @@ export function Providers({
 
   return (
       <QueryClientProvider client={queryClient}>
-        <AuthProvider session={session}>{children}</AuthProvider>
+        <AuthProvider session={session} demoData={demoData}>
+          {children}
+        </AuthProvider>
       </QueryClientProvider>
   );
 }
