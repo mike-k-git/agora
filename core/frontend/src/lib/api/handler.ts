@@ -104,6 +104,12 @@ export async function withScope<T>(
   }
 }
 
+/** Marks an answer that holds one person's data as never to be stored. */
+export function noStore<T extends Response>(response: T): T {
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
 /** Parses and validates a JSON request body, throwing `ApiError` on failure. */
 export async function parseBody<T>(request: Request, schema: ZodType<T>): Promise<T> {
   let raw: unknown;

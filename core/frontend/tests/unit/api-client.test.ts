@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { api, ApiClientError, queryKeys } from "@/lib/api/client";
 
 test("API client exposes stable query keys", () => {
-  assert.deepEqual(queryKeys.motions("active"), ["motions", "active"]);
+  assert.deepEqual(queryKeys.motions("org", "active"), ["motions", "org", "active"]);
   assert.deepEqual(queryKeys.bylaws(true), ["bylaws", { includeRepealed: true }]);
   assert.deepEqual(queryKeys.unit("unit/1"), ["units", "detail", "unit/1"]);
 });
@@ -24,9 +24,12 @@ test("API client sends every endpoint through same-origin fetch", async () => {
       api.getEstate(),
       api.updateBuilding({ orgId: "org" }),
       api.deleteOrganization("org"),
-      api.getMotions("active"),
+      api.getMotionPage({ organizationId: "org", scope: "active", cursor: "a/b" }),
+      api.getMotionShowroom("motion"),
       api.getMotion("motion"),
-      api.createMotion({} as never),
+      api.createMotionDraft({} as never),
+      api.saveMotionDraft("motion", { title: "New" }),
+      api.publishMotion("motion"),
       api.vote("motion", "YES", "unit"),
       api.cancelMotion("motion", "reason"),
       api.sealMotion("motion"),
@@ -56,7 +59,7 @@ test("API client sends every endpoint through same-origin fetch", async () => {
     globalThis.fetch = previousFetch;
   }
 
-  assert.equal(requests.length, 32);
+  assert.equal(requests.length, 35);
   assert.equal(requests[0].credentials, "include");
   assert.equal(
     requests.find((request) => request.url.includes("/api/search"))?.url,
@@ -78,6 +81,32 @@ test("API client reports network and structured HTTP failures", async () => {
       error.status === 422 &&
       error.message === "email: invalid",
     );
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("a refusal that is not JSON still says what to do", async () => {
+  const previousFetch = globalThis.fetch;
+  const failure = async (status: number, body: string) => {
+    globalThis.fetch = async () => new Response(body, { status });
+    return api.getSession().catch((error: ApiClientError) => error);
+  };
+
+  try {
+    const waf = await failure(403, "<html>403 Forbidden</html>");
+    assert.ok(waf instanceof ApiClientError);
+    assert.equal(waf.status, 403);
+    assert.match(waf.message, /security filter/);
+    assert.doesNotMatch(waf.message, /html/);
+
+    const ours = await failure(403, JSON.stringify({ detail: "Not yours." }));
+    assert.ok(ours instanceof ApiClientError);
+    assert.equal(ours.message, "Not yours.");
+
+    const other = await failure(502, "<html>Bad gateway</html>");
+    assert.ok(other instanceof ApiClientError);
+    assert.match(other.message, /status 502/);
   } finally {
     globalThis.fetch = previousFetch;
   }

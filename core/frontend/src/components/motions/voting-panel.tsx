@@ -80,7 +80,7 @@ export function VotingPanel({ motion }: { motion: MotionDetail }) {
     onSuccess: (updated) => {
       // The server already returned the new state — write it straight into the
       // cache, then let every list that shows this motion refetch.
-      queryClient.setQueryData(queryKeys.motion(motion.id), updated);
+      queryClient.setQueryData(queryKeys.motionShowroom(motion.id), updated);
       queryClient.invalidateQueries({ queryKey: ["motions"] });
       queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
     },
