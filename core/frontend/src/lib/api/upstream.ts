@@ -36,7 +36,7 @@ export class UpstreamUnreachableError extends ApiError {
  */
 const inDevelopment = process.env.NODE_ENV !== "production";
 
-function upstreamBase(): string | null {
+export function upstreamBase(): string | null {
   const raw = process.env.AGORA_API_URL?.trim();
   if (!raw) return null;
   return raw.replace(/\/+$/, "");
@@ -119,7 +119,7 @@ function logUpstreamFailure(
  * rather than from an endpoint, and it must not be turned into a placeholder
  * sentence here.
  */
-function readDetail(body: unknown): string | null {
+export function readDetail(body: unknown): string | null {
   if (typeof body !== "object" || body === null || !("detail" in body)) return null;
 
   const detail = (body as { detail: unknown }).detail;
@@ -232,7 +232,7 @@ function isErasureRefusal(path: string, response: Response): boolean {
  * the screen as Core's bare wording, naming neither the route nor the fact that
  * nothing is broken.
  */
-function isRouteMissing(status: number, detail: string | null): boolean {
+export function isRouteMissing(status: number, detail: string | null): boolean {
   return status === 404 && (detail === null || detail === CORE_ROUTE_NOT_FOUND);
 }
 

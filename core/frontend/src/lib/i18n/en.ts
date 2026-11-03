@@ -126,6 +126,37 @@ export const en = {
       "Agora is a student prototype from 42 Berlin. Use test data only, and do not rely on it for real decisions.",
   },
 
+  ballots: {
+    title: "Cast your ballot",
+    unitLegend: "Which unit are you voting for?",
+    unitOption: "Unit {unit}",
+    chooseUnitFirst: "Choose a unit to vote or to withdraw.",
+    noUnit: "You hold no unit in this building, so there is no ballot to cast here.",
+    /* There is no way to read a ballot back, so this says so before anyone reloads. */
+    stateNotShown:
+      "Each unit has one ballot, and casting again replaces it until voting closes. Agora does not show how a unit voted once you leave this page.",
+    withdraw: "Withdraw this unit's ballot",
+    resend: "Send again",
+    castConfirmed: "The ballot for unit {unit} is recorded: {choice}.",
+    withdrawConfirmed: "The ballot for unit {unit} is withdrawn.",
+    confirmationCode: "Confirmation code",
+    failure: {
+      invalid: "That ballot could not be sent. Reload the page and try again.",
+      signIn: "Your session has expired. Sign in again.",
+      forbidden: "This request did not come from an Agora page, so it was refused.",
+      noAccess: "This account has no ballot for that unit on this motion.",
+      notOpen: "Voting is not open for this motion.",
+      locked: "Another ballot for this unit is being processed, and yours was not sent. You can send it again.",
+      notBuilt: "Voting is not available for this motion yet.",
+      unavailable: "Voting is temporarily unavailable. Try again later.",
+      /* Never "rejected" or "not counted": either could be false. */
+      unknown:
+        "Your ballot may have been recorded, but we could not confirm it. To be sure, you can cast it again.",
+      unknownWithdraw:
+        "Your withdrawal may have gone through, but we could not confirm it. To be sure, you can withdraw again.",
+    },
+  },
+
   receiptCheck: {
     title: "Check a vote receipt",
     intro: "Your receipt file shows how your unit voted. This page checks that your ballot is in the final count and that the result is on the public blockchain. The file stays on this device.",
