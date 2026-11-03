@@ -17,6 +17,11 @@
 #   I  a wallet key of the wrong shape is refused
 #   F  a new Vault with public files left from an old one stops it, and its
 #      advice, run as written, makes the next run pass
+#   K  the ELK passwords: three generated, the Kibana one stored as given,
+#      each service holds its own; a rerun keeps them; without the Kibana
+#      one and no terminal it stops, naming it; a short one is refused;
+#      ROTATE=KIBANA_ADMIN_PASSWORD replaces only it, ROTATE=ELASTIC_PASSWORD
+#      is refused; one with a tab is refused and nothing is written
 #   T  on a terminal: a pasted NAME=value block is stored and not shown
 #      (control: with echo left on the transcript shows it); a misspelled
 #      name is refused and nothing is stored
@@ -50,7 +55,10 @@ newvault() {
 }
 trap '[ -z "$V" ] || docker rm -f "$V" >/dev/null; rm -rf "$W"' EXIT
 cp .env.example "$W/env.prod"
-export ENV_FILE="$W/env.prod" KEYS_PROD_DIR="$W/keys" RUN_DIR="$W/run" OPERATOR_PASSWORD=pw
+# The Kibana login is typed by the operator; the cases below give it as the
+# variable, except K, which checks what happens without it
+KADMIN="kibana-admin-$(openssl rand -hex 8)"
+export ENV_FILE="$W/env.prod" KEYS_PROD_DIR="$W/keys" RUN_DIR="$W/run" OPERATOR_PASSWORD=pw KIBANA_ADMIN_PASSWORD="$KADMIN"
 op() { VAULT_CONTAINER=$V sh "${OP:-infra/vault/operator.sh}" prod </dev/null >"$W/out" 2>&1; }
 get() {
   t=$(printf pw | docker exec -i "$V" vault write -field=token auth/userpass/login/operator password=-)
@@ -86,6 +94,28 @@ if op; then
   [ "$sum1" = "$sum2" ] && [ "$jwt1" = "$(get core-frontend/app jwt_secret)" ] && grep -q 'secret/core-backend/app is up to date' "$W/out" \
     && pass "C: rerun changes nothing (no wallet key needed)" || bad "C: rerun changed something"
 else bad "C: rerun failed: $(cat "$W/out")"; fi
+# K: the ELK passwords
+el=$(get elasticsearch-setup/app elastic_password); ks=$(get elasticsearch-setup/app kibana_system_password)
+lw=$(get elasticsearch-setup/app logstash_es_password)
+hex=1; for v in "$el" "$ks" "$lw"; do printf '%s' "$v" | grep -Eq '^[0-9a-f]{48}$' || hex=0; done
+[ $hex = 1 ] && [ "$el" != "$ks" ] && [ "$ks" != "$lw" ] && [ "$el" != "$lw" ] \
+  && pass "K1: three different ELK passwords generated (48 hex)" || bad "K1: ELK passwords not generated"
+[ "$(get elasticsearch-setup/app kibana_admin_password)" = "$KADMIN" ] && pass "K1: Kibana password stored as given" || bad "K1: Kibana password not stored"
+[ "$(get elasticsearch/app elastic_password)" = "$el" ] && [ "$(get kibana/app kibana_system_password)" = "$ks" ] \
+  && [ "$(get logstash/app logstash_es_password)" = "$lw" ] && [ -z "$(get kibana/app kibana_admin_password)" ] \
+  && pass "K1: Elasticsearch, Kibana and Logstash each hold only their own password" || bad "K1: the services' ELK secrets are wrong"
+grep -q "$KADMIN" "$W/out" && bad "K1: Kibana password printed" || pass "K1: Kibana password not printed"
+if (unset KIBANA_ADMIN_PASSWORD; op) && [ "$(get elasticsearch-setup/app elastic_password)" = "$el" ] \
+  && [ "$(get elasticsearch-setup/app kibana_admin_password)" = "$KADMIN" ]; then
+  pass "K2: a rerun keeps the ELK passwords and needs no Kibana password"
+else bad "K2: rerun changed the ELK passwords: $(cat "$W/out")"; fi
+if (ROTATE=KIBANA_ADMIN_PASSWORD KIBANA_ADMIN_PASSWORD=new-kibana-password op) \
+  && [ "$(get elasticsearch-setup/app kibana_admin_password)" = new-kibana-password ] \
+  && [ "$(get elasticsearch-setup/app elastic_password)" = "$el" ]; then
+  pass "K5: ROTATE=KIBANA_ADMIN_PASSWORD replaces only it"
+else bad "K5: Kibana rotation: $(cat "$W/out")"; fi
+if (ROTATE=ELASTIC_PASSWORD op); then bad "K5: ROTATE=ELASTIC_PASSWORD accepted"; else
+  grep -q 'ELASTIC_PASSWORD is not rotated' "$W/out" && pass "K5: ROTATE=ELASTIC_PASSWORD refused" || bad "K5: wrong message: $(cat "$W/out")"; fi
 # D: a public file that does not match
 cp "$W/keys/user_pub.pem" "$W/user.keep"; cp "$W/keys/service_pub.pem" "$W/keys/user_pub.pem"
 if op; then bad "D: ran with a mismatched user_pub.pem"; else
@@ -113,8 +143,20 @@ done
 printf 'SMTP_USER=mailer\n' >>"$W/env.prod"
 PW="pa'ss word\$x\"y"
 if (SMTP_PASSWORD=$PW op) && [ "$(get core-backend/app smtp_password)" = "$PW" ]; then pass "H: SMTP password with ' \" \$ and a space stored exactly"; else bad "H: SMTP: $(cat "$W/out")"; fi
-# I: wallet key of the wrong shape
+# K3, K4: a new Vault without the Kibana password, then with a short one
 newvault 2; rm -f "$W"/keys/*.pem
+if (unset KIBANA_ADMIN_PASSWORD; ANCHOR_WALLET_PRIVATE_KEY=$WALLET SMTP_PASSWORD=x op); then bad "K3: ran without a Kibana password"; else
+  grep -q 'Vault has no value yet for: KIBANA_ADMIN_PASSWORD' "$W/out" && [ -z "$(get elasticsearch-setup/app elastic_password)" ] \
+    && pass "K3: stops, naming KIBANA_ADMIN_PASSWORD, nothing written" || bad "K3: $(cat "$W/out")"; fi
+if (KIBANA_ADMIN_PASSWORD=short ANCHOR_WALLET_PRIVATE_KEY=$WALLET SMTP_PASSWORD=x op); then bad "K4: short Kibana password accepted"; else
+  grep -q 'KIBANA_ADMIN_PASSWORD must have at least 12 characters' "$W/out" && pass "K4: short Kibana password refused" || bad "K4: $(cat "$W/out")"; fi
+# K6: a tab would reach setup.sh raw and fail every start (review of #306)
+TAB=$(printf '\t')
+if (KIBANA_ADMIN_PASSWORD="long-enough${TAB}password" ANCHOR_WALLET_PRIVATE_KEY=$WALLET SMTP_PASSWORD=x op); then bad "K6: Kibana password with a tab accepted"; else
+  grep -q 'KIBANA_ADMIN_PASSWORD holds a tab or another control character' "$W/out" && [ -z "$(get elasticsearch-setup/app kibana_admin_password)" ] \
+    && pass "K6: Kibana password with a tab refused, nothing written" || bad "K6: $(cat "$W/out")"; fi
+# I: wallet key of the wrong shape
+rm -f "$W"/keys/*.pem
 if (ANCHOR_WALLET_PRIVATE_KEY=0x1234 SMTP_PASSWORD=x op); then bad "I: short wallet key accepted"; else grep -q 'must be 64 hex digits' "$W/out" && pass "I: short wallet key refused" || bad "I: wrong message: $(cat "$W/out")"; fi
 # F: Vault lost, public files kept
 newvault 3; rm -f "$W"/keys/*.pem

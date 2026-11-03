@@ -1,0 +1,6 @@
+{{ with secret "secret/data/elasticsearch-setup/app" -}}
+ELASTIC_PASSWORD='{{ .Data.data.elastic_password | replaceAll "'" "'\\''" }}'
+KIBANA_SYSTEM_PASSWORD='{{ .Data.data.kibana_system_password | replaceAll "'" "'\\''" }}'
+LOGSTASH_ES_PASSWORD='{{ .Data.data.logstash_es_password | replaceAll "'" "'\\''" }}'
+KIBANA_ADMIN_PASSWORD='{{ .Data.data.kibana_admin_password | replaceAll "'" "'\\''" }}'
+{{ end -}}

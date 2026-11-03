@@ -384,6 +384,19 @@ if [ "$distinct" -eq 4 ]; then
 else
   bad "fresh init wrote $distinct different values for the four database passwords"
 fi
+# the ELK passwords (infra/elk/README.md, Access): four more different hex values
+ELK_VARS="ELASTIC_PASSWORD KIBANA_SYSTEM_PASSWORD LOGSTASH_ES_PASSWORD KIBANA_ADMIN_PASSWORD"
+for var in $ELK_VARS; do
+  if ! ENV_FILE="$fresh/.env.dev" value_of "$var" | grep -Eq '^[0-9a-f]{48}$'; then
+    bad "fresh init did not write a hex $var: $(ENV_FILE="$fresh/.env.dev" value_of "$var")"
+  fi
+done
+distinct=$(for var in $DB_VARS $ELK_VARS; do printf '%s\n' "$(ENV_FILE="$fresh/.env.dev" value_of "$var")"; done | sort -u | wc -l)
+if [ "$distinct" -eq 8 ]; then
+  pass "fresh init writes four ELK passwords, different from each other and from the database ones"
+else
+  bad "fresh init wrote $distinct different values for the eight database and ELK passwords"
+fi
 new_case
 printf 'VMS_DB_PASSWORD=changeme\nVMS_APP_DB_PASSWORD=changeme\nCORE_DB_PASSWORD=changeme\n' >>"$ENV_FILE"
 if keys init && [ "$(value_of VMS_DB_PASSWORD)" = changeme ] && [ "$(value_of VMS_APP_DB_PASSWORD)" = changeme ] \

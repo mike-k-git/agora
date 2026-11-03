@@ -10,7 +10,8 @@
 #      processes hold the values Vault rendered
 #   3. the rendered file is in memory (tmpfs), and each container mounts only
 #      its own; core-backend's belongs to uid 100, core-frontend's to uid 1001
-#      (the prod images' users), anvil-deployer's to uid 1000; another uid is
+#      (the prod images' users), anvil-deployer's to uid 1000, the ELK
+#      services' to uid 1000 / gid 0 (their images' user); another uid is
 #      refused
 #   4. a secret_id logs in once; the token reads its own service's secret and
 #      is refused another service's
@@ -22,9 +23,9 @@ PROJECT=${COMPOSE_PROJECT_NAME:-agora}
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 VAULT="$PROJECT-vault-1"
 PW_FILE=${OPERATOR_PW_FILE:-infra/vault/operator.pw}
-SERVICES="vms-db vms-migrate vms core-db core-migrate core-backend core-frontend core-seed-dev anvil-deployer"
+SERVICES="vms-db vms-migrate vms core-db core-migrate core-backend core-frontend core-seed-dev anvil-deployer elasticsearch kibana logstash elasticsearch-setup"
 # Containers that ran once and stopped: their agent's mount is checked instead
-ONE_SHOT="vms-migrate core-migrate core-seed-dev anvil-deployer"
+ONE_SHOT="vms-migrate core-migrate core-seed-dev anvil-deployer elasticsearch-setup"
 fails=0
 
 pass() { printf 'PASS  %s\n' "$1"; }
@@ -48,7 +49,7 @@ done
 
 # secret_env <container>: the names of configured variables that hold a
 # secret
-SECRET_NAMES='DB_PASSWORD|POSTGRES_PASSWORD|DATABASE_URL|PRIVATE_KEY|ACCESS_TOKEN_SECRET|JWT_SECRET|SMTP_PASSWORD|SUPERUSER_PASSWORD'
+SECRET_NAMES='DB_PASSWORD|POSTGRES_PASSWORD|DATABASE_URL|PRIVATE_KEY|ACCESS_TOKEN_SECRET|JWT_SECRET|SMTP_PASSWORD|SUPERUSER_PASSWORD|ELASTIC_PASSWORD|ELASTICSEARCH_PASSWORD|KIBANA_SYSTEM_PASSWORD|KIBANA_ADMIN_PASSWORD|LOGSTASH_ES_PASSWORD'
 secret_env() {
   docker inspect "$1" --format '{{range .Config.Env}}{{println .}}{{end}}' \
     | cut -d= -f1 | grep -E "$SECRET_NAMES"
@@ -66,17 +67,17 @@ for s in $SERVICES; do
 done
 # Guard against a check that can never fail: a container created (never
 # started) with one secret of each kind in its configuration
-PROBE_NAMES="DATABASE_URL VMS_SERVICE_PRIVATE_KEY_BASE64 ANCHOR_WALLET_PRIVATE_KEY CORE_ACCESS_TOKEN_SECRET JWT_SECRET SMTP_PASSWORD DEV_SUPERUSER_PASSWORD"
+PROBE_NAMES="DATABASE_URL VMS_SERVICE_PRIVATE_KEY_BASE64 ANCHOR_WALLET_PRIVATE_KEY CORE_ACCESS_TOKEN_SECRET JWT_SECRET SMTP_PASSWORD DEV_SUPERUSER_PASSWORD ELASTIC_PASSWORD ELASTICSEARCH_PASSWORD KIBANA_ADMIN_PASSWORD LOGSTASH_ES_PASSWORD"
 probe="$PROJECT-delivery-probe-$$"
 set --
 for n in $PROBE_NAMES; do set -- "$@" -e "$n=probe"; done
 docker create --name "$probe" "$@" hashicorp/vault:2.1.1 >/dev/null \
   || die "could not create the probe container $probe"
 flagged=$(secret_env "$probe" | count -x -E "$(echo "$PROBE_NAMES" | tr ' ' '|')")
-if [ "$flagged" = 7 ]; then
-  pass "the same check flags each of the 7 secrets in a probe container"
+if [ "$flagged" = 11 ]; then
+  pass "the same check flags each of the 11 secrets in a probe container"
 else
-  bad "the configuration check flagged $flagged of the 7 secrets in a probe container: it proves nothing for the others"
+  bad "the configuration check flagged $flagged of the 11 secrets in a probe container: it proves nothing for the others"
 fi
 docker rm "$probe" >/dev/null || die "could not remove the probe container $probe"
 
@@ -118,6 +119,9 @@ in_process core-backend CORE_ACCESS_TOKEN_SECRET
 in_process core-backend VMS_SERVICE_PRIVATE_KEY_BASE64
 in_process core-frontend JWT_SECRET
 in_process vms ANCHOR_WALLET_PRIVATE_KEY
+# Elasticsearch and Kibana run under tini (process 1), which starts the
+# wrapper: their main process is not process 1, so only Logstash is read here.
+in_process logstash LOGSTASH_ES_PASSWORD
 
 # 3. in memory, one volume per container
 for s in $SERVICES; do
@@ -159,6 +163,8 @@ owned() {
 owned core-backend 100:101 1001
 owned core-frontend 1001:1001 100
 owned anvil-deployer 1000:1000 100
+owned elasticsearch 1000:0 100
+owned elasticsearch-setup 1000:0 100
 
 # 4. a secret_id logs in once, and its token reads only its own service
 VAULT_TOKEN=$(printf '%s' "$(cat "$PW_FILE")" \
@@ -208,6 +214,9 @@ scoped vms vms/db vms-db/db
 scoped vms vms/app core-backend/app
 scoped core-backend core-backend/app vms/app
 scoped core-frontend core-frontend/app core-backend/app
+# Kibana and Logstash hold one password each, never the setup's four
+scoped kibana kibana/app elasticsearch-setup/app
+scoped logstash logstash/app elasticsearch/app
 
 # 5. the audit log (Vault's stdout, shipped to Elasticsearch by Filebeat)
 APP=$(docker exec -e VAULT_TOKEN "$VAULT" vault kv get -mount=secret -field=app_password vms/db)
