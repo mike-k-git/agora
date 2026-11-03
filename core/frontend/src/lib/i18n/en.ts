@@ -715,6 +715,7 @@ export const en = {
     goToDashboard: "Go to dashboard",
     unauthorized: "You do not have access to this page.",
     loadFailed: "Could not load this data.",
+    unreadableResponse: "The answer from the server could not be read.",
     blockedByFilter:
       "The security filter refused this text. Remove any HTML tags, scripts or file paths, then try again. (HTTP 403)",
   },

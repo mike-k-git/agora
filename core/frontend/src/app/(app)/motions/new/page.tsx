@@ -17,7 +17,7 @@ import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import {
   invalidateAfterMotionWrite,
-  motionCreateOutcomeUnknown,
+  motionOutcomeUnknown,
 } from "@/lib/api/motion-cache";
 import { toDateTimeLocalValue } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -93,7 +93,7 @@ function NewMotionForm({
       >
         {create.isError ? (
           <FormError>
-            {motionCreateOutcomeUnknown(create.error)
+            {motionOutcomeUnknown(create.error)
               ? t.motions.form.createOutcomeUnknown
               : create.error.message}
           </FormError>

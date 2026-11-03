@@ -1,6 +1,6 @@
 "use client";
 
-import { use } from "react";
+import { use, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,53 +16,51 @@ import { WrongPanel } from "@/components/wrong-panel";
 import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import {
+  createDraftSaver,
   invalidateAfterMotionWrite,
+  motionWriteFailureMessage,
   motionWriteNeedsReadBack,
 } from "@/lib/api/motion-cache";
 import { t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
-import {
-  toCoreMotionPatchBody,
-  toMotionDraftFormValues,
-  type MotionDraftFormValues,
-  type MotionView,
-} from "@/lib/schemas/motion-draft";
+import { toMotionDraftFormValues, type MotionView } from "@/lib/schemas/motion-draft";
 
 /**
  * Edits a saved draft, sending only what changed. Overlapping saves are
  * last-write-wins in Core, so sending less is what keeps a colleague's edit.
+ *
+ * The form and the saver both belong to the copy this form opened with. A read-back
+ * refreshes the page, not this baseline.
  */
 function EditMotionForm({ motion }: { motion: MotionView }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const [baseline] = useState(motion);
+  const [saveDraft] = useState(() => createDraftSaver(baseline, api.saveMotionDraft));
 
   const save = useMutation({
-    mutationFn: async (values: MotionDraftFormValues) => {
-      const body = toCoreMotionPatchBody(values, motion);
-      // Nothing changed: Core refuses an empty save, and there is nothing to send.
-      return body === null ? motion : api.saveMotionDraft(motion.id, body);
-    },
+    mutationFn: saveDraft,
     onSuccess: (updated) => {
-      queryClient.setQueryData(queryKeys.motion(motion.id), updated);
+      if (updated !== null) queryClient.setQueryData(queryKeys.motion(baseline.id), updated);
       invalidateAfterMotionWrite(queryClient);
-      router.push(routes.motion(motion.id));
+      router.push(routes.motion(baseline.id));
     },
     onError: (error) => {
       if (motionWriteNeedsReadBack(error)) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.motion(motion.id) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.motion(baseline.id) });
       }
     },
   });
 
   return (
     <MotionDraftForm
-      initialValues={toMotionDraftFormValues(motion)}
+      initialValues={toMotionDraftFormValues(baseline)}
       askForBuilding={false}
       pending={save.isPending}
       submitLabel={t.common.save}
       onSubmit={(values) => save.mutateAsync(values).catch(() => {})}
     >
-      {save.isError ? <FormError>{save.error.message}</FormError> : null}
+      {save.isError ? <FormError>{motionWriteFailureMessage(save.error)}</FormError> : null}
     </MotionDraftForm>
   );
 }

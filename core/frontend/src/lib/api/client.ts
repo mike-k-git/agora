@@ -29,6 +29,9 @@ import type {
   VoteChoice,
 } from "@/lib/api/types";
 
+/** How the browser hands the BFF a list cursor. See `getMotionPage`. */
+export const MOTION_CURSOR_HEADER = "X-Motion-Cursor";
+
 /** Error shape every endpoint returns: `{ detail: string }`. */
 export class ApiClientError extends Error {
   readonly status: number;
@@ -102,7 +105,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch {
+    // The status said yes and the body did not arrive. Whether that matters is the
+    // caller's to decide, so it stays a typed failure that keeps the status.
+    throw new ApiClientError(response.status, t.errors.unreadableResponse);
+  }
 }
 
 function post<T>(path: string, body: unknown): Promise<T> {
@@ -157,8 +166,10 @@ export const api = {
       `/api/motions?${new URLSearchParams({
         organizationId: query.organizationId,
         scope: query.scope,
-        ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
       })}`,
+      // In a header, because a URL ends up in access logs and this cursor carries
+      // the account's id.
+      query.cursor === undefined ? undefined : { headers: { [MOTION_CURSOR_HEADER]: query.cursor } },
     ),
   getMotion: (motionId: string) => request<MotionView>(`/api/motions/${motionId}`),
   getMotionShowroom: (motionId: string) =>

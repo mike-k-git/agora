@@ -269,10 +269,12 @@ export async function proxyJson<T>(
 ): Promise<T> {
   const { accessToken, headers, ...rest } = init;
   const method = rest.method ?? "GET";
+  // A query can hold what no log may: Core's list cursor carries the account's id.
+  const loggedPath = path.split("?")[0];
 
   const base = upstreamBase();
   if (!base) {
-    logUpstreamFailure(method, path, "no backend address: AGORA_API_URL is not set");
+    logUpstreamFailure(method, loggedPath, "no backend address: AGORA_API_URL is not set");
     throw new ApiError(
       500,
       withDeveloperHint(
@@ -284,6 +286,7 @@ export async function proxyJson<T>(
   }
 
   const url = `${base}${path}`;
+  const loggedUrl = `${base}${loggedPath}`;
 
   let response: Response;
   try {
@@ -312,12 +315,12 @@ export async function proxyJson<T>(
     // simply not reachable right now, which is a temporary condition worth
     // retrying. Reporting it as "not implemented" would send whoever reads the
     // status looking for missing code instead of a stopped container.
-    logUpstreamFailure(method, path, "no response from the backend", { url, cause });
+    logUpstreamFailure(method, loggedPath, "no response from the backend", { url: loggedUrl, cause });
     throw new UpstreamUnreachableError(
       withDeveloperHint(
         "Agora cannot reach its backend right now. This is usually temporary — " +
           "try again in a moment.",
-        `nothing answered at ${url}`,
+        `nothing answered at ${loggedUrl}`,
       ),
     );
   }
@@ -343,14 +346,14 @@ export async function proxyJson<T>(
     // without a credential — they are how one is obtained. There a 401 means
     // the password was wrong, and rewriting that into "your session has
     // expired" would tell someone who never had a session that theirs ran out.
-    logUpstreamFailure(method, path, "401: the session cannot act upstream", { url });
+    logUpstreamFailure(method, loggedPath, "401: the session cannot act upstream", { url: loggedUrl });
     throw new ApiError(401, "Your session has expired. Sign in again.");
   }
 
   if (isRouteMissing(response.status, detail)) {
     // The backend is up and answering — it simply serves no such route. Said
     // plainly, because "not built yet" and "broken" call for different people.
-    logUpstreamFailure(method, path, "404: the backend serves no such route", { url });
+    logUpstreamFailure(method, loggedPath, "404: the backend serves no such route", { url: loggedUrl });
     throw new ApiError(
       501,
       withDeveloperHint(
@@ -359,7 +362,7 @@ export async function proxyJson<T>(
             "this feature has not been built on it.",
           response.status,
         ),
-        `from ${method} ${path} — not implemented upstream`,
+        `from ${method} ${loggedPath} — not implemented upstream`,
       ),
     );
   }
@@ -371,12 +374,12 @@ export async function proxyJson<T>(
     // routes that obtain a credential are the exception: a wrong password is an
     // answer, not a fault. In development the route is appended as well.
     const message = detail ?? unexplainedFailure(response.status);
-    logUpstreamFailure(method, path, `${response.status}: ${message}`, { url });
+    logUpstreamFailure(method, loggedPath, `${response.status}: ${message}`, { url: loggedUrl });
     throw new ApiError(
       response.status,
       withDeveloperHint(
         isUnauthenticatedRoute(path) ? message : withStatus(message, response.status),
-        `from ${method} ${path}`,
+        `from ${method} ${loggedPath}`,
       ),
     );
   }

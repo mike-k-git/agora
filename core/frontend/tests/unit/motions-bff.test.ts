@@ -277,3 +277,40 @@ test("noStore marks an answer as never to be stored", () => {
   const response = noStore(new Response("{}"));
   assert.equal(response.headers.get("Cache-Control"), "no-store");
 });
+
+describe("the list cursor stays out of the logs", () => {
+  // The shape of Core's encodeMotionCursor: base64url JSON that holds the actor.
+  const actor = "22222222-2222-4222-8222-222222222222";
+  const cursor = Buffer.from(
+    JSON.stringify({ v: 1, actor, organization: "org-a", scope: "drafts", after: "x" }),
+  ).toString("base64url");
+
+  const cases: [string, () => Response][] = [
+    ["a refusal", () => json(503, { detail: "Busy." })],
+    ["no answer", unreachable],
+    ["a route Core does not serve", () => json(404, { detail: "The requested route does not exist." })],
+    ["a dead token", () => json(401, { detail: "Not authenticated." })],
+  ];
+
+  for (const [name, answer] of cases) {
+    test(`${name}: neither the log nor the message holds it`, async () => {
+      const logged: string[] = [];
+      const previousLog = console.error;
+      const { seen, error } = await withCore(answer, async () => {
+        console.error = (...args: unknown[]) => logged.push(args.join(" "));
+        try {
+          return await listMotionPage(admin, { organizationId: "org-a", scope: "drafts", cursor });
+        } finally {
+          console.error = previousLog;
+        }
+      });
+
+      assert.ok(seen[0].path.includes(encodeURIComponent(cursor)), "Core still receives it");
+      assert.ok(logged.length > 0, "the failure was logged");
+      for (const text of [...logged, error instanceof Error ? error.message : ""]) {
+        assert.equal(text.includes(cursor), false, text);
+        assert.equal(text.includes(actor), false, text);
+      }
+    });
+  }
+});

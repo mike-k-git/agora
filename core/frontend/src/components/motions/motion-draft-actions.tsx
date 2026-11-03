@@ -19,6 +19,7 @@ import { FormError } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import {
   invalidateAfterMotionWrite,
+  motionWriteFailureMessage,
   motionWriteNeedsReadBack,
 } from "@/lib/api/motion-cache";
 import { t } from "@/lib/i18n";
@@ -84,7 +85,7 @@ export function MotionDraftActions({ motion }: { motion: MotionView }) {
             <DialogDescription>{t.motions.form.publishDescription}</DialogDescription>
           </DialogHeader>
 
-          {publish.isError ? <FormError>{publish.error.message}</FormError> : null}
+          {publish.isError ? <FormError>{motionWriteFailureMessage(publish.error)}</FormError> : null}
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>
