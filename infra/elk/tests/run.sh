@@ -238,6 +238,58 @@ got_ms=$(es -f "http://localhost:9200/agora-logs-$old_day/_ilm/explain" \
   || fail "agora-logs-$old_day counts its age from $got_ms, not from its day ($old_ms)"
 echo "ok: an index created today for a line of 6 days ago counts its age from that day"
 
+# An index made by an earlier version has no date from its name: elasticsearch/
+# reconcile.sh, run as setup.sh runs it (the curl image of the stack, in
+# the same Compose network as Elasticsearch), must delete it if its day is
+# more than 7 days ago, date it from its name otherwise, and leave any
+# other name alone.
+curl_image=$(image_of elasticsearch-setup)
+es_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$es_name")
+[ -n "$es_ip" ] || fail "no address for $es_name"
+legacy() { # <index>: created the way the previous template did, no name date
+  printf '{"settings":{"index.lifecycle.parse_origination_date":false}}' \
+    | es -f -o /dev/null -X PUT "http://localhost:9200/$1" -H 'Content-Type: application/json' --data-binary @- \
+    || fail "could not create the index $1"
+  es -f -o /dev/null -X POST "http://localhost:9200/$1/_doc?refresh=true" \
+    -H 'Content-Type: application/json' -d '{"case":"legacy"}' \
+    || fail "could not add a document to the index $1"
+}
+over_day=$(jq -rn 'now - 30 * 86400 | strftime("%Y.%m.%d")')
+recent_day=$(jq -rn 'now - 3 * 86400 | strftime("%Y.%m.%d")')
+recent_ms=$(jq -rn 'now - 3 * 86400 | strftime("%Y-%m-%dT00:00:00Z") | fromdate * 1000')
+legacy "agora-logs-$over_day"
+legacy "agora-logs-$recent_day"
+future_day=$(jq -rn 'now + 3 * 86400 | strftime("%Y.%m.%d")')
+kept="agora-logs-backup agora-logs-$recent_day-restored agora-logs-$future_day agora-logs-2026.02.30"
+for name in $kept; do legacy "$name"; done
+before=$(es -f "http://localhost:9200/agora-logs-$recent_day/_ilm/explain" \
+  | jq -r --arg i "agora-logs-$recent_day" '.indices[$i].lifecycle_date_millis // empty')
+[ -n "$before" ] || fail "no lifecycle date for agora-logs-$recent_day"
+[ "$before" != "$recent_ms" ] \
+  || fail "the legacy index already counts from its name day: the test starts from the wrong state"
+printf 'user = "elastic:%s"\n' "$ELASTIC_PASSWORD" > "$work/reconcile.auth"
+# Twice: setup.sh runs it at every start, so it must run again on its own result.
+for run in 1 2; do
+  docker run --rm --user "$(id -u)" -v "$elk/elasticsearch:/setup:ro" -v "$work:/auth:ro" "$curl_image" \
+    sh /setup/reconcile.sh "http://$es_ip:9200" /auth/reconcile.auth > "$work/reconcile.out" 2>&1 \
+    || { cat "$work/reconcile.out" >&2; fail "reconcile.sh failed (run $run)"; }
+done
+over_code=$(as elastic -o /dev/null -w '%{http_code}' -I "http://localhost:9200/agora-logs-$over_day")
+[ "$over_code" = "404" ] || fail "reconcile.sh left agora-logs-$over_day (30 days old), HTTP $over_code"
+after=$(es -f "http://localhost:9200/agora-logs-$recent_day/_ilm/explain" \
+  | jq -r --arg i "agora-logs-$recent_day" '.indices[$i].lifecycle_date_millis // empty')
+[ "$after" = "$recent_ms" ] || fail "reconcile.sh left agora-logs-$recent_day counting from $after, not from its day ($recent_ms)"
+for name in $kept; do
+  left=$(es -f "http://localhost:9200/$name/_ilm/explain" \
+    | jq -r --arg i "$name" '.indices[$i].lifecycle_date_millis // empty')
+  created=$(es -f "http://localhost:9200/$name/_settings" \
+    | jq -r --arg i "$name" '.[$i].settings.index.creation_date // empty')
+  [ -n "$left" ] || fail "no lifecycle date for $name"
+  [ "$left" = "$created" ] \
+    || fail "reconcile.sh changed $name: it must be left as it is (lifecycle date ${left:-none}, created $created)"
+done
+echo "ok: an index from an earlier version is deleted at 30 days, dated from its name at 3 days; one dated in the future, one with no calendar day and two with other names are left"
+
 status 403 "the role of Logstash cannot read the logs" writer "http://localhost:9200/$test_index/_search"
 status 403 "the role of Logstash cannot delete an index" writer -X DELETE "http://localhost:9200/$test_index"
 status 403 "the role of Logstash cannot write outside agora-logs-*" writer -X POST \

@@ -80,6 +80,13 @@ put /_index_template/agora-logs @/setup/templates/agora-logs.json "index templat
 put '/agora-logs-*/_settings?allow_no_indices=true' '{"index.lifecycle.name":"agora-logs"}' \
   "lifecycle policy on the existing indices"
 
+# Indices made by an earlier version count their age from their creation:
+# date them from their names, and delete those older than 7 days now, so
+# that the snapshot below cannot take them into the archive.
+echo "Reconciling the existing log indices..."
+sh /setup/reconcile.sh http://elasticsearch:9200 "$auth" \
+  || { echo "error: the existing log indices were not reconciled; nothing was archived" >&2; exit 1; }
+
 echo "Applying the snapshot archive..."
 put /_snapshot/agora-logs-archive \
   '{"type":"fs","settings":{"location":"/usr/share/elasticsearch/snapshots"}}' \
