@@ -16,18 +16,6 @@ export class UpstreamUnreachableError extends ApiError {
 }
 
 /**
- * Nothing answered. Still a 503 for a read, but a write has to be told apart
- * from Core's own 503: that one is a refusal, while here the write may have
- * reached Core and committed before the answer was lost.
- */
-export class UpstreamUnreachableError extends ApiError {
-  constructor(message: string) {
-    super(503, message);
-    this.name = "UpstreamUnreachableError";
-  }
-}
-
-/**
  * The seam between this app and the Core backend.
  *
  * The browser only ever talks to this origin. A Route Handler under
@@ -341,11 +329,7 @@ export async function proxyJson<T>(
     // simply not reachable right now, which is a temporary condition worth
     // retrying. Reporting it as "not implemented" would send whoever reads the
     // status looking for missing code instead of a stopped container.
-<<<<<<< HEAD
     logUpstreamFailure(method, loggedPath, "no response from the backend", { url: loggedUrl, cause });
-=======
-    logUpstreamFailure(method, path, "no response from the backend", { url, cause });
->>>>>>> 66de401 (feat(frontend): let a user delete their own account)
     throw new UpstreamUnreachableError(
       withDeveloperHint(
         "Agora cannot reach its backend right now. This is usually temporary — " +
