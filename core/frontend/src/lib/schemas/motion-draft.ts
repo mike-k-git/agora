@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { toDateTimeLocalValue } from "@/lib/format";
 import { t } from "@/lib/i18n";
 
 /**
@@ -55,12 +56,7 @@ export function localToUtcIso(local: string): string | null {
 
 /** UTC ISO -> the value a `datetime-local` input shows, in the viewer's zone. */
 export function utcIsoToLocal(iso: string): string {
-  const date = new Date(iso);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `T${pad(date.getHours())}:${pad(date.getMinutes())}`
-  );
+  return toDateTimeLocalValue(new Date(iso));
 }
 
 /** Exactly 30 minutes passes and 29:59.999 fails, as in Core. Never extended. */

@@ -85,3 +85,29 @@ test("API client reports network and structured HTTP failures", async () => {
     globalThis.fetch = previousFetch;
   }
 });
+
+test("a refusal that is not JSON still says what to do", async () => {
+  const previousFetch = globalThis.fetch;
+  const failure = async (status: number, body: string) => {
+    globalThis.fetch = async () => new Response(body, { status });
+    return api.getSession().catch((error: ApiClientError) => error);
+  };
+
+  try {
+    const waf = await failure(403, "<html>403 Forbidden</html>");
+    assert.ok(waf instanceof ApiClientError);
+    assert.equal(waf.status, 403);
+    assert.match(waf.message, /security filter/);
+    assert.doesNotMatch(waf.message, /html/);
+
+    const ours = await failure(403, JSON.stringify({ detail: "Not yours." }));
+    assert.ok(ours instanceof ApiClientError);
+    assert.equal(ours.message, "Not yours.");
+
+    const other = await failure(502, "<html>Bad gateway</html>");
+    assert.ok(other instanceof ApiClientError);
+    assert.match(other.message, /status 502/);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});

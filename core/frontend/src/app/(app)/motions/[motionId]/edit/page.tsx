@@ -60,7 +60,7 @@ function EditMotionForm({ motion }: { motion: MotionView }) {
       askForBuilding={false}
       pending={save.isPending}
       submitLabel={t.common.save}
-      onSubmit={(values) => save.mutate(values)}
+      onSubmit={(values) => save.mutateAsync(values).catch(() => {})}
     >
       {save.isError ? <FormError>{save.error.message}</FormError> : null}
     </MotionDraftForm>

@@ -4,6 +4,7 @@ import { ChevronRight } from "lucide-react";
 import { MotionStatusBadge, MotionTypeBadge } from "@/components/badges";
 import { OrgBadge } from "@/components/org-badge";
 import { RelativeTime } from "@/components/relative-time";
+import { isPast } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import type { MotionView } from "@/lib/schemas/motion-draft";
@@ -29,7 +30,7 @@ export function MotionRow({ motion }: { motion: MotionView }) {
           <MotionStatusBadge status={motion.status} />
           <MotionTypeBadge motionType={motion.voteType} />
           <span className="text-xs text-muted-foreground">
-            {beforeOpening ? t.motions.opens : t.motions.closes}{" "}
+            {beforeOpening ? t.motions.opens : isPast(motion.closesAt) ? t.motions.closed : t.motions.closes}{" "}
             <RelativeTime iso={beforeOpening ? motion.opensAt : motion.closesAt} />
           </span>
         </span>

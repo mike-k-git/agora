@@ -85,7 +85,11 @@ function NewMotionForm({
         askForBuilding={mustChoose}
         pending={create.isPending}
         submitLabel={t.motions.form.saveDraft}
-        onSubmit={(values) => create.mutate(values)}
+        onSubmit={(values) =>
+          // Unless the viewer was asked, the building is the one the switcher
+          // shows now, not the one it showed when this form opened.
+          create.mutateAsync(mustChoose ? values : { ...values, orgId: defaultOrgId }).catch(() => {})
+        }
       >
         {create.isError ? (
           <FormError>

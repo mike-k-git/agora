@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 import type { OrganizationDeletionResult } from "@/lib/schemas/organization-settings";
 import type {
   CoreMotionCreateBody,
@@ -57,7 +58,10 @@ const BASE_URL = "";
  * of a bare status line.
  */
 function errorDetail(body: unknown, status: number): string {
-  const fallback = `Request failed with status ${status}.`;
+  // Only the web application firewall refuses without a body of ours: a 403 that
+  // is not JSON came from it, and "status 403" tells nobody what to change.
+  const fallback =
+    status === 403 ? t.errors.blockedByFilter : `Request failed with status ${status}.`;
   if (typeof body !== "object" || body === null || !("detail" in body)) return fallback;
 
   const detail = (body as { detail: unknown }).detail;

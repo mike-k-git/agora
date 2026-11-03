@@ -20,6 +20,10 @@
 # local working notes: briefs, diaries, scratch. Never shipped.
 /.work/
 
+# written by `next dev`
+/AGENTS.md
+/CLAUDE.md
+
 # production
 /build
 

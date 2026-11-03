@@ -19,7 +19,7 @@ import { Card } from "@/components/ui/card";
 import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { MotionDetail } from "@/lib/api/types";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, isPast } from "@/lib/format";
 import { fill, t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import type { MotionView } from "@/lib/schemas/motion-draft";
@@ -168,7 +168,7 @@ export default function MotionDetailPage({
                 <dd className="text-foreground">{formatDateTime(data.opensAt)}</dd>
               </div>
               <div className="flex gap-1.5">
-                <dt>{t.motions.closes}</dt>
+                <dt>{isPast(data.closesAt) ? t.motions.closed : t.motions.closes}</dt>
                 <dd className="text-foreground">
                   <RelativeTime iso={data.closesAt} />
                 </dd>

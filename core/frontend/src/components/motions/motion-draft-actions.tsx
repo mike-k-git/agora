@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Pencil } from "lucide-react";
@@ -32,6 +32,8 @@ import type { MotionView } from "@/lib/schemas/motion-draft";
 export function MotionDraftActions({ motion }: { motion: MotionView }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  /** The button turns off only after a render, so a double click gets here twice. */
+  const publishing = useRef(false);
 
   const publish = useMutation({
     mutationFn: () => api.publishMotion(motion.id),
@@ -45,7 +47,16 @@ export function MotionDraftActions({ motion }: { motion: MotionView }) {
         queryClient.invalidateQueries({ queryKey: queryKeys.motion(motion.id) });
       }
     },
+    onSettled: () => {
+      publishing.current = false;
+    },
   });
+
+  function confirmPublish() {
+    if (publishing.current) return;
+    publishing.current = true;
+    publish.mutate();
+  }
 
   return (
     <Card variant="dashed">
@@ -79,7 +90,7 @@ export function MotionDraftActions({ motion }: { motion: MotionView }) {
             <Button variant="outline" onClick={() => setOpen(false)}>
               {t.common.cancel}
             </Button>
-            <Button loading={publish.isPending} onClick={() => publish.mutate()}>
+            <Button loading={publish.isPending} onClick={confirmPublish}>
               {t.motions.form.publishConfirm}
             </Button>
           </DialogFooter>

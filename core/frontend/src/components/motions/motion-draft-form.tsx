@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
@@ -27,6 +28,10 @@ const VOTE_TYPE_OPTIONS = [
  *
  * The starting values are fixed when it mounts, so reading a motion back after a
  * failed save refreshes the page around the form and keeps what was typed.
+ *
+ * One write at a time. The button turns off only after a render, and validation
+ * is asynchronous, so a double click reaches here twice. A second create would
+ * be a second draft, with no way to tell them apart.
  */
 export function MotionDraftForm({
   initialValues,
@@ -40,10 +45,23 @@ export function MotionDraftForm({
   askForBuilding: boolean;
   pending: boolean;
   submitLabel: string;
-  onSubmit: (values: MotionDraftFormValues) => void;
+  /** Resolves when the write has finished, however it ended. */
+  onSubmit: (values: MotionDraftFormValues) => Promise<unknown>;
   /** Whatever the page has to say about the last attempt. */
   children?: React.ReactNode;
 }) {
+  const writing = useRef(false);
+
+  async function submit(values: MotionDraftFormValues) {
+    if (writing.current) return;
+    writing.current = true;
+    try {
+      await onSubmit(values);
+    } finally {
+      writing.current = false;
+    }
+  }
+
   const {
     register,
     handleSubmit,
@@ -57,7 +75,7 @@ export function MotionDraftForm({
     <form
       className="mt-6 flex flex-col gap-5"
       noValidate
-      onSubmit={handleSubmit(onSubmit)}
+      onSubmit={(event) => void handleSubmit(submit)(event)}
     >
       {askForBuilding ? (
         <FormField label={t.organization.field} error={errors.orgId?.message}>

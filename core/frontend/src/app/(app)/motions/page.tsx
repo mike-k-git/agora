@@ -11,8 +11,9 @@ import { PageContainer, PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { FormError } from "@/components/ui/form-field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useCan } from "@/context/auth-context";
+import { useAuth, useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import { t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
@@ -39,7 +40,8 @@ function MotionList({ orgId, scope }: { orgId: string; scope: MotionScope }) {
   });
 
   if (motions.isPending) return <LoadingState rows={3} />;
-  if (motions.isError) {
+  // Only a failed first page has nothing to show. A later one keeps what is here.
+  if (!motions.data) {
     return <ErrorState error={motions.error} onRetry={() => motions.refetch()} />;
   }
 
@@ -53,6 +55,7 @@ function MotionList({ orgId, scope }: { orgId: string; scope: MotionScope }) {
           <MotionRow key={motion.id} motion={motion} />
         ))}
       </Card>
+      {motions.isFetchNextPageError ? <FormError>{motions.error?.message}</FormError> : null}
       {motions.hasNextPage ? (
         <Button
           variant="outline"
@@ -71,7 +74,10 @@ export default function MotionsPage() {
   const canCreate = useCan("motion:create");
   const { defaultOrgId, mustChoose } = useTargetOrg();
   const [chosenOrgId, setChosenOrgId] = useState("");
-  const orgId = mustChoose ? chosenOrgId : defaultOrgId;
+  const { scope: buildings } = useAuth();
+  // A panel switch can take the chosen building out of this list.
+  const chosen = buildings.some((building) => building.orgId === chosenOrgId) ? chosenOrgId : "";
+  const orgId = mustChoose ? chosen : defaultOrgId;
 
   const [selected, setSelected] = useState<MotionScope>("active");
   // Drafts are for administrators, so leaving that panel leaves that tab.
@@ -99,7 +105,7 @@ export default function MotionsPage() {
           <p className="text-sm text-muted-foreground">{t.motions.chooseBuilding}</p>
           <BuildingSelect
             aria-label={t.motions.chooseBuilding}
-            value={chosenOrgId}
+            value={chosen}
             onChange={(event) => setChosenOrgId(event.target.value)}
           />
         </Card>
