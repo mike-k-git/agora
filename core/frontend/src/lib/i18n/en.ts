@@ -686,7 +686,8 @@ export const en = {
     deletePassword: "Current password",
     deletePasswordRequired: "Enter your current password.",
     deleteWorking: "Deleting…",
-    deleteWrongPassword: "That password is not correct. Nothing was deleted.",
+    deleteRefused:
+      "We could not delete your account with that password. If you are sure it is right, try signing in: if you cannot, it was already deleted.",
     deleteOutcomeUnknown:
       "We could not confirm whether your account was deleted. Try signing in: if you cannot, it was deleted.",
     backendPending: "This action needs the backend and is not available in this preview.",

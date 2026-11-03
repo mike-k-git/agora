@@ -284,11 +284,14 @@ export async function coreEraseAccount(
   accessToken: string | undefined,
   password: string,
 ): Promise<void> {
-  await proxyJson<unknown>("/auth/account-erasure", {
+  const answer = await proxyJson<unknown>("/auth/account-erasure", {
     accessToken,
     method: "POST",
     body: JSON.stringify({ password }),
   });
+  // `proxyJson` answers undefined for a 204 and nothing else. Only that confirms the
+  // erasure: any other success is not Core's acknowledgement, so the session stays.
+  if (answer !== undefined) throw new ApiError(502, "Core did not confirm the erasure.");
 }
 
 /**

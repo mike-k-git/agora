@@ -4,7 +4,7 @@ import { ZodError } from "zod";
 
 import { UpstreamUnreachableError } from "@/lib/api/upstream";
 import { t } from "@/lib/i18n";
-import { ApiError, PasswordRefusedError } from "@/lib/mock/store";
+import { ApiError, ErasureRefusedError } from "@/lib/mock/store";
 
 /**
  * What to tell someone whose erasure did not visibly finish.
@@ -14,9 +14,10 @@ import { ApiError, PasswordRefusedError } from "@/lib/mock/store";
  * still there, or still in use, when it is not.
  */
 export function describeErasureFailure(error: unknown): string | null {
-  // Core's 400 is a password its own rules refuse, so it cannot be the right one.
-  if (error instanceof PasswordRefusedError) return t.settings.deleteWrongPassword;
-  if (error instanceof ApiError && error.status === 400) return t.settings.deleteWrongPassword;
+  // Core gives the same refusal for a wrong password and for losing to another
+  // erasure, so this says neither that the password was wrong nor that nothing changed.
+  if (error instanceof ErasureRefusedError) return t.settings.deleteRefused;
+  if (error instanceof ApiError && error.status === 400) return t.settings.deleteRefused;
 
   if (error instanceof UpstreamUnreachableError) return t.settings.deleteOutcomeUnknown;
   if (error instanceof ZodError) return t.settings.deleteOutcomeUnknown;

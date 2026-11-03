@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { toScopedViewer } from "@/lib/auth/viewer";
 import {
-  PasswordRefusedError,
+  ErasureRefusedError,
   authenticate,
   eraseAccount,
   getUnit,
@@ -15,7 +15,7 @@ describe("erasing an account in the demo store", () => {
   test("a wrong password changes nothing", () => {
     const identity = authenticate("newcomer@agora.test", "demo1234");
     assert.ok(identity);
-    assert.throws(() => eraseAccount(identity, "wrong"), PasswordRefusedError);
+    assert.throws(() => eraseAccount(identity, "wrong"), ErasureRefusedError);
     assert.ok(authenticate("newcomer@agora.test", "demo1234"));
   });
 
@@ -24,7 +24,7 @@ describe("erasing an account in the demo store", () => {
     assert.ok(identity);
     eraseAccount(identity, "demo1234");
     assert.equal(authenticate("newcomer@agora.test", "demo1234"), null);
-    assert.throws(() => eraseAccount(identity, "demo1234"), PasswordRefusedError);
+    assert.throws(() => eraseAccount(identity, "demo1234"), ErasureRefusedError);
   });
 
   test("a held unit becomes vacant, and stays in the building", () => {

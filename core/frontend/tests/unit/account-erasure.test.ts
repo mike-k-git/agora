@@ -6,7 +6,7 @@ import { z } from "zod";
 import { describeErasureFailure } from "@/lib/auth/account-erasure";
 import { coreEraseAccount } from "@/lib/auth/core-client";
 import { UpstreamUnreachableError } from "@/lib/api/upstream";
-import { ApiError, PasswordRefusedError } from "@/lib/mock/store";
+import { ApiError, ErasureRefusedError } from "@/lib/mock/store";
 import { accountErasureFormSchema } from "@/lib/schemas/account-erasure";
 
 type Sent = { method?: string; path: string; body?: string; auth?: string };
@@ -62,8 +62,8 @@ describe("asking Core to erase an account", () => {
     const { error } = await withCore(() =>
       json(401, { detail: "Account erasure could not be authorized." }),
     );
-    assert.ok(error instanceof PasswordRefusedError);
-    assert.match(describeErasureFailure(error) ?? "", /password is not correct/);
+    assert.ok(error instanceof ErasureRefusedError);
+    assert.match(describeErasureFailure(error) ?? "", /could not delete/);
   });
 
   test("a dead token has WWW-Authenticate, so it asks to sign in again", async () => {
@@ -72,14 +72,14 @@ describe("asking Core to erase an account", () => {
         "www-authenticate": 'Bearer realm="agora-core", error="invalid_token"',
       }),
     );
-    assert.equal(error instanceof PasswordRefusedError, false);
+    assert.equal(error instanceof ErasureRefusedError, false);
     assert.ok(error instanceof ApiError && error.status === 401);
     assert.match(describeErasureFailure(error) ?? "", /Sign in again/);
   });
 
   test("a password Core's rules refuse reads as a wrong one", async () => {
     const { error } = await withCore(() => json(400, { detail: "The request contains invalid input." }));
-    assert.match(describeErasureFailure(error) ?? "", /password is not correct/);
+    assert.match(describeErasureFailure(error) ?? "", /could not delete/);
   });
 
   test("Core's 503 is a refusal, in its own words", async () => {
@@ -111,6 +111,33 @@ describe("asking Core to erase an account", () => {
     const message = describeErasureFailure(new ApiError(501, "not available yet"));
     assert.equal(message, "not available yet");
   });
+});
+
+test("an unchallenged 401 claims neither a wrong password nor that nothing changed", async () => {
+  // What Core answers with the right password when another erasure won the lock.
+  const { error } = await withCore(() =>
+    json(401, { detail: "Account erasure could not be authorized." }),
+  );
+  const message = describeErasureFailure(error) ?? "";
+  assert.doesNotMatch(message, /not correct/);
+  assert.doesNotMatch(message, /Nothing was deleted/);
+  assert.doesNotMatch(message, /Sign in again/);
+  assert.match(message, /already deleted/);
+});
+
+test("only a 204 confirms the erasure", async () => {
+  const replies: [string, () => Response][] = [
+    ["200 JSON", () => json(200, { detail: "maintenance" })],
+    ["200 HTML", () => new Response("<html>", { status: 200 })],
+    ["200 empty", () => new Response(null, { status: 200 })],
+    ["201", () => json(201, {})],
+  ];
+  for (const [name, answer] of replies) {
+    const { sent, error } = await withCore(answer);
+    assert.ok(error instanceof ApiError, name);
+    assert.equal(sent.length, 1, name);
+    assert.match(describeErasureFailure(error) ?? "", /could not confirm/, name);
+  }
 });
 
 test("the form requires a password, and sets no rule of its own beyond that", () => {

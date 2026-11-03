@@ -82,13 +82,14 @@ export class ApiError extends Error {
 }
 
 /**
- * Core refused the password itself, on a route that confirms one. Also a 401, but
- * unlike a dead session it means the person is still signed in and can try again.
+ * Core refused the erasure itself, on a route that confirms a password. Also a 401,
+ * but not a dead session. It does not say why: a wrong password and losing to another
+ * erasure look the same.
  */
-export class PasswordRefusedError extends ApiError {
+export class ErasureRefusedError extends ApiError {
   constructor(message: string) {
     super(401, message);
-    this.name = "PasswordRefusedError";
+    this.name = "ErasureRefusedError";
   }
 }
 
@@ -2261,7 +2262,7 @@ export function claimInvite(identity: AuthIdentity, token: string): AuthIdentity
 export function eraseAccount(identity: AuthIdentity, password: string): void {
   const index = db.accounts.findIndex((a) => a.id === identity.userId);
   if (index === -1 || db.accounts[index].password !== password) {
-    throw new PasswordRefusedError("Account erasure could not be authorized.");
+    throw new ErasureRefusedError("Account erasure could not be authorized.");
   }
 
   db.accounts.splice(index, 1);

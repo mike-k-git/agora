@@ -1,7 +1,7 @@
 import "server-only";
 
 import { getUpstreamCredential } from "@/lib/auth/session";
-import { ApiError, PasswordRefusedError } from "@/lib/mock/store";
+import { ApiError, ErasureRefusedError } from "@/lib/mock/store";
 
 /**
  * Nothing answered. Still a 503 for a read, but a write has to be told apart
@@ -215,10 +215,11 @@ const CORE_ROUTE_NOT_FOUND = "The requested route does not exist.";
 
 /**
  * Routes that confirm the current password, where a `401` has two meanings. A dead
- * token comes with `WWW-Authenticate`, as `createAuthenticate` sends it; a refused
- * password does not. Core's words are not parsed to tell them apart.
+ * token comes with `WWW-Authenticate`, as `createAuthenticate` sends it; a refusal by
+ * the erasure service does not, and may have more than one cause. Core's words are
+ * not parsed to tell them apart.
  */
-function isPasswordRefusal(path: string, response: Response): boolean {
+function isErasureRefusal(path: string, response: Response): boolean {
   return (
     path === "/auth/account-erasure" &&
     response.status === 401 &&
@@ -365,8 +366,8 @@ export async function proxyJson<T>(
 
   const detail = readDetail(body);
 
-  if (isPasswordRefusal(path, response)) {
-    throw new PasswordRefusedError(detail ?? unexplainedFailure(response.status));
+  if (isErasureRefusal(path, response)) {
+    throw new ErasureRefusedError(detail ?? unexplainedFailure(response.status));
   }
 
   if (response.status === 401 && !isUnauthenticatedRoute(path)) {
