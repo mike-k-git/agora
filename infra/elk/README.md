@@ -33,12 +33,13 @@ Every ELK component needs a login, and only the ELK services can reach each othe
 
 Elasticsearch and its archive keep no log line longer than 14 days, the limit of the privacy policy (`core/frontend/content/legal/privacy-policy.md`). Docker's own log files, which Filebeat reads, are not limited yet: they keep every line until the container is removed.
 
-- **In Elasticsearch: 7 days.** The lifecycle policy `agora-logs` (`elasticsearch/policies/ilm-agora-logs.json`) deletes an index 7 days after it was created. Logstash writes one index a day, `agora-logs-YYYY.MM.dd`.
+- **In Elasticsearch: 7 days.** The lifecycle policy `agora-logs` (`elasticsearch/policies/ilm-agora-logs.json`) deletes an index 7 days after the day in its name: Logstash writes the lines of each day (UTC) to `agora-logs-YYYY.MM.dd`, and the index template (`elasticsearch/templates/agora-logs.json`) makes Elasticsearch count the age from that date, not from when the index was created. A name without a date is refused.
+- **Late lines.** Filebeat can ship a line days after it was written, for example after the stack was down. Logstash drops a line more than 7 days old before any index or snapshot holds it, and gives a line dated more than an hour ahead (a wrong clock) the time it arrived, with the tag `_future_timestamp`.
 - **In the archive: until day 14.** The snapshot policy `agora-logs-daily` (`elasticsearch/policies/slm-agora-logs.json`) takes a snapshot of every log index each day at 01:30, and at each start of the stack (a machine that is off at night would otherwise take none). A snapshot is deleted 6 days after it was taken, checked every hour, so its oldest line is at most 13 days and one hour old.
 - **Where the archive is.** In the volume `es-snapshots` (prod `es-prod-snapshots`), on this machine. `make clean-volumes` deletes it with the rest.
 - It holds synthetic data only: `DATA_RETENTION.md` forbids Elasticsearch snapshots wherever real personal data is processed.
 
-`elasticsearch/setup.sh` applies both policies at each start, and gives the lifecycle policy to the indices that existed before it.
+`elasticsearch/setup.sh` applies both policies at each start, and gives the lifecycle policy to the indices that existed before it; those keep counting their age from when they were created, as Elasticsearch reads the date in a name only when it creates the index.
 
 To list the snapshots and restore one index, with the elastic login. Dev reads it from `.env.dev`:
 
@@ -53,14 +54,14 @@ Prod publishes no Elasticsearch port: run the same request in a one-off `elastic
 docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod run --rm --no-deps -T elasticsearch-setup sh -c 'printf "user = \"elastic:%s\"\n" "$ELASTIC_PASSWORD" | curl -s --connect-timeout 5 --max-time 30 -K - "http://elasticsearch:9200/_snapshot/agora-logs-archive/_all?filter_path=snapshots.snapshot,snapshots.state,snapshots.indices"'
 ```
 
-An index that still exists must be deleted first. A restored index keeps its creation date and its lifecycle policy: if it is older than 7 days, Elasticsearch deletes it again within about 10 minutes. That is the 14-day rule at work; read it in that time.
+An index that still exists must be deleted first. A restored index keeps its name and its lifecycle policy: if the day in its name is more than 7 days ago, Elasticsearch deletes it again within about 10 minutes. That is the 14-day rule at work; read it in that time.
 
 ## Tests
 
 `make test-logs` checks the pipeline with real services. It needs Docker and `jq`, and takes about three minutes. `make test` and `make test-ci` run it too.
 
-1. **The filter.** Each line of `infra/elk/tests/cases.jsonl` goes through the filter of `logstash.conf` in a real Logstash. It must come out with the level that the case names, with a message, without `event.original` (the raw copy of the line that the input adds, which would store every value twice), and with the tag or the message of the case when it names one. A case marked `dropped` must not come out at all.
-2. **The storage and the search.** The result goes into a real Elasticsearch with the index template of the repo and security on, as in the stack. A user with the role of Logstash stores the documents: Elasticsearch must store every one, because a rejected document is a lost log line. That user must then be refused reading, deleting and writing outside `agora-logs-*`; a user with the roles of the Kibana admin must be refused writing and deleting; a request without a login, or with a wrong password, must be refused. The query of the "Error Logs" saved search, run by the Kibana admin's role, must then return the `ERROR` and `FATAL` cases, and nothing else.
+1. **The filter.** Each line of `infra/elk/tests/cases.jsonl` goes through the filter of `logstash.conf` in a real Logstash. It must come out with the level that the case names, with a message, without `event.original` (the raw copy of the line that the input adds, which would store every value twice), and with the tag or the message of the case when it names one. A case marked `dropped` must not come out at all. No line may come out dated more than 7 days ago or more than an hour ahead.
+2. **The storage and the search.** The result goes into a real Elasticsearch with the index template of the repo and security on, as in the stack. A user with the role of Logstash stores the documents: Elasticsearch must store every one, because a rejected document is a lost log line. That user must then be refused reading, deleting and writing outside `agora-logs-*`; a user with the roles of the Kibana admin must be refused writing and deleting; a request without a login, or with a wrong password, must be refused. An index created today for a line of 6 days ago must count its age from that day. The query of the "Error Logs" saved search, run by the Kibana admin's role, must then return the `ERROR` and `FATAL` cases, and nothing else.
 3. **The selection.** A real Filebeat runs with the `filebeat.yml` of the repo next to five containers that each print one line. Two must be collected: one that Compose starts in the project, and one started by hand with the label of the project. Three must not: one of the project that is named like Logstash, one that Compose starts in a project whose name starts with the same text, and one started by hand with a similar name and no label. Compose starts its containers itself (`collect.compose.yml`), because Filebeat reads the label of a container that Compose made differently from a label that stands alone, and a container made by hand does not show that. `sh infra/elk/tests/collect.sh` runs this part alone, in about 30 seconds.
 
 `make test-logs` runs on stand-ins and needs no stack. On a running stack, step 7 of `make test-smoke` (`infra/elk/tests/shipped.sh`) checks that the logs really arrive: every running container of the project that has printed a line since it started must have a document in Elasticsearch that is not older than its start, and at least one document must be from the last five minutes (`SMOKE_LOG_WINDOW`), so that old documents do not hide a Filebeat that has stopped collecting. Logstash and Filebeat are left out, as above. The step says whether lines arrive, not whether they are parsed well.
@@ -79,6 +80,7 @@ When you change `logstash.conf`, add a case for the new behaviour. A case is one
 | `tag` | Optional: a tag that it must get, for example `_vms_parse_failed`. |
 | `not_tag` | Optional: a tag that it must not get. |
 | `dropped` | Optional: `true` when the filter must drop the line. |
+| `age_hours` | Optional: the line is dated that many hours before the test runs (negative: ahead), as Filebeat dates it. Without it, the line takes the time Logstash reads it. |
 
 The charts of the dashboard are not tested. They use the same levels as the search.
 

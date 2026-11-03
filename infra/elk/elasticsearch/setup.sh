@@ -14,6 +14,12 @@ for name in ELASTIC_PASSWORD KIBANA_SYSTEM_PASSWORD LOGSTASH_ES_PASSWORD KIBANA_
   [ -n "$value" ] || { echo "error: $name is empty: this container's Vault agent did not render it" >&2; exit 1; }
 done
 
+# The other passwords are generated as hex; this one is typed (operator.sh
+# refuses the same characters before storing it).
+case $KIBANA_ADMIN_PASSWORD in
+  *[[:cntrl:]]*) echo "error: KIBANA_ADMIN_PASSWORD in Vault holds a tab or another control character, which this script cannot send; nothing was changed. Give it a new value: make vault-rotate-prod NAME=KIBANA_ADMIN_PASSWORD" >&2; exit 1 ;;
+esac
+
 # The elastic login, as a curl config file that only this user can read
 umask 077
 auth=$(mktemp)
@@ -39,7 +45,8 @@ put() {
 }
 
 # json_string <value>: the value as a JSON string (passwords are hex here,
-# but a typed Kibana password may hold any character)
+# but a typed Kibana password may hold any printable character; control
+# characters would go out raw, so they are refused before any PUT below)
 json_string() {
   printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk 'BEGIN { printf "\"" } { if (NR > 1) printf "\\n"; printf "%s", $0 } END { printf "\"" }'
 }
@@ -58,8 +65,10 @@ printf '{"password":%s,"roles":["kibana_admin","agora_logs_reader"]}' "$(json_st
   | put /_security/user/agora_admin @- "user agora_admin"
 
 # Retention (infra/elk/README.md, "Retention and archive"): an index leaves
-# Elasticsearch 7 days after it was created, and a snapshot of it is deleted
-# 6 days after it was taken, so no log line is kept longer than 14 days.
+# Elasticsearch 7 days after the day in its name (the index template sets
+# parse_origination_date; Logstash drops lines older than that), and a
+# snapshot of it is deleted 6 days after it was taken, so no log line is
+# kept longer than 14 days.
 echo "Applying the lifecycle policy..."
 put /_ilm/policy/agora-logs @/setup/policies/ilm-agora-logs.json "lifecycle policy"
 

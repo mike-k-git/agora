@@ -336,6 +336,11 @@ typed() {
     # The login of the Kibana page (infra/elk/README.md, Access)
     KIBANA_ADMIN_PASSWORD)
       [ ${#2} -ge 12 ] || fail "KIBANA_ADMIN_PASSWORD must have at least 12 characters: nothing was stored."
+      # A tab or another control character cannot be typed on the Kibana
+      # page, and setup.sh would put it raw into the JSON it sends.
+      case $2 in
+        *[[:cntrl:]]*) fail "KIBANA_ADMIN_PASSWORD holds a tab or another control character: nothing was stored." ;;
+      esac
       KADMIN=$2 ;;
   esac
 }

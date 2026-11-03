@@ -54,10 +54,10 @@ up() {
 
   log "rename the fixed container and network names for project agora-e2e"
   sed -E -i.bak 's/agora-(vault|core-db|vms-db|nginx)-1/agora-e2e-\1-1/g' Makefile infra/nginx/waf-smoke.sh
-  sed -i.bak 's/name: agora-network/name: agora-e2e-network/' docker-compose.base.yml
+  sed -E -i.bak 's/name: agora-(elk-)?network/name: agora-e2e-\1network/' docker-compose.base.yml
   rm -f Makefile.bak infra/nginx/waf-smoke.sh.bak docker-compose.base.yml.bak
   rc=0
-  grep -qE 'agora-(vault|core-db|vms-db|nginx)-1|name: agora-network' \
+  grep -qE 'agora-(vault|core-db|vms-db|nginx)-1|name: agora-(elk-)?network' \
     Makefile infra/nginx/waf-smoke.sh docker-compose.base.yml || rc=$?
   [ "$rc" -ne 0 ] || fail "a fixed agora-* name is left in the clone"
   [ "$rc" -eq 1 ] || fail "cannot read the clone's Makefile, waf-smoke.sh or docker-compose.base.yml"

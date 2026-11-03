@@ -3,7 +3,8 @@
 #
 #   1. Each line of cases.jsonl goes through the filter of logstash.conf in
 #      a real Logstash and must come out with the level that the case names,
-#      and without event.original, the raw copy that the input adds.
+#      and without event.original, the raw copy that the input adds. No
+#      line may come out dated more than 7 days ago or an hour ahead.
 #   2. The result goes into a real Elasticsearch with the index template of
 #      the repo. Elasticsearch must store every document. The query of the
 #      "Error Logs" saved search must return the ERROR and FATAL cases, and
@@ -67,7 +68,11 @@ total=$(jq -s 'length' "$cases") || fail "$cases is not valid JSON lines"
 } > "$work/pipeline.conf"
 grep -q '^filter {' "$work/pipeline.conf" || fail "no filter block found in $elk/logstash.conf"
 
-jq -c '{case: .name, container: {name: .container}, message: .message}' "$cases" > "$work/events.jsonl"
+# A case with age_hours is dated that many hours ago (negative: ahead),
+# as Filebeat dates a line; the others take the time Logstash reads them.
+jq -c '{case: .name, container: {name: .container}, message: .message}
+  + (if .age_hours then {"@timestamp": (now - .age_hours * 3600 | todate)} else {} end)' \
+  "$cases" > "$work/events.jsonl"
 
 echo "Running $total cases through the filter in $logstash_image..."
 docker run --rm -i --name "$ls_name" -e XPACK_MONITORING_ENABLED=false \
@@ -108,6 +113,19 @@ if [ -s "$work/failures.txt" ]; then
   fail "$(wc -l < "$work/failures.txt" | tr -d ' ') check(s) failed in the filter"
 fi
 echo "ok: the filter gives all $total cases the expected result"
+
+# Retention (logstash.conf, first filter): nothing that comes out is more
+# than 7 days old or more than an hour ahead.
+jq -rn --slurpfile got "$work/got.jsonl" '
+  $got[] | select(((.["@timestamp"] | sub("\\.[0-9]+"; "") | fromdate) - now) as $d
+    | $d < -7 * 86400 or $d > 3600)
+  | "\(.case): stored with @timestamp \(.["@timestamp"]), outside the 7 days kept"
+' > "$work/failures.txt"
+if [ -s "$work/failures.txt" ]; then
+  cat "$work/failures.txt" >&2
+  fail "the filter lets through lines the retention does not keep"
+fi
+echo "ok: every line that comes out is dated within the last 7 days"
 
 [ "$filter_only" -eq 1 ] && exit 0
 
@@ -152,6 +170,13 @@ until es -f -o /dev/null http://localhost:9200/_cluster/health 2>/dev/null; do
   sleep 2
 done
 
+# The template makes every agora-logs-* index count its age from the date
+# in its name, and refuses a name without one: the test index is dated.
+test_index="agora-logs-$(jq -rn 'now | strftime("%Y.%m.%d")')"
+es -f -o /dev/null -X PUT http://localhost:9200/_ilm/policy/agora-logs \
+  -H 'Content-Type: application/json' --data-binary @- \
+  < "$elk/elasticsearch/policies/ilm-agora-logs.json" \
+  || fail "Elasticsearch rejected the lifecycle policy"
 es -f -o /dev/null -X PUT http://localhost:9200/_index_template/agora-logs \
   -H 'Content-Type: application/json' --data-binary @- \
   < "$elk/elasticsearch/templates/agora-logs.json" \
@@ -186,7 +211,7 @@ status 401 "a wrong password is refused" anonymous -u test_writer:wrong http://l
 # "event" is left empty once the filter removed event.original.
 jq -c 'del(.event) | {index: {}}, .' "$work/got.jsonl" > "$work/bulk.ndjson"
 stored=$(jq -s 'length' "$work/got.jsonl")
-as writer -X POST 'http://localhost:9200/agora-logs-test/_bulk?refresh=true' \
+as writer -X POST "http://localhost:9200/$test_index/_bulk?refresh=true" \
   -H 'Content-Type: application/x-ndjson' --data-binary @- \
   < "$work/bulk.ndjson" > "$work/bulk.out"
 jq -e 'has("items")' "$work/bulk.out" >/dev/null 2>&1 \
@@ -198,13 +223,28 @@ if [ -n "$rejected" ]; then
 fi
 echo "ok: Elasticsearch stored all $stored documents, written by the role of Logstash"
 
-status 403 "the role of Logstash cannot read the logs" writer http://localhost:9200/agora-logs-test/_search
-status 403 "the role of Logstash cannot delete an index" writer -X DELETE http://localhost:9200/agora-logs-test
+# A line that arrives late goes to the index of its own day, which must
+# leave 7 days after that day, not 7 days after it was created
+# (templates/agora-logs.json, parse_origination_date).
+old_day=$(jq -rn 'now - 6 * 86400 | strftime("%Y.%m.%d")')
+old_ms=$(jq -rn 'now - 6 * 86400 | strftime("%Y-%m-%dT00:00:00Z") | fromdate * 1000')
+as writer -f -o /dev/null -X POST "http://localhost:9200/agora-logs-$old_day/_doc?refresh=true" \
+  -H 'Content-Type: application/json' -d '{"case":"late line"}' \
+  || fail "the role of Logstash could not create the index agora-logs-$old_day"
+got_ms=$(es -f "http://localhost:9200/agora-logs-$old_day/_ilm/explain" \
+  | jq -r --arg i "agora-logs-$old_day" '.indices[$i].lifecycle_date_millis // empty')
+[ -n "$got_ms" ] || fail "no lifecycle date for agora-logs-$old_day: is the policy applied?"
+[ "$got_ms" = "$old_ms" ] \
+  || fail "agora-logs-$old_day counts its age from $got_ms, not from its day ($old_ms)"
+echo "ok: an index created today for a line of 6 days ago counts its age from that day"
+
+status 403 "the role of Logstash cannot read the logs" writer "http://localhost:9200/$test_index/_search"
+status 403 "the role of Logstash cannot delete an index" writer -X DELETE "http://localhost:9200/$test_index"
 status 403 "the role of Logstash cannot write outside agora-logs-*" writer -X POST \
   -H 'Content-Type: application/json' -d '{"a":1}' http://localhost:9200/other/_doc
 status 403 "the Kibana admin cannot write the logs" reader -X POST \
-  -H 'Content-Type: application/json' -d '{"a":1}' http://localhost:9200/agora-logs-test/_doc
-status 403 "the Kibana admin cannot delete an index" reader -X DELETE http://localhost:9200/agora-logs-test
+  -H 'Content-Type: application/json' -d '{"a":1}' "http://localhost:9200/$test_index/_doc"
+status 403 "the Kibana admin cannot delete an index" reader -X DELETE "http://localhost:9200/$test_index"
 
 # check_search <title of the saved search> <jq filter that selects the cases it must return>
 check_search() {
@@ -221,7 +261,7 @@ check_search() {
       }}
     }' > "$work/query.json"
 
-  as reader -X POST http://localhost:9200/agora-logs-test/_search \
+  as reader -X POST "http://localhost:9200/$test_index/_search" \
     -H 'Content-Type: application/json' --data-binary @- \
     < "$work/query.json" > "$work/search.out"
   jq -e 'has("hits")' "$work/search.out" >/dev/null 2>&1 \

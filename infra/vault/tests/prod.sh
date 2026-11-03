@@ -21,7 +21,7 @@
 #      each service holds its own; a rerun keeps them; without the Kibana
 #      one and no terminal it stops, naming it; a short one is refused;
 #      ROTATE=KIBANA_ADMIN_PASSWORD replaces only it, ROTATE=ELASTIC_PASSWORD
-#      is refused
+#      is refused; one with a tab is refused and nothing is written
 #   T  on a terminal: a pasted NAME=value block is stored and not shown
 #      (control: with echo left on the transcript shows it); a misspelled
 #      name is refused and nothing is stored
@@ -150,6 +150,11 @@ if (unset KIBANA_ADMIN_PASSWORD; ANCHOR_WALLET_PRIVATE_KEY=$WALLET SMTP_PASSWORD
     && pass "K3: stops, naming KIBANA_ADMIN_PASSWORD, nothing written" || bad "K3: $(cat "$W/out")"; fi
 if (KIBANA_ADMIN_PASSWORD=short ANCHOR_WALLET_PRIVATE_KEY=$WALLET SMTP_PASSWORD=x op); then bad "K4: short Kibana password accepted"; else
   grep -q 'KIBANA_ADMIN_PASSWORD must have at least 12 characters' "$W/out" && pass "K4: short Kibana password refused" || bad "K4: $(cat "$W/out")"; fi
+# K6: a tab would reach setup.sh raw and fail every start (review of #306)
+TAB=$(printf '\t')
+if (KIBANA_ADMIN_PASSWORD="long-enough${TAB}password" ANCHOR_WALLET_PRIVATE_KEY=$WALLET SMTP_PASSWORD=x op); then bad "K6: Kibana password with a tab accepted"; else
+  grep -q 'KIBANA_ADMIN_PASSWORD holds a tab or another control character' "$W/out" && [ -z "$(get elasticsearch-setup/app kibana_admin_password)" ] \
+    && pass "K6: Kibana password with a tab refused, nothing written" || bad "K6: $(cat "$W/out")"; fi
 # I: wallet key of the wrong shape
 rm -f "$W"/keys/*.pem
 if (ANCHOR_WALLET_PRIVATE_KEY=0x1234 SMTP_PASSWORD=x op); then bad "I: short wallet key accepted"; else grep -q 'must be 64 hex digits' "$W/out" && pass "I: short wallet key refused" || bad "I: wrong message: $(cat "$W/out")"; fi
