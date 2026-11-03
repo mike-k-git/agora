@@ -11,11 +11,12 @@ const PROTECTED_PREFIXES = [
   routes.motions,
   routes.bylaws,
   routes.proposals,
-  routes.residents,
+  routes.units,
   routes.chat,
   routes.search,
   routes.notifications,
   routes.settings,
+  routes.organizationSettings,
 ];
 
 /**
@@ -23,7 +24,11 @@ const PROTECTED_PREFIXES = [
  * directory is here because it lists who owns and rents every unit, which is
  * administrative rather than neighbourly information.
  */
-const ADMIN_PANEL_PATHS = [routes.residents, routes.motionsNew];
+const ADMIN_PANEL_PATHS = [
+  routes.units,
+  routes.motionsNew,
+  routes.organizationSettings,
+];
 
 /** Signed-in users have no reason to see these. */
 const AUTH_PAGES: string[] = [routes.login, routes.register];
@@ -138,11 +143,12 @@ export const config = {
     "/motions/:path*",
     "/bylaws/:path*",
     "/proposals/:path*",
-    "/residents/:path*",
+    "/units/:path*",
     "/chat/:path*",
     "/search/:path*",
     "/notifications/:path*",
     "/settings/:path*",
+    "/organization-settings/:path*",
     "/admin/:path*",
     "/welcome",
     "/join",

@@ -49,8 +49,8 @@ describe("can", () => {
       "motion:view", "motion:create", "motion:cancel", "motion:seal", "motion:vote",
       "proposal:view", "proposal:create", "proposal:react", "proposal:archive",
       "bylaw:view", "bylaw:propose",
-      "unit:create", "resident:view", "resident:assign", "resident:remove",
-      "admin:overview", "building:edit",
+      "unit:create", "unit:delete", "resident:view", "resident:assign", "resident:remove",
+      "admin:overview", "building:edit", "building:delete",
     ] as const;
 
     for (const capability of capabilities) {

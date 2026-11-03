@@ -1,4 +1,4 @@
-import { fetchUnitDetail, readableBuildings, revokeUnitInvite } from "@/lib/api/core-residents";
+import { fetchUnitDetail, readableBuildings, revokeUnitInvite } from "@/lib/api/core-units";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { withScope } from "@/lib/api/handler";
 import { upstreamAuth } from "@/lib/api/upstream";

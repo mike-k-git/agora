@@ -226,7 +226,7 @@ export async function coreMe(accessToken: string): Promise<CoreCurrentUser> {
  *
  * Not an `/auth` route, and here anyway: it changes what the session *is*,
  * which is what this file is for. Everything else about a building goes through
- * `src/lib/api/core-residents.ts`, but nothing there can alter the identity.
+ * `src/lib/api/core-units.ts`, but nothing there can alter the identity.
  *
  * The response is the membership that was created. It is discarded — the caller
  * re-reads `GET /auth/me` rather than patching one row into the session, since
@@ -241,6 +241,39 @@ export async function coreClaimInvite(
     method: "POST",
     body: JSON.stringify({ token }),
   });
+}
+
+/**
+ * Asks for a new building. Answers the stored request, unparsed here because
+ * the mapper is shared with the demo store.
+ */
+export async function coreCreateOrganizationRequest(
+  accessToken: string | undefined,
+  body: { name: string; address: string | null },
+): Promise<unknown> {
+  return proxyJson<unknown>("/organizations/requests", {
+    accessToken,
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** PROPOSED: Core does not serve this yet, and answers 404 until it does. */
+export async function coreListOwnOrganizationRequests(
+  accessToken: string | undefined,
+): Promise<unknown> {
+  return proxyJson<unknown>("/organizations/requests/mine", { accessToken });
+}
+
+/** PROPOSED: Core does not serve this yet. */
+export async function coreWithdrawOrganizationRequest(
+  accessToken: string | undefined,
+  requestId: string,
+): Promise<void> {
+  await proxyJson<unknown>(
+    `/organizations/requests/${encodeURIComponent(requestId)}`,
+    { accessToken, method: "DELETE" },
+  );
 }
 
 /**

@@ -1,3 +1,4 @@
+import type { OrganizationDeletionResult } from "@/lib/schemas/organization-settings";
 import type {
   EstateSummary,
   AccountSettings,
@@ -113,8 +114,8 @@ export const queryKeys = {
   clauseOptions: (orgId: string) => ["bylaws", "options", orgId] as const,
   proposals: (status: "open" | "archived") => ["proposals", status] as const,
   proposal: (proposalId: string) => ["proposals", "detail", proposalId] as const,
-  residents: ["residents"] as const,
-  resident: (unitId: string) => ["residents", "detail", unitId] as const,
+  units: ["units"] as const,
+  unit: (unitId: string) => ["units", "detail", unitId] as const,
   notifications: ["notifications"] as const,
   search: (query: string) => ["search", query] as const,
   settings: ["settings"] as const,
@@ -134,6 +135,11 @@ export const api = {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
+    }),
+
+  deleteOrganization: (orgId: string) =>
+    request<OrganizationDeletionResult>(`/api/organizations/${orgId}`, {
+      method: "DELETE",
     }),
 
   getMotions: (scope: "active" | "past") =>
@@ -164,18 +170,20 @@ export const api = {
   archiveProposal: (proposalId: string, reason: string) =>
     post<Proposal>(`/api/proposals/${proposalId}/archive`, { reason }),
 
-  getUnits: () => request<UnitSummary[]>("/api/residents"),
+  getUnits: () => request<UnitSummary[]>("/api/units"),
   createUnit: (input: CreateUnitInput) =>
-    post<UnitSummary>("/api/residents", input),
-  getUnit: (unitId: string) => request<UnitDetail>(`/api/residents/${unitId}`),
+    post<UnitSummary>("/api/units", input),
+  getUnit: (unitId: string) => request<UnitDetail>(`/api/units/${unitId}`),
+  deleteUnit: (unitId: string) =>
+    request<{ id: string }>(`/api/units/${unitId}`, { method: "DELETE" }),
   addResident: (unitId: string, role: ResidentRole, email: string) =>
-    post<ResidentAdded>(`/api/residents/${unitId}`, { email, role }),
+    post<ResidentAdded>(`/api/units/${unitId}`, { email, role }),
   revokeInvite: (unitId: string, inviteId: string) =>
-    request<UnitDetail>(`/api/residents/${unitId}/invites/${inviteId}`, {
+    request<UnitDetail>(`/api/units/${unitId}/invites/${inviteId}`, {
       method: "DELETE",
     }),
   endMembership: (unitId: string, membershipId: string) =>
-    request<UnitDetail>(`/api/residents/${unitId}/memberships/${membershipId}`, {
+    request<UnitDetail>(`/api/units/${unitId}/memberships/${membershipId}`, {
       method: "DELETE",
     }),
 

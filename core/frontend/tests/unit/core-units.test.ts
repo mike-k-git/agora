@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 
 import type { OrgMembership } from "@/lib/api/types";
 import {
+  deleteOrgUnit,
   endUnitMembership,
   fetchOrgUnits,
+  requestOrganizationDeletion,
   revokeUnitInvite,
-} from "@/lib/api/core-residents";
+} from "@/lib/api/core-units";
 import { ApiError } from "@/lib/mock/store";
 
 const viewerMemberships: OrgMembership[] = [
@@ -254,4 +256,41 @@ test("revoking an invitation never deletes an invite from another unit", async (
       );
     },
   );
+});
+
+test("a unit is deleted only after it is found in a readable building", async () => {
+  const responses = {
+    "/organizations/org-a": {
+      id: "org-a",
+      name: "Building A",
+      address: null,
+      units: [{ id: "unit-1", name: null, number: "1" }],
+    },
+    "/units/unit-1": null,
+  };
+
+  await withCore(responses, async (requests) => {
+    await deleteOrgUnit(viewerMemberships, "unit-1", { accessToken: "token" });
+    assert.ok(requests.includes("DELETE http://core.test/units/unit-1"));
+  });
+
+  await withCore(responses, async (requests) => {
+    await assert.rejects(
+      deleteOrgUnit(viewerMemberships, "unit-foreign", { accessToken: "token" }),
+      (error: unknown) => error instanceof ApiError && error.status === 404,
+    );
+    assert.equal(requests.some((request) => request.startsWith("DELETE")), false);
+  });
+});
+
+test("a deletion request goes to Core, and its answer comes back unchanged", async () => {
+  const answer = { scheduledDeletionAt: "2026-12-01T00:00:00.000Z" };
+
+  await withCore({ "/organizations/org-a": answer }, async (requests) => {
+    const body = await requestOrganizationDeletion(viewerMemberships[0], {
+      accessToken: "token",
+    });
+    assert.deepEqual(body, answer);
+    assert.ok(requests.includes("DELETE http://core.test/organizations/org-a"));
+  });
 });

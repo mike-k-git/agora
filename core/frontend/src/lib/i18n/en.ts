@@ -33,13 +33,13 @@ export const en = {
     motions: "Motions",
     bylaws: "Bylaws",
     proposals: "Proposals",
-    residents: "Residents",
+    units: "Units",
     chat: "Ask Agora",
-    notifications: "Notifications",
     settings: "Settings",
+    organizationSettings: "Organization settings",
     search: "Search",
     signOut: "Sign out",
-    account: "Account",
+    management: "Building management",
     openMenu: "Open account menu",
     theme: "Theme",
     themeLight: "Light",
@@ -222,8 +222,26 @@ export const en = {
     welcomeOwnOrgTitle: "Do you manage a building?",
     welcomeOwnOrgBody:
       "You can ask for a building of your own. Once it is approved you become its administrator and can add units and residents yourself.",
-    welcomeOwnOrgAction: "Request a building",
-    welcomeOwnOrgUnavailable: "Not available yet",
+    requestOrgName: "Building name",
+    requestOrgNameRequired: "Enter the building's name.",
+    requestOrgNameTooLong: "That name is too long.",
+    requestOrgAddress: "Address (optional)",
+    requestOrgAddressTooLong: "That address is too long.",
+    requestOrgAction: "Request a building",
+    requestOrgWorking: "Sending…",
+    requestOrgStatusesTitle: "Your buildings",
+    requestOrgSubmitted: "Sent on {date}",
+    requestOrgAwaitingBadge: "Not active yet",
+    requestOrgAwaitingBody:
+      "A superuser reviews this request. Once it is approved, you become the building's administrator.",
+    requestOrgRejectedBadge: "Rejected",
+    requestOrgRejectedBody: "This request was not approved. You can send a new one.",
+    requestOrgRejectedReason: "Reason: {reason}",
+    requestOrgDeletionBadge: "Will be deleted",
+    requestOrgDeletionBody:
+      "This building is locked and will be deleted on {date}.",
+    requestOrgWithdraw: "Withdraw request",
+    requestOrgWithdrawing: "Withdrawing…",
     welcomeSignOut: "Sign out",
 
     demoAccountsTitle: "Demo accounts",
@@ -232,6 +250,7 @@ export const en = {
     demoRoleOwner: "Owner of 3B",
     demoRoleTenant: "Tenant in 1A",
     demoRoleMultiUnit: "Owner of 1B, tenant in 3A",
+    demoRoleNewcomer: "No building yet",
   },
 
   dashboard: {
@@ -253,14 +272,6 @@ export const en = {
     estateTenants: "Tenants",
     estatePeopleNote:
       "Counted by person, not by unit. Somebody who owns one unit and rents another is counted in both.",
-    estateSavedNotShown:
-      "Saved, but the rest of the app still shows the old name until you sign in again.",
-    estateEdit: "Edit",
-    estateEditTitle: "Building details",
-    estateEditDescription: "The name and address everyone in this building sees.",
-    estateName: "Name",
-    estateAddress: "Address",
-    estateAddressHint: "Leave empty to remove it.",
     estateInvites: "{count} invitation(s) waiting to be accepted.",
     activeMotions: "Motions you can vote on",
     activeMotionsEmpty: "No motions are open for your unit right now.",
@@ -473,9 +484,16 @@ export const en = {
     reactionLocked: "Archived proposals cannot be reacted to.",
   },
 
-  residents: {
-    title: "Residents",
-    subtitle: "Who lives in the building and how each unit has participated.",
+  units: {
+    title: "Units",
+    subtitle: "The building's units, who holds them and how each has participated.",
+    deleteUnit: "Delete unit",
+    deleteUnitTitle: "Delete this unit?",
+    deleteUnitDescription:
+      "Unit {unit} is removed from the building. This cannot be undone.",
+    deleteUnitOccupied:
+      "A unit with residents or pending invitations cannot be deleted.",
+    deleteUnitWorking: "Deleting…",
     empty: "No units have been registered yet.",
     unit: "Unit",
     owner: "Owner",
@@ -594,6 +612,30 @@ export const en = {
     ],
     disclaimer:
       "Answers will cite the exact clause version or sealed motion they came from once the backend index is connected.",
+  },
+
+  organizationSettings: {
+    title: "Organization settings",
+    subtitle: "Settings of one building. Switching building shows that building's settings.",
+    chooseBuilding: "Choose which building to open.",
+    notFound: "That building is not available in this panel.",
+    detailsTitle: "Details",
+    name: "Name",
+    address: "Address",
+    addressHint: "Leave empty to remove it.",
+    saved: "Saved.",
+    savedNotShown: "Saved, but the new name could not be shown everywhere yet.",
+    dangerTitle: "Danger zone",
+    deleteHeading: "Delete this organization",
+    deleteWarning:
+      "This asks to delete the organization for everyone in it. Whether it can be deleted, and when, is decided by the rules of the service.",
+    deleteAction: "Delete this organization",
+    deleteDialogTitle: "Delete {name}?",
+    deleteDialogBody:
+      "Everyone in this building depends on it. To confirm, type the building's name.",
+    deleteConfirmLabel: "Building name",
+    deleteConfirm: "I understand, delete this organization",
+    deleteWorking: "Sending…",
   },
 
   settings: {

@@ -17,6 +17,18 @@ export const login = safe(actions.login, refused);
 export const register = safe(actions.register, refused);
 export const logout = safe(actions.logout, refused);
 export const claimInvite = safe(actions.claimInvite, refused);
+export const requestOrganization = safe(actions.requestOrganization, {
+  ok: false,
+  message: t.auth.requestFailed,
+});
+export const listOrganizationRequests = safe(actions.listOrganizationRequests, {
+  ok: false,
+  message: t.auth.requestFailed,
+});
+export const withdrawOrganizationRequest = safe(
+  actions.withdrawOrganizationRequest,
+  refused,
+);
 export const setActiveOrganization = safe(actions.setActiveOrganization, refused);
 export const setActiveUnit = safe(actions.setActiveUnit, refused);
 export const setPanel = safe(actions.setPanel, refused);

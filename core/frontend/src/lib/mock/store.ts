@@ -90,6 +90,7 @@ type Db = {
   notifications: seed.NotificationRecord[];
   readNotifications: Set<string>;
   adminLog: seed.AdminLogRecord[];
+  organizationRequests: seed.OrganizationRequestRecord[];
   nextId: number;
 };
 
@@ -108,6 +109,7 @@ function createDb(): Db {
     notifications: [...seed.notifications],
     readNotifications: new Set(seed.readNotifications),
     adminLog: [...seed.adminLog],
+    organizationRequests: [],
     nextId: 1,
   };
 }
@@ -212,22 +214,17 @@ function membershipsOf(account: seed.AccountRecord): OrgMembership[] {
  *
  * The choice of panel and building is `selectScope`, shared with the Core
  * provider so that the same account resolves the same way whichever backend is
- * serving it. What is not shared is what follows: this store throws where the
- * Core provider returns a scopeless session. An account with no building is a
- * valid new account upstream and a broken fixture here, and the two callers are
- * entitled to different answers about their own data.
+ * serving it. An account with no building gets a scopeless session from both:
+ * it is a valid new account, and the welcome page is where it goes.
  */
 export function buildIdentity(
   account: seed.AccountRecord,
   preferred: { panel?: Panel; activeOrgId?: string; activeUnitId?: string | null } = {},
 ): AuthIdentity {
   const memberships = membershipsOf(account);
-  if (memberships.length === 0) {
-    throw new ApiError(403, "This account does not belong to any building yet.");
-  }
 
   const { panel, activeOrgId, activeUnitId } = selectScope(memberships, preferred);
-  if (activeOrgId === null) {
+  if (activeOrgId === null && memberships.length > 0) {
     throw new ApiError(
       403,
       "This account is not assigned to a unit and administers no building.",
@@ -1348,6 +1345,35 @@ function createUnitIn(viewer: Viewer, input: CreateUnitInput): UnitSummary {
 }
 
 /**
+ * Removes a unit, refusing in the same place and with the same words as Core: a
+ * unit that any tenure or invitation ever named cannot go. Seats and ballots
+ * stand in for the membership rows this store does not keep.
+ */
+function deleteUnitIn(viewer: Viewer, unitId: string): void {
+  requireCan(viewer, "unit:delete");
+
+  const index = db.units.findIndex(
+    (u) => u.id === unitId && u.organizationId === viewer.orgId,
+  );
+  if (index === -1) throw new ApiError(404, "The unit was not found.");
+
+  const unit = db.units[index];
+  const referenced =
+    occupantsOf(unit).length > 0 ||
+    db.invites.some((invite) => invite.unitId === unitId) ||
+    db.ballots.some((ballot) => ballot.unitId === unitId);
+  if (referenced) {
+    throw new ApiError(
+      409,
+      "The unit cannot be deleted because it is referenced by memberships or invites.",
+    );
+  }
+
+  db.units.splice(index, 1);
+  recordUnitChange(viewer, unit, `Removed unit ${unit.unitNumber}`);
+}
+
+/**
  * Invites somebody to a unit, and withdraws an invitation.
  *
  * Assignment used to happen here directly, against the demo's fixed cast of
@@ -1460,7 +1486,7 @@ function createInviteIn(
     const blocking = db.units.find((u) => u.id === pending.unitId);
     throw new ApiError(
       409,
-      fill(t.residents.invitePendingElsewhere, {
+      fill(t.units.invitePendingElsewhere, {
         email,
         unit: blocking?.unitNumber ?? t.common.notAvailable,
       }),
@@ -1576,7 +1602,7 @@ function claimInviteIn(identity: AuthIdentity, token: string): AuthIdentity {
     type: "UNIT_LIST_CHANGED",
     title: `Unit ${unit.unitNumber} was updated`,
     body: "The register of owners and tenants has changed.",
-    href: routes.residents,
+    href: routes.units,
     createdAt: new Date().toISOString(),
   });
   db.adminLog.unshift({
@@ -1680,7 +1706,7 @@ function recordUnitChange(
     type: "UNIT_LIST_CHANGED",
     title: `Unit ${unit.unitNumber} was updated`,
     body: "The register of owners and tenants has changed.",
-    href: routes.residents,
+    href: routes.units,
     createdAt: now,
   });
   db.adminLog.unshift({
@@ -2013,8 +2039,86 @@ export function createUnit(
   );
 }
 
+export function deleteUnit(scoped: ScopedViewer, unitId: string): void {
+  deleteUnitIn(viewerIn(scoped, unitOrg(unitId), UNIT_NOT_FOUND), unitId);
+}
+
 export function claimInvite(identity: AuthIdentity, token: string): AuthIdentity {
   return claimInviteIn(identity, token);
+}
+
+/* ------------------------------------------------------------------ */
+/* Organization requests                                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * How many unreviewed requests one account may hold in the demo. Core will own
+ * its own number; the screens only ever read `canRequestMore`.
+ */
+const PENDING_REQUEST_LIMIT = 2;
+
+function pendingRequestsOf(userId: string): seed.OrganizationRequestRecord[] {
+  return db.organizationRequests.filter(
+    (request) => request.requesterUserId === userId && request.status === "PENDING",
+  );
+}
+
+/** Answers what `POST /organizations/requests` answers, and refuses likewise. */
+export function createOrganizationRequest(
+  identity: AuthIdentity,
+  body: { name: string; address: string | null },
+): seed.OrganizationRequestRecord {
+  if (pendingRequestsOf(identity.userId).length >= PENDING_REQUEST_LIMIT) {
+    throw new ApiError(409, "You already have a pending organization request.");
+  }
+
+  const now = new Date().toISOString();
+  const request: seed.OrganizationRequestRecord = {
+    id: newId("req"),
+    requesterUserId: identity.userId,
+    organizationName: body.name,
+    address: body.address,
+    status: "PENDING",
+    reviewedByUserId: null,
+    reviewedAt: null,
+    rejectionReason: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.organizationRequests.unshift(request);
+  return request;
+}
+
+/** The proposed `GET /organizations/requests/mine`, newest first. */
+export function listOwnOrganizationRequests(identity: AuthIdentity): {
+  items: seed.OrganizationRequestRecord[];
+  canRequestMore: boolean;
+} {
+  return {
+    items: db.organizationRequests.filter(
+      (request) => request.requesterUserId === identity.userId,
+    ),
+    canRequestMore: pendingRequestsOf(identity.userId).length < PENDING_REQUEST_LIMIT,
+  };
+}
+
+/** The proposed `DELETE /organizations/requests/:requestId`. */
+export function withdrawOrganizationRequest(
+  identity: AuthIdentity,
+  requestId: string,
+): void {
+  const index = db.organizationRequests.findIndex(
+    (request) =>
+      request.id === requestId && request.requesterUserId === identity.userId,
+  );
+  if (index === -1) {
+    throw new ApiError(404, "The organization request was not found.");
+  }
+  if (db.organizationRequests[index].status !== "PENDING") {
+    throw new ApiError(409, "The organization request has already been reviewed.");
+  }
+
+  db.organizationRequests.splice(index, 1);
 }
 
 /**
@@ -2049,6 +2153,27 @@ export function updateBuilding(
   return summary;
 }
 
+/**
+ * The proposed `DELETE /organizations/:id`, for the showroom only. It always
+ * answers with a date, so the demo can show the waiting screen. The real rules
+ * and the real period are Core's.
+ */
+const DEMO_DELETION_DELAY_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function requestOrganizationDeletion(
+  scoped: ScopedViewer,
+  orgId: string,
+): { scheduledDeletionAt: string } {
+  const viewer = viewerIn(scoped, orgId, "Building not found.");
+  requireCan(viewer, "building:delete");
+
+  const org = db.organizations.find((o) => o.id === orgId);
+  if (!org) throw new ApiError(404, "Building not found.");
+
+  org.scheduledDeletionAt ??= new Date(Date.now() + DEMO_DELETION_DELAY_MS).toISOString();
+  return { scheduledDeletionAt: org.scheduledDeletionAt };
+}
+
 export function estateSummary(scoped: ScopedViewer): EstateSummary[] {
   return acrossScope(scoped, (viewer) => {
     requireCan(viewer, "resident:view");
@@ -2074,6 +2199,7 @@ export function estateSummary(scoped: ScopedViewer): EstateSummary[] {
     return [{
       org: { id: org.orgId, name: record?.name ?? org.orgName ?? "" },
       address: record ? record.address : org.orgAddress,
+      scheduledDeletionAt: record?.scheduledDeletionAt ?? null,
       units: units.length,
       occupiedUnits: held.length,
       vacantUnits: units.length - held.length,
@@ -2277,7 +2403,7 @@ function searchIn(viewer: Viewer, rawQuery: string): SearchResult[] {
         unit.ownerName ? `Owner: ${unit.ownerName}` : "No owner assigned",
         unit.tenantName ? `Tenant: ${unit.tenantName}` : "No tenant",
       ].join(" · "),
-      href: routes.resident(unit.id),
+      href: routes.unit(unit.id),
     });
   }
 

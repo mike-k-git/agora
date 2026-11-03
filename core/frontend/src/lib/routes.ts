@@ -30,8 +30,8 @@ export const routes = {
     proposals: '/proposals',
     proposal: (proposalId: string) => `/proposals/${proposalId}`,
 
-    residents: '/residents',
-    resident: (unitId: string) => `/residents/${unitId}`,
+    units: '/units',
+    unit: (unitId: string) => `/units/${unitId}`,
 
     notifications: '/notifications',
 
@@ -43,6 +43,7 @@ export const routes = {
     // switches into, not a place to navigate to. `src/proxy.ts` redirects the
     // retired path.
     settings: '/settings',
+    organizationSettings: '/organization-settings',
 
 
 } as const;

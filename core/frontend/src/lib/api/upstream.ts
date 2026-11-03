@@ -234,6 +234,11 @@ function unexplainedFailure(status: number): string {
   return "That request could not be completed.";
 }
 
+/** Names the status the backend actually answered, for the person reading it. */
+function withStatus(message: string, status: number): string {
+  return `${message} (HTTP ${status})`;
+}
+
 /**
  * Forwards a request to the backend and returns its JSON body.
  *
@@ -338,25 +343,30 @@ export async function proxyJson<T>(
     throw new ApiError(
       501,
       withDeveloperHint(
-        "This part of Agora is not available yet. The service is running, but " +
-          "this feature has not been built on it.",
-        `${response.status} from ${method} ${path} — not implemented upstream`,
+        withStatus(
+          "This part of Agora is not available yet. The service is running, but " +
+            "this feature has not been built on it.",
+          response.status,
+        ),
+        `from ${method} ${path} — not implemented upstream`,
       ),
     );
   }
 
   if (!response.ok) {
     // A `detail` is the backend's own words, written for the person who will
-    // read them (§3.1), so it is passed through untouched. What the backend
-    // cannot say is which of this app's calls produced it — the browser never
-    // saw the upstream request — so in development the status and the route are
-    // appended. Without them a screenful of refusals is indistinguishable from
-    // one refusal rendered several times.
+    // read them (§3.1). The status is added in every build, so someone reporting
+    // a problem can say what came back, and not only that something failed. The
+    // routes that obtain a credential are the exception: a wrong password is an
+    // answer, not a fault. In development the route is appended as well.
     const message = detail ?? unexplainedFailure(response.status);
     logUpstreamFailure(method, path, `${response.status}: ${message}`, { url });
     throw new ApiError(
       response.status,
-      withDeveloperHint(message, `${response.status} from ${method} ${path}`),
+      withDeveloperHint(
+        isUnauthenticatedRoute(path) ? message : withStatus(message, response.status),
+        `from ${method} ${path}`,
+      ),
     );
   }
 

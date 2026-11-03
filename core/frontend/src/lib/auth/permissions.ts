@@ -32,12 +32,14 @@ export type Capability =
   | "bylaw:propose"
   /* Residents and the units they live in */
   | "unit:create"
+  | "unit:delete"
   | "resident:view"
   | "resident:assign"
   | "resident:remove"
   /* Administrative overview of a building, and its own details */
   | "admin:overview"
-  | "building:edit";
+  | "building:edit"
+  | "building:delete";
 
 const RESIDENT: readonly Capability[] = [
   "motion:view",
@@ -58,11 +60,13 @@ const ADMIN: readonly Capability[] = [
   "bylaw:view",
   "bylaw:propose",
   "unit:create",
+  "unit:delete",
   "resident:view",
   "resident:assign",
   "resident:remove",
   "admin:overview",
   "building:edit",
+  "building:delete",
 ];
 
 /**
@@ -124,11 +128,13 @@ const DENIED: Record<Capability, string> = {
   "bylaw:view": "You cannot view the bylaws of this building.",
   "bylaw:propose": "Only an administrator can propose a change to the bylaws.",
   "unit:create": "Only an administrator can add a unit to a building.",
+  "unit:delete": "Only an administrator can remove a unit from a building.",
   "resident:view": "Only an administrator can view the resident directory.",
   "resident:assign": "Only an administrator can assign a resident to a unit.",
   "resident:remove": "Only an administrator can remove a resident from a unit.",
   "admin:overview": "Administrator access required.",
   "building:edit": "Only an administrator of this building can change its details.",
+  "building:delete": "Only an administrator of this building can ask to delete it.",
 };
 
 export function denialMessage(capability: Capability): string {

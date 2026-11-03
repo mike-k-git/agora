@@ -58,10 +58,10 @@ Legend: ✅ working · 🟡 working, upstream incomplete · ❌ upstream absent
 | — | — | `GET /auth/me` | ✅ read at login and again on every building or panel switch |
 | `register` (action) | — | `POST /auth/register` | ✅ the account starts with no building |
 | `claimInvite` (action) | — | `POST /invites/claim` | ✅ re-issues the session with what it granted |
-| `getUnits` | `/api/residents` | `GET /organizations/{id}` + `/memberships` | 🟡 no weight, no name, no status |
-| `createUnit` | `POST /api/residents` | `POST /organizations/{id}/units` | ✅ |
-| `getUnit` | `/api/residents/{unitId}` | `GET /organizations/{id}` + `/memberships` + `/invites` | ✅ assembled; `GET /units/{id}` does not exist |
-| `addResident` | `POST /api/residents/{unitId}` | `POST /organizations/{id}/memberships` **or** `/invites` | ✅ seats a known account, invites an unknown one — see below |
+| `getUnits` | `/api/units` | `GET /organizations/{id}` + `/memberships` | 🟡 no weight, no name, no status |
+| `createUnit` | `POST /api/units` | `POST /organizations/{id}/units` | ✅ |
+| `getUnit` | `/api/units/{unitId}` | `GET /organizations/{id}` + `/memberships` + `/invites` | ✅ assembled; `GET /units/{id}` does not exist |
+| `addResident` | `POST /api/units/{unitId}` | `POST /organizations/{id}/memberships` **or** `/invites` | ✅ seats a known account, invites an unknown one — see below |
 | `revokeInvite` | `…/invites/{id}` | `DELETE /invites/{id}` | ✅ |
 | `updateBuilding` | `PATCH /api/estate` | `PATCH /organizations/{id}` | ✅ renames it, and `address: null` clears |
 | `getEstate` | `/api/estate` | `GET /organizations/{id}` + `/memberships` + `/invites` | ✅ the counts an administrator opens the dashboard for |

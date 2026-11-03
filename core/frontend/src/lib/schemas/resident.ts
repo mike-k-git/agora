@@ -52,7 +52,9 @@ export type CreateUnitValues = z.infer<typeof createUnitSchema>;
  */
 export const updateBuildingSchema = z
   .object({
-    orgId: z.uuid(),
+    // A plain string: `membershipFor` decides whether it names a building of
+    // the viewer's own, and Core validates it again.
+    orgId: z.string().min(1),
     name: z.string().trim().min(1).max(255).optional(),
     address: z.string().trim().max(255).nullable().optional(),
   })

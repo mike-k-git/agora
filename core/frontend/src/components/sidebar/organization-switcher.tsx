@@ -56,8 +56,8 @@ function unitLine(held: UnitMembership): string {
     unit: held.unit ?? t.common.notAvailable,
     role:
       held.unitRole === "OWNER"
-        ? t.residents.owner.toLowerCase()
-        : t.residents.tenant.toLowerCase(),
+        ? t.units.owner.toLowerCase()
+        : t.units.tenant.toLowerCase(),
   });
 }
 

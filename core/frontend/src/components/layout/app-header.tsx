@@ -223,7 +223,7 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
             ) : null}
             <DropdownMenuItem render={<Link href={routes.settings} />}>
               <Settings aria-hidden />
-              {t.nav.settings}
+              {t.settings.title}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <ThemeToggle />

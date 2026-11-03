@@ -22,6 +22,7 @@ const DEMO_ACCOUNTS = [
   // Two units in one building. Listed because it is the only way to reach that
   // case in the demo, and it is the case most of the identity model exists for.
   { email: "marc@agora.test", role: t.auth.demoRoleMultiUnit },
+  { email: "newcomer@agora.test", role: t.auth.demoRoleNewcomer },
 ];
 
 /**
