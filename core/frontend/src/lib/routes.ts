@@ -23,6 +23,7 @@ export const routes = {
     motions: '/motions',
     motionsNew: '/motions/new',
     motion: (motionId: string) => `/motions/${motionId}`,
+    motionEdit: (motionId: string) => `/motions/${motionId}/edit`,
 
     bylaws: '/bylaws',
     bylawClause: (clauseId: string) => `/bylaws/${clauseId}`,

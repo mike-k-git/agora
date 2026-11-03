@@ -28,7 +28,7 @@ export function MotionAdminActions({ motion }: { motion: MotionDetail }) {
   const [reason, setReason] = useState("");
 
   function onMutated(updated: MotionDetail) {
-    queryClient.setQueryData(queryKeys.motion(motion.id), updated);
+    queryClient.setQueryData(queryKeys.motionShowroom(motion.id), updated);
     queryClient.invalidateQueries({ queryKey: ["motions"] });
     queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
   }

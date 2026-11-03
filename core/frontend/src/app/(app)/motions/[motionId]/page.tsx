@@ -8,6 +8,7 @@ import { ArrowLeft, Ban, Paperclip } from "lucide-react";
 import { MotionStatusBadge, MotionTypeBadge } from "@/components/badges";
 import { AmendmentView } from "@/components/motions/amendment-view";
 import { MotionAdminActions } from "@/components/motions/motion-admin-actions";
+import { MotionDraftActions } from "@/components/motions/motion-draft-actions";
 import { MotionResult } from "@/components/motions/motion-result";
 import { VotingPanel } from "@/components/motions/voting-panel";
 import { PageContainer, Section } from "@/components/page-header";
@@ -21,13 +22,16 @@ import type { MotionDetail } from "@/lib/api/types";
 import { formatDateTime } from "@/lib/format";
 import { fill, t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
+import type { MotionView } from "@/lib/schemas/motion-draft";
 
 function ChoiceMeaning({ motion }: { motion: MotionDetail }) {
   const rows = [
     { label: t.motions.detail.meansYes, text: motion.choiceMeaning.yes },
     { label: t.motions.detail.meansNo, text: motion.choiceMeaning.no },
     { label: t.motions.detail.meansAbstain, text: motion.choiceMeaning.abstain },
-  ];
+  ].filter((row) => row.text !== "");
+
+  if (rows.length === 0) return null;
 
   return (
     <Section title={t.motions.detail.whatItMeans}>
@@ -43,6 +47,77 @@ function ChoiceMeaning({ motion }: { motion: MotionDetail }) {
   );
 }
 
+/**
+ * Ballots, results and bylaw changes, which Core does not serve yet. In the demo
+ * they come from the store. Against Core the route answers 501, and a motion past
+ * its draft says plainly that this part is not available, not that nobody voted.
+ */
+function MotionShowroom({ motion }: { motion: MotionView }) {
+  const canVote = useCan("motion:vote");
+  const canAdminister = useCan("motion:cancel");
+
+  const { data, isError } = useQuery({
+    queryKey: queryKeys.motionShowroom(motion.id),
+    queryFn: () => api.getMotionShowroom(motion.id),
+    retry: false,
+  });
+
+  if (isError) {
+    return motion.status === "DRAFT" ? null : (
+      <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
+        {t.motions.detail.votingNotAvailable}
+      </Card>
+    );
+  }
+  if (!data) return null;
+
+  return (
+    <>
+      {data.cancellationReason ? (
+        <Card variant="subtle">
+          <p className="flex items-center gap-2 text-sm font-medium">
+            <Ban className="size-4" aria-hidden />
+            {t.motions.detail.cancelled}
+          </p>
+          <p className="mt-1.5 text-sm text-muted-foreground text-pretty">
+            {data.cancellationReason}
+          </p>
+        </Card>
+      ) : null}
+
+      {data.amendment ? <AmendmentView amendment={data.amendment} /> : null}
+
+      <ChoiceMeaning motion={data} />
+
+      {data.attachment ? (
+        <Section title={t.motions.detail.attachment}>
+          <Card className="flex items-center gap-3">
+            <Paperclip className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 flex-1 truncate text-sm">{data.attachment.name}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {data.attachment.sizeLabel}
+            </span>
+          </Card>
+        </Section>
+      ) : null}
+
+      {/* Voting is a resident act. Administration runs the vote and does not take
+          part in it, so the ballot is absent here, with a line saying where it went. */}
+      {canVote ? (
+        <VotingPanel motion={data} />
+      ) : data.status === "OPEN" ? (
+        <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
+          {t.motions.detail.votingIsResidentOnly}
+        </Card>
+      ) : null}
+
+      {data.decision ? <MotionResult decision={data.decision} /> : null}
+
+      {canAdminister ? <MotionAdminActions motion={data} /> : null}
+    </>
+  );
+}
+
 export default function MotionDetailPage({
   params,
 }: {
@@ -50,8 +125,7 @@ export default function MotionDetailPage({
 }) {
   // `use` unwraps the params promise inside a client component.
   const { motionId } = use(params);
-  const canVote = useCan("motion:vote");
-  const canAdminister = useCan("motion:cancel");
+  const canCreate = useCan("motion:create");
 
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.motion(motionId),
@@ -75,9 +149,12 @@ export default function MotionDetailPage({
           <header>
             <div className="flex flex-wrap items-center gap-2">
               <MotionStatusBadge status={data.status} />
-              <MotionTypeBadge motionType={data.motionType} />
+              <MotionTypeBadge motionType={data.voteType} />
               <span className="text-xs text-muted-foreground">
-                {fill(t.motions.quorumValue, { value: data.quorumThreshold })}
+                {fill(t.motions.quorumValue, { value: data.quorumPercent })}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {fill(t.motions.passingValue, { value: data.passingPercent })}
               </span>
             </div>
 
@@ -99,6 +176,13 @@ export default function MotionDetailPage({
             </dl>
           </header>
 
+          {/* Published is a reading period. Only Core confirming OPEN starts a vote. */}
+          {data.status === "PUBLISHED" ? (
+            <Card render={<p />} variant="subtle" className="text-sm text-pretty">
+              {t.motions.detail.publishedNotice}
+            </Card>
+          ) : null}
+
           {data.status === "SEAL_FAILED" ? (
             <Card
               render={<p />}
@@ -110,54 +194,11 @@ export default function MotionDetailPage({
             </Card>
           ) : null}
 
-          {data.cancellationReason ? (
-            <Card variant="subtle">
-              <p className="flex items-center gap-2 text-sm font-medium">
-                <Ban className="size-4" aria-hidden />
-                {t.motions.detail.cancelled}
-              </p>
-              <p className="mt-1.5 text-sm text-muted-foreground text-pretty">
-                {data.cancellationReason}
-              </p>
-            </Card>
-          ) : null}
+          <p className="font-doc text-base leading-relaxed text-pretty">{data.description}</p>
 
-          <p className="font-doc text-base leading-relaxed text-pretty">
-            {data.description}
-          </p>
+          {data.isEditableDraft && canCreate ? <MotionDraftActions motion={data} /> : null}
 
-          {data.amendment ? <AmendmentView amendment={data.amendment} /> : null}
-
-          <ChoiceMeaning motion={data} />
-
-          {data.attachment ? (
-            <Section title={t.motions.detail.attachment}>
-              <Card className="flex items-center gap-3">
-                <Paperclip className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="min-w-0 flex-1 truncate text-sm">
-                  {data.attachment.name}
-                </span>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {data.attachment.sizeLabel}
-                </span>
-              </Card>
-            </Section>
-          ) : null}
-
-          {/* Voting is a resident act. Administration runs the vote and does
-              not take part in it, so the ballot is simply absent here rather
-              than disabled — with a line saying where it went. */}
-          {canVote ? (
-            <VotingPanel motion={data} />
-          ) : data.status === "OPEN" ? (
-            <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
-              {t.motions.detail.votingIsResidentOnly}
-            </Card>
-          ) : null}
-
-          {data.decision ? <MotionResult decision={data.decision} /> : null}
-
-          {canAdminister ? <MotionAdminActions motion={data} /> : null}
+          <MotionShowroom motion={data} />
         </article>
       ) : null}
     </PageContainer>

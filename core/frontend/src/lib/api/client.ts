@@ -1,5 +1,11 @@
 import type { OrganizationDeletionResult } from "@/lib/schemas/organization-settings";
-import type { CoreMotionPatchBody, MotionView } from "@/lib/schemas/motion-draft";
+import type {
+  CoreMotionCreateBody,
+  CoreMotionPatchBody,
+  MotionPageView,
+  MotionScope,
+  MotionView,
+} from "@/lib/schemas/motion-draft";
 import type {
   EstateSummary,
   AccountSettings,
@@ -9,12 +15,10 @@ import type {
   ClauseDetail,
   ClauseSummary,
   ResidentAdded,
-  CreateMotionInput,
   CreateProposalInput,
   CreateUnitInput,
   DashboardSummary,
   MotionDetail,
-  MotionSummary,
   Proposal,
   Reaction,
   ResidentRole,
@@ -108,8 +112,9 @@ function post<T>(path: string, body: unknown): Promise<T> {
 export const queryKeys = {
   dashboard: ["dashboard"] as const,
   estate: ["estate"] as const,
-  motions: (scope: "active" | "past") => ["motions", scope] as const,
+  motions: (orgId: string, scope: MotionScope) => ["motions", orgId, scope] as const,
   motion: (motionId: string) => ["motions", "detail", motionId] as const,
+  motionShowroom: (motionId: string) => ["motions", "showroom", motionId] as const,
   bylaws: (includeRepealed: boolean) => ["bylaws", { includeRepealed }] as const,
   clause: (clauseId: string) => ["bylaws", "detail", clauseId] as const,
   clauseOptions: (orgId: string) => ["bylaws", "options", orgId] as const,
@@ -143,11 +148,18 @@ export const api = {
       method: "DELETE",
     }),
 
-  getMotions: (scope: "active" | "past") =>
-    request<MotionSummary[]>(`/api/motions?scope=${scope}`),
-  getMotion: (motionId: string) => request<MotionDetail>(`/api/motions/${motionId}`),
-  createMotion: (input: CreateMotionInput & { publish: boolean }) =>
-    post<MotionSummary>("/api/motions", input),
+  getMotionPage: (query: { organizationId: string; scope: MotionScope; cursor?: string }) =>
+    request<MotionPageView>(
+      `/api/motions?${new URLSearchParams({
+        organizationId: query.organizationId,
+        scope: query.scope,
+        ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+      })}`,
+    ),
+  getMotion: (motionId: string) => request<MotionView>(`/api/motions/${motionId}`),
+  getMotionShowroom: (motionId: string) =>
+    request<MotionDetail>(`/api/motions/${motionId}/showroom`),
+  createMotionDraft: (body: CoreMotionCreateBody) => post<MotionView>("/api/motions", body),
   saveMotionDraft: (motionId: string, body: CoreMotionPatchBody) =>
     request<MotionView>(`/api/motions/${motionId}`, {
       method: "PATCH",

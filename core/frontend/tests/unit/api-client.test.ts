@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { api, ApiClientError, queryKeys } from "@/lib/api/client";
 
 test("API client exposes stable query keys", () => {
-  assert.deepEqual(queryKeys.motions("active"), ["motions", "active"]);
+  assert.deepEqual(queryKeys.motions("org", "active"), ["motions", "org", "active"]);
   assert.deepEqual(queryKeys.bylaws(true), ["bylaws", { includeRepealed: true }]);
   assert.deepEqual(queryKeys.unit("unit/1"), ["units", "detail", "unit/1"]);
 });
@@ -24,9 +24,10 @@ test("API client sends every endpoint through same-origin fetch", async () => {
       api.getEstate(),
       api.updateBuilding({ orgId: "org" }),
       api.deleteOrganization("org"),
-      api.getMotions("active"),
+      api.getMotionPage({ organizationId: "org", scope: "active", cursor: "a/b" }),
+      api.getMotionShowroom("motion"),
       api.getMotion("motion"),
-      api.createMotion({} as never),
+      api.createMotionDraft({} as never),
       api.saveMotionDraft("motion", { title: "New" }),
       api.publishMotion("motion"),
       api.vote("motion", "YES", "unit"),
@@ -58,7 +59,7 @@ test("API client sends every endpoint through same-origin fetch", async () => {
     globalThis.fetch = previousFetch;
   }
 
-  assert.equal(requests.length, 34);
+  assert.equal(requests.length, 35);
   assert.equal(requests[0].credentials, "include");
   assert.equal(
     requests.find((request) => request.url.includes("/api/search"))?.url,
