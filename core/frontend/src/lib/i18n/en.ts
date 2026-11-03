@@ -339,7 +339,6 @@ export const en = {
     opens: "Opens",
     closes: "Closes",
     closesIn: "Closes in {duration}",
-    opensIn: "Opens in {duration}",
     closed: "Closed",
     youVoted: "You voted {choice}",
     notVoted: "You have not voted",
@@ -377,19 +376,9 @@ export const en = {
       newClauseWording: "Wording that would be added",
       attachment: "Attachment",
       cancelled: "This motion was cancelled",
-      votingPanel: "Cast your vote",
-      votingPanelUnits: "Cast your votes",
-      // Each unit votes on its own, so the buttons are grouped per unit and the
-      // group has to say which one it belongs to.
-      ballotForUnit: "Unit {unit}",
-      ballotsHint:
-        "You hold {count} units in this building. Each one has its own ballot and they can differ.",
       voteYes: "Yes",
       voteNo: "No",
       voteAbstain: "Abstain",
-      voteSaved: "Your vote is recorded. You can change it until voting closes.",
-      changeVoteHint: "Selecting a different option replaces your previous vote.",
-      votingNotOpen: "Voting has not opened yet.",
       votingClosed: "Voting is closed.",
       results: "Result",
       quorumMet: "Quorum met",
