@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 
 import { describeErasureFailure } from "@/lib/auth/account-erasure";
-import { coreEraseAccount } from "@/lib/auth/core-client";
+import { coreEraseAccount, coreLogin } from "@/lib/auth/core-client";
 import { UpstreamUnreachableError } from "@/lib/api/upstream";
+import { t } from "@/lib/i18n";
 import { ApiError, ErasureRefusedError } from "@/lib/mock/store";
 import { accountErasureFormSchema } from "@/lib/schemas/account-erasure";
 
@@ -122,7 +123,38 @@ test("an unchallenged 401 claims neither a wrong password nor that nothing chang
   assert.doesNotMatch(message, /not correct/);
   assert.doesNotMatch(message, /Nothing was deleted/);
   assert.doesNotMatch(message, /Sign in again/);
-  assert.match(message, /already deleted/);
+  assert.doesNotMatch(message, /already deleted/);
+  assert.match(message, /if you can, your account is still there/);
+});
+
+test("Core down before the erasure reached it: nothing reads a failed sign-in as deletion", async () => {
+  // The account is untouched here. Both requests fail before Core sees them.
+  const previous = { url: process.env.AGORA_API_URL, fetch: globalThis.fetch, log: console.error };
+  process.env.AGORA_API_URL = "http://core.test";
+  console.error = () => {};
+  globalThis.fetch = async () => {
+    throw new TypeError("fetch failed");
+  };
+
+  try {
+    const erasure = await coreEraseAccount("token", "the-password-1").catch((error: unknown) => error);
+    assert.ok(erasure instanceof UpstreamUnreachableError);
+    await assert.rejects(coreLogin("a@example.test", "the-password-1"));
+
+    const message = describeErasureFailure(erasure) ?? "";
+    assert.match(message, /could not confirm/);
+    assert.match(message, /if you can, it was not deleted/);
+    assert.match(message, /does not tell you either way/);
+  } finally {
+    globalThis.fetch = previous.fetch;
+    console.error = previous.log;
+    if (previous.url === undefined) delete process.env.AGORA_API_URL;
+    else process.env.AGORA_API_URL = previous.url;
+  }
+
+  for (const text of [t.settings.deleteRefused, t.settings.deleteOutcomeUnknown]) {
+    assert.doesNotMatch(text, /if you cannot, it was|already deleted/);
+  }
 });
 
 test("only a 204 confirms the erasure", async () => {

@@ -686,10 +686,12 @@ export const en = {
     deletePassword: "Current password",
     deletePasswordRequired: "Enter your current password.",
     deleteWorking: "Deleting…",
+    /* Signing in can prove the account is still there. Failing to says nothing: Core
+       may be down, or the password wrong. So neither message reads deletion into it. */
     deleteRefused:
-      "We could not delete your account with that password. If you are sure it is right, try signing in: if you cannot, it was already deleted.",
+      "We could not delete your account with that password. If you are sure it is right, try signing in: if you can, your account is still there.",
     deleteOutcomeUnknown:
-      "We could not confirm whether your account was deleted. Try signing in: if you cannot, it was deleted.",
+      "We could not confirm whether your account was deleted. Try signing in: if you can, it was not deleted. If you cannot, that alone does not tell you either way, so try again later.",
     backendPending: "This action needs the backend and is not available in this preview.",
   },
 

@@ -9,9 +9,9 @@ import { ApiError, ErasureRefusedError } from "@/lib/mock/store";
 /**
  * What to tell someone whose erasure did not visibly finish.
  *
- * Without an answer the account may already be gone, so the message says how to
- * find out. Saying "failed" here could leave someone believing their data is
- * still there, or still in use, when it is not.
+ * Without an answer the account may already be gone, or may be untouched. Saying
+ * "failed" could leave someone believing their data is still there when it is not,
+ * and only a sign-in that works proves anything, so that is all the message offers.
  */
 export function describeErasureFailure(error: unknown): string | null {
   // Core gives the same refusal for a wrong password and for losing to another
