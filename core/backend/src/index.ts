@@ -20,6 +20,7 @@ import { createOrganizationRequestsRepository } from "./modules/organization-req
 import { createOrganizationRequestsService } from "./modules/organization-requests/service";
 import { createOrganizationsRepository } from "./modules/organizations/repository";
 import { createOrganizationsService } from "./modules/organizations/service";
+import { createMotionServices } from "./modules/motions/setup";
 import { createVmsErasureClient } from "./modules/auth/vms-erasure-client";
 
 async function start(): Promise<void> {
@@ -75,6 +76,7 @@ async function start(): Promise<void> {
     invitations,
     memberships,
     organizationRequests,
+    ...createMotionServices(database.prisma, lifecycleTimeouts),
     database,
     documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
   });

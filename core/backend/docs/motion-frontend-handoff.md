@@ -1,17 +1,29 @@
 # Frontend handoff: draft/edit/read/page and publication
 
-23 October 2026 — #157/#159 and #168/#169/#233. The request/metadata/replay/error
-and per-membership notice boundaries have frontend acceptance; **actual BFF mapping,
-screens and flow acceptance remain outstanding**. This checklist does not request
-route registration or voting activation. The local migration-preparation stack is
-reconciled with main `2dcc204`; see `motion-publication-migration.md` for current
-scope. #235 redirect/test acceptance is unrelated to this contract.
+3 November 2026 — Core application-wiring follow-up to #157/#159 and
+#168/#169/#233. The request/metadata/replay/error and per-membership notice
+boundaries have [frontend acceptance](https://github.com/mike-k-git/agora/pull/159#pullrequestreview-5613077475),
+including [publication](https://github.com/mike-k-git/agora/pull/169#pullrequestreview-5616370630).
+The frontend adapter/screens are merged in [#308](https://github.com/mike-k-git/agora/pull/308).
+This follow-up wires the accepted Core services so that adapter can reach them.
+Full F1–F11, gateway/WAF and deployed-stack acceptance remain distinct from the
+bounded browser checks recorded in [the wiring report](motion-application-wiring.md).
 
-## 1. Boundary to accept or change
+The local [application wiring change](motion-application-wiring.md) now supplies
+the existing catalog/publication services to `buildApp` from `index.ts`. This is
+source implementation for review, not a merged/deployed release or full voting
+activation. Existing deployment and frontend acceptance gates remain separate.
+Earlier schema/migration preparation is documented in
+`motion-publication-migration.md`; #235 redirect/test acceptance is unrelated.
+
+## 1. Accepted metadata/publication boundary
 
 All paths below are Core paths used by the server-side BFF, not browser capability
 or VMS endpoints. Use existing Core bearer/active-account authentication and
-synthetic accounts. Normal `buildApp`/`index.ts` still register none of these routes.
+synthetic accounts. `buildApp` registers these routes when their services are
+supplied; `index.ts` now constructs both with Core's configured lifecycle timeouts.
+Callers omitting a service expose none of its routes. Ballot/results and governance
+workers remain outside this composition.
 
 | Operation | Request | Success |
 | --- | --- | --- |
@@ -49,7 +61,8 @@ createdAt, updatedAt, publishedAt
   Old short-window rows remain readable; new saves/publish validate the full draft.
 - `publishedAt` is nullable and journal-derived, never guessed from `updatedAt` or
   status. Legacy publication can have unknown publication time or unknown fanout.
-- This DTO is **not** the current rich frontend MotionSummary/MotionDetail. It has
+- This DTO is **not** the legacy rich frontend MotionSummary/MotionDetail. #308
+  projects it into MotionView without inventing missing evidence. It has
   no vote/eligibility/turnout/result/receipt fields. Do not fill absent live fields
   with mock votes, false eligibility, zero counts or fabricated result data.
 
@@ -117,28 +130,28 @@ domain/HTTP/DB tests are evidence for Core, not for the BFF or screens.
 | F10 Ambiguous create | Lose the response before receiving ID; no automatic second POST or title-based claim of exact identification. |
 | F11 Errors/deadline | Map 400/401/404/409/503/500 safely; transport loss remains distinct. No-store is preserved. PUBLISHED/closing/error status never enables ballot UI by itself. |
 
-For isolated Core composition, see `tests/helpers/motion-catalog-app.ts` and
-`tests/database/motion-publication-candidate.test.ts`. The latter registers the
-publication plugin explicitly on a test app and applies candidate SQL only in a
-generated database. These are not a new running-stack API: do not enable normal
-routes, production migrations or a public test listener just to obtain acceptance.
-If a BFF harness/listener is needed, agree its synthetic isolation and invocation
-as a separate test-only adapter before use.
+For isolated Core composition, `tests/database/motion-reference-flow.test.ts`
+now uses the same service factory and `buildApp` registration path as `index.ts`,
+with a generated database and Fastify injection. The historical publication
+candidate suite retains its separate explicit-plugin/upgrade composition. Neither
+is browser/BFF or deployed-stack acceptance. Any shared BFF harness or rehearsal
+listener still needs explicit synthetic isolation and invocation agreement.
 
 ## 3. Core reference-flow evidence (not frontend acceptance)
 
-`tests/database/motion-reference-flow.test.ts` now composes the real catalog and
-publication HTTP plugins using Fastify injection, existing Argon2/password login
-and bearer authentication, and a generated candidate-schema PostgreSQL database
-per case. It starts no listener, worker or signer. The small reference consumer
-in `tests/helpers/motion-reference-consumer.ts` is test-only, not a production
+`tests/database/motion-reference-flow.test.ts` now constructs the real catalog
+and publication services through `createMotionServices` and the application's
+`buildApp`, using Fastify injection, existing Argon2/password login and bearer
+authentication, and a generated migrated PostgreSQL database per case. The test
+registers no motion plugins itself and starts no listener, worker or signer.
+The small reference consumer in `tests/helpers/motion-reference-consumer.ts` is test-only, not a production
 BFF adapter or a substitute for screens. Run after Prisma generation with:
 
 ```sh
 pnpm exec tsx --test --test-concurrency=1 tests/database/motion-reference-flow.test.ts
 ```
 
-Five retained tests cover F1/F2/F3/F4/F5/F7 and the ordinary replay part of F8;
+The five reference-consumer cases cover F1/F2/F3/F4/F5/F7 and ordinary F8 replay;
 F6/F11 are explicitly partial. They check complete DTO keys, preserved values,
 no-op timestamps, disjoint saves/last-successful overlapping saves, every page
 continuation, invalid reused-scope cursor and new-context first page, strict
@@ -154,27 +167,23 @@ These are controlled in-process loss points, not TCP/BFF crash tests. Explicit
 it proves no replay, not every real HTTP error-production path. Existing domain/
 HTTP cases separately exercise those server paths.
 
-Still required from the frontend: actual UI percentage/date/field mapping,
-screens/browser behavior, refresh/context ownership, all F6 tenure/foreign-unit
-boundaries and F8 legacy/advanced/empty-audience flows, and user-visible error/
-ambiguity handling. Existing Core tests for those remaining server cases do not
-complete frontend acceptance. Do not relabel these five reference tests as full
-F1–F11 coverage or a deployed draft/publish journey.
+The merged #308 adapter supplies the field/percentage/date mapping, separate
+save/publication, scoped pagination and metadata presentation. The reference
+consumer above remains test-only; it is not the frontend adapter. The current
+browser checks and their limits are recorded in
+[motion-application-wiring.md](motion-application-wiring.md). Do not relabel a
+subset of the matrix as full F1–F11 or gateway/deployed acceptance.
 
-## 4. Specific owner response requested
+## 4. Current integration boundary
 
-Oleksandr: please reply on #159/#233 with:
+Use #308 as the frontend implementation and this single Core application-wiring
+branch as its counterpart. Base DTO and publication acceptance are already
+recorded; no additional adapter stack or repeated general acceptance is needed.
+Review any concrete compatibility defect against these implementations.
 
-1. **Contract accepted**, or a numbered incompatibility above with the expected
-   alternative (particularly ratio/DTO/page shape, editor semantics and ambiguous
-   create/save/publish behavior).
-2. The frontend adapter PR/owner and which F1–F11 tests are retained there.
-3. Which isolated acceptance composition is needed, then exact-head evidence for
-   the completed mapping/flows. "Accepted contract, mapping not built/tested yet"
-   is a useful explicit intermediate answer; it is not runtime flow acceptance.
-
-Core will resolve named contract issues and support the isolated test boundary.
-Silence, #235 approval, product agreement and Core unit/DB success are not frontend
-acceptance. The earlier 22/10 Berlin objection window is not automatic approval.
-Schema-owner approval, migration/deployment evidence and separate activation
-remain required; #204 notice-retention/purge/restore controls gate real-user data.
+This wires metadata and publication only. Publication creates notices and journal
+rows, but no roster or OPEN command. Scheduled governance, ballot activation,
+B07 result/receipt reads and deployment remain separate. #300 is already merged
+with frontend agreement; this change neither imports nor registers its ballot
+routes. The B07 owner response is on #276, not an implemented result endpoint.
+#204 notice-retention/purge/restore controls continue to gate real-user data.

@@ -2,7 +2,6 @@ import { buildApp, type BuildAppOptions } from "../../src/app";
 import type { DatabaseHealthClient } from "../../src/database/prisma";
 import type { AuthService } from "../../src/modules/auth/service";
 import type { MotionCatalogRepository } from "../../src/modules/motions/catalog-repository";
-import { motionCatalogRoutes } from "../../src/modules/motions/catalog-routes";
 import { createMotionCatalogService } from "../../src/modules/motions/catalog-service";
 
 function unused<T extends object>(): T {
@@ -20,10 +19,8 @@ export function buildMotionCatalogTestApp(
     invitations: unused<BuildAppOptions["invitations"]>(),
     memberships: unused<BuildAppOptions["memberships"]>(),
     organizationRequests: unused<BuildAppOptions["organizationRequests"]>(),
+    motionCatalog: (options.registered ?? true) ? createMotionCatalogService({ repository }) : undefined,
     documentationEnabled: options.documentationEnabled ?? false, logger: options.logger ?? false,
   });
-  if (options.registered ?? true) {
-    app.register(motionCatalogRoutes, { auth, motions: createMotionCatalogService({ repository }) });
-  }
   return app;
 }

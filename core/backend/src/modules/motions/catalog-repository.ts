@@ -21,7 +21,7 @@ const metadata = {
   },
 } satisfies Prisma.MotionSelect;
 
-// Persistence record only. Wire DTOs/decimal/date serializers await #157 review.
+// Persistence record only; the accepted wire projection lives in catalog-metadata.ts.
 export type MotionCatalogRecord = Prisma.MotionGetPayload<{ select: typeof metadata }>;
 export const motionCatalogMetadataSelect = metadata;
 export class MotionDraftConflictError extends Error {}
