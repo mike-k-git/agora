@@ -1,0 +1,119 @@
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+
+import { z } from "zod";
+
+import { describeErasureFailure } from "@/lib/auth/account-erasure";
+import { coreEraseAccount } from "@/lib/auth/core-client";
+import { UpstreamUnreachableError } from "@/lib/api/upstream";
+import { ApiError, PasswordRefusedError } from "@/lib/mock/store";
+import { accountErasureFormSchema } from "@/lib/schemas/account-erasure";
+
+type Sent = { method?: string; path: string; body?: string; auth?: string };
+
+/** One call against a fake Core, answered as the real one answered on 2026-11-03. */
+async function withCore(answer: () => Response) {
+  const previous = { url: process.env.AGORA_API_URL, fetch: globalThis.fetch, log: console.error };
+  process.env.AGORA_API_URL = "http://core.test";
+  const logged: string[] = [];
+  console.error = (...args: unknown[]) => logged.push(args.join(" "));
+  const sent: Sent[] = [];
+  globalThis.fetch = async (input, init) => {
+    sent.push({
+      method: init?.method,
+      path: new URL(String(input)).pathname,
+      body: init?.body as string,
+      auth: (init?.headers as Record<string, string>)?.Authorization,
+    });
+    return answer();
+  };
+
+  try {
+    await coreEraseAccount("token", "the-password-1");
+    return { sent, logged, error: undefined as unknown };
+  } catch (error) {
+    return { sent, logged, error };
+  } finally {
+    globalThis.fetch = previous.fetch;
+    console.error = previous.log;
+    if (previous.url === undefined) delete process.env.AGORA_API_URL;
+    else process.env.AGORA_API_URL = previous.url;
+  }
+}
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers });
+
+describe("asking Core to erase an account", () => {
+  test("a 204 is success, and the password goes only in the body", async () => {
+    const { sent, logged, error } = await withCore(() => new Response(null, { status: 204 }));
+    assert.equal(error, undefined);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0], {
+      method: "POST",
+      path: "/auth/account-erasure",
+      body: '{"password":"the-password-1"}',
+      auth: "Bearer token",
+    });
+    assert.equal(logged.join().includes("the-password-1"), false);
+  });
+
+  test("a wrong password has no WWW-Authenticate, so the session is still fine", async () => {
+    const { error } = await withCore(() =>
+      json(401, { detail: "Account erasure could not be authorized." }),
+    );
+    assert.ok(error instanceof PasswordRefusedError);
+    assert.match(describeErasureFailure(error) ?? "", /password is not correct/);
+  });
+
+  test("a dead token has WWW-Authenticate, so it asks to sign in again", async () => {
+    const { error } = await withCore(() =>
+      json(401, { detail: "Not authenticated." }, {
+        "www-authenticate": 'Bearer realm="agora-core", error="invalid_token"',
+      }),
+    );
+    assert.equal(error instanceof PasswordRefusedError, false);
+    assert.ok(error instanceof ApiError && error.status === 401);
+    assert.match(describeErasureFailure(error) ?? "", /Sign in again/);
+  });
+
+  test("a password Core's rules refuse reads as a wrong one", async () => {
+    const { error } = await withCore(() => json(400, { detail: "The request contains invalid input." }));
+    assert.match(describeErasureFailure(error) ?? "", /password is not correct/);
+  });
+
+  test("Core's 503 is a refusal, in its own words", async () => {
+    const { error } = await withCore(() => json(503, { detail: "Try again." }));
+    assert.match(describeErasureFailure(error) ?? "", /Try again/);
+  });
+
+  test("no answer, or another 5xx, may follow a commit: the outcome is unknown", async () => {
+    const lost = await withCore(() => {
+      throw new TypeError("fetch failed");
+    });
+    assert.ok(lost.error instanceof UpstreamUnreachableError);
+    assert.match(describeErasureFailure(lost.error) ?? "", /could not confirm/);
+
+    const broken = await withCore(() => json(500, { detail: "duplicate key in users_pkey" }));
+    const message = describeErasureFailure(broken.error) ?? "";
+    assert.match(message, /could not confirm/);
+    assert.doesNotMatch(message, /users_pkey/);
+  });
+
+  test("a schema failure is unknown too, and a programming error is not swallowed", () => {
+    const zod = z.string().safeParse(1);
+    assert.equal(zod.success, false);
+    assert.match(describeErasureFailure(zod.error) ?? "", /could not confirm/);
+    assert.equal(describeErasureFailure(new TypeError("bug")), null);
+  });
+
+  test("a 501 means nothing ran, and says so", () => {
+    const message = describeErasureFailure(new ApiError(501, "not available yet"));
+    assert.equal(message, "not available yet");
+  });
+});
+
+test("the form requires a password, and sets no rule of its own beyond that", () => {
+  assert.equal(accountErasureFormSchema.safeParse({ password: "" }).success, false);
+  assert.equal(accountErasureFormSchema.safeParse({ password: "x" }).success, true);
+});

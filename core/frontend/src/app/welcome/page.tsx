@@ -7,6 +7,7 @@ import { SignOutButton } from "@/components/auth/sign-out-button";
 import { OrganizationRequests } from "@/components/auth/organization-requests";
 import { WelcomeAccessRefresh } from "@/components/auth/welcome-access-refresh";
 import { SiteFooter } from "@/components/layout/site-footer";
+import { DeleteAccountDialog } from "@/components/settings/delete-account-dialog";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { hasBuilding } from "@/lib/api/types";
@@ -75,6 +76,14 @@ export default async function WelcomePage() {
 
       <OrganizationRequests />
       <WelcomeAccessRefresh />
+
+      {/* Settings needs a building, and the proxy sends an account with none here.
+          Deleting your own account cannot depend on belonging to something. */}
+      <Card variant="destructive" className="flex flex-col items-start gap-2">
+        <h2 className="font-heading text-sm font-semibold">{t.settings.deleteAccount}</h2>
+        <p className="text-sm text-pretty">{t.settings.deleteDescription}</p>
+        <DeleteAccountDialog />
+      </Card>
 
       <div>
         <SignOutButton />

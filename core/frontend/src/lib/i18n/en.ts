@@ -173,6 +173,7 @@ export const en = {
   auth: {
     loginTitle: "Sign in to Agora",
     loginSubtitle: "Use your building account to continue.",
+    accountDeleted: "Your account has been deleted.",
     email: "Email",
     emailPlaceholder: "you@example.com",
     password: "Password",
@@ -679,6 +680,15 @@ export const en = {
     deleteRetained:
       "Your pseudonymous account record, historical memberships and governance history remain. Under the pre-MVP policy, Core and VMS retain an erasure record and tombstone indefinitely to prevent identity restoration. Current memberships end. Frozen unit eligibility remains, and erasure itself does not change a unit's current ballot. VMS removes your roster identity asynchronously; an issued voting capability may work until that update or for at most 330 seconds from issuance. Unlinked invites and free text are not searched.",
     deleteConfirm: "Delete account",
+    deleteTitle: "Delete your account?",
+    deleteWarning:
+      "Enter your password to permanently delete your account. This takes effect immediately and cannot be undone.",
+    deletePassword: "Current password",
+    deletePasswordRequired: "Enter your current password.",
+    deleteWorking: "Deleting…",
+    deleteWrongPassword: "That password is not correct. Nothing was deleted.",
+    deleteOutcomeUnknown:
+      "We could not confirm whether your account was deleted. Try signing in: if you cannot, it was deleted.",
     backendPending: "This action needs the backend and is not available in this preview.",
   },
 

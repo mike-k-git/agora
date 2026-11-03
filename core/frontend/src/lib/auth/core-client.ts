@@ -277,6 +277,21 @@ export async function coreWithdrawOrganizationRequest(
 }
 
 /**
+ * Erases the account behind this token. Empty 204 on success. The password goes
+ * in the body and nowhere else: `proxyJson` never logs one.
+ */
+export async function coreEraseAccount(
+  accessToken: string | undefined,
+  password: string,
+): Promise<void> {
+  await proxyJson<unknown>("/auth/account-erasure", {
+    accessToken,
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+}
+
+/**
  * Creates an account. It has no memberships and no session afterwards, so the
  * viewer still cannot enter any building — see `docs/BACKEND-CONTRACT.md`.
  */

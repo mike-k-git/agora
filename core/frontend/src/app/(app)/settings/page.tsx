@@ -4,9 +4,10 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Info, ShieldCheck, Trash2 } from "lucide-react";
+import { Info, ShieldCheck } from "lucide-react";
 
 import { PageContainer, PageHeader, Section } from "@/components/page-header";
+import { DeleteAccountDialog } from "@/components/settings/delete-account-dialog";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -234,13 +235,8 @@ export default function SettingsPage() {
               </dl>
 
               <div className="flex flex-wrap items-center gap-3">
-                <Button variant="destructive" size="sm" disabled>
-                  <Trash2 aria-hidden />
-                  {t.settings.deleteConfirm}
-                </Button>
+                <DeleteAccountDialog />
               </div>
-
-              <BackendPendingNote />
             </Card>
           </Section>
         </div>

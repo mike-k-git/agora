@@ -1,7 +1,19 @@
 import "server-only";
 
 import { getUpstreamCredential } from "@/lib/auth/session";
-import { ApiError } from "@/lib/mock/store";
+import { ApiError, PasswordRefusedError } from "@/lib/mock/store";
+
+/**
+ * Nothing answered. Still a 503 for a read, but a write has to be told apart
+ * from Core's own 503: that one is a refusal, while here the write may have
+ * reached Core and committed before the answer was lost.
+ */
+export class UpstreamUnreachableError extends ApiError {
+  constructor(message: string) {
+    super(503, message);
+    this.name = "UpstreamUnreachableError";
+  }
+}
 
 /**
  * Nothing answered. Still a 503 for a read, but a write has to be told apart
@@ -202,6 +214,19 @@ function isUnauthenticatedRoute(path: string): boolean {
 const CORE_ROUTE_NOT_FOUND = "The requested route does not exist.";
 
 /**
+ * Routes that confirm the current password, where a `401` has two meanings. A dead
+ * token comes with `WWW-Authenticate`, as `createAuthenticate` sends it; a refused
+ * password does not. Core's words are not parsed to tell them apart.
+ */
+function isPasswordRefusal(path: string, response: Response): boolean {
+  return (
+    path === "/auth/account-erasure" &&
+    response.status === 401 &&
+    !response.headers.has("www-authenticate")
+  );
+}
+
+/**
  * True for a `404` that means "this app called a route the backend does not
  * serve", as opposed to one that means "no such record".
  *
@@ -315,7 +340,11 @@ export async function proxyJson<T>(
     // simply not reachable right now, which is a temporary condition worth
     // retrying. Reporting it as "not implemented" would send whoever reads the
     // status looking for missing code instead of a stopped container.
+<<<<<<< HEAD
     logUpstreamFailure(method, loggedPath, "no response from the backend", { url: loggedUrl, cause });
+=======
+    logUpstreamFailure(method, path, "no response from the backend", { url, cause });
+>>>>>>> 66de401 (feat(frontend): let a user delete their own account)
     throw new UpstreamUnreachableError(
       withDeveloperHint(
         "Agora cannot reach its backend right now. This is usually temporary — " +
@@ -335,6 +364,10 @@ export async function proxyJson<T>(
   }
 
   const detail = readDetail(body);
+
+  if (isPasswordRefusal(path, response)) {
+    throw new PasswordRefusedError(detail ?? unexplainedFailure(response.status));
+  }
 
   if (response.status === 401 && !isUnauthenticatedRoute(path)) {
     // A 401 on any route that expects a credential means the session can no

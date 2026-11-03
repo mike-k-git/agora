@@ -81,6 +81,17 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Core refused the password itself, on a route that confirms one. Also a 401, but
+ * unlike a dead session it means the person is still signed in and can try again.
+ */
+export class PasswordRefusedError extends ApiError {
+  constructor(message: string) {
+    super(401, message);
+    this.name = "PasswordRefusedError";
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Database handle                                                     */
 /* ------------------------------------------------------------------ */
@@ -2240,6 +2251,25 @@ export function deleteUnit(scoped: ScopedViewer, unitId: string): void {
 
 export function claimInvite(identity: AuthIdentity, token: string): AuthIdentity {
   return claimInviteIn(identity, token);
+}
+
+/**
+ * Erases the account: it can no longer sign in, and its tenures end. Retained
+ * records stay. The refusal is Core's, and the same for a wrong password and a
+ * missing account, so it tells nobody which one it was.
+ */
+export function eraseAccount(identity: AuthIdentity, password: string): void {
+  const index = db.accounts.findIndex((a) => a.id === identity.userId);
+  if (index === -1 || db.accounts[index].password !== password) {
+    throw new PasswordRefusedError("Account erasure could not be authorized.");
+  }
+
+  db.accounts.splice(index, 1);
+  db.memberships = db.memberships.filter((m) => m.accountId !== identity.userId);
+  for (const unit of db.units) {
+    if (unit.ownerAccountId === identity.userId) unit.ownerAccountId = null;
+    if (unit.tenantAccountId === identity.userId) unit.tenantAccountId = null;
+  }
 }
 
 /* ------------------------------------------------------------------ */
