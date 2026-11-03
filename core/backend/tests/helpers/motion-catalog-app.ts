@@ -12,7 +12,7 @@ function unused<T extends object>(): T {
 export function buildMotionCatalogTestApp(
   auth: AuthService,
   repository: MotionCatalogRepository,
-  options: { registered?: boolean; documentationEnabled?: boolean; database?: DatabaseHealthClient } = {},
+  options: { registered?: boolean; documentationEnabled?: boolean; database?: DatabaseHealthClient; logger?: BuildAppOptions["logger"] } = {},
 ) {
   const app = buildApp({
     auth, database: options.database ?? { async ping() {} },
@@ -20,7 +20,7 @@ export function buildMotionCatalogTestApp(
     invitations: unused<BuildAppOptions["invitations"]>(),
     memberships: unused<BuildAppOptions["memberships"]>(),
     organizationRequests: unused<BuildAppOptions["organizationRequests"]>(),
-    documentationEnabled: options.documentationEnabled ?? false, logger: false,
+    documentationEnabled: options.documentationEnabled ?? false, logger: options.logger ?? false,
   });
   if (options.registered ?? true) {
     app.register(motionCatalogRoutes, { auth, motions: createMotionCatalogService({ repository }) });
