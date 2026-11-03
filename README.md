@@ -1,4 +1,4 @@
-*This project has been created as part of the 42 curriculum by [login-eduardo], [login-mikhail], [login-matthias], [login-oleksandr].*
+*This project has been created as part of the 42 curriculum by [login-eduardo], [login-mikhail], mmillhof, [login-oleksandr].*
 
 # Agora
 
@@ -405,7 +405,7 @@ agora/
 | --- | --- | --- | --- |
 | Eduardo | [login] | Product Owner, Infrastructure | product scope and priorities; infrastructure (Vault, ELK, nginx/WAF), mail service, end-to-end flow tests *(to confirm)* |
 | Mikhail | [login] | Technical Lead, VMS / Voting Engine | architecture; VMS (voting engine), smart contract and chain anchoring, production deployment *(to confirm)* |
-| Matthias | [login] | Core Backend, Auth, User Management | Core API: authentication, organisations, memberships, motions lifecycle, data model *(to confirm)* |
+| Matthias | mmillhof | Core Backend, Auth, User Management | Core API and data model; accounts, authentication and sessions; organisations, invitations and memberships; motion authoring/publication and lifecycle integration; erasure delivery, concurrency safeguards and provider/consumer contract tests |
 | Oleksandr | [login] | Frontend, Search, Proposals | Next.js application, its server-side API layer (BFF), screens and forms *(to confirm)* |
 
 ## Project management
@@ -435,7 +435,7 @@ agora/
 - **Two services, Core and VMS.** Core knows who people are (accounts, buildings, roles); the VMS knows how they voted. Keeping ballots in a separate service with its own database means a bug or leak in the identity side doesn't expose votes, and the VMS can be checked on its own. They talk over REST with signed tokens, one key pair per capability (user, service, erasure), so a leaked key can't be used for anything beyond its own capability.
 - **PostgreSQL.** The rules that matter most are enforced by the database itself, not only by the code: for example, the database refuses to delete a motion once it has left draft (append-only history, `RFC.md` I1). That needs transactions, constraints and triggers; PostgreSQL gives all three.
 - **Next.js.** One framework for the pages and for a server-side layer (BFF) that keeps the user's tokens out of the browser: the browser only holds an HttpOnly session cookie.
-- **Fastify + Prisma for Core.** [team: confirm reason; e.g. typed schemas per route and a typed data model shared with the tests].
+- **Fastify + Prisma for Core.** Fastify gives Core a small plugin-based HTTP layer with shared authentication, explicit request/response schemas and OpenAPI descriptions; its injected requests let the API tests exercise routing and error handling without a network listener. Prisma provides a typed client and a schema/migration workflow for the relational account and building model. It does not replace database concurrency controls: lifecycle locks, atomic transitions, constraints and immutable-history triggers use reviewed PostgreSQL SQL where needed. Tests check those rules against real PostgreSQL, not only mocked repositories.
 - **Python + FastAPI for the VMS.** [team: confirm reason; e.g. the cryptography and chain libraries (web3.py) and a typed API from Pydantic models].
 - **Avalanche Fuji.** A public test network: anyone can read the anchored result without our servers, at no cost. The chain stores only a fingerprint of each result, never votes or personal data.
 - **Vault, ModSecurity, ELK.** No secret in the repository or in Compose files; requests filtered before they reach the services; one place to search every service's logs, with a retention limit.
@@ -444,6 +444,7 @@ agora/
 
 [classic references: each member adds what they used; suggestions:]
 - Next.js, React, Fastify, Prisma, FastAPI, SQLAlchemy, PostgreSQL documentation
+- Core references: [Fastify validation and serialization](https://fastify.dev/docs/latest/Reference/Validation-and-Serialization/), [Prisma ORM documentation](https://www.prisma.io/docs/orm) (use the version matching Core’s pinned Prisma 7), and [PostgreSQL explicit locking](https://www.postgresql.org/docs/18/explicit-locking.html). Project-specific authority, lifecycle and retention rules are recorded in `RFC.md`, `CONTRACTS.md` and `DATA_RETENTION.md`.
 - Solidity and Avalanche documentation (Fuji test network)
 - HashiCorp Vault, ModSecurity / OWASP CRS, Elastic Stack documentation
 - [papers or articles on verifiable voting and Merkle trees the team used]
@@ -453,7 +454,7 @@ agora/
 [each member: which tasks, which parts. Draft for Eduardo:]
 - Eduardo: Claude (Claude Code) as an assistant for reading and reviewing pull requests, drafting test plans and controls, writing infrastructure scripts and documentation (Vault, ELK, CI), checking claims against the code.
 - Mikhail: […]
-- Matthias: […]
+- Matthias: Codex assisted with reading and reviewing code and PRs, developing Core services and integration wiring, drafting tests and negative controls, diagnosing failures, reconciling branches and preparing documentation. Changes were checked against the source, type checks, builds, API tests and real-database tests; relevant browser flows were also exercised. AI output and passing component tests are not treated as proof of deployed or production acceptance.
 - Oleksandr: […]
 
 ## Database schema
