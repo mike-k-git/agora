@@ -28,8 +28,9 @@ in `docs/INTEGRATION-STATUS.md` §1.
 A real login reaches the app: the account, its name and every building it may act
 in. Building administration works end to end.
 
-**What is missing is governance.** The motion routes are written and accepted, but
-not registered. The ballot routes are written too (#300) and also not registered.
+**What is missing is governance.** The motion routes are registered (#315), so drafts
+and publication work, but nothing opens a motion yet. The ballot routes are written
+(#300) and not registered.
 Results and receipts wait on B07 (#276).
 Proposals, bylaws and notifications have no endpoints, so they exist only in the
 demo store.
