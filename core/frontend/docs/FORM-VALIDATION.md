@@ -32,9 +32,11 @@ schema and through Core itself, and the answers agree except where this table sa
 Core's password check also refuses a lone surrogate, which the form does not copy. No
 keyboard produces one, and if a paste did, it would be refused by Core with a 400.
 
-## Forms whose Core route is written but not registered
+## Motion forms
 
-Their rules follow the accepted contract. They have not met a registered route (#132).
+Their rules follow the accepted contract. A draft, an edit and a publication ran through
+nginx and the WAF on a real Core on 2026-11-04, and a resident's write got Core's 403.
+Text with `<script>`, `onload=` or `../` is refused by the WAF, and the form explains it.
 
 | Form | Field | Frontend | Core's contract |
 |---|---|---|---|
