@@ -136,6 +136,12 @@ interface StoredRefreshSession extends CreateRefreshSessionInput {
 }
 
 class MemoryAuthRepository implements AuthRepository {
+  async updateNameParts(userId: string, patch: { firstName?: string; lastName?: string }): Promise<PublicUser | null> {
+    const user = this.users.get(userId);
+    if (!user || user.anonymizedAt !== null || user.email === null) return null;
+    Object.assign(user, patch);
+    return { id: user.id, email: user.email, firstName: user.firstName ?? null, lastName: user.lastName ?? null };
+  }
   readonly users = new Map<string, StoredUser>();
   readonly refreshSessions = new Map<string, StoredRefreshSession>();
   readonly memberships = new Map<string, StoredMembership>();
@@ -667,6 +673,8 @@ test("login creates a fixed refresh family and returns the exact no-store token 
     assert.deepEqual(meResponse.json(), {
       ...registeredUser,
       name: null,
+      firstName: null,
+      lastName: null,
       organizations: [],
     });
   });
@@ -892,6 +900,8 @@ test("logout is idempotent, family-scoped, and leaves issued access tokens valid
     assert.deepEqual(existingAccessToken.json(), {
       ...user,
       name: null,
+      firstName: null,
+      lastName: null,
       organizations: [],
     });
     assert.equal(unknownLogout.statusCode, 204);
@@ -1356,6 +1366,8 @@ test("GET /auth/me merges memberships and admin rights across organizations", as
     assert.deepEqual(response.json(), {
       id: userId,
       name: "Ada Lovelace",
+      firstName: "Ada",
+      lastName: "Lovelace",
       email: "owner.admin@example.com",
       organizations: [
         {
@@ -1447,6 +1459,8 @@ test("GET /auth/me excludes ended memberships and keeps active ones until their 
     assert.deepEqual(await membershipsFor(accessToken), {
       id: userId,
       name: null,
+      firstName: null,
+      lastName: null,
       email: "timed@example.com",
       organizations: [
         {
@@ -1479,6 +1493,8 @@ test("GET /auth/me excludes ended memberships and keeps active ones until their 
     assert.deepEqual(await membershipsFor(laterAccessToken), {
       id: userId,
       name: null,
+      firstName: null,
+      lastName: null,
       email: "timed@example.com",
       organizations: [],
     });
@@ -1645,6 +1661,8 @@ test("GET /auth/me returns every active membership grouped by organization", asy
     assert.deepEqual(response.json(), {
       id: userId,
       name: null,
+      firstName: null,
+      lastName: null,
       email: "multiunit@example.com",
       organizations: [
         {
@@ -1773,6 +1791,8 @@ test("OpenAPI documents public session routes and bearer protection for me", asy
         assert.fail("Expected an OpenAPI 3 document");
       }
 
+      assert.deepEqual(schema.paths?.["/auth/me"]?.patch?.security, [{ CoreAccessToken: [] }]);
+      for (const code of ["200", "400", "401", "503"]) assert.ok(schema.paths?.["/auth/me"]?.patch?.responses?.[code]);
       assert.ok(schema.paths?.["/auth/register"]?.post);
       assert.ok(schema.paths?.["/auth/login"]?.post);
       assert.ok(schema.paths?.["/auth/refresh"]?.post);
@@ -1903,4 +1923,61 @@ test("OpenAPI documents public session routes and bearer protection for me", asy
     },
     { documentationEnabled: true },
   );
+});
+
+
+test("PATCH /auth/me trims supplied parts, preserves omitted parts and returns compatible GET projection", async () => {
+  await withTestApp(async ({ app, accessTokens, repository }) => {
+    const user = await repository.createPasswordUser("profile@example.test", "unchanged-hash");
+    const headers = { authorization: `Bearer ${await accessTokens.issue(user.id)}` };
+    for (const [payload, expected] of [
+      [{ firstName: "  Ada  " }, { firstName: "Ada", lastName: null, name: "Ada" }],
+      [{ lastName: "  Lovelace " }, { firstName: "Ada", lastName: "Lovelace", name: "Ada Lovelace" }],
+      [{ firstName: "😀".repeat(255), lastName: "😀".repeat(255) }, { firstName: "😀".repeat(255), lastName: "😀".repeat(255), name: "😀".repeat(255) + " " + "😀".repeat(255) }],
+    ] as const) {
+      const response = await app.inject({ method: "PATCH", url: "/auth/me", headers, payload });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.headers["cache-control"], "no-store");
+      assert.deepEqual(response.json(), { id: user.id, email: user.email, organizations: [], ...expected });
+      const get = await app.inject({ method: "GET", url: "/auth/me", headers });
+      assert.deepEqual(get.json(), response.json());
+      assert.equal(get.headers["cache-control"], "no-store");
+      assert.equal(repository.users.get(user.id)?.passwordHash, "unchanged-hash");
+    }
+  });
+});
+
+test("PATCH /auth/me rejects empty, unknown, non-string and invalid Unicode names without echoing personal data", async () => {
+  await withTestApp(async ({ app, accessTokens, repository }) => {
+    const user = await repository.createPasswordUser("profile@example.test", "hash");
+    const headers = { authorization: `Bearer ${await accessTokens.issue(user.id)}` };
+    for (const payload of [{}, { firstName: null }, { firstName: 42 }, { firstName: "" }, { lastName: " \t " }, { firstName: "😀".repeat(256) }, { lastName: "SYNTHETIC-PRIVATE\0" }, { firstName: "\ud800" }, { firstName: "valid", userId: randomUUID() }, { email: "SYNTHETIC-PRIVATE@example.test" }]) {
+      const response = await app.inject({ method: "PATCH", url: "/auth/me", headers, payload });
+      assert.equal(response.statusCode, 400, response.body);
+      assert.equal(response.headers["cache-control"], "no-store");
+      assert.ok(!response.body.includes("SYNTHETIC-PRIVATE"));
+      assert.equal(repository.users.get(user.id)?.firstName, null);
+      assert.equal(repository.users.get(user.id)?.lastName, null);
+    }
+  });
+});
+
+test("PATCH /auth/me requires an active authenticated actor and never edits another user", async () => {
+  await withTestApp(async ({ app, accessTokens, repository }) => {
+    const user = await repository.createPasswordUser("profile@example.test", "hash");
+    const other = await repository.createPasswordUser("other@example.test", "hash");
+    const headers = { authorization: `Bearer ${await accessTokens.issue(user.id)}` };
+    for (const authHeaders of [{}, { authorization: "Bearer invalid" }]) {
+      const response = await app.inject({ method: "PATCH", url: "/auth/me", headers: authHeaders, payload: { firstName: "Ada" } });
+      assert.equal(response.statusCode, 401);
+      assert.equal(response.headers["cache-control"], "no-store");
+    }
+    const success = await app.inject({ method: "PATCH", url: "/auth/me", headers, payload: { firstName: "Ada" } });
+    assert.equal(success.statusCode, 200);
+    assert.equal(repository.users.get(other.id)?.firstName, null);
+    repository.users.get(user.id)!.anonymizedAt = new Date();
+    const erased = await app.inject({ method: "PATCH", url: "/auth/me", headers, payload: { firstName: "Restored" } });
+    assert.equal(erased.statusCode, 401);
+    assert.equal(repository.users.get(user.id)?.firstName, "Ada");
+  });
 });

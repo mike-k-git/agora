@@ -474,6 +474,7 @@ test("login persists only the refresh digest before issuing the access token", a
   const events: string[] = [];
   let persisted: CreateRefreshSessionInput | undefined;
   const repository: AuthRepository = {
+    async updateNameParts() { throw new Error("Not used by this test"); },
     async eraseAccount() {
       throw new Error("Not used by this test");
     },
@@ -567,6 +568,7 @@ test("login persists only the refresh digest before issuing the access token", a
 test("login fails generically when the account is invalidated before session creation", async () => {
   let accessIssueCount = 0;
   const repository: AuthRepository = {
+    async updateNameParts() { throw new Error("Not used by this test"); },
     async eraseAccount() {
       throw new Error("Not used by this test");
     },
@@ -641,6 +643,7 @@ test("login performs one real or dummy password verification", async () => {
   let dummyVerificationCount = 0;
   let passwordVerificationCount = 0;
   const repository: AuthRepository = {
+    async updateNameParts() { throw new Error("Not used by this test"); },
     async eraseAccount() {
       throw new Error("Not used by this test");
     },

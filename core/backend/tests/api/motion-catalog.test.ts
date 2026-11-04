@@ -74,11 +74,12 @@ async function withApp(callback: (context: {
   const accessTokens = createAccessTokenService(randomBytes(32));
   const unused = async (): Promise<never> => { throw new Error("Unexpected auth operation in motion catalog test"); };
   const auth: AuthService = {
+    async updateCurrentUser() { throw new Error("Not used by this test"); },
     register: unused, login: unused, refresh: unused, logout: unused, eraseAccount: unused,
     verifyAccessToken: accessTokens.verify,
     async getCurrentUser(id) {
       return knownUsers.has(id)
-        ? { id, name: null, email: "catalog@example.test", organizations: [] } : null;
+        ? { id, name: null, firstName: null, lastName: null, email: "catalog@example.test", organizations: [] } : null;
     },
   };
   const app = buildMotionCatalogTestApp(auth, repository, options);
