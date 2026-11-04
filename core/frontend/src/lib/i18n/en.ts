@@ -112,7 +112,7 @@ export const en = {
     signIn: "Sign in",
     createAccount: "Create an account",
     promise: {
-      one: { title: "No rule without a vote", body: "Every clause in the bylaws links back to the motion that created it." },
+      one: { title: "No rule without a vote", body: "Every decision your building makes goes through a motion its members can read." },
       two: { title: "No vote disappears", body: "Ballots are append-only and every sealed result stays auditable." },
       three: { title: "Everyone sees the same record", body: "Residents and administrators read from one shared history." },
     },
