@@ -654,6 +654,7 @@ export const en = {
     emailReadOnly: "Managed by your sign-in provider and cannot be changed here.",
     saved: "Profile updated.",
     accessTitle: "Your access",
+    requestBuildingTitle: "Your own building",
     accessAdmin: "Administrator",
     accessNoUnit: "No unit held here",
     accessEmpty: "You do not belong to a building yet.",
