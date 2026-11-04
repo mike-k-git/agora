@@ -53,6 +53,7 @@ import { selectScope } from "@/lib/auth/identity";
 import { byBuildingThen, compareRecordNumber } from "@/lib/api/ordering";
 import { can, denialMessage, roleOf, type Capability } from "@/lib/auth/permissions";
 import type { ScopedViewer, Viewer } from "@/lib/auth/viewer";
+import type { BallotCastBody, CoreBallotAnswer } from "@/lib/schemas/ballot";
 import * as seed from "@/lib/mock/seed";
 import { fill, t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
@@ -708,6 +709,23 @@ function recomputeTally(motion: seed.MotionRecord): seed.DecisionRecord {
   };
 }
 
+function requireBallotUnit(viewer: Viewer, motionId: string, unitId: string): void {
+  requireCan(viewer, "motion:vote");
+  const motion = findMotion(motionId);
+  if (!motion || motion.organizationId !== viewer.orgId) {
+    throw new ApiError(404, "Motion not found.");
+  }
+  if (motion.status !== "OPEN") throw new ApiError(409, "Voting is not open for this motion.");
+
+  const eligible = ballotUnitsFor(viewer, motion);
+  if (eligible.length === 0) {
+    throw new ApiError(403, "Your unit is not eligible to vote on this motion.");
+  }
+  if (!eligible.some((unit) => unit.id === unitId)) {
+    throw new ApiError(403, "That unit does not hold a ballot in this motion.");
+  }
+}
+
 /**
  * Casts one ballot, for one unit.
  *
@@ -727,20 +745,7 @@ function castVoteIn(
   choice: VoteChoice,
   unitId: string,
 ): MotionDetail {
-  requireCan(viewer, "motion:vote");
-  const motion = findMotion(motionId);
-  if (!motion || motion.organizationId !== viewer.orgId) {
-    throw new ApiError(404, "Motion not found.");
-  }
-  if (motion.status !== "OPEN") throw new ApiError(409, "Voting is not open for this motion.");
-
-  const eligible = ballotUnitsFor(viewer, motion);
-  if (eligible.length === 0) {
-    throw new ApiError(403, "Your unit is not eligible to vote on this motion.");
-  }
-  if (!eligible.some((unit) => unit.id === unitId)) {
-    throw new ApiError(403, "That unit does not hold a ballot in this motion.");
-  }
+  requireBallotUnit(viewer, motionId, unitId);
 
   // Append-only: changing a vote inserts a new row rather than updating.
   db.ballots.push({
@@ -1896,6 +1901,57 @@ export function castVote(
     choice,
     unitId,
   );
+}
+
+/**
+ * The demo's ballot routes, answering with Core's statuses and bodies so the BFF reads
+ * them through the same checks. The receipt's values are random: the demo has no chain.
+ */
+function coreBallotAnswer(run: () => CoreBallotAnswer): CoreBallotAnswer {
+  try {
+    return run();
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    if (error.status === 409) {
+      return { status: 409, body: { outcome: "rejected", errorCode: "motion_not_open" } };
+    }
+    return { status: 403, body: { outcome: "refused", errorCode: "access_refused" } };
+  }
+}
+
+export function castCoreBallot(
+  scoped: ScopedViewer,
+  motionId: string,
+  { unitId, choice }: BallotCastBody,
+): CoreBallotAnswer {
+  return coreBallotAnswer(() => {
+    castVote(scoped, motionId, choice === "yes" ? "YES" : "NO", unitId);
+    const random = () => crypto.randomUUID().replaceAll("-", "");
+    return {
+      status: 201,
+      body: {
+        motion_id: motionId,
+        unit_id: unitId,
+        choice,
+        salt: random(),
+        leaf_hash: `${random()}${random()}`,
+      },
+    };
+  });
+}
+
+export function withdrawCoreBallot(
+  scoped: ScopedViewer,
+  motionId: string,
+  unitId: string,
+): CoreBallotAnswer {
+  return coreBallotAnswer(() => {
+    requireBallotUnit(viewerIn(scoped, motionOrg(motionId), MOTION_NOT_FOUND), motionId, unitId);
+    db.ballots = db.ballots.filter(
+      (ballot) => ballot.motionId !== motionId || ballot.unitId !== unitId,
+    );
+    return { status: 204, body: null };
+  });
 }
 
 export function cancelMotion(

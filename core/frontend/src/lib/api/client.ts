@@ -1,4 +1,5 @@
 import { t } from "@/lib/i18n";
+import type { BallotCastBody } from "@/lib/schemas/ballot";
 import type { OrganizationDeletionResult } from "@/lib/schemas/organization-settings";
 import type {
   CoreMotionCreateBody,
@@ -26,7 +27,6 @@ import type {
   SearchResult,
   UnitDetail,
   UnitSummary,
-  VoteChoice,
 } from "@/lib/api/types";
 
 /** How the browser hands the BFF a list cursor. See `getMotionPage`. */
@@ -182,8 +182,10 @@ export const api = {
     }),
   publishMotion: (motionId: string) =>
     post<MotionView>(`/api/motions/${motionId}/publish`, {}),
-  vote: (motionId: string, choice: VoteChoice, unitId: string) =>
-    post<MotionDetail>(`/api/motions/${motionId}/vote`, { choice, unitId }),
+  castBallot: (motionId: string, body: BallotCastBody) =>
+    post<unknown>(`/api/motions/${encodeURIComponent(motionId)}/ballots`, body),
+  withdrawBallot: (motionId: string, unitId: string) =>
+    post<unknown>(`/api/motions/${encodeURIComponent(motionId)}/ballots/withdrawal`, { unitId }),
   cancelMotion: (motionId: string, reason: string) =>
     post<MotionDetail>(`/api/motions/${motionId}/cancel`, { reason }),
   sealMotion: (motionId: string) => post<MotionDetail>(`/api/motions/${motionId}/seal`, {}),
