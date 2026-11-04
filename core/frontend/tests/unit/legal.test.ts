@@ -24,6 +24,15 @@ describe("legal documents", () => {
   });
 });
 
+describe("what the Privacy Policy says", () => {
+  test("the delete button is active, and /verify's outside server is named", async () => {
+    const privacy = await readLegalDocument("privacy-policy");
+    assert.match(privacy, /delete your account at any time from your settings/);
+    assert.doesNotMatch(privacy, /button in your settings is \(not active yet\)/);
+    assert.match(privacy, /public Avalanche server/);
+  });
+});
+
 describe("sign-up acceptance", () => {
   test("accepts a ticked box", () => {
     assert.equal(registerSchema.safeParse(ticked).success, true);

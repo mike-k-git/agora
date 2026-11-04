@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Version: 2026-10-20
+Version: 2026-11-04
 
 Agora is a student project of 42 Berlin: a prototype for running votes in residential buildings. This version covers the prototype as it runs for the team and for the 42 evaluation, with test accounts and test data. It will be rewritten before the service opens to the public.
 
@@ -49,7 +49,7 @@ Voting is not active yet; this is how it will work.
 
 ## Deleting your account
 
-You can delete your account at any time, after confirming your password; the button in your settings is (not active yet). We then remove your email address, name, password, second-factor secret, sessions and admin rights at once, end your memberships, and delete the invitations you used. An invitation you never used keeps your email address (see the table above). We also ask the vote engine to remove its own link to your account; that step is not active yet, and once it is, it runs when the vote engine is reachable, so it can take a while.
+You can delete your account at any time from your settings, after confirming your password. We then remove your email address, name, password, second-factor secret, sessions and admin rights at once, end your memberships, and delete the invitations you used. An invitation you never used keeps your email address (see the table above). We also ask the vote engine to remove its own link to your account; that step is not active yet, and once it is, it runs when the vote engine is reachable, so it can take a while.
 
 What stays: an internal account number, the dates of your memberships, and your unit's votes, because they belong to the unit and to the building's record. These no longer name you, but together with your building and unit they may still identify you, so they remain personal data. A record that your account was deleted is also kept, so that a delayed or restored copy of the data can't bring your identity back. Deleting your account doesn't remove what was already written to technical logs.
 
@@ -67,7 +67,7 @@ We use one cookie, `session`, which keeps you signed in. It can't be read by the
 
 ## Who else sees your data
 
-Nobody outside the team, apart from the public fingerprints on the blockchain described above. Fonts are served by Agora itself; the page loads nothing from other sites.
+Nobody outside the team, apart from the public fingerprints on the blockchain described above, and one case you start yourself: when you check a receipt at `/verify` on the test network, your browser asks a public Avalanche server for the transaction, which shows that server your IP address and the transaction you are checking. The receipt file itself stays in your browser. Otherwise, fonts are served by Agora itself and the pages load nothing from other sites.
 
 ## Age
 
