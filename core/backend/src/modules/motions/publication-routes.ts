@@ -5,7 +5,8 @@ import type { AuthService } from "../auth/service";
 import { motionMetadataSchema, serializeMotionMetadata } from "./catalog-metadata";
 import type { MotionPublicationService } from "./publication-service";
 
-// Explicit test composition only; buildApp/index.ts do not import/register this.
+// Accepted #169 publication boundary, registered through the app-owned service.
+// Publication stores notices; it starts no roster/OPEN/SEAL worker.
 export const motionPublicationRoutes: FastifyPluginAsyncZod<{ auth: AuthService; publication: MotionPublicationService }> = async (app, { auth, publication }) => {
   const detail = z.object({ detail: z.string() }).strict();
   app.addHook("onRequest", async (_request, reply) => { reply.header("cache-control", "no-store"); });

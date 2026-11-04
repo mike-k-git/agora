@@ -27,6 +27,10 @@ import { organizationRequestsRoutes } from "./modules/organization-requests/rout
 import type { OrganizationRequestsService } from "./modules/organization-requests/service";
 import { organizationsRoutes } from "./modules/organizations/routes";
 import type { OrganizationsService } from "./modules/organizations/service";
+import { motionCatalogRoutes } from "./modules/motions/catalog-routes";
+import type { MotionCatalogService } from "./modules/motions/catalog-service";
+import { motionPublicationRoutes } from "./modules/motions/publication-routes";
+import type { MotionPublicationService } from "./modules/motions/publication-service";
 import { registerOpenApi } from "./openapi";
 
 export interface BuildAppOptions {
@@ -36,6 +40,9 @@ export interface BuildAppOptions {
   invitations: InvitationsService;
   memberships: MembershipsService;
   organizationRequests: OrganizationRequestsService;
+  // Supplied by the application owner; isolated callers may omit either service.
+  motionCatalog?: MotionCatalogService;
+  motionPublication?: MotionPublicationService;
   documentationEnabled?: boolean;
   logger?: FastifyServerOptions["logger"];
 }
@@ -150,6 +157,13 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     auth: options.auth,
     organizationRequests: options.organizationRequests,
   });
+
+  if (options.motionCatalog) {
+    app.register(motionCatalogRoutes, { auth: options.auth, motions: options.motionCatalog });
+  }
+  if (options.motionPublication) {
+    app.register(motionPublicationRoutes, { auth: options.auth, publication: options.motionPublication });
+  }
 
   app.setNotFoundHandler(async () => {
     throw new ApplicationError({

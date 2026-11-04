@@ -28,8 +28,8 @@ const patchBody = z.object({
 
 interface MotionCatalogRouteOptions { auth: AuthService; motions: MotionCatalogService }
 
-// Candidate #157 interface, composed only by explicit acceptance-test callers.
-// Neither buildApp nor index.ts registers it until owner review accepts the DTOs.
+// Accepted #157/#159 metadata interface; registered by buildApp when the
+// application supplies its catalog service. Ballot/result routes are separate.
 export const motionCatalogRoutes: FastifyPluginAsyncZod<MotionCatalogRouteOptions> = async (app, { auth, motions }) => {
   const authenticate = createAuthenticate(auth);
   app.addHook("onRequest", async (_request, reply) => { reply.header("cache-control", "no-store"); });

@@ -104,7 +104,7 @@ test("motion POST/PATCH reject embedded NUL before repository access, without ec
   });
 });
 
-test("candidate motion routes are absent from normal application composition and its OpenAPI", async () => {
+test("application callers without motion services omit motion routes and their OpenAPI", async () => {
   await withApp(async ({ app, calls, headers }) => {
     const response = await app.inject({ method: "GET", url: `/motions?organizationId=${organizationId}`, headers: await headers() });
     assert.equal(response.statusCode, 404);
