@@ -16,7 +16,7 @@ import { RelativeTime } from "@/components/relative-time";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { useCan } from "@/context/auth-context";
+import { useAuth, useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { MotionDetail } from "@/lib/api/types";
 import { formatDateTime, isPast } from "@/lib/format";
@@ -48,20 +48,24 @@ function ChoiceMeaning({ motion }: { motion: MotionDetail }) {
 }
 
 /**
- * Ballots, results and bylaw changes, which Core does not serve yet. In the demo
- * they come from the store. Against Core the route answers 501, and a motion past
- * its draft says plainly that this part is not available, not that nobody voted.
+ * Results and bylaw changes, which Core does not serve yet. In the demo they come from
+ * the store. Against Core a motion past its draft says plainly that this part is not
+ * available, not that nobody voted.
  */
 function MotionShowroom({ motion }: { motion: MotionView }) {
   const canAdminister = useCan("motion:cancel");
+  const { demoData } = useAuth();
 
+  // Asked of the demo store only: against Core the route always answers 501, which
+  // would put an error in the console of every motion just to learn that.
   const { data, isError } = useQuery({
     queryKey: queryKeys.motionShowroom(motion.id),
     queryFn: () => api.getMotionShowroom(motion.id),
     retry: false,
+    enabled: demoData,
   });
 
-  if (isError) {
+  if (isError || !demoData) {
     // An open motion has its ballot on the page, and that says for itself what works.
     return motion.status === "DRAFT" || motion.status === "OPEN" ? null : (
       <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
