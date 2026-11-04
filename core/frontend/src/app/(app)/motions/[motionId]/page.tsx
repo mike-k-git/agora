@@ -134,6 +134,10 @@ export default function MotionDetailPage({
         {t.motions.title}
       </Button>
 
+      {/* The motion's title is the heading once it has loaded. Until then, or when it
+          cannot load, the page still needs one for a screen reader to land on. */}
+      {data ? null : <h1 className="sr-only">{t.motions.title}</h1>}
+
       {isPending ? <LoadingState className="mt-4" rows={3} /> : null}
       {isError ? (
         <ErrorState className="mt-4" error={error} onRetry={() => refetch()} />
