@@ -6,6 +6,7 @@ import type { CoreOrganizationAccess } from "@/lib/auth/core-client";
 import {
   coreClaimInvite,
   coreCreateOrganizationRequest,
+  coreEraseAccount,
   coreListOwnOrganizationRequests,
   coreLogin,
   coreMe,
@@ -19,6 +20,7 @@ import {
   authenticate,
   claimInvite,
   createOrganizationRequest,
+  eraseAccount,
   listOwnOrganizationRequests,
   refreshAccess,
   switchOrganization,
@@ -84,6 +86,9 @@ export type AuthProvider = {
   listOrganizationRequests(identity: AuthIdentity): Promise<unknown | null>;
 
   withdrawOrganizationRequest(identity: AuthIdentity, requestId: string): Promise<void>;
+
+  /** Erases the account after checking its current password. */
+  eraseAccount(identity: AuthIdentity, password: string): Promise<void>;
 
   /**
    * Re-resolves the identity against a different building. Must reject
@@ -172,6 +177,10 @@ const mockAuthProvider: AuthProvider = {
 
   async withdrawOrganizationRequest(identity, requestId) {
     withdrawOrganizationRequest(identity, requestId);
+  },
+
+  async eraseAccount(identity, password) {
+    eraseAccount(identity, password);
   },
 
   async setActiveOrganization(identity, orgId) {
@@ -312,6 +321,10 @@ const coreAuthProvider: AuthProvider = {
 
   async withdrawOrganizationRequest(_identity, requestId) {
     await coreWithdrawOrganizationRequest(await accessToken(), requestId);
+  },
+
+  async eraseAccount(_identity, password) {
+    await coreEraseAccount(await accessToken(), password);
   },
 
   async claimInvite(identity, token) {

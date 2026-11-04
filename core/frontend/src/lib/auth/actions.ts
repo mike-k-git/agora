@@ -3,6 +3,7 @@
 import type { AuthIdentity, Panel } from "@/lib/api/types";
 import { ApiError } from "@/lib/mock/store";
 import { coreLogout } from "@/lib/auth/core-client";
+import { describeErasureFailure } from "@/lib/auth/account-erasure";
 import { authProvider } from "@/lib/auth/provider";
 import {
   claimInviteSchema,
@@ -19,6 +20,10 @@ import {
   issueSession,
   peekRefreshToken,
 } from "@/lib/auth/session";
+import {
+  accountErasureFormSchema,
+  type AccountErasureFormValues,
+} from "@/lib/schemas/account-erasure";
 import {
   coreOrganizationRequestSchema,
   coreOwnOrganizationRequestsSchema,
@@ -119,6 +124,32 @@ export async function logout(): Promise<ActionResult> {
     } catch {
       // Logged upstream already. Signing out locally still has to happen.
     }
+  }
+
+  await clearSessionCookie();
+  return { ok: true };
+}
+
+/**
+ * Erases the signed-in account, then ends the session here. Core has already
+ * revoked the credentials, so there is nothing to sign out of upstream.
+ *
+ * A Server Action, not a Route Handler: the WAF leaves the password out of its
+ * inspection and audit log only on a Server Action body. Nothing logs it here.
+ */
+export async function eraseAccount(input: AccountErasureFormValues): Promise<ActionResult> {
+  const parsed = accountErasureFormSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: "Enter your current password." };
+
+  const session = await getSession();
+  if (!session) return { ok: false, message: "Your session has expired." };
+
+  try {
+    await authProvider.eraseAccount(session, parsed.data.password);
+  } catch (error) {
+    const message = describeErasureFailure(error);
+    if (message !== null) return { ok: false, message };
+    throw error;
   }
 
   await clearSessionCookie();
