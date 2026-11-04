@@ -185,7 +185,7 @@ export const api = {
   castBallot: (motionId: string, body: BallotCastBody) =>
     post<unknown>(`/api/motions/${encodeURIComponent(motionId)}/ballots`, body),
   withdrawBallot: (motionId: string, unitId: string) =>
-    post<void>(`/api/motions/${encodeURIComponent(motionId)}/ballots/withdrawal`, { unitId }),
+    post<unknown>(`/api/motions/${encodeURIComponent(motionId)}/ballots/withdrawal`, { unitId }),
   cancelMotion: (motionId: string, reason: string) =>
     post<MotionDetail>(`/api/motions/${motionId}/cancel`, { reason }),
   sealMotion: (motionId: string) => post<MotionDetail>(`/api/motions/${motionId}/seal`, {}),

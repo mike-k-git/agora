@@ -51,6 +51,16 @@ export async function castConfirmedBallot(
   return answer.data;
 }
 
+/**
+ * Withdraws a ballot. Only the BFF's empty 204 confirms it: `request` answers anything
+ * else with its body, so any body at all means the answer was not the acknowledgement,
+ * and it throws with a success status, which counts as an unknown outcome.
+ */
+export async function withdrawConfirmedBallot(motionId: string, unitId: string): Promise<void> {
+  const answer = await api.withdrawBallot(motionId, unitId);
+  if (answer !== undefined) throw new ApiClientError(200, t.errors.unreadableResponse);
+}
+
 const FAILURE_BY_STATUS: Record<number, BallotFailure> = {
   400: "invalid",
   401: "signIn",

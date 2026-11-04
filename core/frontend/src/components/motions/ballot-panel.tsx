@@ -10,9 +10,9 @@ import {
   ballotUnitsIn,
   castConfirmedBallot,
   describeBallotFailure,
+  withdrawConfirmedBallot,
   type BallotFailureView,
 } from "@/lib/api/ballot-client";
-import { api } from "@/lib/api/client";
 import { invalidateAfterMotionWrite } from "@/lib/api/motion-cache";
 import { formatDuration } from "@/lib/format";
 import { fill, t } from "@/lib/i18n";
@@ -39,7 +39,7 @@ type Outcome =
 
 async function deliver(motionId: string, intent: Intent): Promise<Outcome> {
   if (intent.operation === "withdraw") {
-    await api.withdrawBallot(motionId, intent.unitId);
+    await withdrawConfirmedBallot(motionId, intent.unitId);
     return { operation: "withdraw" };
   }
   const { leafHash } = await castConfirmedBallot(motionId, intent.unitId, intent.choice);

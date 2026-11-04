@@ -5,6 +5,7 @@ import {
   ballotUnitsIn,
   castConfirmedBallot,
   describeBallotFailure,
+  withdrawConfirmedBallot,
 } from "@/lib/api/ballot-client";
 import { ApiClientError } from "@/lib/api/client";
 import type { OrgMembership } from "@/lib/api/types";
@@ -123,6 +124,47 @@ describe("a cast from the browser", () => {
       assert.equal(result.status, 200);
       assert.equal(describeBallotFailure(result, "cast").failure, "unknown");
       assert.equal(calls(), 1);
+    }
+  });
+});
+
+describe("a withdrawal from the browser", () => {
+  test("only the BFF's 204 confirms it", async () => {
+    const previous = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(null, { status: 204 })) as typeof fetch;
+    try {
+      assert.equal(await withdrawConfirmedBallot(MOTION, UNIT), undefined);
+    } finally {
+      globalThis.fetch = previous;
+    }
+  });
+
+  test("any other success is an unknown outcome, and is not sent again", async () => {
+    const replies: [string, () => Response][] = [
+      ["200 JSON", () => Response.json({ detail: "maintenance" }, { status: 200 })],
+      ["201 JSON", () => Response.json({}, { status: 201 })],
+      ["202 JSON", () => Response.json({}, { status: 202 })],
+      ["200 null", () => Response.json(null, { status: 200 })],
+      ["200 HTML", () => new Response("<html>", { status: 200 })],
+      ["200 empty", () => new Response(null, { status: 200 })],
+    ];
+    for (const [name, answer] of replies) {
+      let calls = 0;
+      const previous = globalThis.fetch;
+      globalThis.fetch = (async () => {
+        calls += 1;
+        return answer();
+      }) as typeof fetch;
+      const error = await withdrawConfirmedBallot(MOTION, UNIT)
+        .catch((caught: unknown) => caught)
+        .finally(() => {
+          globalThis.fetch = previous;
+        });
+      assert.ok(error instanceof ApiClientError, name);
+      const view = describeBallotFailure(error, "withdraw");
+      assert.equal(view.failure, "unknown", name);
+      assert.equal(view.message, t.ballots.failure.unknownWithdraw, name);
+      assert.equal(calls, 1, name);
     }
   });
 });
