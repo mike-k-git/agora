@@ -103,7 +103,7 @@ NonceLockDep = Annotated[asyncio.Lock, Depends(get_nonce_lock)]
 
 def get_chain(
     w3: W3Dep, contract: ContractDep, nonce_lock: NonceLockDep
-) -> chain.Chain:
+) -> chain.Web3Chain:
     return chain.Web3Chain(
         w3,
         contract,

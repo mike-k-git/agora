@@ -12,11 +12,8 @@ from httpx import AsyncClient, Response
 from sqlalchemy import column, func, select, table, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncWeb3
-from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
-from web3.types import TxReceipt
 
-from app import chain as real_chain
 from app.deps import CHALLENGE_INVALID_TOKEN
 from app.merkle import DECIMAL_QUANT
 from app.models import (
@@ -37,8 +34,9 @@ from tests.auth_helpers import (
     service_token,
     user_token,
 )
-from tests.conftest import MakeTombstone, commit_stub
+from tests.conftest import MakeTombstone
 from tests.contract.loader import load_token, sign
+from tests.fault_chain import Faults
 from tests.payloads import MotionPayload, RosterEntryPayload, open_motion_payload
 
 _ERASURE_TEMPLATE = load_token("erasure")
@@ -1686,42 +1684,20 @@ async def test_open_waits_for_the_tombstone_lock_without_the_motion_row(
 
 @pytest.mark.usefixtures("chain")
 async def test_erasure_during_anchoring_returns_204(
-    monkeypatch: pytest.MonkeyPatch,
     put_erasure: PutErasure,
     client: AsyncClient,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
+    faults: Faults,
 ):
     subject, subject_unit, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    real_commit: real_chain.Commit = real_chain.commit
 
-    @commit_stub
-    async def erase_during_anchoring(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> TxReceipt:
+    async def erase(_motion_id: uuid.UUID) -> None:
         r = await asyncio.wait_for(
             put_erasure(subject_id=subject, event_id=uuid.uuid4()), 2
         )
         assert r.status_code == status.HTTP_204_NO_CONTENT
-        return await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            private_key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
 
-    monkeypatch.setattr(real_chain, "commit", erase_during_anchoring)
+    faults.before(erase)
 
     payload = open_motion_payload(
         motion,

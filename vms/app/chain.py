@@ -19,8 +19,8 @@ This module classifies a failure and never retries it. `commit` raises
 `InsufficientFundsError` when the node reports insufficient funds. `commit`
 raises `AnchorRevertedError` on a status-0 receipt. `commit` raises
 `WrongChainError` when a broadcast fails on a node of another chain.
-The caller picks the status code. This module stores no attempt count,
-no backoff and no nonce.
+lifecycle.anchor_and_record picks the status code. This module stores no
+attempt count, no backoff and no nonce.
 """
 
 import asyncio
@@ -253,22 +253,6 @@ async def verify(
         )
 
 
-class Commit(Protocol):
-    async def __call__(
-        self,
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        /,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> TxReceipt: ...
-
-
 async def commit(
     w3: AsyncWeb3[AsyncHTTPProvider],
     contract: AsyncContract,
@@ -402,8 +386,3 @@ async def first_block_with(
         else:
             low = mid + 1
     return low
-
-
-# Fails when Commit and commit drift apart.
-# A stub in tests/ replaces one with the other.
-_: Commit = commit

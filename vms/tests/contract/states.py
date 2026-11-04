@@ -20,7 +20,6 @@ from sqlalchemy import CursorResult, Delete, Update, delete, insert, select, upd
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
-from web3.types import TxReceipt
 
 from app import chain as real_chain
 from app.config import settings
@@ -37,9 +36,10 @@ from app.models import (
 )
 from app.schemas import CastChoice, RosterRow
 from tests.auth_helpers import bearer, user_token
-from tests.conftest import DeadContract, MakeMotion, MakeTombstone, commit_stub
+from tests.conftest import DeadContract, MakeMotion, MakeTombstone
 from tests.contract.loader import auth_headers
 from tests.contract.models import Auth
+from tests.fault_chain import Faults
 
 
 @dataclass(frozen=True)
@@ -56,6 +56,7 @@ class Ctx:
     open_body: Mapping[str, JsonValue]
     request_path: str
     make_tombstone: MakeTombstone
+    faults: Faults
 
 
 @asynccontextmanager
@@ -178,47 +179,15 @@ async def another_root_on_chain(ctx: Ctx) -> AsyncGenerator[None]:
 
 @asynccontextmanager
 async def proof_row_with_another_root(ctx: Ctx) -> AsyncGenerator[None]:
-    real_commit: real_chain.Commit = real_chain.commit
-
-    @commit_stub
-    async def anchor_then_lose_the_race(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        nonce_lock: asyncio.Lock,
-    ) -> TxReceipt:
-        receipt = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            private_key,
-            chain_id,
-            nonce_lock=nonce_lock,
+    ctx.faults.lost_race(
+        lambda tx, _value: RosterCommitment(
+            motion_id=ctx.motion_id,
+            merkle_root=(b"\x00" * 32).hex(),
+            signature="",
+            anchored_tx=tx,
+            preimage_version=1,
         )
-        ctx.db_session.add(
-            RosterCommitment(
-                motion_id=motion_id,
-                merkle_root=(b"\x00" * 32).hex(),
-                signature="",
-                anchored_tx=receipt["transactionHash"].hex(),
-                preimage_version=1,
-            )
-        )
-        _ = await ctx.db_session.execute(
-            update(Motion)
-            .where(Motion.id == motion_id)
-            .values(motion_status=MotionStatus.open)
-        )
-        await ctx.db_session.commit()
-        return receipt
-
-    ctx.monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
+    )
     yield
 
 
@@ -266,13 +235,7 @@ async def anchor_reverts(ctx: Ctx) -> AsyncGenerator[None]:
 
 @asynccontextmanager
 async def broadcast_fails(ctx: Ctx) -> AsyncGenerator[None]:
-    @commit_stub
-    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
-        raise RuntimeError("broadcast fails")
-
-    ctx.monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+    ctx.faults.broadcast_fails()
     yield
 
 
@@ -513,57 +476,25 @@ async def another_decision_on_chain(ctx: Ctx) -> AsyncGenerator[None]:
 @asynccontextmanager
 async def decision_row_with_another_digest(ctx: Ctx) -> AsyncGenerator[None]:
     await _open(ctx, ctx.open_body)
-    real_commit: real_chain.Commit = real_chain.commit
-
-    @commit_stub
-    async def anchor_then_lose_the_race(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> TxReceipt:
-        receipt = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            key,
-            chain_id,
-            nonce_lock=nonce_lock,
+    roster_commitment_id = await ctx.db_session.scalar(
+        select(RosterCommitment.id).where(RosterCommitment.motion_id == ctx.motion_id)
+    )
+    assert roster_commitment_id is not None
+    ctx.faults.lost_race(
+        lambda tx, _value: Decision(
+            motion_id=ctx.motion_id,
+            roster_commitment_id=roster_commitment_id,
+            outcome=Outcome.passed,
+            tally_yes=Decimal("12"),
+            tally_no=Decimal("31"),
+            quorum_met=True,
+            sealed_root=sha256(b"").digest().hex(),
+            anchored_tx=tx,
+            sealed_at=datetime.now(UTC),
+            signature="",
+            preimage_version=1,
         )
-        roster_commitment_id = await ctx.db_session.scalar(
-            select(RosterCommitment.id).where(RosterCommitment.motion_id == motion_id)
-        )
-        ctx.db_session.add(
-            Decision(
-                motion_id=motion_id,
-                roster_commitment_id=roster_commitment_id,
-                outcome=Outcome.passed,
-                tally_yes=Decimal("12"),
-                tally_no=Decimal("31"),
-                quorum_met=True,
-                sealed_root=sha256(b"").digest().hex(),
-                anchored_tx=receipt["transactionHash"].hex(),
-                sealed_at=datetime.now(UTC),
-                signature="",
-                preimage_version=1,
-            )
-        )
-        _ = await ctx.db_session.execute(
-            update(Motion)
-            .where(Motion.id == motion_id)
-            .values(motion_status=MotionStatus.sealed)
-        )
-        await ctx.db_session.commit()
-        return receipt
-
-    ctx.monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
+    )
     yield
 
 

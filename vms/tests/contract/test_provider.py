@@ -6,7 +6,7 @@ from contextlib import AsyncExitStack
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import NoReturn, Protocol, cast
+from typing import Protocol, cast
 
 import pytest
 from fastapi import status
@@ -16,7 +16,6 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
-from web3.types import TxReceipt
 
 from app import chain as real_chain
 from app.config import settings
@@ -29,7 +28,7 @@ from app.models import (
     Outcome,
     RosterCommitment,
 )
-from tests.conftest import MakeMotion, MakeTombstone, commit_stub
+from tests.conftest import MakeMotion, MakeTombstone
 from tests.contract.loader import (
     auth_headers,
     case_files,
@@ -44,6 +43,7 @@ from tests.contract.matcher import mismatch
 from tests.contract.models import Auth, Case
 from tests.contract.paths import FIXTURES
 from tests.contract.states import STATES, Ctx
+from tests.fault_chain import Faults
 
 _RESPONSE_BODY = TypeAdapter(dict[str, JsonValue])
 CASE_FILES = case_files()
@@ -140,6 +140,7 @@ def make_ctx(
     make_motion: MakeMotion,
     monkeypatch: pytest.MonkeyPatch,
     make_tombstone: MakeTombstone,
+    faults: Faults,
 ) -> MakeCtx:
     def _make(
         motion_id: uuid.UUID,
@@ -160,6 +161,7 @@ def make_ctx(
             open_body=open_body(motion_id),
             request_path=request_path,
             make_tombstone=make_tombstone,
+            faults=faults,
         )
 
     return _make
@@ -239,20 +241,11 @@ async def test_409_sealing_holds_for_status(
 
 async def test_open_retry_that_returns_200_after_an_older_anchor_reaches_the_chain(
     client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
     chain: AsyncWeb3[AsyncHTTPProvider],
     contract: AsyncContract,
+    faults: Faults,
 ):
-    real_commit: real_chain.Commit = real_chain.commit
-
-    @commit_stub
-    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
-        raise RuntimeError("broadcast fails")
-
-    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
-
+    faults.broadcast_fails()
     motion_id = uuid.uuid4()
     r = await client.post(
         "/motions/open", json=open_body(motion_id), headers=auth_headers(Auth.SERVICE)
@@ -260,32 +253,7 @@ async def test_open_retry_that_returns_200_after_an_older_anchor_reaches_the_cha
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
 
-    values: list[bytes] = []
-
-    @commit_stub
-    async def anchor_with_insufficient_funds(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> NoReturn:
-        _ = w3
-        _ = contract
-        _ = motion_id
-        _ = kind
-        _ = key
-        _ = chain_id
-        _ = nonce_lock
-        values.append(value)
-        raise real_chain.InsufficientFundsError()
-
-    monkeypatch.setattr(real_chain, "commit", anchor_with_insufficient_funds)
-
+    faults.insufficient_funds()
     r = await client.post(
         "/motions/open", json=open_body(motion_id), headers=auth_headers(Auth.SERVICE)
     )
@@ -294,14 +262,14 @@ async def test_open_retry_that_returns_200_after_an_older_anchor_reaches_the_cha
         r.json()["detail"]
         == "anchor wallet has insufficient funds, motion is in 'anchoring'"
     )
-    assert len(values) == 1
+    assert len(faults.commits) == 2
 
-    receipt = await real_commit(
+    receipt = await real_chain.commit(
         chain,
         contract,
         motion_id,
         real_chain.Kind.ROSTER_ROOT,
-        values[0],
+        faults.commits[-1],
         settings.anchor_wallet_private_key,
         settings.chain_id,
         nonce_lock=cast(asyncio.Lock, app.state.nonce_lock),
@@ -333,8 +301,8 @@ async def test_a_lock_before_the_sealing_transition_keeps_open(
 @pytest.mark.usefixtures("chain")
 async def test_a_lock_after_the_sealing_transition_keeps_sealing(
     client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
+    faults: Faults,
 ):
     motion_id = uuid.uuid4()
     r = await client.post(
@@ -342,38 +310,15 @@ async def test_a_lock_after_the_sealing_transition_keeps_sealing(
     )
     assert r.status_code == status.HTTP_200_OK
 
-    real_commit: real_chain.Commit = real_chain.commit
     held = AsyncExitStack()
 
-    @commit_stub
-    async def anchor_with_competitor(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> TxReceipt:
-        receipt = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
+    async def hold_lock(motion_id: uuid.UUID) -> None:
         competitor = await held.enter_async_context(sessionmaker_factory())
         _ = await competitor.execute(
             select(Motion).where(Motion.id == motion_id).with_for_update(read=True)
         )
-        return receipt
 
-    monkeypatch.setattr(real_chain, "commit", anchor_with_competitor)
+    faults.after(hold_lock)
 
     async with held:
         response = await wait_for(
