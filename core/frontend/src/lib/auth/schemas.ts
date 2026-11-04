@@ -18,8 +18,21 @@ function characterCount(password: string): number {
   return Array.from(password).length;
 }
 
+/**
+ * The address the way Core reads it: trimmed first, so a space from a paste is not an
+ * error, and at most 255 characters. Core also lowercases it, which needs nothing here.
+ */
+export const emailSchema = z
+  .string()
+  .trim()
+  .pipe(
+    z
+      .email("Enter a valid email address.")
+      .max(255, "Email addresses are at most 255 characters."),
+  );
+
 export const loginSchema = z.object({
-  email: z.email("Enter a valid email address."),
+  email: emailSchema,
   password: z
     .string()
     .min(1, "Enter your password.")
@@ -49,7 +62,7 @@ const newPasswordSchema = z
 
 export const registerSchema = z
   .object({
-    email: z.email("Enter a valid email address."),
+    email: emailSchema,
     password: newPasswordSchema,
     passwordConfirmation: z.string().min(1, "Repeat your password."),
     /**

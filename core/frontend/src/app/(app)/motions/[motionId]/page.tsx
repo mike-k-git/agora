@@ -7,16 +7,16 @@ import { ArrowLeft, Ban, Paperclip } from "lucide-react";
 
 import { MotionStatusBadge, MotionTypeBadge } from "@/components/badges";
 import { AmendmentView } from "@/components/motions/amendment-view";
+import { BallotPanel } from "@/components/motions/ballot-panel";
 import { MotionAdminActions } from "@/components/motions/motion-admin-actions";
 import { MotionDraftActions } from "@/components/motions/motion-draft-actions";
 import { MotionResult } from "@/components/motions/motion-result";
-import { VotingPanel } from "@/components/motions/voting-panel";
 import { PageContainer, Section } from "@/components/page-header";
 import { RelativeTime } from "@/components/relative-time";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { useCan } from "@/context/auth-context";
+import { useAuth, useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { MotionDetail } from "@/lib/api/types";
 import { formatDateTime, isPast } from "@/lib/format";
@@ -48,22 +48,26 @@ function ChoiceMeaning({ motion }: { motion: MotionDetail }) {
 }
 
 /**
- * Ballots, results and bylaw changes, which Core does not serve yet. In the demo
- * they come from the store. Against Core the route answers 501, and a motion past
- * its draft says plainly that this part is not available, not that nobody voted.
+ * Results and bylaw changes, which Core does not serve yet. In the demo they come from
+ * the store. Against Core a motion past its draft says plainly that this part is not
+ * available, not that nobody voted.
  */
 function MotionShowroom({ motion }: { motion: MotionView }) {
-  const canVote = useCan("motion:vote");
   const canAdminister = useCan("motion:cancel");
+  const { demoData } = useAuth();
 
+  // Asked of the demo store only: against Core the route always answers 501, which
+  // would put an error in the console of every motion just to learn that.
   const { data, isError } = useQuery({
     queryKey: queryKeys.motionShowroom(motion.id),
     queryFn: () => api.getMotionShowroom(motion.id),
     retry: false,
+    enabled: demoData,
   });
 
-  if (isError) {
-    return motion.status === "DRAFT" ? null : (
+  if (isError || !demoData) {
+    // An open motion has its ballot on the page, and that says for itself what works.
+    return motion.status === "DRAFT" || motion.status === "OPEN" ? null : (
       <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
         {t.motions.detail.votingNotAvailable}
       </Card>
@@ -101,16 +105,6 @@ function MotionShowroom({ motion }: { motion: MotionView }) {
         </Section>
       ) : null}
 
-      {/* Voting is a resident act. Administration runs the vote and does not take
-          part in it, so the ballot is absent here, with a line saying where it went. */}
-      {canVote ? (
-        <VotingPanel motion={data} />
-      ) : data.status === "OPEN" ? (
-        <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
-          {t.motions.detail.votingIsResidentOnly}
-        </Card>
-      ) : null}
-
       {data.decision ? <MotionResult decision={data.decision} /> : null}
 
       {canAdminister ? <MotionAdminActions motion={data} /> : null}
@@ -126,6 +120,7 @@ export default function MotionDetailPage({
   // `use` unwraps the params promise inside a client component.
   const { motionId } = use(params);
   const canCreate = useCan("motion:create");
+  const canVote = useCan("motion:vote");
 
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.motion(motionId),
@@ -138,6 +133,10 @@ export default function MotionDetailPage({
         <ArrowLeft aria-hidden />
         {t.motions.title}
       </Button>
+
+      {/* The motion's title is the heading once it has loaded. Until then, or when it
+          cannot load, the page still needs one for a screen reader to land on. */}
+      {data ? null : <h1 className="sr-only">{t.motions.title}</h1>}
 
       {isPending ? <LoadingState className="mt-4" rows={3} /> : null}
       {isError ? (
@@ -197,6 +196,18 @@ export default function MotionDetailPage({
           <p className="font-doc text-base leading-relaxed text-pretty">{data.description}</p>
 
           {data.isEditableDraft && canCreate ? <MotionDraftActions motion={data} /> : null}
+
+          {/* Voting is a resident act. Administration runs the vote and does not take
+              part in it, so the ballot is absent here, with a line saying where it went. */}
+          {data.status === "OPEN" ? (
+            canVote ? (
+              <BallotPanel motion={data} />
+            ) : (
+              <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
+                {t.motions.detail.votingIsResidentOnly}
+              </Card>
+            )
+          ) : null}
 
           <MotionShowroom motion={data} />
         </article>
