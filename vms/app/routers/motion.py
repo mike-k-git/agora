@@ -22,7 +22,7 @@ from app.deps import (
     SessionDep,
     current_service,
 )
-from app.lifecycle import anchor_and_record
+from app.lifecycle import ChainUnavailable, anchor_and_record
 from app.merkle import (
     canonical_weight,
     inclusion_path,
@@ -169,10 +169,6 @@ async def open_motion(
 
         await session.commit()
 
-        # anchor_and_record does not broadcast here. It raises 409 when the chain holds
-        # no anchor. It also raises 409 after it records the anchor that it finds.
-        # An RPC failure raises ChainUnavailableError. This route does not catch it,
-        # so the client gets a 500.
         return {
             "tx_hash": await anchor_and_record(
                 session=session,
@@ -289,33 +285,21 @@ async def open_motion(
     # release the read snapshot before the RPC
     await session.commit()
 
-    try:
-        tx = await anchor_and_record(
-            session=session,
-            chain=anchors,
-            motion=motion,
-            kind=chain.Kind.ROSTER_ROOT,
-            commitment=root,
-            build_proof=lambda tx: RosterCommitment(
-                motion_id=motion_id,
-                merkle_root=root.hex(),
-                preimage_version=PREIMAGE_VERSION,
-                signature=sig.hex(),
-                anchored_tx=tx,
-            ),
-            load_proof=load_proof,
-        )
-    except chain.ChainUnavailableError as exc:
-        logger.error(
-            "anchoring did not complete, motion %s is in '%s'",
-            motion.id,
-            motion.motion_status.value,
-        )
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="anchoring did not complete, motion is "
-            + f"in '{motion.motion_status.value}'",
-        ) from exc
+    tx = await anchor_and_record(
+        session=session,
+        chain=anchors,
+        motion=motion,
+        kind=chain.Kind.ROSTER_ROOT,
+        commitment=root,
+        build_proof=lambda tx: RosterCommitment(
+            motion_id=motion_id,
+            merkle_root=root.hex(),
+            preimage_version=PREIMAGE_VERSION,
+            signature=sig.hex(),
+            anchored_tx=tx,
+        ),
+        load_proof=load_proof,
+    )
 
     return {"tx_hash": tx}
 
@@ -394,9 +378,7 @@ async def seal(
             timeout=ANCHOR_READ_TIMEOUT_SECONDS,
         )
     except (chain.ChainUnavailableError, asyncio.TimeoutError) as exc:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, detail="chain_unavailable"
-        ) from exc
+        raise ChainUnavailable from exc
 
     if motion.motion_status not in (
         MotionStatus.sealed,
@@ -502,37 +484,27 @@ async def seal(
         )
         return (stored_decision_digest.hex(), proof.anchored_tx)
 
-    try:
-        tx = await anchor_and_record(
-            session=session,
-            chain=anchors,
-            motion=motion,
-            kind=chain.Kind.SEALED_ROOT,
-            commitment=decision_digest_primitive,
-            build_proof=lambda tx: Decision(
-                motion_id=motion_id,
-                roster_commitment_id=roster_commitment_id,
-                outcome=outcome,
-                tally_yes=yes,
-                tally_no=no,
-                quorum_met=quorum_met,
-                sealed_root=root.hex(),
-                anchored_tx=tx,
-                sealed_at=datetime.now(UTC),
-                signature=sig.hex(),
-                preimage_version=PREIMAGE_VERSION,
-            ),
-            load_proof=load_proof,
-        )
-    except chain.ChainUnavailableError as exc:
-        logger.error(
-            "anchoring did not complete, motion %s is in '%s'",
-            motion_id,
-            motion.motion_status.value,
-        )
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, detail="chain_unavailable"
-        ) from exc
+    tx = await anchor_and_record(
+        session=session,
+        chain=anchors,
+        motion=motion,
+        kind=chain.Kind.SEALED_ROOT,
+        commitment=decision_digest_primitive,
+        build_proof=lambda tx: Decision(
+            motion_id=motion_id,
+            roster_commitment_id=roster_commitment_id,
+            outcome=outcome,
+            tally_yes=yes,
+            tally_no=no,
+            quorum_met=quorum_met,
+            sealed_root=root.hex(),
+            anchored_tx=tx,
+            sealed_at=datetime.now(UTC),
+            signature=sig.hex(),
+            preimage_version=PREIMAGE_VERSION,
+        ),
+        load_proof=load_proof,
+    )
 
     return {"tx_hash": tx}
 

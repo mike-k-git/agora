@@ -885,7 +885,7 @@ async def test_the_read_before_broadcast_fails(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r.json()["detail"] == "chain_unavailable"
     motion_status = await db_session.scalar(
         select(Motion.motion_status).where(Motion.id == motion_id)
     )
@@ -914,7 +914,7 @@ async def test_the_read_after_a_failed_broadcast_fails(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r.json()["detail"] == "chain_unavailable"
     motion_status = await db_session.scalar(
         select(Motion.motion_status).where(Motion.id == motion_id)
     )
@@ -959,11 +959,11 @@ async def test_a_node_on_another_chain(
         users=(uuid.uuid4(), uuid.uuid4()),
         units=(uuid.uuid4(), uuid.uuid4()),
     )
-    with pytest.raises(real_chain.WrongChainError) as exc_info:
-        _ = await client.post(
-            "/motions/open", json=payload, headers=bearer(service_token())
-        )
-    assert str(exc_info.value) == "node is on chain 31337, CHAIN_ID is 1"
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert r.json()["detail"] == "anchor node is on another chain"
     failed = [
         rec
         for rec in caplog.records
@@ -1036,7 +1036,7 @@ async def test_open_the_log_read_after_a_failed_broadcast_fails(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r.json()["detail"] == "chain_unavailable"
 
     motion_status = await db_session.scalar(
         select(Motion.motion_status).where(Motion.id == motion_id)
@@ -1077,7 +1077,7 @@ async def test_open_an_rpc_failure_of_the_broadcast_skips_the_chain_id_read(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r.json()["detail"] == "chain_unavailable"
 
     motion_status = await db_session.scalar(
         select(Motion.motion_status).where(Motion.id == motion_id)
@@ -1119,7 +1119,7 @@ async def test_open_an_rpc_failure_in_the_search_returns_503(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r.json()["detail"] == "chain_unavailable"
 
     motion_status = await db_session.scalar(
         select(Motion.motion_status).where(Motion.id == motion_id)
@@ -1161,5 +1161,5 @@ async def test_open_a_node_error_in_the_search_returns_503(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r.json()["detail"] == "chain_unavailable"
     assert f"storage read failed read for motion {motion_id} at block " in caplog.text

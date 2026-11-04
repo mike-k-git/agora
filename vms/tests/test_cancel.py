@@ -11,7 +11,6 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 
-from app import chain as real_chain
 from app.deps import SessionDep, get_contract, get_motion
 from app.fixtures import FIXTURE_ROSTER
 from app.main import app
@@ -624,5 +623,6 @@ async def test_open_on_a_cancelled_motion_the_read_fails(
 
     monkeypatch.setattr(chain.provider, "endpoint_uri", dead_url)
 
-    with pytest.raises(real_chain.ChainUnavailableError):
-        _ = await _open(client=client, motion_id=motion_id)
+    r = await _open(client=client, motion_id=motion_id)
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "chain_unavailable"

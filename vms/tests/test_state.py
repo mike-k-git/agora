@@ -610,10 +610,10 @@ async def test_open_a_failed_finality_read_returns_503(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r1.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r1.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r1.json()["detail"] == "chain_unavailable"
     assert "not final after" not in caplog.text
     assert (
-        f"anchoring did not complete, motion {motion_id} is in 'anchoring'"
+        f"chain unavailable during anchoring, motion {motion_id} is in 'anchoring'"
         in caplog.text
     )
 
@@ -647,7 +647,8 @@ async def test_seal_a_failed_finality_read_returns_503(
     assert r2.json()["detail"] == "chain_unavailable"
     assert "not final after" not in caplog.text
     assert (
-        f"anchoring did not complete, motion {motion_id} is in 'sealing'" in caplog.text
+        f"chain unavailable during anchoring, motion {motion_id} is in 'sealing'"
+        in caplog.text
     )
 
     decision = await db_session.scalar(

@@ -16,6 +16,20 @@ from app.ballot import BallotError, MotionNotOpen, TokenExpired, UnitNotHeld
 from app.chain import connect, verify, writer_address
 from app.config import settings
 from app.deps import CHALLENGE_INVALID_TOKEN, AppState, SessionDep, set_app_state
+from app.lifecycle import (
+    AnchorError,
+    CancelledDuringAnchoring,
+    ChainUnavailable,
+    CommitmentMismatch,
+    Incomplete,
+    InsufficientFunds,
+    LogMissing,
+    NotAnchored,
+    ProofRowMismatch,
+    ProofRowMissing,
+    Reverted,
+    WrongChain,
+)
 from app.proof import ProofError
 from app.routers import erasure, motion
 
@@ -139,6 +153,79 @@ async def ballot_error(_request: Request, exc: BallotError) -> JSONResponse:
         case MotionNotOpen():
             return JSONResponse(
                 {"detail": "motion is not open"},
+                status.HTTP_409_CONFLICT,
+            )
+        case _:
+            raise exc
+
+
+@app.exception_handler(AnchorError)
+async def anchor_error(_request: Request, exc: AnchorError) -> JSONResponse:
+    match exc:
+        case CommitmentMismatch():
+            return JSONResponse(
+                {"detail": "local commitment does not match on-chain commitment"},
+                status.HTTP_409_CONFLICT,
+            )
+        case LogMissing():
+            return JSONResponse(
+                {
+                    "detail": "local commitment matches on-chain commitment but no "
+                    + "Committed log found"
+                },
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        case NotAnchored():
+            return JSONResponse(
+                {"detail": "motion is cancelled"}, status.HTTP_409_CONFLICT
+            )
+        case Reverted():
+            return JSONResponse(
+                {"detail": "anchor transaction reverted"},
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        case WrongChain():
+            return JSONResponse(
+                {"detail": "anchor node is on another chain"},
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        case InsufficientFunds(status=s):
+            return JSONResponse(
+                {
+                    "detail": "anchor wallet has insufficient funds, "
+                    + f"motion is in '{s.value}'"
+                },
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        case Incomplete(status=s):
+            return JSONResponse(
+                {
+                    "detail": "anchoring did not complete, "
+                    + f"motion is in '{s.value}'"
+                },
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        case ChainUnavailable():
+            return JSONResponse(
+                {"detail": "chain_unavailable"},
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        case ProofRowMissing():
+            return JSONResponse(
+                {"detail": "proof row conflict but no row found"},
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        case ProofRowMismatch():
+            return JSONResponse(
+                {
+                    "detail": "motion already has a proof row with a different "
+                    + "commitment"
+                },
+                status.HTTP_409_CONFLICT,
+            )
+        case CancelledDuringAnchoring():
+            return JSONResponse(
+                {"detail": "motion was cancelled during anchoring"},
                 status.HTTP_409_CONFLICT,
             )
         case _:
