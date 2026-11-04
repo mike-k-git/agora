@@ -53,13 +53,6 @@ async def anchor(
     broadcast: bool = True,
 ) -> str:
     motion_id = motion.id
-
-    async def load_proof() -> tuple[str, str] | None:
-        proof = await session.scalar(
-            select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
-        )
-        return None if proof is None else (proof.merkle_root, proof.anchored_tx)
-
     return await anchor_and_record(
         session=session,
         chain=fault_chain,
@@ -73,7 +66,6 @@ async def anchor(
             anchored_tx=tx,
             preimage_version=1,
         ),
-        load_proof=load_proof,
         broadcast=broadcast,
     )
 

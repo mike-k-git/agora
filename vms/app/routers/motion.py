@@ -141,13 +141,6 @@ async def open_motion(
 
     motion = await lock_motion(body.id, session)
 
-    async def load_proof() -> tuple[str, str] | None:
-        proof = await session.scalar(
-            select(RosterCommitment).where(RosterCommitment.motion_id == body.id)
-        )
-
-        return None if proof is None else (proof.merkle_root, proof.anchored_tx)
-
     if motion.motion_status == MotionStatus.cancelled:
         proof = await session.scalar(
             select(RosterCommitment).where(RosterCommitment.motion_id == motion.id)
@@ -183,7 +176,6 @@ async def open_motion(
                     signature=sig.hex(),
                     anchored_tx=tx,
                 ),
-                load_proof=load_proof,
                 broadcast=False,
             )
         }
@@ -298,7 +290,6 @@ async def open_motion(
             signature=sig.hex(),
             anchored_tx=tx,
         ),
-        load_proof=load_proof,
     )
 
     return {"tx_hash": tx}
@@ -461,29 +452,6 @@ async def seal(
     # release the read snapshot before the RPC
     await session.commit()
 
-    async def load_proof() -> tuple[str, str] | None:
-        proof = await session.scalar(
-            select(Decision).where(Decision.motion_id == motion_id)
-        )
-        if proof is None:
-            return None
-
-        stored_decision_digest = decision_digest(
-            proof.motion_id,
-            chain.Kind.SEALED_ROOT,
-            proof.preimage_version,
-            roster_anchor,
-            bytes.fromhex(proof.sealed_root),
-            threshold,
-            quorum_basis,
-            quorum_threshold,
-            proof.tally_yes,
-            proof.tally_no,
-            proof.quorum_met,
-            proof.outcome,
-        )
-        return (stored_decision_digest.hex(), proof.anchored_tx)
-
     tx = await anchor_and_record(
         session=session,
         chain=anchors,
@@ -503,7 +471,6 @@ async def seal(
             signature=sig.hex(),
             preimage_version=PREIMAGE_VERSION,
         ),
-        load_proof=load_proof,
     )
 
     return {"tx_hash": tx}

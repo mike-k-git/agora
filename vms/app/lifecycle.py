@@ -1,15 +1,14 @@
 import logging
-from collections.abc import Awaitable
 from dataclasses import dataclass
 from typing import Callable, NoReturn
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import chain as chain_mod
-from app.base import Base
 from app.config import settings
-from app.models import Motion, MotionStatus
+from app.models import Decision, Motion, MotionStatus, RosterCommitment
 from app.queries import lock_motion
 
 logger = logging.getLogger(__name__)
@@ -59,6 +58,9 @@ class ProofRowMismatch(AnchorError): ...
 class CancelledDuringAnchoring(AnchorError): ...
 
 
+ProofRow = RosterCommitment | Decision
+
+
 async def anchor_and_record(
     *,
     session: AsyncSession,
@@ -66,8 +68,7 @@ async def anchor_and_record(
     motion: Motion,
     kind: chain_mod.Kind,
     commitment: bytes,
-    build_proof: Callable[[str], Base],
-    load_proof: Callable[[], Awaitable[tuple[str, str] | None]],
+    build_proof: Callable[[str], ProofRow],
     broadcast: bool = True,
 ) -> str:
     motion_id = motion.id
@@ -152,7 +153,9 @@ async def anchor_and_record(
 
     motion = await lock_motion(motion_id, session)
     cancelled = motion.motion_status is MotionStatus.cancelled
-    session.add(build_proof(tx))
+    proof = build_proof(tx)
+    key = proof.commitment_key()
+    session.add(proof)
     if not cancelled:
         motion.motion_status = TERMINAL[kind]
 
@@ -160,21 +163,21 @@ async def anchor_and_record(
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
-        existing = await load_proof()
-        if existing is None:
+        model = type(proof)
+        stored = await session.scalar(select(model).where(model.motion_id == motion_id))
+        if stored is None:
             logger.exception(
                 "proof row conflict but no row found for motion %s", motion_id
             )
             raise ProofRowMissing from exc
-        r, t = existing
-        if r != commitment.hex():
+        if stored.commitment_key() != key:
             logger.error(
                 "motion %s already has a proof row with a different commitment",
                 motion_id,
                 exc_info=True,
             )
             raise ProofRowMismatch from exc
-        tx = t
+        tx = stored.anchored_tx
 
     if cancelled:
         raise CancelledDuringAnchoring
