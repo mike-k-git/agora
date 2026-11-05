@@ -1,5 +1,6 @@
 import { buildApp } from "./app";
 import { getEnvironment } from "./config/environment";
+import { getSafeErrorMetadata } from "./middleware/log-safety";
 import { createDatabaseClient } from "./database/prisma";
 import { createRefreshCleanupService } from "./modules/auth/cleanup";
 import { createErasureDeliveryService } from "./modules/auth/erasure-delivery";
@@ -128,28 +129,28 @@ async function start(): Promise<void> {
     try {
       await refreshCleanup.stop();
     } catch (error) {
-      app.log.error({ err: error }, "Refresh cleanup shutdown failed");
+      app.log.error(getSafeErrorMetadata(error), "Refresh cleanup shutdown failed");
       process.exitCode = 1;
     }
 
     try {
       await erasureDelivery?.stop();
     } catch (error) {
-      app.log.error({ err: error }, "Account erasure delivery shutdown failed");
+      app.log.error(getSafeErrorMetadata(error), "Account erasure delivery shutdown failed");
       process.exitCode = 1;
     }
 
     try {
       await app.close();
     } catch (error) {
-      app.log.error({ err: error }, "HTTP server shutdown failed");
+      app.log.error(getSafeErrorMetadata(error), "HTTP server shutdown failed");
       process.exitCode = 1;
     }
 
     try {
       await database.disconnect();
     } catch (error) {
-      app.log.error({ err: error }, "Database shutdown failed");
+      app.log.error(getSafeErrorMetadata(error), "Database shutdown failed");
       process.exitCode = 1;
     }
   }
@@ -166,13 +167,13 @@ async function start(): Promise<void> {
     refreshCleanup.start();
     erasureDelivery?.start();
   } catch (error) {
-    app.log.error({ err: error }, "Core backend startup failed");
+    app.log.error(getSafeErrorMetadata(error), "Core backend startup failed");
     await database.disconnect();
     process.exitCode = 1;
   }
 }
 
 void start().catch((error: unknown) => {
-  console.error("Core backend initialization failed", error);
+  console.error("Core backend initialization failed", getSafeErrorMetadata(error));
   process.exitCode = 1;
 });
