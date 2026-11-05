@@ -12,13 +12,14 @@ import {
   FormSelect,
   FormTextarea,
 } from "@/components/ui/form-field";
-import { t } from "@/lib/i18n";
 import {
   motionDraftFormSchema,
   type MotionDraftFormValues,
 } from "@/lib/schemas/motion-draft";
+import type { Dictionary } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
-const VOTE_TYPE_OPTIONS = [
+const voteTypeOptions = (t: Dictionary) => [
   { value: "TENANT_VOTING", label: t.motions.form.fieldTypeTenant },
   { value: "OWNER_VOTING", label: t.motions.form.fieldTypeOwner },
 ] as const;
@@ -50,6 +51,7 @@ export function MotionDraftForm({
   /** Whatever the page has to say about the last attempt. */
   children?: React.ReactNode;
 }) {
+  const t = useT();
   const writing = useRef(false);
 
   async function submit(values: MotionDraftFormValues) {
@@ -67,7 +69,7 @@ export function MotionDraftForm({
     handleSubmit,
     formState: { errors },
   } = useForm<MotionDraftFormValues>({
-    resolver: zodResolver(motionDraftFormSchema),
+    resolver: zodResolver(motionDraftFormSchema(t)),
     defaultValues: initialValues,
   });
 
@@ -100,7 +102,7 @@ export function MotionDraftForm({
 
       <FormSelect
         label={t.motions.form.fieldType}
-        options={VOTE_TYPE_OPTIONS}
+        options={voteTypeOptions(t)}
         {...register("voteType")}
       />
 

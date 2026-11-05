@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FormError } from "@/components/ui/form-field";
 import { useAuth } from "@/context/auth-context";
-import { t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Shown when a page's whole purpose belongs to the panel the viewer is not in.
@@ -23,6 +23,7 @@ import { routes } from "@/lib/routes";
  * someone who *can* do this, standing in the wrong place.
  */
 export function WrongPanel() {
+  const t = useT();
   const { panel } = useAuth();
   const { available, label, pending, error, switchTo } = usePanelSwitch();
 

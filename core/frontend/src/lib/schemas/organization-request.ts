@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { t } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
 
 /* ------------------------------------------------------------------ */
 /* The form                                                            */
@@ -11,19 +11,20 @@ import { t } from "@/lib/i18n";
  * validates it. The limits are Core's own (`organization-requests/routes.ts`),
  * so a value this accepts is one Core accepts.
  */
-export const organizationRequestFormSchema = z.object({
-  /** Required: it becomes the building's name once a superuser approves it. */
-  name: z
-    .string()
-    .trim()
-    .min(1, t.auth.requestOrgNameRequired)
-    .max(255, t.auth.requestOrgNameTooLong),
-  /** Optional: it helps the superuser tell two buildings of one name apart. */
-  address: z.string().trim().max(255, t.auth.requestOrgAddressTooLong),
-});
+export const organizationRequestFormSchema = (t: Dictionary) =>
+  z.object({
+    /** Required: it becomes the building's name once a superuser approves it. */
+    name: z
+      .string()
+      .trim()
+      .min(1, t.auth.requestOrgNameRequired)
+      .max(255, t.auth.requestOrgNameTooLong),
+    /** Optional: it helps the superuser tell two buildings of one name apart. */
+    address: z.string().trim().max(255, t.auth.requestOrgAddressTooLong),
+  });
 
 export type OrganizationRequestFormValues = z.infer<
-  typeof organizationRequestFormSchema
+  ReturnType<typeof organizationRequestFormSchema>
 >;
 
 /** The body of `POST /organizations/requests`: no address is `null`, not `""`. */

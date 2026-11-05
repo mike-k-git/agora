@@ -8,9 +8,11 @@ import { PageContainer, PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { api, queryKeys } from "@/lib/api/client";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 export default function NotificationsPage() {
+  const t = useT();
   const queryClient = useQueryClient();
 
   const { data, isPending, isError, error, refetch } = useQuery({

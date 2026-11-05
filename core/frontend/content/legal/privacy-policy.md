@@ -63,7 +63,7 @@ We process your data to provide the service you signed up for (GDPR Art. 6(1)(b)
 
 ## Cookies and browser storage
 
-We use one cookie, `session`, which keeps you signed in. It can't be read by the page's scripts and is sent only to Agora. We also save your light or dark theme choice in your browser. There are no other cookies, and nothing from third parties.
+We use up to two cookies. `session` keeps you signed in. `locale` holds the language you chose, for one year, and exists only if you choose one. Neither can be read by the page's scripts, and both are sent only to Agora. We also save your light or dark theme choice in your browser. There are no other cookies, and nothing from third parties.
 
 ## Who else sees your data
 

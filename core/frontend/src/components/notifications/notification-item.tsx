@@ -10,7 +10,7 @@ import {
 import { OrgBadge } from "@/components/org-badge";
 import { RelativeTime } from "@/components/relative-time";
 import type { AppNotification } from "@/lib/api/types";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 export function NotificationItem({
   notification,
@@ -19,6 +19,7 @@ export function NotificationItem({
   notification: AppNotification;
   className?: string;
 }) {
+  const t = useT();
   return (
     <RecordCard
       // A notice with nowhere to go is still a notice; it just is not a link.
@@ -41,9 +42,9 @@ export function NotificationItem({
         />
       </RecordMeta>
 
-      <RecordTitle className="mt-2 text-sm">{notification.title}</RecordTitle>
+      <RecordTitle className="mt-2 text-sm wrap-anywhere">{notification.title}</RecordTitle>
 
-      <RecordBody>{notification.body}</RecordBody>
+      <RecordBody className="wrap-anywhere">{notification.body}</RecordBody>
     </RecordCard>
   );
 }

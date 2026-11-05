@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import { ApiClientError, queryKeys } from "@/lib/api/client";
-import { t } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
 import {
   toCoreMotionPatchBody,
   type CoreMotionPatchBody,
@@ -45,7 +45,7 @@ export function motionWriteNeedsReadBack(error: unknown): boolean {
 }
 
 /** What to say about a failed write to a motion whose id is known. */
-export function motionWriteFailureMessage(error: Error): string {
+export function motionWriteFailureMessage(error: Error, t: Dictionary): string {
   return motionOutcomeUnknown(error) ? t.motions.outcomeUnknown : error.message;
 }
 

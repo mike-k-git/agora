@@ -1,4 +1,5 @@
-import { t } from "@/lib/i18n";
+import { browserT } from "@/lib/i18n/browser";
+import { fill } from "@/lib/i18n";
 import type { BallotCastBody } from "@/lib/schemas/ballot";
 import type { OrganizationDeletionResult } from "@/lib/schemas/organization-settings";
 import type { ProfilePatch } from "@/lib/schemas/settings";
@@ -64,8 +65,11 @@ const BASE_URL = "";
 function errorDetail(body: unknown, status: number): string {
   // Only the web application firewall refuses without a body of ours: a 403 that
   // is not JSON came from it, and "status 403" tells nobody what to change.
+  const t = browserT();
   const fallback =
-    status === 403 ? t.errors.blockedByFilter : `Request failed with status ${status}.`;
+    status === 403
+      ? t.errors.blockedByFilter
+      : fill(t.errors.requestFailedStatus, { status });
   if (typeof body !== "object" || body === null || !("detail" in body)) return fallback;
 
   const detail = (body as { detail: unknown }).detail;
@@ -92,7 +96,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       credentials: "include",
     });
   } catch {
-    throw new ApiClientError(0, "Could not reach the server. Check your connection.");
+    throw new ApiClientError(0, browserT().errors.unreachable);
   }
 
   if (!response.ok) {
@@ -111,7 +115,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     // The status said yes and the body did not arrive. Whether that matters is the
     // caller's to decide, so it stays a typed failure that keeps the status.
-    throw new ApiClientError(response.status, t.errors.unreadableResponse);
+    throw new ApiClientError(response.status, browserT().errors.unreadableResponse);
   }
 }
 

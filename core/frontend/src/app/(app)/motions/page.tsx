@@ -15,15 +15,16 @@ import { FormError } from "@/components/ui/form-field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth, useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
-import { t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import type { MotionScope } from "@/lib/schemas/motion-draft";
+import type { Dictionary } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
-const EMPTY: Record<MotionScope, string> = {
+const emptyMessage = (t: Dictionary): Record<MotionScope, string> => ({
   drafts: t.motions.emptyDrafts,
   active: t.motions.emptyActive,
   past: t.motions.emptyPast,
-};
+});
 
 /**
  * One building's motions in one scope, a page at a time. The building and scope
@@ -31,6 +32,7 @@ const EMPTY: Record<MotionScope, string> = {
  * Core's cursor means nothing outside the list it came from.
  */
 function MotionList({ orgId, scope }: { orgId: string; scope: MotionScope }) {
+  const t = useT();
   const motions = useInfiniteQuery({
     queryKey: queryKeys.motions(orgId, scope),
     queryFn: ({ pageParam }) =>
@@ -46,7 +48,7 @@ function MotionList({ orgId, scope }: { orgId: string; scope: MotionScope }) {
   }
 
   const items = motions.data.pages.flatMap((page) => page.items);
-  if (items.length === 0) return <EmptyState title={EMPTY[scope]} />;
+  if (items.length === 0) return <EmptyState title={emptyMessage(t)[scope]} />;
 
   return (
     <div className="flex flex-col items-start gap-3">
@@ -71,6 +73,7 @@ function MotionList({ orgId, scope }: { orgId: string; scope: MotionScope }) {
 }
 
 export default function MotionsPage() {
+  const t = useT();
   const canCreate = useCan("motion:create");
   const { defaultOrgId, mustChoose } = useTargetOrg();
   const [chosenOrgId, setChosenOrgId] = useState("");

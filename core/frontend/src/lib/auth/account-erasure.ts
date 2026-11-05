@@ -3,7 +3,7 @@ import "server-only";
 import { ZodError } from "zod";
 
 import { UpstreamUnreachableError } from "@/lib/api/upstream";
-import { t } from "@/lib/i18n";
+import { en as t } from "@/lib/i18n/en";
 import { ApiError, ErasureRefusedError } from "@/lib/mock/store";
 
 /**

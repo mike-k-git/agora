@@ -17,8 +17,9 @@ import {
 import { FormError } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import type { UnitDetail } from "@/lib/api/types";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Removes a unit from its building.
@@ -28,6 +29,7 @@ import { routes } from "@/lib/routes";
  * shown in the dialog in Core's own words.
  */
 export function DeleteUnitButton({ unit }: { unit: UnitDetail }) {
+  const t = useT();
   const router = useRouter();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);

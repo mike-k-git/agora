@@ -5,8 +5,8 @@ import type { ComponentProps } from "react";
 import { selectClassName } from "@/components/ui/form-field";
 import { useAuth } from "@/context/auth-context";
 import { buildingLabel, compareBuildings } from "@/lib/format";
-import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Which building a new record belongs to.
@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
  * settled, and asking again would be a question with one possible answer.
  */
 export function BuildingSelect({ className, ...props }: ComponentProps<"select">) {
+  const t = useT();
   const { scope } = useAuth();
   const listed = [...scope].sort(compareBuildings);
 
@@ -26,7 +27,7 @@ export function BuildingSelect({ className, ...props }: ComponentProps<"select">
       <option value="">{t.organization.choose}</option>
       {listed.map((membership) => (
         <option key={membership.orgId} value={membership.orgId}>
-          {buildingLabel(membership)}
+          {buildingLabel(membership, t)}
         </option>
       ))}
     </select>

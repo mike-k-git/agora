@@ -1,3 +1,5 @@
+"use client";
+
 import type { ReactNode } from "react";
 import { AlertTriangle, Construction, Inbox, type LucideIcon } from "lucide-react";
 
@@ -6,7 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiClientError } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 /** Card-shaped placeholders that match the density of the real list. */
 export function LoadingState({
@@ -16,6 +18,7 @@ export function LoadingState({
   rows?: number;
   className?: string;
 }) {
+  const t = useT();
   return (
     <div
       role="status"
@@ -50,6 +53,7 @@ export function NotBuiltState({
   message?: string;
   className?: string;
 }) {
+  const t = useT();
   return (
     <Card className={cn("flex items-start gap-3 p-5", className)}>
       <Construction className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -82,6 +86,7 @@ export function ErrorState({
   onRetry?: () => void;
   className?: string;
 }) {
+  const t = useT();
   const text = message ?? (error instanceof Error ? error.message : undefined);
 
   if (error instanceof ApiClientError && error.status === 501) {

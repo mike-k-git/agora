@@ -5,7 +5,7 @@ import type { AccountSettings } from "@/lib/api/types";
 import { upstreamAuth } from "@/lib/api/upstream";
 import { coreReadProfile, coreUpdateProfile } from "@/lib/auth/core-client";
 import type { ScopedViewer } from "@/lib/auth/viewer";
-import { t } from "@/lib/i18n";
+import { en as t } from "@/lib/i18n/en";
 import * as store from "@/lib/mock/store";
 import { ApiError } from "@/lib/mock/store";
 import { profilePatchSchema, type ProfileNames } from "@/lib/schemas/settings";

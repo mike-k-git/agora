@@ -1,16 +1,31 @@
 import type { Metadata } from "next";
-import { Geist_Mono, Plus_Jakarta_Sans, Source_Serif_4 } from "next/font/google";
+import { Geist_Mono, Manrope, Plus_Jakarta_Sans, Source_Serif_4 } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "next-themes";
+
+import { I18nProvider } from "@/lib/i18n/provider";
+import { getLocale, getSavedLocale, getT } from "@/lib/i18n/server";
 
 const jakartaSans = Plus_Jakarta_Sans({
   variable: "--font-sans",
   subsets: ["latin"],
+  // Its fallback is the system's Arial, which has Cyrillic and would catch Russian first.
+  adjustFontFallback: false,
+});
+
+/**
+ * Plus Jakarta Sans has no Cyrillic, so Russian reaches this face, listed after it in
+ * the font stack. A browser downloads it only for a page that has those letters.
+ */
+const cyrillicSans = Manrope({
+  variable: "--font-cyrillic",
+  subsets: ["cyrillic"],
+  preload: false,
 });
 
 const sourceSerif = Source_Serif_4({
   variable: "--font-doc",
-  subsets: ["latin"],
+  subsets: ["latin", "cyrillic"],
 });
 
 const geistMono = Geist_Mono({
@@ -18,24 +33,28 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  title: {
-    default: "Agora",
-    template: "%s · Agora",
-  },
-  description:
-    "Governance for residential buildings: no rule without a vote, no vote that disappears.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return {
+    title: {
+      default: t.common.appName,
+      template: `%s · ${t.common.appName}`,
+    },
+    description: t.meta.description,
+  };
+}
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const [locale, saved] = await Promise.all([getLocale(), getSavedLocale()]);
+
   return (
     <html
-      lang="en"
-      className={`${jakartaSans.variable} ${sourceSerif.variable} ${geistMono.variable} h-full antialiased`}
+      lang={locale}
+      className={`${jakartaSans.variable} ${cyrillicSans.variable} ${sourceSerif.variable} ${geistMono.variable} h-full antialiased`}
       suppressHydrationWarning
     >
         <body className="min-h-full flex flex-col" suppressHydrationWarning>
@@ -44,7 +63,11 @@ export default function RootLayout({
             defaultTheme="system"
             enableSystem
             storageKey="theme"
-          >{children}</ThemeProvider>
+          >
+            <I18nProvider locale={locale} saved={saved}>
+              {children}
+            </I18nProvider>
+          </ThemeProvider>
         </body>
     </html>
   );

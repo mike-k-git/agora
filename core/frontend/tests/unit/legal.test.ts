@@ -1,6 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
+import { en } from "@/lib/i18n/en";
 import { register } from "@/lib/auth/actions";
 import { registerSchema } from "@/lib/auth/schemas";
 import { readLegalDocument } from "@/lib/legal";
@@ -35,13 +36,13 @@ describe("what the Privacy Policy says", () => {
 
 describe("sign-up acceptance", () => {
   test("accepts a ticked box", () => {
-    assert.equal(registerSchema.safeParse(ticked).success, true);
+    assert.equal(registerSchema(en).safeParse(ticked).success, true);
   });
 
   test("refuses an unticked, missing or non-boolean box, under the box", () => {
     const { acceptLegal: _, ...withoutBox } = ticked;
     for (const input of [{ ...ticked, acceptLegal: false }, withoutBox, { ...ticked, acceptLegal: "true" }]) {
-      const result = registerSchema.safeParse(input);
+      const result = registerSchema(en).safeParse(input);
       assert.equal(result.success, false);
       assert.deepEqual(
         result.error?.issues.map((issue) => issue.path),

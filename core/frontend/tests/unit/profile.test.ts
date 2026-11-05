@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { readSettings, saveProfile } from "@/lib/api/profile";
 import type { ScopedViewer } from "@/lib/auth/viewer";
-import { t } from "@/lib/i18n";
+import { en as t } from "@/lib/i18n/en";
 import { ApiError } from "@/lib/mock/store";
 import {
   profileFormSchema,
@@ -96,17 +96,17 @@ describe("the form", () => {
   const saved = { firstName: "Ada", lastName: null };
 
   test("lets a part that was never set stay empty", () => {
-    assert.ok(profileFormSchema(saved).safeParse({ firstName: "Ada", lastName: "  " }).success);
+    assert.ok(profileFormSchema(saved, t).safeParse({ firstName: "Ada", lastName: "  " }).success);
   });
 
   test("refuses to empty a saved part, because Core cannot clear one", () => {
-    const result = profileFormSchema(saved).safeParse({ firstName: " ", lastName: "" });
+    const result = profileFormSchema(saved, t).safeParse({ firstName: " ", lastName: "" });
     assert.equal(result.success, false);
     assert.equal(result.error?.issues[0].message, t.settings.nameCannotBeEmptied);
   });
 
   test("refuses a part that is too long", () => {
-    const result = profileFormSchema(saved).safeParse({ firstName: "a".repeat(256), lastName: "" });
+    const result = profileFormSchema(saved, t).safeParse({ firstName: "a".repeat(256), lastName: "" });
     assert.equal(result.error?.issues[0].message, t.settings.nameInvalid);
   });
 
@@ -118,6 +118,17 @@ describe("the form", () => {
       lastName: "Byron",
     });
     assert.equal(toProfilePatch({ firstName: " Ada ", lastName: "  " }, saved), null);
+  });
+
+  test("leaves out a part that is saved and unchanged, on either side", () => {
+    const both = { firstName: "Ada", lastName: "Byron" };
+    assert.deepEqual(toProfilePatch({ firstName: "Grace", lastName: "Byron" }, both), {
+      firstName: "Grace",
+    });
+    assert.deepEqual(toProfilePatch({ firstName: "Ada", lastName: "Lovelace" }, both), {
+      lastName: "Lovelace",
+    });
+    assert.equal(toProfilePatch({ firstName: " Ada ", lastName: " Byron " }, both), null);
   });
 });
 
@@ -143,6 +154,22 @@ describe("reading the settings", () => {
       assert.equal(result?.firstName, null);
     });
   }
+
+  test("takes the longest name Core allows, counted in code points", async () => {
+    const longest = `${"😀".repeat(255)} ${"😀".repeat(255)}`;
+    const { result } = await withCore(
+      () => json(200, { ...profile, name: longest }),
+      () => readSettings(viewer),
+    );
+    assert.equal(result?.canEditProfile, true);
+    assert.equal(result?.name, longest);
+
+    const tooLong = await withCore(
+      () => json(200, { ...profile, name: `${longest}😀` }),
+      () => readSettings(viewer),
+    );
+    assert.equal(tooLong.result?.canEditProfile, false);
+  });
 
   test("a dead session says so instead of hiding the form", async () => {
     const { error } = await withCore(() => json(401, { detail: "no" }), () => readSettings(viewer));

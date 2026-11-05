@@ -45,9 +45,14 @@ const components: Components = {
   ),
 };
 
-export function LegalDocumentView({ source }: { source: string }) {
+export function LegalDocumentView({ source, notice }: { source: string; notice: string }) {
   return (
     <article className="mx-auto w-full max-w-2xl px-4 py-12 text-sm leading-relaxed sm:px-6">
+      {notice ? (
+        <p className="mb-6 rounded-lg border border-border bg-muted/50 px-3 py-2 text-muted-foreground">
+          {notice}
+        </p>
+      ) : null}
       <Markdown remarkPlugins={[remarkGfm]} components={components}>
         {source}
       </Markdown>

@@ -1,3 +1,4 @@
+import { en } from "@/lib/i18n/en";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
@@ -23,10 +24,10 @@ const pending: CoreOrganizationRequest = {
 
 describe("the request form", () => {
   test("trims the name and requires it", () => {
-    const parsed = organizationRequestFormSchema.parse({ name: "  Harbour  ", address: "" });
+    const parsed = organizationRequestFormSchema(en).parse({ name: "  Harbour  ", address: "" });
     assert.equal(parsed.name, "Harbour");
     assert.equal(
-      organizationRequestFormSchema.safeParse({ name: "   ", address: "" }).success,
+      organizationRequestFormSchema(en).safeParse({ name: "   ", address: "" }).success,
       false,
     );
   });
@@ -34,15 +35,15 @@ describe("the request form", () => {
   test("keeps to Core's limits", () => {
     const long = "x".repeat(256);
     assert.equal(
-      organizationRequestFormSchema.safeParse({ name: long, address: "" }).success,
+      organizationRequestFormSchema(en).safeParse({ name: long, address: "" }).success,
       false,
     );
     assert.equal(
-      organizationRequestFormSchema.safeParse({ name: "A", address: long }).success,
+      organizationRequestFormSchema(en).safeParse({ name: "A", address: long }).success,
       false,
     );
     assert.equal(
-      organizationRequestFormSchema.safeParse({ name: "x".repeat(255), address: "" }).success,
+      organizationRequestFormSchema(en).safeParse({ name: "x".repeat(255), address: "" }).success,
       true,
     );
   });

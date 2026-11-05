@@ -9,6 +9,7 @@ import { byBuildingThen, compareRecordNumber } from "@/lib/api/ordering";
 import type { UnitSummary } from "@/lib/api/types";
 import { upstreamAuth } from "@/lib/api/upstream";
 import { membershipFor } from "@/lib/auth/viewer";
+import { en } from "@/lib/i18n/en";
 import { createUnitSchema } from "@/lib/schemas/resident";
 import { createUnit, listUnits } from "@/lib/mock/store";
 
@@ -55,7 +56,7 @@ export async function GET() {
  */
 export async function POST(request: Request) {
   return withScope(async (viewer) => {
-    const input = await parseBody(request, createUnitSchema);
+    const input = await parseBody(request, createUnitSchema(en));
     if (mockDataEnabled()) return createUnit(viewer, input);
 
     const membership = membershipFor(viewer, input.orgId, "unit:create");

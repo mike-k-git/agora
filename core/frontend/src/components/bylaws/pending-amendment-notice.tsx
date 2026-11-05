@@ -1,3 +1,5 @@
+"use client";
+
 import Link from "next/link";
 import { CircleDot } from "lucide-react";
 
@@ -6,8 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { PendingAmendment } from "@/lib/api/types";
 import { formatDate } from "@/lib/format";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Marks a clause that a motion is currently trying to change.
@@ -27,6 +30,7 @@ export function PendingAmendmentNotice({
   currentText: string;
   showDiff?: boolean;
 }) {
+  const t = useT();
   const isRepeal = amendment.kind === "repeal";
 
   return (
@@ -64,7 +68,7 @@ export function PendingAmendmentNotice({
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="text-xs text-muted-foreground">
           {fill(t.bylaws.pending.takesEffect, {
-            date: formatDate(amendment.effectiveAt),
+            date: formatDate(amendment.effectiveAt, t),
           })}
         </span>
         <Button

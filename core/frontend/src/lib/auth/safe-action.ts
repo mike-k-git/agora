@@ -10,16 +10,19 @@
  * did by hand. Only a 429 is sure not to have run the action: after a lost
  * response or a server error it may have run, so `refused` means "outcome
  * unknown", not "nothing happened".
+ *
+ * `refused` is a function because its text has to be in the language of the tab
+ * at the moment of the failure, and this runs at import.
  */
 export function safe<Args extends unknown[], Result>(
   action: (...args: Args) => Promise<Result>,
-  refused: Result,
+  refused: () => Result,
 ): (...args: Args) => Promise<Result> {
   return async (...args) => {
     try {
       return await action(...args);
     } catch {
-      return refused;
+      return refused();
     }
   };
 }

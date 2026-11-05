@@ -13,9 +13,10 @@ import { useAuth, useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { UnitSummary } from "@/lib/api/types";
 import { percentage } from "@/lib/format";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/provider";
 
 function UnitRow({
   unit,
@@ -27,6 +28,7 @@ function UnitRow({
   /** Null when no weight is recorded, which is not the same as a zero share. */
   share: number | null;
 }) {
+  const t = useT();
   const inactive = unit.status === "inactive";
 
   return (
@@ -87,6 +89,7 @@ function UnitRow({
 }
 
 export default function ResidentsPage() {
+  const t = useT();
   const { org } = useAuth();
   const canView = useCan("resident:view");
   const canAddUnit = useCan("unit:create");

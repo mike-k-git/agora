@@ -1,34 +1,23 @@
 import type { OrgMembership } from "@/lib/api/types";
-import { fill, t } from "@/lib/i18n";
+import { fill, type Dictionary } from "@/lib/i18n";
 
-/**
- * Fixed locale so server and client render identical strings. Once a second
- * language ships this reads from the active locale instead.
- */
-const LOCALE = "en-GB";
-
-const dateFormatter = new Intl.DateTimeFormat(LOCALE, {
+/** Written in the reader's language. Every formatter takes the dictionary it renders with. */
+const dateOptions: Intl.DateTimeFormatOptions = {
   day: "numeric",
   month: "short",
   year: "numeric",
-});
+};
 
-const dateTimeFormatter = new Intl.DateTimeFormat(LOCALE, {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
-const relativeFormatter = new Intl.RelativeTimeFormat(LOCALE, { numeric: "auto" });
-
-export function formatDate(iso: string): string {
-  return dateFormatter.format(new Date(iso));
+export function formatDate(iso: string, t: Dictionary): string {
+  return new Intl.DateTimeFormat(t.meta.intl, dateOptions).format(new Date(iso));
 }
 
-export function formatDateTime(iso: string): string {
-  return dateTimeFormatter.format(new Date(iso));
+export function formatDateTime(iso: string, t: Dictionary): string {
+  return new Intl.DateTimeFormat(t.meta.intl, {
+    ...dateOptions,
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(iso));
 }
 
 const MINUTE = 60_000;
@@ -36,7 +25,8 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 /** "in 3 days" / "2 hours ago". Depends on the clock — render client-side. */
-export function formatRelative(iso: string, from: number = Date.now()): string {
+export function formatRelative(iso: string, t: Dictionary, from: number = Date.now()): string {
+  const relativeFormatter = new Intl.RelativeTimeFormat(t.meta.intl, { numeric: "auto" });
   const delta = new Date(iso).getTime() - from;
   const absolute = Math.abs(delta);
 
@@ -53,19 +43,14 @@ export function formatRelative(iso: string, from: number = Date.now()): string {
 }
 
 /** "3 days" / "5 hours" — the bare span, for countdown copy. */
-export function formatDuration(iso: string, from: number = Date.now()): string {
+export function formatDuration(iso: string, t: Dictionary, from: number = Date.now()): string {
+  const span = (value: number, unit: "minute" | "hour" | "day") =>
+    new Intl.NumberFormat(t.meta.intl, { style: "unit", unit, unitDisplay: "long" }).format(value);
   const absolute = Math.abs(new Date(iso).getTime() - from);
 
-  if (absolute < HOUR) {
-    const minutes = Math.max(1, Math.round(absolute / MINUTE));
-    return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
-  }
-  if (absolute < DAY) {
-    const hours = Math.round(absolute / HOUR);
-    return `${hours} ${hours === 1 ? "hour" : "hours"}`;
-  }
-  const days = Math.round(absolute / DAY);
-  return `${days} ${days === 1 ? "day" : "days"}`;
+  if (absolute < HOUR) return span(Math.max(1, Math.round(absolute / MINUTE)), "minute");
+  if (absolute < DAY) return span(Math.round(absolute / HOUR), "hour");
+  return span(Math.round(absolute / DAY), "day");
 }
 
 export function isPast(iso: string, from: number = Date.now()): boolean {
@@ -95,21 +80,21 @@ export function toDateTimeLocalValue(date: Date): string {
  * survive that. Rendering the raw value would leave a blank line where the
  * heading is, which reads as a broken component rather than as missing data.
  */
-export function buildingLabel(membership: Pick<OrgMembership, "orgName">): string {
+export function buildingLabel(membership: Pick<OrgMembership, "orgName">, t: Dictionary): string {
   return membership.orgName ?? t.organization.unnamedBuilding;
 }
 
 /**
  * Alphabetical order for a list of buildings.
  *
- * Compares the rendered label rather than the raw name, so a nameless building
- * sorts where the reader sees it rather than throwing on `null.localeCompare`.
+ * A nameless building compares as an empty name, so it sorts first rather than
+ * throwing on `null.localeCompare`.
  */
 export function compareBuildings(
   a: Pick<OrgMembership, "orgName">,
   b: Pick<OrgMembership, "orgName">,
 ): number {
-  return buildingLabel(a).localeCompare(buildingLabel(b));
+  return (a.orgName ?? "").localeCompare(b.orgName ?? "");
 }
 
 /**
@@ -125,7 +110,7 @@ export function compareBuildings(
  * id): a stable presentation choice, and no claim that one tenure outranks
  * another.
  */
-export function tenureLabel(membership: Pick<OrgMembership, "units">): string {
+export function tenureLabel(membership: Pick<OrgMembership, "units">, t: Dictionary): string {
   const [first, ...rest] = membership.units;
   if (!first) return t.organization.roleNoUnit;
 

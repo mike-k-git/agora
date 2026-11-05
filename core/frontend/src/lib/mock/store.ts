@@ -56,7 +56,8 @@ import type { ScopedViewer, Viewer } from "@/lib/auth/viewer";
 import type { BallotCastBody, CoreBallotAnswer } from "@/lib/schemas/ballot";
 import type { ProfilePatch } from "@/lib/schemas/settings";
 import * as seed from "@/lib/mock/seed";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
+import { en as t } from "@/lib/i18n/en";
 import { routes } from "@/lib/routes";
 import {
   hasMinimumVotingWindow,

@@ -1,3 +1,4 @@
+import { en } from "@/lib/i18n/en";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
@@ -50,7 +51,7 @@ const form: MotionDraftFormValues = {
 };
 
 const errorsOf = (values: MotionDraftFormValues) => {
-  const result = motionDraftFormSchema.safeParse(values);
+  const result = motionDraftFormSchema(en).safeParse(values);
   return result.success ? [] : result.error.issues.map((issue) => issue.path.join("."));
 };
 

@@ -117,6 +117,7 @@ only new accounts, which is what it was built for.
 |---|---|
 | **Names in the membership serializer** | `name` arrives for the *caller*; `GET /organizations/{id}/memberships` still selects only `userEmail`, so the resident directory names neighbours by address |
 | **A validity window on `organization_admins`** | `memberships` has `valid_from`/`valid_to`; the admin relation has neither, so revoking rights deletes the row and leaves no record they were held. For a product whose point is an auditable decision trail, worth a second look before it matters |
+| **A saved language on the account** | `GET /auth/me` could return a `locale` and `PATCH /auth/me` take one (`en`, `de`, `ru`). Until then a cookie holds the choice, so it stays on one device. The order is already the account, then the browser, then English. |
 
 ### 1.2 `POST /auth/refresh` — **consumed**
 

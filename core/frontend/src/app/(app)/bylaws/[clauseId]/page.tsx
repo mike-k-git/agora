@@ -15,9 +15,10 @@ import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { ClauseVersion } from "@/lib/api/types";
 import { formatDate } from "@/lib/format";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * One node of the amendment chain. Oldest first, so the last entry is the
@@ -32,6 +33,7 @@ function VersionEntry({
   index: number;
   isCurrent: boolean;
 }) {
+  const t = useT();
   const label = isCurrent
     ? t.bylaws.detail.current
     : index === 0
@@ -63,7 +65,7 @@ function VersionEntry({
           <ClauseStatusBadge status={version.status} />
           {version.sealedAt ? (
             <span className="ml-auto text-xs text-muted-foreground">
-              {fill(t.bylaws.detail.sealedOn, { date: formatDate(version.sealedAt) })}
+              {fill(t.bylaws.detail.sealedOn, { date: formatDate(version.sealedAt, t) })}
             </span>
           ) : null}
         </div>
@@ -95,6 +97,7 @@ export default function ClauseDetailPage({
 }: {
   params: Promise<{ clauseId: string }>;
 }) {
+  const t = useT();
   const { clauseId } = use(params);
   const canPropose = useCan("bylaw:propose");
 

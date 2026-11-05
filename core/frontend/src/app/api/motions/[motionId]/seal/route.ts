@@ -1,7 +1,7 @@
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { withScope } from "@/lib/api/handler";
-import { t } from "@/lib/i18n";
 import { ApiError, sealMotion } from "@/lib/mock/store";
+import { getT } from "@/lib/i18n/server";
 
 /**
  * The demo's way to end a vote, so its result screens have something to show.
@@ -11,6 +11,7 @@ export async function POST(
   _request: Request,
   { params }: { params: Promise<{ motionId: string }> },
 ) {
+  const t = await getT();
   const { motionId } = await params;
 
   return withScope(async (viewer) => {

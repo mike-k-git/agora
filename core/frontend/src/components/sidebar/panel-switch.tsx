@@ -6,8 +6,8 @@ import { useScopeSwitch } from "@/components/sidebar/scope-switch";
 import { useAuth } from "@/context/auth-context";
 import { canUsePanel, type Panel } from "@/lib/api/types";
 import { setPanel } from "@/lib/auth/client-actions";
-import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * The state behind the panel toggle, shared by the sidebar button and the
@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
  * building. They should not see a control that leads somewhere they cannot go.
  */
 export function usePanelSwitch() {
+  const t = useT();
   const { session, panel } = useAuth();
   const { pending, error, run } = useScopeSwitch();
 
@@ -39,6 +40,7 @@ export function usePanelSwitch() {
  * switcher) rather than among the destinations.
  */
 export function PanelSwitch({ onNavigate }: { onNavigate?: () => void }) {
+  const t = useT();
   const { available, label, pending, error, switchTo } = usePanelSwitch();
 
   if (!available) return null;

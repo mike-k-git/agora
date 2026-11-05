@@ -1,7 +1,8 @@
 import { api, ApiClientError } from "@/lib/api/client";
 import { motionOutcomeUnknown } from "@/lib/api/motion-cache";
 import type { OrgMembership } from "@/lib/api/types";
-import { t } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
+import { browserT } from "@/lib/i18n/browser";
 import {
   ballotConfirmationSchema,
   type BallotChoice,
@@ -16,7 +17,11 @@ export type BallotUnit = { unitId: string; label: string };
  * The units of one building the viewer holds. A tenure with no unit id has nothing to
  * sign a ballot with, so it is left out. Whether the rest may vote is Core's to say.
  */
-export function ballotUnitsIn(scope: OrgMembership[], orgId: string): BallotUnit[] {
+export function ballotUnitsIn(
+  scope: OrgMembership[],
+  orgId: string,
+  t: Dictionary,
+): BallotUnit[] {
   const units = new Map<string, BallotUnit>();
   for (const held of scope.find((building) => building.orgId === orgId)?.units ?? []) {
     if (held.unitId !== null && !units.has(held.unitId)) {
@@ -47,7 +52,7 @@ export async function castConfirmedBallot(
     answer.data.unitId.toLowerCase() === unitId.toLowerCase() &&
     answer.data.choice === choice;
 
-  if (!matches) throw new ApiClientError(200, t.errors.unreadableResponse);
+  if (!matches) throw new ApiClientError(200, browserT().errors.unreadableResponse);
   return answer.data;
 }
 
@@ -58,7 +63,7 @@ export async function castConfirmedBallot(
  */
 export async function withdrawConfirmedBallot(motionId: string, unitId: string): Promise<void> {
   const answer = await api.withdrawBallot(motionId, unitId);
-  if (answer !== undefined) throw new ApiClientError(200, t.errors.unreadableResponse);
+  if (answer !== undefined) throw new ApiClientError(200, browserT().errors.unreadableResponse);
 }
 
 const FAILURE_BY_STATUS: Record<number, BallotFailure> = {
@@ -90,6 +95,7 @@ export type BallotFailureView = {
 export function describeBallotFailure(
   error: unknown,
   operation: "cast" | "withdraw",
+  t: Dictionary,
 ): BallotFailureView {
   if (!(error instanceof ApiClientError) || motionOutcomeUnknown(error)) {
     return {

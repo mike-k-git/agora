@@ -10,7 +10,7 @@ import { FormError, FormInput } from "@/components/ui/form-field";
 import { claimInvite } from "@/lib/auth/client-actions";
 import { claimInviteSchema, type ClaimInviteInput } from "@/lib/auth/schemas";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Accepts an invitation from the welcome page.
@@ -25,6 +25,7 @@ import { t } from "@/lib/i18n";
  * see the new cookie.
  */
 export function ClaimInviteForm() {
+  const t = useT();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [formError, setFormError] = useState<string | null>(null);
@@ -35,7 +36,7 @@ export function ClaimInviteForm() {
     setValue,
     formState: { errors, isSubmitting },
   } = useForm<ClaimInviteInput>({
-    resolver: zodResolver(claimInviteSchema),
+    resolver: zodResolver(claimInviteSchema(t)),
     defaultValues: { token: "" },
   });
 

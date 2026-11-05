@@ -1,11 +1,15 @@
+"use client";
+
 import type { LucideIcon } from "lucide-react";
 import { CircleCheck, CircleX, CircleOff, CircleDashed, ExternalLink } from "lucide-react";
 import type { Summary, Verdict } from "@/lib/receipt/verify";
 import { stepsOf, type StepState } from "@/lib/receipt/steps";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import type { Dictionary } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
-const BANNER: Record<Verdict["kind"], { icon: LucideIcon; title: string; className: string }> = {
+const bannerFor = (t: Dictionary): Record<Verdict["kind"], { icon: LucideIcon; title: string; className: string }> => ({
   counted: { icon: CircleCheck, title: t.receiptCheck.counted, className: "text-primary" },
   not_counted: { icon: CircleX, title: t.receiptCheck.notCounted, className: "text-destructive" },
   unknown_deployment: {
@@ -19,15 +23,15 @@ const BANNER: Record<Verdict["kind"], { icon: LucideIcon; title: string; classNa
     className: "text-warning",
   },
   unreachable: { icon: CircleOff, title: t.receiptCheck.unableToVerify, className: "text-warning" },
-};
+});
 
-const REASON: Record<Verdict["kind"], string> = {
+const reasonFor = (t: Dictionary): Record<Verdict["kind"], string> => ({
   counted: t.receiptCheck.countedBody,
   not_counted: t.receiptCheck.notCountedBody,
   unknown_deployment: t.receiptCheck.unknownDeployment,
   unsupported_version: t.receiptCheck.unsupportedVersion,
   unreachable: t.receiptCheck.unreachable,
-};
+});
 
 const STATE_ICON: Record<StepState, { icon: LucideIcon; className: string }> = {
   pass: { icon: CircleCheck, className: "text-primary" },
@@ -35,24 +39,25 @@ const STATE_ICON: Record<StepState, { icon: LucideIcon; className: string }> = {
   not_run: { icon: CircleDashed, className: "text-muted-foreground" },
 };
 
-const OUTCOME: Record<Summary["outcome"], string> = {
+const outcomeLabel = (t: Dictionary): Record<Summary["outcome"], string> => ({
   passed: t.motions.statusClosedYes,
   failed: t.motions.statusClosedNo,
   no_quorum: t.motions.statusCancelledNoQuorum,
-};
+});
 
-const CHOICE: Record<Summary["choice"], string> = {
+const choiceLabel = (t: Dictionary): Record<Summary["choice"], string> => ({
   yes: t.motions.detail.voteYes,
   no: t.motions.detail.voteNo,
-};
+});
 
 export function VerdictView({ verdict }: { verdict: Verdict }) {
-  const { icon: Icon, title, className } = BANNER[verdict.kind];
+  const t = useT();
+  const { icon: Icon, title, className } = bannerFor(t)[verdict.kind];
   const steps = stepsOf(verdict).filter((s) => s.step !== "file" || s.state === "fail");
   const reason =
     verdict.kind === "not_counted" && verdict.failed === "file"
       ? t.receiptCheck.notAReceipt
-      : REASON[verdict.kind];
+      : reasonFor(t)[verdict.kind];
   return (
     <section className="mt-8 rounded-xl border border-border bg-card p-5">
       <h2 className={cn("flex items-center gap-2 font-heading text-xl font-semibold", className)}>
@@ -78,11 +83,11 @@ export function VerdictView({ verdict }: { verdict: Verdict }) {
           <dl className="mt-3 grid gap-4 grid-cols-2 sm:grid-cols-3">
             <div>
               <dt className="text-xs text-muted-foreground">{t.receiptCheck.outcome}</dt>
-              <dd className="mt-0.5 text-sm">{OUTCOME[verdict.summary.outcome]}</dd>
+              <dd className="mt-0.5 text-sm">{outcomeLabel(t)[verdict.summary.outcome]}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted-foreground">{t.receiptCheck.choice}</dt>
-              <dd className="mt-0.5 text-sm">{CHOICE[verdict.summary.choice]}</dd>
+              <dd className="mt-0.5 text-sm">{choiceLabel(t)[verdict.summary.choice]}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted-foreground">{t.receiptCheck.weight}</dt>

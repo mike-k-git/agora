@@ -42,6 +42,15 @@ const nextConfig: NextConfig = {
    */
   outputFileTracingRoot: __dirname,
 
+  /**
+   * The legal pages read their Markdown per request, in the request's language.
+   * Tracing cannot follow a file name built at runtime, so it is named here.
+   */
+  outputFileTracingIncludes: {
+    "/privacy": ["./content/legal/**"],
+    "/terms": ["./content/legal/**"],
+  },
+
   allowedDevOrigins: localNetworkOrigins(),
 
   /**

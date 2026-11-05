@@ -1,7 +1,7 @@
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { noStore, withScope } from "@/lib/api/handler";
-import { t } from "@/lib/i18n";
 import { ApiError, getMotion } from "@/lib/mock/store";
+import { getT } from "@/lib/i18n/server";
 
 /**
  * Ballots, results and bylaw changes of a motion, for the demo only.
@@ -14,6 +14,7 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ motionId: string }> },
 ) {
+  const t = await getT();
   const { motionId } = await params;
 
   return noStore(

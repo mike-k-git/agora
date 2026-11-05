@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Info, ShieldCheck } from "lucide-react";
 
+import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { OrganizationRequests } from "@/components/auth/organization-requests";
 import { PageContainer, PageHeader, Section } from "@/components/page-header";
 import { DeleteAccountDialog } from "@/components/settings/delete-account-dialog";
@@ -13,9 +14,11 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { api, queryKeys } from "@/lib/api/client";
 import { buildingLabel } from "@/lib/format";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
+import { useSavedLocale, useT } from "@/lib/i18n/provider";
 
 function BackendPendingNote() {
+  const t = useT();
   return (
     <p className="flex items-start gap-2 text-xs text-muted-foreground">
       <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -25,6 +28,8 @@ function BackendPendingNote() {
 }
 
 export default function SettingsPage() {
+  const t = useT();
+  const saved = useSavedLocale();
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.settings,
     queryFn: api.getSettings,
@@ -58,7 +63,7 @@ export default function SettingsPage() {
                   <div key={membership.orgId} className="flex flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium">
-                        {buildingLabel(membership)}
+                        {buildingLabel(membership, t)}
                       </span>
                       {membership.isAdmin ? (
                         <Badge variant="secondary">
@@ -81,8 +86,8 @@ export default function SettingsPage() {
                                 unit: held.unit ?? t.common.notAvailable,
                                 role:
                                   held.unitRole === "OWNER"
-                                    ? t.units.owner.toLowerCase()
-                                    : t.units.tenant.toLowerCase(),
+                                    ? t.units.ownerInline
+                                    : t.units.tenantInline,
                               }),
                             )
                             .join(" · ")}
@@ -97,6 +102,15 @@ export default function SettingsPage() {
               `/welcome` is closed to an account that already has a building. */}
           <Section title={t.settings.requestBuildingTitle}>
             <OrganizationRequests />
+          </Section>
+
+          <Section title={t.language.label}>
+            <Card padding="lg" className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted-foreground">
+                {saved === null ? t.language.automaticHint : t.language.settingsHint}
+              </p>
+              <LanguageSwitcher bordered />
+            </Card>
           </Section>
 
           <Section title={t.settings.security}>
