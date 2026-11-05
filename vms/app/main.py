@@ -31,7 +31,7 @@ from app.lifecycle import (
     WrongChain,
 )
 from app.proof import ProofError
-from app.routers import erasure, motion
+from app.routers import erasure, motion, subjects
 
 
 def load_es256_public_key(path: Path) -> EllipticCurvePublicKey:
@@ -127,6 +127,7 @@ app = create_app(openapi_enabled=settings.openapi_enabled)
 
 app.include_router(motion.router)
 app.include_router(erasure.router)
+app.include_router(subjects.router)
 
 
 @app.exception_handler(ProofError)

@@ -129,6 +129,18 @@ class MotionStateResponseBody(TypedDict):
     on_chain: bool | None
 
 
+class UnitBallotResponseBody(TypedDict):
+    motion_id: str
+    unit_id: str
+    weight: str
+    choice: ChoiceResponseBody | None
+    cast_at: str | None
+
+
+class SubjectBallotsResponseBody(TypedDict):
+    unit_ballots: list[UnitBallotResponseBody]
+
+
 def open_motion_payload(
     motion_id: uuid.UUID,
     *,

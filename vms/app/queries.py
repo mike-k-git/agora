@@ -91,6 +91,28 @@ async def get_live_ballots(
     return [ballot for ballot in live if ballot.choice != Choice.withdrawn]
 
 
+async def subject_ballots(
+    subject_id: uuid.UUID, session: AsyncSession
+) -> list[tuple[RosterEntry, BallotEvent | None]]:
+    entries = (
+        await session.scalars(
+            select(RosterEntry)
+            .where(RosterEntry.user_id == subject_id)
+            .order_by(RosterEntry.motion_id, RosterEntry.unit_id)
+        )
+    ).all()
+    if not entries:
+        return []
+    latest = await session.scalars(
+        select(BallotEvent)
+        .where(BallotEvent.motion_id.in_({e.motion_id for e in entries}))
+        .ext(distinct_on(BallotEvent.motion_id, BallotEvent.unit_id))
+        .order_by(BallotEvent.motion_id, BallotEvent.unit_id, *LATEST_FIRST)
+    )
+    by_key = {(b.motion_id, b.unit_id): b for b in latest}
+    return [(e, by_key.get((e.motion_id, e.unit_id))) for e in entries]
+
+
 def leaf_of(ballot: BallotEvent) -> bytes:
     return ballot_leaf(
         ballot.motion_id,
