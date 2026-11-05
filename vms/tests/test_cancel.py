@@ -10,15 +10,14 @@ from httpx import AsyncClient
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
-from web3.contract import AsyncContract
 
-from app import chain as real_chain
 from app.deps import SessionDep, get_contract, get_motion
 from app.fixtures import FIXTURE_ROSTER
 from app.main import app
 from app.models import Motion, MotionStatus, QuorumBasis, RosterCommitment, RosterEntry
 from tests.auth_helpers import bearer, service_token, user_token
-from tests.conftest import LogRanges, MakeMotion, commit_stub
+from tests.conftest import LogRanges, MakeMotion
+from tests.fault_chain import Faults
 from tests.payloads import (
     DEFAULT_QUORUM_THRESHOLD,
     DEFAULT_THRESHOLD,
@@ -434,34 +433,13 @@ async def test_roster_is_409_when_cancelled_before_the_anchor(
 @pytest.mark.usefixtures("chain")
 async def test_cancel_during_anchoring_survives_the_anchor(
     client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
+    faults: Faults,
 ):
 
-    real_commit: real_chain.Commit = real_chain.commit
+    motion = uuid.uuid4()
 
-    @commit_stub
-    async def anchor_and_cancel(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ):
-        receipt = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            private_key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
+    async def cancel(motion_id: uuid.UUID) -> None:
         async with sessionmaker_factory() as editor:
             _ = await editor.execute(
                 update(Motion)
@@ -470,11 +448,7 @@ async def test_cancel_during_anchoring_survives_the_anchor(
             )
             await editor.commit()
 
-        return receipt
-
-    monkeypatch.setattr(real_chain, "commit", anchor_and_cancel)
-
-    motion = uuid.uuid4()
+    faults.after(cancel)
 
     open_res = await _open(client=client, motion_id=motion)
     assert open_res.status_code == status.HTTP_409_CONFLICT
@@ -546,8 +520,8 @@ async def test_cancel_during_sealing_transition(client: AsyncClient):
 async def test_cancelled_retry_adopts_an_on_chain_roster_anchor(
     client: AsyncClient,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
     log_ranges: LogRanges,
+    faults: Faults,
 ):
     motion = uuid.uuid4()
 
@@ -570,21 +544,12 @@ async def test_cancelled_retry_adopts_an_on_chain_roster_anchor(
     )
     assert cancel_res.status_code == status.HTTP_204_NO_CONTENT
 
-    calls: list[int] = []
-
-    async def fake_broadcast(*args: object, **kwargs: object) -> None:
-        _ = args
-        _ = kwargs
-        calls.append(1)
-        return
-
-    monkeypatch.setattr(real_chain, "commit", fake_broadcast)
-
+    sent = len(faults.commits)
     open_res_2 = await _open(client=client, motion_id=motion)
     assert open_res_2.status_code == status.HTTP_409_CONFLICT
     assert open_res_2.json()["detail"] == "motion was cancelled during anchoring"
-    assert calls == []
     assert len(log_ranges) != 0
+    assert len(faults.commits) == sent
     assert all(f == t for f, t in log_ranges), log_ranges
 
     async with sessionmaker_factory() as checker:
@@ -609,16 +574,9 @@ async def test_cancelled_retry_adopts_an_on_chain_roster_anchor(
 async def test_cancelled_retry_with_nothing_on_chain_does_not_broadcast(
     client: AsyncClient,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
+    faults: Faults,
 ):
-
-    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
-        raise RuntimeError("broadcast fails")
-
-    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
-
+    faults.broadcast_fails()
     motion = uuid.uuid4()
 
     open_res = await _open(client=client, motion_id=motion)
@@ -634,20 +592,11 @@ async def test_cancelled_retry_with_nothing_on_chain_does_not_broadcast(
     )
     assert cancel_res.status_code == status.HTTP_204_NO_CONTENT
 
-    calls: list[int] = []
-
-    async def fake_broadcast(*args: object, **kwargs: object) -> None:
-        _ = args
-        _ = kwargs
-        calls.append(1)
-        return
-
-    monkeypatch.setattr(real_chain, "commit", fake_broadcast)
-
+    sent = len(faults.commits)
     open_res = await _open(client=client, motion_id=motion)
     assert open_res.status_code == status.HTTP_409_CONFLICT
     assert open_res.json()["detail"] == "motion is cancelled"
-    assert calls == []
+    assert len(faults.commits) == sent
 
     async with sessionmaker_factory() as checker:
         rc = await checker.scalar(
@@ -674,5 +623,6 @@ async def test_open_on_a_cancelled_motion_the_read_fails(
 
     monkeypatch.setattr(chain.provider, "endpoint_uri", dead_url)
 
-    with pytest.raises(real_chain.ChainUnavailableError):
-        _ = await _open(client=client, motion_id=motion_id)
+    r = await _open(client=client, motion_id=motion_id)
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "chain_unavailable"

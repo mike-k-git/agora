@@ -57,7 +57,7 @@ const cases = readdirSync(openFixtures)
     payloadSchema.parse({ ...canonical, ...overrides });
     return fixture;
   });
-assert.equal(cases.length, 18, "the accepted OPEN fixture set must be complete");
+assert.equal(cases.length, 19, "the accepted OPEN fixture set must be complete");
 
 const tokenTemplate = z.object({
   $schema: z.literal("../token.schema.json"),

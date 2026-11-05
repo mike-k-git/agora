@@ -87,6 +87,14 @@ class RosterCommitment(Base):
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )
 
+    def commitment_key(self) -> tuple[str]:
+        """Return the fields that the roster anchor commits to.
+
+        The anchored value is the Merkle root. The tx hash and the
+        signature are results of the anchor, not inputs to it.
+        """
+        return (self.merkle_root,)
+
 
 class BallotEvent(Base):
     __tablename__: str = "ballot_event"
@@ -121,6 +129,23 @@ class Decision(Base):
     sealed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     signature: Mapped[str] = mapped_column(String(255))
     preimage_version: Mapped[int] = mapped_column()
+
+    def commitment_key(self) -> tuple[Outcome, Decimal, Decimal, bool, str, int]:
+        """Return the fields of this row that feed `decision_digest`.
+
+        The digest also takes the motion id, the kind, the roster root and
+        the parameters of the motion. Two rows of one motion hold equal
+        values for these. The tx hash, the seal time, the signature and the
+        roster row id are not inputs.
+        """
+        return (
+            self.outcome,
+            self.tally_yes,
+            self.tally_no,
+            self.quorum_met,
+            self.sealed_root,
+            self.preimage_version,
+        )
 
 
 class ErasedSubject(Base):

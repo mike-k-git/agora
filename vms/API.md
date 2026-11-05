@@ -118,13 +118,14 @@ stays in `anchoring` or `sealing`. A retry finds the anchor and waits again.
 | 500 | `local commitment matches on-chain commitment but no Committed log found` | the commitments agree but no `Committed` event exists to source a transaction hash |
 | 500 | `anchor transaction reverted` | the contract rejected the write |
 | 500 | `proof row conflict but no row found` | the proof insert conflicted and the engine could not read the conflicting row back |
-| 500 | none | the write failed on a node of another chain, and a re-read found no anchor |
+| 500 | `anchor node is on another chain` | the write failed on a node of another chain, and a re-read found no anchor |
 | 503 | `anchor wallet has insufficient funds, motion is in '<status>'` | the anchor wallet cannot pay for the write; the motion stays in the named status |
-| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed for another reason, and a re-read found no anchor. The engine also returns it when the contract does not hold the commitment at the `finalized` block within 15 s. On `open`, the engine also returns it when a chain read before or after the write fails with an RPC failure. `seal` returns `chain_unavailable` for that failure |
+| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed for another reason on a readable chain, and a re-read found no anchor. The engine also returns it when the contract does not hold the commitment at the `finalized` block within 15 s |
+| 503 | `chain_unavailable` | a chain read before or after the write fails with an RPC failure, on `open` and on `seal`. The motion keeps its status. The write can still reach the chain |
 
-The two 503 details include the status of the motion at the point of failure. An open reports
-`anchoring`. A seal reports `sealing`. The caller therefore learns the state in which the engine
-left the motion.
+`anchor wallet has insufficient funds` and `anchoring did not complete` include the status of the
+motion at the point of failure. An open reports `anchoring`. A seal reports `sealing`. The caller
+therefore learns the state in which the engine left the motion.
 
 A 500 without a `detail` has the plain-text body `Internal Server Error`, not JSON. The engine
 returns it for an error that it does not map to a status.
@@ -136,7 +137,7 @@ chain holds the anchor and cannot undo it. `/roster` therefore serves that motio
 A retry of `open` on a cancelled motion with no proof row reads the chain. It never writes
 to the chain. When the chain holds the roster root, the engine writes the proof row and returns
 this detail. Otherwise the engine returns `motion is cancelled`. When that read fails with an
-RPC failure, the engine returns 500 with no `detail`.
+RPC failure, the engine returns `503 chain_unavailable`.
 
 ---
 
@@ -290,12 +291,12 @@ reached the chain and the proof row did not reach the database, `open` writes th
 "Anchoring errors" describes that case. No route moves the motion back to `open`.
 
 A cancel before the outcome of `open` is known can leave an anchor on the chain with no proof row.
-An `open` attempt is unresolved after a timeout, a connection failure or
-`503 anchoring did not complete`, because its roster transaction can still reach the chain.
-The caller therefore retries `open` until the engine returns 200, `409 motion is cancelled` or
-`409 motion was cancelled during anchoring`. Only then does the caller send `cancel`.
-A `503 anchor wallet has insufficient funds` proves only that its own request did not broadcast.
-The caller sends `cancel` at once only when no older `open` attempt is unresolved.
+An `open` attempt is unresolved after a timeout, a connection failure,
+`503 anchoring did not complete` or `503 chain_unavailable`, because its roster transaction can
+still reach the chain. The caller therefore retries `open` until the engine returns 200,
+`409 motion is cancelled` or `409 motion was cancelled during anchoring`. Only then does the caller
+send `cancel`. A `503 anchor wallet has insufficient funds` proves only that its own request did
+not broadcast. The caller sends `cancel` at once only when no older `open` attempt is unresolved.
 
 ---
 
@@ -326,7 +327,7 @@ route is idempotent.
 | 500 | `decision does not exist for sealed motion` | the status is `sealed` and no `Decision` row exists |
 | 500 * | `could not verify decision digest signature` | the engine signed the decision digest and could not recover its own writer address from the signature |
 | 503 | `lock is not available` | row lock timeout |
-| 503 | `chain_unavailable` | an RPC failure in the read of the roster anchor, or in a chain read before or after the write. When a read before or after the write fails, the motion stays in `sealing` |
+| 503 | `chain_unavailable` | an RPC failure in the read of the roster anchor. The motion keeps its status. "Anchoring errors" lists the same detail for a chain read before or after the write |
 
 \* This error occurs before the anchor. The engine therefore leaves the motion unanchored, not
 half-committed.
@@ -902,6 +903,11 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Version history
 
+- **0.5.0** (amended by #299) – After an RPC failure of a chain read before or after the write,
+  `open` returns `503 chain_unavailable`, as `seal` does. A retry of `open` on a cancelled motion
+  returns it where it returned 500. A failed write on a node of another chain returns
+  `500 anchor node is on another chain` with a JSON body, where it returned plain text. The
+  paths, the success bodies and the statuses of the other answers do not change.
 - **0.5.0** (amended by #297) – `/tally` verifies the sealed root before the signature, as
   `/receipt` does. A row with another `sealed_root` gets
   `500 rebuilt and provided root do not match` on both routes. Both routes load the `Decision` row

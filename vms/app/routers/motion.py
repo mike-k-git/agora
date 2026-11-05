@@ -15,15 +15,14 @@ from app import chain
 from app.ballot import record_choice
 from app.config import ANCHOR_READ_TIMEOUT_SECONDS, settings
 from app.deps import (
+    ChainDep,
     ContractDep,
     CurrentUserDep,
     MotionDep,
-    NonceLockDep,
     SessionDep,
-    W3Dep,
     current_service,
 )
-from app.lifecycle import anchor_and_record
+from app.lifecycle import ChainUnavailable, anchor_and_record
 from app.merkle import (
     canonical_weight,
     inclusion_path,
@@ -106,9 +105,7 @@ def _build_root_and_signature(
 async def open_motion(
     body: MotionOpen,
     session: SessionDep,
-    w3: W3Dep,
-    contract: ContractDep,
-    nonce_lock: NonceLockDep,
+    anchors: ChainDep,
 ):
     if not body.roster:
         raise HTTPException(
@@ -144,13 +141,6 @@ async def open_motion(
 
     motion = await lock_motion(body.id, session)
 
-    async def load_proof() -> tuple[str, str] | None:
-        proof = await session.scalar(
-            select(RosterCommitment).where(RosterCommitment.motion_id == body.id)
-        )
-
-        return None if proof is None else (proof.merkle_root, proof.anchored_tx)
-
     if motion.motion_status == MotionStatus.cancelled:
         proof = await session.scalar(
             select(RosterCommitment).where(RosterCommitment.motion_id == motion.id)
@@ -172,19 +162,13 @@ async def open_motion(
 
         await session.commit()
 
-        # anchor_and_record does not broadcast here. It raises 409 when the chain holds
-        # no anchor. It also raises 409 after it records the anchor that it finds.
-        # An RPC failure raises ChainUnavailableError. This route does not catch it,
-        # so the client gets a 500.
         return {
             "tx_hash": await anchor_and_record(
                 session=session,
-                w3=w3,
-                contract=contract,
+                chain=anchors,
                 motion=motion,
                 kind=chain.Kind.ROSTER_ROOT,
                 commitment=root,
-                terminal_status=MotionStatus.open,
                 build_proof=lambda tx: RosterCommitment(
                     motion_id=body.id,
                     merkle_root=root.hex(),
@@ -192,8 +176,6 @@ async def open_motion(
                     signature=sig.hex(),
                     anchored_tx=tx,
                 ),
-                load_proof=load_proof,
-                nonce_lock=nonce_lock,
                 broadcast=False,
             )
         }
@@ -295,36 +277,20 @@ async def open_motion(
     # release the read snapshot before the RPC
     await session.commit()
 
-    try:
-        tx = await anchor_and_record(
-            session=session,
-            w3=w3,
-            contract=contract,
-            motion=motion,
-            kind=chain.Kind.ROSTER_ROOT,
-            commitment=root,
-            terminal_status=MotionStatus.open,
-            build_proof=lambda tx: RosterCommitment(
-                motion_id=motion_id,
-                merkle_root=root.hex(),
-                preimage_version=PREIMAGE_VERSION,
-                signature=sig.hex(),
-                anchored_tx=tx,
-            ),
-            load_proof=load_proof,
-            nonce_lock=nonce_lock,
-        )
-    except chain.ChainUnavailableError as exc:
-        logger.error(
-            "anchoring did not complete, motion %s is in '%s'",
-            motion.id,
-            motion.motion_status.value,
-        )
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="anchoring did not complete, motion is "
-            + f"in '{motion.motion_status.value}'",
-        ) from exc
+    tx = await anchor_and_record(
+        session=session,
+        chain=anchors,
+        motion=motion,
+        kind=chain.Kind.ROSTER_ROOT,
+        commitment=root,
+        build_proof=lambda tx: RosterCommitment(
+            motion_id=motion_id,
+            merkle_root=root.hex(),
+            preimage_version=PREIMAGE_VERSION,
+            signature=sig.hex(),
+            anchored_tx=tx,
+        ),
+    )
 
     return {"tx_hash": tx}
 
@@ -393,10 +359,9 @@ async def withdraw(
 async def seal(
     motion_id: uuid.UUID,
     session: SessionDep,
-    w3: W3Dep,
     contract: ContractDep,
     motion: MotionDep,
-    nonce_lock: NonceLockDep,
+    anchors: ChainDep,
 ):
     try:
         roster_anchor = await asyncio.wait_for(
@@ -404,9 +369,7 @@ async def seal(
             timeout=ANCHOR_READ_TIMEOUT_SECONDS,
         )
     except (chain.ChainUnavailableError, asyncio.TimeoutError) as exc:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, detail="chain_unavailable"
-        ) from exc
+        raise ChainUnavailable from exc
 
     if motion.motion_status not in (
         MotionStatus.sealed,
@@ -489,63 +452,26 @@ async def seal(
     # release the read snapshot before the RPC
     await session.commit()
 
-    async def load_proof() -> tuple[str, str] | None:
-        proof = await session.scalar(
-            select(Decision).where(Decision.motion_id == motion_id)
-        )
-        if proof is None:
-            return None
-
-        stored_decision_digest = decision_digest(
-            proof.motion_id,
-            chain.Kind.SEALED_ROOT,
-            proof.preimage_version,
-            roster_anchor,
-            bytes.fromhex(proof.sealed_root),
-            threshold,
-            quorum_basis,
-            quorum_threshold,
-            proof.tally_yes,
-            proof.tally_no,
-            proof.quorum_met,
-            proof.outcome,
-        )
-        return (stored_decision_digest.hex(), proof.anchored_tx)
-
-    try:
-        tx = await anchor_and_record(
-            session=session,
-            w3=w3,
-            contract=contract,
-            motion=motion,
-            kind=chain.Kind.SEALED_ROOT,
-            commitment=decision_digest_primitive,
-            terminal_status=MotionStatus.sealed,
-            build_proof=lambda tx: Decision(
-                motion_id=motion_id,
-                roster_commitment_id=roster_commitment_id,
-                outcome=outcome,
-                tally_yes=yes,
-                tally_no=no,
-                quorum_met=quorum_met,
-                sealed_root=root.hex(),
-                anchored_tx=tx,
-                sealed_at=datetime.now(UTC),
-                signature=sig.hex(),
-                preimage_version=PREIMAGE_VERSION,
-            ),
-            load_proof=load_proof,
-            nonce_lock=nonce_lock,
-        )
-    except chain.ChainUnavailableError as exc:
-        logger.error(
-            "anchoring did not complete, motion %s is in '%s'",
-            motion_id,
-            motion.motion_status.value,
-        )
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, detail="chain_unavailable"
-        ) from exc
+    tx = await anchor_and_record(
+        session=session,
+        chain=anchors,
+        motion=motion,
+        kind=chain.Kind.SEALED_ROOT,
+        commitment=decision_digest_primitive,
+        build_proof=lambda tx: Decision(
+            motion_id=motion_id,
+            roster_commitment_id=roster_commitment_id,
+            outcome=outcome,
+            tally_yes=yes,
+            tally_no=no,
+            quorum_met=quorum_met,
+            sealed_root=root.hex(),
+            anchored_tx=tx,
+            sealed_at=datetime.now(UTC),
+            signature=sig.hex(),
+            preimage_version=PREIMAGE_VERSION,
+        ),
+    )
 
     return {"tx_hash": tx}
 

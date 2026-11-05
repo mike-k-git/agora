@@ -24,7 +24,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
 from web3.exceptions import BadFunctionCallOutput
-from web3.types import TxReceipt
 
 from app import chain as real_chain
 from app.config import ANCHOR_READ_TIMEOUT_SECONDS, settings
@@ -46,7 +45,8 @@ from app.queries import get_live_ballots, lock_motion
 from app.schemas import CastChoice
 from app.signing import decision_digest, sign
 from tests.auth_helpers import bearer, service_token, user_token
-from tests.conftest import LogRanges, MakeMotion, commit_stub
+from tests.conftest import LogRanges, MakeMotion
+from tests.fault_chain import Faults
 from tests.merkle_helpers import (
     rebuild_policy_leaf,
     rebuild_roster_leaf,
@@ -766,29 +766,10 @@ async def test_crash_between_sealing_and_anchor(
 @pytest.mark.usefixtures("chain")
 async def test_anchor_succeeds_but_receipt_is_lost(
     client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
+    faults: Faults,
     contract: AsyncContract,
     log_ranges: LogRanges,
 ):
-    real_commit: real_chain.Commit = real_chain.commit
-
-    @commit_stub
-    async def anchor_then_die(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ):
-        _ = await real_commit(
-            w3, contract, motion_id, kind, value, key, chain_id, nonce_lock=nonce_lock
-        )
-        raise RuntimeError("receipt lost")
-
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
@@ -805,7 +786,7 @@ async def test_anchor_succeeds_but_receipt_is_lost(
         ],
     )
 
-    monkeypatch.setattr(real_chain, "commit", anchor_then_die)
+    faults.lost_receipt()
 
     r2 = await client.post(
         f"/motions/{motion_id}/seal", headers=bearer(service_token())
@@ -831,18 +812,10 @@ async def test_anchor_succeeds_but_receipt_is_lost(
 @pytest.mark.usefixtures("chain")
 async def test_broadcast_fails_then_retry_succeeds(
     client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
     db_session: AsyncSession,
     contract: AsyncContract,
+    faults: Faults,
 ):
-    real_commit: real_chain.Commit = real_chain.commit
-
-    @commit_stub
-    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
-        raise RuntimeError("broadcast fails")
-
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
@@ -859,7 +832,7 @@ async def test_broadcast_fails_then_retry_succeeds(
         ],
     )
 
-    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+    faults.broadcast_fails()
 
     r2 = await client.post(
         f"/motions/{motion_id}/seal", headers=bearer(service_token())
@@ -874,8 +847,6 @@ async def test_broadcast_fails_then_retry_succeeds(
     logs = await real_chain.committed_logs(contract, motion_id, from_block=0)
     assert len(logs) == 1
     assert logs[0]["args"]["kind"] == real_chain.Kind.ROSTER_ROOT
-
-    monkeypatch.setattr(real_chain, "commit", real_commit)
 
     r3 = await client.post(
         f"/motions/{motion_id}/seal", headers=bearer(service_token())
@@ -898,60 +869,10 @@ async def test_broadcast_fails_then_retry_succeeds(
 @pytest.mark.usefixtures("chain")
 async def test_proof_row_conflict(
     client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
+    faults: Faults,
     db_session: AsyncSession,
     contract: AsyncContract,
 ):
-    real_commit: real_chain.Commit = real_chain.commit
-
-    @commit_stub
-    async def anchor_then_lose_the_race(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> TxReceipt:
-        receipt = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
-        roster_commitment_id = await db_session.scalar(
-            select(RosterCommitment.id).where(RosterCommitment.motion_id == motion_id)
-        )
-        db_session.add(
-            Decision(
-                motion_id=motion_id,
-                roster_commitment_id=roster_commitment_id,
-                outcome=Outcome.no_quorum,
-                tally_yes=Decimal("0"),
-                tally_no=Decimal("0"),
-                quorum_met=False,
-                sealed_root=sha256(b"").digest().hex(),
-                anchored_tx=receipt["transactionHash"].hex(),
-                sealed_at=datetime.now(UTC),
-                signature="",
-                preimage_version=1,
-            )
-        )
-        _ = await db_session.execute(
-            update(Motion)
-            .where(Motion.id == motion_id)
-            .values(motion_status=MotionStatus.sealed)
-        )
-        await db_session.commit()
-        return receipt
-
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
@@ -968,7 +889,25 @@ async def test_proof_row_conflict(
         ],
     )
 
-    monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
+    roster_commitment_id = await db_session.scalar(
+        select(RosterCommitment.id).where(RosterCommitment.motion_id == motion_id)
+    )
+    assert roster_commitment_id is not None
+    faults.lost_race(
+        lambda tx, _value: Decision(
+            motion_id=motion_id,
+            roster_commitment_id=roster_commitment_id,
+            outcome=Outcome.no_quorum,
+            tally_yes=Decimal("0"),
+            tally_no=Decimal("0"),
+            quorum_met=False,
+            sealed_root=sha256(b"").digest().hex(),
+            anchored_tx=tx,
+            sealed_at=datetime.now(UTC),
+            signature="",
+            preimage_version=1,
+        )
+    )
 
     r2 = await client.post(
         f"/motions/{motion_id}/seal", headers=bearer(service_token())
@@ -1001,59 +940,9 @@ async def test_proof_row_conflict(
 @pytest.mark.usefixtures("chain")
 async def test_disagreeing_proof_row_conflict_rejected(
     client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
     db_session: AsyncSession,
+    faults: Faults,
 ):
-    real_commit: real_chain.Commit = real_chain.commit
-
-    @commit_stub
-    async def anchor_then_lose_the_race(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> TxReceipt:
-        receipt = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
-        roster_commitment_id = await db_session.scalar(
-            select(RosterCommitment.id).where(RosterCommitment.motion_id == motion_id)
-        )
-        db_session.add(
-            Decision(
-                motion_id=motion_id,
-                roster_commitment_id=roster_commitment_id,
-                outcome=Outcome.passed,
-                tally_yes=Decimal("12"),
-                tally_no=Decimal("31"),
-                quorum_met=True,
-                sealed_root=sha256(b"").digest().hex(),
-                anchored_tx=receipt["transactionHash"].hex(),
-                sealed_at=datetime.now(UTC),
-                signature="",
-                preimage_version=1,
-            )
-        )
-        _ = await db_session.execute(
-            update(Motion)
-            .where(Motion.id == motion_id)
-            .values(motion_status=MotionStatus.sealed)
-        )
-        await db_session.commit()
-        return receipt
-
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
@@ -1070,7 +959,25 @@ async def test_disagreeing_proof_row_conflict_rejected(
         ],
     )
 
-    monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
+    roster_commitment_id = await db_session.scalar(
+        select(RosterCommitment.id).where(RosterCommitment.motion_id == motion_id)
+    )
+    assert roster_commitment_id is not None
+    faults.lost_race(
+        lambda tx, _value: Decision(
+            motion_id=motion_id,
+            roster_commitment_id=roster_commitment_id,
+            outcome=Outcome.passed,
+            tally_yes=Decimal("12"),
+            tally_no=Decimal("31"),
+            quorum_met=True,
+            sealed_root=sha256(b"").digest().hex(),
+            anchored_tx=tx,
+            sealed_at=datetime.now(UTC),
+            signature="",
+            preimage_version=1,
+        )
+    )
 
     r2 = await client.post(
         f"/motions/{motion_id}/seal", headers=bearer(service_token())

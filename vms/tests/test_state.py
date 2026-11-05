@@ -23,7 +23,8 @@ from app.deps import get_contract
 from app.main import app
 from app.models import Decision, Motion, MotionStatus, QuorumBasis, RosterCommitment
 from tests.auth_helpers import bearer, service_token
-from tests.conftest import DeadContract, commit_stub
+from tests.conftest import DeadContract
+from tests.fault_chain import Faults
 from tests.payloads import MotionPayload
 
 
@@ -115,20 +116,11 @@ async def test_anchoring_motion_without_proof_row(
     client: AsyncClient,
     chain: AsyncWeb3[AsyncHTTPProvider],
     contract: AsyncContract,
-    monkeypatch: pytest.MonkeyPatch,
+    faults: Faults,
 ):
+    faults.broadcast_fails()
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
-
-    real_commit: real_chain.Commit = real_chain.commit
-
-    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
-        raise RuntimeError("broadcast fails")
-
-    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
-
     r1 = await client.post(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
@@ -136,7 +128,7 @@ async def test_anchoring_motion_without_proof_row(
 
     # It is safe to use arbitrary bytes here, because there is no stored root
     # for a motion in `ancoring` and with no proof row.
-    _ = await real_commit(
+    _ = await real_chain.commit(
         chain,
         contract,
         motion_id,
@@ -220,39 +212,12 @@ async def test_replay_reads_logs_from_the_configured_deploy_block(
 @pytest.mark.usefixtures("chain")
 async def test_crash_between_broadcast_and_proof_recovers(
     client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
     db_session: AsyncSession,
+    faults: Faults,
 ):
+    faults.lost_receipt()
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
-
-    real_commit: real_chain.Commit = real_chain.commit
-
-    @commit_stub
-    async def anchor_and_die(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ):
-        _ = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            private_key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
-        raise RuntimeError("crash after broadcast, before proof row")
-
-    monkeypatch.setattr(real_chain, "commit", anchor_and_die)
 
     r1 = await client.post(
         "/motions/open", json=payload, headers=bearer(service_token())
@@ -267,18 +232,11 @@ async def test_crash_between_broadcast_and_proof_recovers(
 
 @pytest.mark.usefixtures("chain")
 async def test_anchoring_motion_with_nothing_on_chain(
-    client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
+    client: AsyncClient, faults: Faults
 ):
+    faults.broadcast_fails()
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
-
-    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
-        raise RuntimeError("broadcast fails")
-
-    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
 
     r1 = await client.post(
         "/motions/open", json=payload, headers=bearer(service_token())
@@ -295,22 +253,17 @@ async def test_anchoring_motion_with_nothing_on_chain(
 
 @pytest.mark.usefixtures("chain")
 async def test_sealing_motion_with_nothing_on_chain(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient, faults: Faults
 ):
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
-
-    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
-        raise RuntimeError("broadcast fails")
 
     r1 = await client.post(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r1.status_code == 200
 
-    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+    faults.broadcast_fails()
 
     r2 = await client.post(
         f"/motions/{motion_id!s}/seal", headers=bearer(service_token())
@@ -334,17 +287,13 @@ async def test_sealing_motion_with_nothing_on_chain(
 
 @pytest.mark.usefixtures("chain")
 async def test_rpc_raises_during_anchoring(
-    monkeypatch: pytest.MonkeyPatch, client: AsyncClient
+    client: AsyncClient,
+    faults: Faults,
 ):
+    faults.broadcast_fails()
     motion_id = uuid.uuid4()
     payload = _payload(motion_id)
 
-    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
-        raise RuntimeError("broadcast fails")
-
-    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
     r1 = await client.post(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
@@ -562,34 +511,9 @@ async def test_adoption_waits_for_the_finalized_anchor(
     chain: AsyncWeb3[AsyncHTTPProvider],
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
+    faults: Faults,
 ):
-    real_commit: real_chain.Commit = real_chain.commit
-
-    @commit_stub
-    async def anchor_then_die(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> NoReturn:
-        _ = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            private_key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
-        raise RuntimeError("receipt lost")
-
-    monkeypatch.setattr(real_chain, "commit", anchor_then_die)
+    faults.lost_receipt()
 
     await _wait_like_fuji(monkeypatch, chain)
 
@@ -686,10 +610,10 @@ async def test_open_a_failed_finality_read_returns_503(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r1.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r1.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r1.json()["detail"] == "chain_unavailable"
     assert "not final after" not in caplog.text
     assert (
-        f"anchoring did not complete, motion {motion_id} is in 'anchoring'"
+        f"chain unavailable during anchoring, motion {motion_id} is in 'anchoring'"
         in caplog.text
     )
 
@@ -723,7 +647,8 @@ async def test_seal_a_failed_finality_read_returns_503(
     assert r2.json()["detail"] == "chain_unavailable"
     assert "not final after" not in caplog.text
     assert (
-        f"anchoring did not complete, motion {motion_id} is in 'sealing'" in caplog.text
+        f"chain unavailable during anchoring, motion {motion_id} is in 'sealing'"
+        in caplog.text
     )
 
     decision = await db_session.scalar(

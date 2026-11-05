@@ -27,10 +27,10 @@ from web3.types import EventData
 from app import chain as real_chain
 from app import main as app_main
 from app.base import Base
-from app.chain import Commit, connect, verify, writer_address
+from app.chain import Chain, connect, verify, writer_address
 from app.config import settings
 from app.db import ENGINE_ARGS
-from app.deps import get_session
+from app.deps import ContractDep, NonceLockDep, W3Dep, get_chain, get_session
 from app.fixtures import FIXTURE_ROSTER
 from app.main import app
 from app.models import ErasedSubject, Motion, MotionStatus, QuorumBasis, RosterEntry
@@ -41,6 +41,7 @@ from tests.auth_helpers import (
     USER_PRIVATE_KEY,
     public_key,
 )
+from tests.fault_chain import FaultChain, Faults
 from tests.payloads import DEFAULT_QUORUM_THRESHOLD, DEFAULT_THRESHOLD
 from tests.shell import run_alembic
 
@@ -260,10 +261,6 @@ async def make_tombstone(db_session: AsyncSession) -> MakeTombstone:
     return _make_tombstone
 
 
-def commit_stub(f: Commit) -> Commit:
-    return f
-
-
 @pytest.fixture
 def dead_url() -> str:
     with socket.socket() as s:
@@ -298,3 +295,19 @@ def log_ranges(
 
     monkeypatch.setattr(real_chain, "committed_logs", spy)
     return ranges
+
+
+@pytest_asyncio.fixture
+async def faults(
+    anvil: tuple[AsyncWeb3[AsyncHTTPProvider], AsyncContract],
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[Faults]:
+    _ = anvil
+    f = Faults(sessionmaker_factory)
+
+    def override(w3: W3Dep, contract: ContractDep, lock: NonceLockDep) -> Chain:
+        return FaultChain(get_chain(w3, contract, lock), f)
+
+    app.dependency_overrides[get_chain] = override
+    yield f
+    _ = app.dependency_overrides.pop(get_chain, None)
