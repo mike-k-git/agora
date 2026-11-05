@@ -33,7 +33,23 @@ const records = readFileSync(resultsFile, "utf8")
   .split("\n")
   .filter((line) => line.trim() !== "")
   .map((line) => JSON.parse(line));
-const checks = new Map(records.filter((r) => r.id).map((r) => [r.id, r]));
+// Level B checks carry an id and no level; level C records carry level "C"
+// (core/frontend/e2e/reporter.ts), level A ones level "A".
+// A case can have several records (a rerun, two tests with one ID): the worst one
+// stands for the case, so a failure is never hidden by a later pass (#267: any
+// FAIL fails the rule).
+const SEVERITY = ["FAIL", "BLOCKED", "NOT_RUN", "NOT_IN_SCOPE", "PASS"];
+const rank = (r) => (SEVERITY.includes(r.result) ? SEVERITY.indexOf(r.result) : 0);
+function worstById(list) {
+  const byId = new Map();
+  for (const r of list) {
+    const seen = byId.get(r.id);
+    if (!seen || rank(r) < rank(seen)) byId.set(r.id, r);
+  }
+  return byId;
+}
+const checks = worstById(records.filter((r) => r.id && !r.level));
+const cResults = worstById(records.filter((r) => r.level === "C" && r.id));
 const journey = records.filter((r) => r.journey);
 const cases = readCases();
 const levelA = citations("A");
@@ -48,6 +64,12 @@ const stepOf = (id) => Number(id.split(".")[0]);
 const resultOf = (id) => checks.get(id)?.result ?? "NOT_RUN";
 // An empty cell is explicit (#267): no mapped test is NOT_RUN, never a pass.
 const cited = (found, id) => (found[id] ? `test: ${found[id].join(", ")}` : "NOT_RUN: no mapped test");
+// Level C: the browser test's own result when it ran, else what the catalogue finds.
+function levelCCell(id) {
+  const r = cResults.get(id);
+  if (!r) return cited(levelC, id);
+  return r.detail ? `${r.result}: ${r.detail}` : r.result;
+}
 // A cell is PASS only if every test naming "<id>-A" passed (tests/CASES.md).
 // Citations come from this working tree; the tests ran in the stack's image.
 function levelACell(id) {
@@ -118,7 +140,7 @@ lines.push(
 lines.push("", "## Cases by level", "", "| ID | Rule | A (Core) | B (API) | C (browser) | #267 |", "| --- | --- | --- | --- | --- | --- |");
 for (const id of ordered) {
   const c = cases.get(id);
-  lines.push(`| ${id} | ${cell(c.rule)} | ${cell(levelACell(id))} | ${resultOf(id)} | ${cell(cited(levelC, id))} | ${cell(c.alias)} |`);
+  lines.push(`| ${id} | ${cell(c.rule)} | ${cell(levelACell(id))} | ${resultOf(id)} | ${cell(levelCCell(id))} | ${cell(c.alias)} |`);
 }
 
 lines.push("", "## Journey", "");
