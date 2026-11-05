@@ -119,6 +119,17 @@ describe("the form", () => {
     });
     assert.equal(toProfilePatch({ firstName: " Ada ", lastName: "  " }, saved), null);
   });
+
+  test("leaves out a part that is saved and unchanged, on either side", () => {
+    const both = { firstName: "Ada", lastName: "Byron" };
+    assert.deepEqual(toProfilePatch({ firstName: "Grace", lastName: "Byron" }, both), {
+      firstName: "Grace",
+    });
+    assert.deepEqual(toProfilePatch({ firstName: "Ada", lastName: "Lovelace" }, both), {
+      lastName: "Lovelace",
+    });
+    assert.equal(toProfilePatch({ firstName: " Ada ", lastName: " Byron " }, both), null);
+  });
 });
 
 describe("reading the settings", () => {
@@ -143,6 +154,22 @@ describe("reading the settings", () => {
       assert.equal(result?.firstName, null);
     });
   }
+
+  test("takes the longest name Core allows, counted in code points", async () => {
+    const longest = `${"😀".repeat(255)} ${"😀".repeat(255)}`;
+    const { result } = await withCore(
+      () => json(200, { ...profile, name: longest }),
+      () => readSettings(viewer),
+    );
+    assert.equal(result?.canEditProfile, true);
+    assert.equal(result?.name, longest);
+
+    const tooLong = await withCore(
+      () => json(200, { ...profile, name: `${longest}😀` }),
+      () => readSettings(viewer),
+    );
+    assert.equal(tooLong.result?.canEditProfile, false);
+  });
 
   test("a dead session says so instead of hiding the form", async () => {
     const { error } = await withCore(() => json(401, { detail: "no" }), () => readSettings(viewer));
