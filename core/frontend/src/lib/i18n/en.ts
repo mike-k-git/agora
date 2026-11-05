@@ -719,7 +719,7 @@ export const en = {
     firstName: "First name",
     lastName: "Last name",
     nameCannotBeEmptied: "A saved name can be changed, but not removed.",
-    nameInvalid: "Use at most 255 characters.",
+    nameInvalid: "This name cannot be saved. Use at most 255 characters of plain text.",
     email: "Email",
     emailReadOnly: "Managed by your sign-in provider and cannot be changed here.",
     saved: "Profile updated.",

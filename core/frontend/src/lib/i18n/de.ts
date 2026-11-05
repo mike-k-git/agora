@@ -692,7 +692,7 @@ export const de: Dictionary = {
     firstName: "Vorname",
     lastName: "Nachname",
     nameCannotBeEmptied: "Ein gespeicherter Name kann geändert, aber nicht entfernt werden.",
-    nameInvalid: "Verwenden Sie höchstens 255 Zeichen.",
+    nameInvalid: "Dieser Name kann nicht gespeichert werden. Verwenden Sie höchstens 255 Zeichen normalen Text.",
     email: "E-Mail",
     emailReadOnly: "Wird von Ihrem Anmeldeanbieter verwaltet und kann hier nicht geändert werden.",
     saved: "Profil aktualisiert.",
