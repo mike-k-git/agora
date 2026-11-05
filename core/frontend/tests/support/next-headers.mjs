@@ -7,3 +7,7 @@ export function cookies() {
     delete() {},
   };
 }
+
+export function headers() {
+  return new Headers();
+}
