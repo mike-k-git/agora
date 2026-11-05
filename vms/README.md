@@ -81,6 +81,7 @@ constructor sets it to `msg.sender`. **Only the deploying key can ever execute**
 | GET | /motions/{motion_id}/roster |
 | GET | /motions/{motion_id} |
 | PUT | /internal/v1/account-erasures/{event_id} |
+| GET | /internal/v1/subjects/{subject_id}/ballots |
 | GET | /health |
 
 [API.md](API.md) gives the full request contract and response contract, with every status code.
