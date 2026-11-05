@@ -1,5 +1,20 @@
 # Core startup/shutdown log sanitization — #171
 
+## Current-main reconciliation — 5 November 2026
+
+Main now constructs the motion catalog and publication services (#315) and the
+account-erasure notice service (#279). The harness models both constructors,
+checks that motion services receive Core's pool and lifecycle timeouts, and
+checks that notices receive the configured mail service and application logger.
+Initialization failure cases cover both constructors. The production changes
+remain the six safe diagnostic substitutions.
+
+On main e983e25, the previous harness failed all 47 cases. The reconciled
+harness passes 57 lifecycle cases and 703 API tests. Type checking and build pass.
+
+The 2 November checks below describe the earlier mail-only reconciliation.
+
+
 ## Current-main reconciliation — 2 November 2026
 
 #239 is landed on main `c84b7a7`. This revision merges main `c772feb` into #259 and reconciles its old explicit

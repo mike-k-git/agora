@@ -27,7 +27,8 @@ const factories = new Set([
   "./modules/organization-requests/repository", "./modules/organization-requests/service",
   "./modules/organizations/repository", "./modules/organizations/service", "./modules/auth/vms-erasure-client",
 ]);
-type Stage = "initialization" | "mail-setup" | "listen" | "refresh-start" | "erasure-start" | "refresh-stop" | "erasure-stop" | "http-close" | "disconnect";
+const initializationStages = ["initialization", "motion-setup", "mail-setup", "notice-setup"] as const;
+type Stage = (typeof initializationStages)[number] | "listen" | "refresh-start" | "erasure-start" | "refresh-stop" | "erasure-stop" | "http-close" | "disconnect";
 
 async function exercise(stages: readonly Stage[], failure: unknown) {
   const chunks: string[] = [], consoleLines: string[] = [], calls: string[] = [];
@@ -36,22 +37,41 @@ async function exercise(stages: readonly Stage[], failure: unknown) {
   const listeners = new Map<string, () => void>();
   const processStub = { exitCode: 0, once(signal: string, handler: () => void) { listeners.set(signal, handler); } };
   const step = (stage: Stage) => { calls.push(stage); if (stages.includes(stage)) throw failure; };
-  const database = { async disconnect() { step("disconnect"); } };
+  const database = { prisma: {}, async disconnect() { step("disconnect"); } };
+  const mail = {}, motionCatalog = {}, motionPublication = {};
   const app = { log: logger.log, async listen() { step("listen"); }, async close() { step("http-close"); } };
   const modules: Record<string, object> = {
     "./middleware/log-safety": { getSafeErrorMetadata },
     "./config/environment": { getEnvironment() { step("initialization"); return {
+      CORE_LIFECYCLE_LOCK_TIMEOUT_MS: 250, CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS: 1_000,
       SUPERUSER_USER_IDS: [], ERASURE_DELIVERY_ENABLED: true, VMS_URL: "http://synthetic-vms",
       VMS_ERASURE_PRIVATE_KEY_BASE64: sentinel, SMTP_HOST: "synthetic-smtp.invalid", SMTP_PORT: 2525,
     }; } },
     "./database/prisma": { createDatabaseClient: () => database },
-    "./app": { buildApp: () => app },
+    "./modules/motions/setup": { createMotionServices(pool: unknown, bounds: { lockTimeoutMs: number; statementTimeoutMs: number }) {
+      step("motion-setup");
+      assert.equal(pool, database.prisma);
+      assert.equal(bounds.lockTimeoutMs, 250);
+      assert.equal(bounds.statementTimeoutMs, 1_000);
+      return { motionCatalog, motionPublication };
+    } },
+    "./app": { buildApp(options: { motionCatalog: unknown; motionPublication: unknown }) {
+      assert.equal(options.motionCatalog, motionCatalog);
+      assert.equal(options.motionPublication, motionPublication);
+      return app;
+    } },
     "./modules/mail/setup": { createMailServiceFromEnvironment(environment: { SMTP_HOST: string; SMTP_PORT: number }, suppliedLogger: unknown) {
       step("mail-setup");
       assert.equal(suppliedLogger, logger.log);
       assert.equal(environment.SMTP_HOST, "synthetic-smtp.invalid");
       assert.equal(environment.SMTP_PORT, 2525);
-      return {};
+      return mail;
+    } },
+    "./modules/auth/account-erasure-notice": { createAccountErasureNotices(options: { mail: unknown; logger: unknown }) {
+      step("notice-setup");
+      assert.equal(options.mail, mail);
+      assert.equal(options.logger, logger.log);
+      return { prepare() { throw new Error("Lifecycle harness sends no account requests"); } };
     } },
     "./modules/auth/cleanup": { createRefreshCleanupService: () => ({ start() { step("refresh-start"); }, async stop() { step("refresh-stop"); } }) },
     "./modules/auth/erasure-delivery": { createErasureDeliveryService: () => ({ start() { step("erasure-start"); }, async stop() { step("erasure-stop"); } }) },
@@ -67,7 +87,7 @@ async function exercise(stages: readonly Stage[], failure: unknown) {
       },
     }, { filename: "core-backend-entrypoint.cjs" });
     await new Promise<void>((done) => setImmediate(done));
-    if (!stages.some((stage) => ["initialization", "mail-setup", "listen", "refresh-start", "erasure-start"].includes(stage))) {
+    if (!stages.some((stage) => [...initializationStages, "listen", "refresh-start", "erasure-start"].includes(stage))) {
       assert.equal(listeners.size, 2);
       listeners.get("SIGTERM")!();
       listeners.get("SIGINT")!();
@@ -79,7 +99,7 @@ async function exercise(stages: readonly Stage[], failure: unknown) {
   } finally { await logger.close(); }
 }
 
-for (const stage of ["initialization", "mail-setup", "listen", "refresh-start", "erasure-start", "refresh-stop", "erasure-stop", "http-close", "disconnect"] as const) {
+for (const stage of [...initializationStages, "listen", "refresh-start", "erasure-start", "refresh-stop", "erasure-stop", "http-close", "disconnect"] as const) {
   for (const scenario of ["nested", "getters", "known-code", "unknown-code", "non-error"] as const) {
     test(`${stage} logs only safe lifecycle diagnostics: ${scenario}`, async () => {
       let getterCalls = 0;
@@ -101,7 +121,7 @@ for (const stage of ["initialization", "mail-setup", "listen", "refresh-start", 
       assert.equal(getterCalls, 0);
       const expected = scenario === "known-code" ? { errorType: "PrismaClientKnownRequestError", errorCode: "P1001" }
         : { errorType: scenario === "non-error" ? "object" : "Error" };
-      if (stage === "initialization" || stage === "mail-setup") {
+      if (initializationStages.some((entry) => entry === stage)) {
         assert.deepEqual(result.consoleLines, [format("Core backend initialization failed", expected)]);
         assert.equal(result.records.length, 0);
       } else {
@@ -139,7 +159,7 @@ test("all shutdown failures remain independent and healthy lifecycle keeps norma
   assert.equal(healthy.records[0]!.smtpHost, "synthetic-smtp.invalid");
   assert.equal(healthy.records[0]!.smtpPort, 2525);
   assert.equal(healthy.records[1]!.signal, "SIGTERM");
-  assert.deepEqual(healthy.calls, ["initialization", "mail-setup", "listen", "refresh-start", "erasure-start",
+  assert.deepEqual(healthy.calls, [...initializationStages, "listen", "refresh-start", "erasure-start",
     "refresh-stop", "erasure-stop", "http-close", "disconnect"]);
   assert.equal(healthy.consoleLines.length, 0);
 });
