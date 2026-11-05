@@ -1,6 +1,7 @@
+"use client";
+
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { t } from "@/lib/i18n";
 import type {
   ClauseStatus,
   MotionStatus,
@@ -8,8 +9,10 @@ import type {
   NotificationType,
   SearchResultType,
 } from "@/lib/api/types";
+import type { Dictionary } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
-const MOTION_STATUS_LABEL: Record<MotionStatus, string> = {
+const motionStatusLabel = (t: Dictionary): Record<MotionStatus, string> => ({
   DRAFT: t.motions.statusDraft,
   IN_PROGRESS: t.motions.statusInProgress,
   PUBLISHED: t.motions.statusPublished,
@@ -20,7 +23,7 @@ const MOTION_STATUS_LABEL: Record<MotionStatus, string> = {
   CANCELLED_NO_QUORUM: t.motions.statusCancelledNoQuorum,
   CANCELLED_BY_ADMIN: t.motions.statusCancelledByAdmin,
   SEAL_FAILED: t.motions.statusSealFailed,
-};
+});
 
 /**
  * Status colour is semantic, not decorative. Four meanings, and no more:
@@ -54,9 +57,10 @@ export function MotionStatusBadge({
   status: MotionStatus;
   className?: string;
 }) {
+  const t = useT();
   return (
     <Badge className={cn(MOTION_STATUS_CLASS[status], className)}>
-      {MOTION_STATUS_LABEL[status]}
+      {motionStatusLabel(t)[status]}
     </Badge>
   );
 }
@@ -68,6 +72,7 @@ export function MotionTypeBadge({
   motionType: MotionType;
   className?: string;
 }) {
+  const t = useT();
   return (
     <Badge variant="outline" className={cn("font-normal", className)}>
       {motionType === "OWNER_VOTING" ? t.motions.typeOwner : t.motions.typeTenant}
@@ -75,11 +80,11 @@ export function MotionTypeBadge({
   );
 }
 
-const CLAUSE_STATUS_LABEL: Record<ClauseStatus, string> = {
+const clauseStatusLabel = (t: Dictionary): Record<ClauseStatus, string> => ({
   active: t.bylaws.statusActive,
   superseded: t.bylaws.statusSuperseded,
   repealed: t.bylaws.statusRepealed,
-};
+});
 
 export function ClauseStatusBadge({
   status,
@@ -88,39 +93,42 @@ export function ClauseStatusBadge({
   status: ClauseStatus;
   className?: string;
 }) {
+  const t = useT();
   return (
     <Badge
       variant={status === "active" ? "secondary" : "outline"}
       className={cn(status !== "active" && "text-muted-foreground", className)}
     >
-      {CLAUSE_STATUS_LABEL[status]}
+      {clauseStatusLabel(t)[status]}
     </Badge>
   );
 }
 
-const NOTIFICATION_TYPE_LABEL: Record<NotificationType, string> = {
+const notificationTypeLabel = (t: Dictionary): Record<NotificationType, string> => ({
   MOTION_PUBLISHED: t.notifications.typeMotionPublished,
   VOTING_OPENED: t.notifications.typeVotingOpened,
   VOTING_CLOSING_SOON: t.notifications.typeVotingClosingSoon,
   MOTION_RESULT: t.notifications.typeMotionResult,
   PROPOSAL_ARCHIVED: t.notifications.typeProposalArchived,
   UNIT_LIST_CHANGED: t.notifications.typeUnitListChanged,
-};
+});
 
 export function NotificationTypeBadge({ type }: { type: NotificationType }) {
+  const t = useT();
   return (
     <Badge variant="outline" className="font-normal text-muted-foreground">
-      {NOTIFICATION_TYPE_LABEL[type]}
+      {notificationTypeLabel(t)[type]}
     </Badge>
   );
 }
 
-const SEARCH_TYPE_LABEL: Record<SearchResultType, string> = {
+const searchTypeLabel = (t: Dictionary): Record<SearchResultType, string> => ({
   bylaw: t.search.typeBylaw,
   motion: t.search.typeMotion,
   resident: t.search.typeResident,
-};
+});
 
 export function SearchTypeBadge({ type }: { type: SearchResultType }) {
-  return <Badge variant="secondary">{SEARCH_TYPE_LABEL[type]}</Badge>;
+  const t = useT();
+  return <Badge variant="secondary">{searchTypeLabel(t)[type]}</Badge>;
 }

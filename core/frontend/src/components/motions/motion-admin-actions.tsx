@@ -18,11 +18,12 @@ import { FormError, FormTextarea } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import type { MotionDetail } from "@/lib/api/types";
 import { isPast } from "@/lib/format";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 const MIN_REASON_LENGTH = 10;
 
 export function MotionAdminActions({ motion }: { motion: MotionDetail }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState("");

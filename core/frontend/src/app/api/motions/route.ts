@@ -6,10 +6,11 @@ import {
   motionListQuerySchema,
 } from "@/lib/api/motions";
 import { ApiError } from "@/lib/mock/store";
-import { t } from "@/lib/i18n";
+import { getT } from "@/lib/i18n/server";
 
 /** One page of one building's motions. Core has no list across buildings. */
 export async function GET(request: Request) {
+  const t = await getT();
   const cursor = request.headers.get(MOTION_CURSOR_HEADER);
   const query = {
     ...Object.fromEntries(new URL(request.url).searchParams),

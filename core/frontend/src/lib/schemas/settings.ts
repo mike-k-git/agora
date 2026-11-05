@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { t } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
 
 /**
  * Editing one's name, on Core's contract (`core/backend/docs/self-profile.md`).
@@ -38,7 +38,7 @@ export type ProfileFormValues = { firstName: string; lastName: string };
  * The form, checked against what is already saved. A part that was never set may stay
  * empty. One that is saved may change but not be emptied, since Core would refuse it.
  */
-export function profileFormSchema(saved: ProfileNames) {
+export function profileFormSchema(saved: ProfileNames, t: Dictionary) {
   const field = (current: string | null) =>
     z
       .string()

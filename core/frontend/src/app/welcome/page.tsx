@@ -13,9 +13,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { hasBuilding } from "@/lib/api/types";
 import { getSession } from "@/lib/auth/session";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import { getT } from "@/lib/i18n/server";
 
-export const metadata: Metadata = { title: t.auth.welcomeTitle };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t.auth.welcomeTitle };
+}
 
 /**
  * Where an account that belongs to no building lands.
@@ -32,6 +35,7 @@ export const metadata: Metadata = { title: t.auth.welcomeTitle };
  * belt-and-braces case where the cookie changes between the two.
  */
 export default async function WelcomePage() {
+  const t = await getT();
   const session = await getSession();
   if (!session) redirect(routes.login);
   if (hasBuilding(session)) redirect(routes.dashboard);

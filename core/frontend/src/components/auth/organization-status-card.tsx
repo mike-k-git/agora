@@ -1,10 +1,13 @@
+"use client";
+
 import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { formatDate } from "@/lib/format";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import type { OrganizationStatusView } from "@/lib/schemas/organization-request";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * The one screen for a building that cannot be used right now, whatever the
@@ -18,6 +21,7 @@ export function OrganizationStatusCard({
   organization: OrganizationStatusView;
   action?: ReactNode;
 }) {
+  const t = useT();
   const { lifecycle } = organization;
 
   const badge =
@@ -32,7 +36,7 @@ export function OrganizationStatusCard({
       ? t.auth.requestOrgAwaitingBody
       : lifecycle.kind === "rejected"
         ? t.auth.requestOrgRejectedBody
-        : fill(t.auth.requestOrgDeletionBody, { date: formatDate(lifecycle.effectiveAt) });
+        : fill(t.auth.requestOrgDeletionBody, { date: formatDate(lifecycle.effectiveAt, t) });
 
   return (
     <Card className="flex flex-col items-start gap-2">
@@ -53,7 +57,7 @@ export function OrganizationStatusCard({
       ) : null}
       {organization.submittedAt ? (
         <p className="text-xs text-muted-foreground">
-          {fill(t.auth.requestOrgSubmitted, { date: formatDate(organization.submittedAt) })}
+          {fill(t.auth.requestOrgSubmitted, { date: formatDate(organization.submittedAt, t) })}
         </p>
       ) : null}
       {action}

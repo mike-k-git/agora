@@ -17,7 +17,9 @@ import type {
 import { proxyJson } from "@/lib/api/upstream";
 import { can, denialMessage, roleOf } from "@/lib/auth/permissions";
 import type { ScopedViewer } from "@/lib/auth/viewer";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
+import { en } from "@/lib/i18n/en";
+import { getT } from "@/lib/i18n/server";
 import { ApiError } from "@/lib/mock/store";
 
 /**
@@ -100,7 +102,7 @@ function toUnitSummary(
   return {
     id: unit.id,
     org,
-    unitNumber: unit.number ?? unit.name ?? t.common.notAvailable,
+    unitNumber: unit.number ?? unit.name ?? en.common.notAvailable,
     ownerName: seat("OWNER"),
     tenantName: seat("TENANT"),
     status: hasCurrentOwner ? "active" : "inactive",
@@ -584,6 +586,7 @@ async function explainInviteConflict(
 
   if (!blocking) return error;
 
+  const t = await getT();
   const unit = detail.units.find((candidate) => candidate.id === blocking.unitId);
 
   return new ApiError(

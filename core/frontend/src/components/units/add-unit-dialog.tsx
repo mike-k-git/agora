@@ -19,7 +19,7 @@ import {
 import { FormError, FormField, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import { createUnitSchema, type CreateUnitValues } from "@/lib/schemas/resident";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Adds a unit to a building.
@@ -30,6 +30,7 @@ import { t } from "@/lib/i18n";
  * question has one possible answer and is not put.
  */
 export function AddUnitDialog() {
+  const t = useT();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const { defaultOrgId, mustChoose } = useTargetOrg();
@@ -40,7 +41,7 @@ export function AddUnitDialog() {
     reset,
     formState: { errors },
   } = useForm<CreateUnitValues>({
-    resolver: zodResolver(createUnitSchema),
+    resolver: zodResolver(createUnitSchema(t)),
     defaultValues: { orgId: defaultOrgId, number: "", name: "" },
   });
 

@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api/client";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 type Turn = { id: string; question: string; answer: string | null };
 
@@ -21,6 +21,7 @@ type Turn = { id: string; question: string; answer: string | null };
  * is real, which is what the future implementation plugs into.
  */
 export default function ChatPage() {
+  const t = useT();
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
 

@@ -15,19 +15,21 @@ import {
 } from "@/lib/api/ballot-client";
 import { invalidateAfterMotionWrite } from "@/lib/api/motion-cache";
 import { formatDuration } from "@/lib/format";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import type { BallotChoice } from "@/lib/schemas/ballot";
 import type { MotionView } from "@/lib/schemas/motion-draft";
+import type { Dictionary } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
-const CHOICES: { value: BallotChoice; label: string }[] = [
+const choiceOptions = (t: Dictionary): { value: BallotChoice; label: string }[] => [
   { value: "yes", label: t.motions.detail.voteYes },
   { value: "no", label: t.motions.detail.voteNo },
 ];
 
-const CHOICE_LABEL: Record<BallotChoice, string> = {
+const choiceLabel = (t: Dictionary): Record<BallotChoice, string> => ({
   yes: t.motions.detail.voteYes,
   no: t.motions.detail.voteNo,
-};
+});
 
 type Intent =
   | { operation: "cast"; unitId: string; choice: BallotChoice }
@@ -58,9 +60,10 @@ async function deliver(motionId: string, intent: Intent): Promise<Outcome> {
  * A click sends once, and only the voter sends again.
  */
 export function BallotPanel({ motion }: { motion: MotionView }) {
+  const t = useT();
   const { scope } = useAuth();
   const queryClient = useQueryClient();
-  const units = ballotUnitsIn(scope, motion.orgId);
+  const units = ballotUnitsIn(scope, motion.orgId, t);
 
   const [unitId, setUnitId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -82,7 +85,7 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
       setOutcomes((current) => ({ ...current, [intent.unitId]: outcome }));
       invalidateAfterMotionWrite(queryClient);
     } catch (error) {
-      const view = describeBallotFailure(error, intent.operation);
+      const view = describeBallotFailure(error, intent.operation, t);
       setFailure({ view, intent });
       if (view.needsReadBack) invalidateAfterMotionWrite(queryClient);
     } finally {
@@ -101,7 +104,7 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
           {t.ballots.title}
         </h2>
         <span className="text-xs text-muted-foreground">
-          {fill(t.motions.closesIn, { duration: formatDuration(motion.closesAt) })}
+          {fill(t.motions.closesIn, { duration: formatDuration(motion.closesAt, t) })}
         </span>
       </div>
 
@@ -131,7 +134,7 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
           </fieldset>
 
           <div className="mt-3 flex flex-wrap gap-2">
-            {CHOICES.map((choice) => (
+            {choiceOptions(t).map((choice) => (
               <Button
                 key={choice.value}
                 size="lg"
@@ -189,7 +192,7 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
                     <>
                       {fill(t.ballots.castConfirmed, {
                         unit: unit.label,
-                        choice: CHOICE_LABEL[outcome.choice],
+                        choice: choiceLabel(t)[outcome.choice],
                       })}
                       <span className="mt-0.5 block text-xs break-all text-muted-foreground">
                         {t.ballots.confirmationCode}: <code>{outcome.leafHash}</code>

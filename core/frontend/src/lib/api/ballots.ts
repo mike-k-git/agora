@@ -5,7 +5,7 @@ import { isSameOriginWrite } from "@/lib/api/same-origin";
 import { isRouteMissing, readDetail, upstreamAuth, upstreamBase } from "@/lib/api/upstream";
 import { getSession, touchSession } from "@/lib/auth/session";
 import { toScopedViewer, type ScopedViewer } from "@/lib/auth/viewer";
-import { t } from "@/lib/i18n";
+import { getT } from "@/lib/i18n/server";
 import * as store from "@/lib/mock/store";
 import {
   BALLOT_FAILURE_STATUS,
@@ -36,10 +36,11 @@ const WITHDRAW_ROUTE = "DELETE /motions/:motionId/ballots/:unitId";
 /** One person's ballot: never stored by anything between here and the browser. */
 const PRIVATE = { "Cache-Control": "private, no-store", Vary: "Cookie" };
 
-function refuse(failure: BallotFailure, route: string): Response {
+async function refuse(failure: BallotFailure, route: string): Promise<Response> {
   // The route's pattern only. Ids, the choice and the receipt stay out of the log.
   if (BALLOT_FAILURE_STATUS[failure] >= 500) console.error(`[ballot] ${route}: ${failure}`);
 
+  const t = await getT();
   return Response.json(
     { detail: t.ballots.failure[failure] },
     { status: BALLOT_FAILURE_STATUS[failure], headers: PRIVATE },

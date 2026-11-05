@@ -10,7 +10,7 @@ import {
 } from "@/lib/api/upstream";
 import { membershipFor } from "@/lib/auth/viewer";
 import type { ScopedViewer } from "@/lib/auth/viewer";
-import { t } from "@/lib/i18n";
+import { en as t } from "@/lib/i18n/en";
 import * as store from "@/lib/mock/store";
 import { ApiError } from "@/lib/mock/store";
 import {

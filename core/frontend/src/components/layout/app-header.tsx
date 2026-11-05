@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 
 import { usePanelSwitch } from "@/components/sidebar/panel-switch";
+import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,7 +36,7 @@ import { logout } from "@/lib/auth/client-actions";
 import { routes } from "@/lib/routes";
 import { MIN_QUERY_LENGTH } from "@/lib/search";
 import { cn } from "@/lib/utils";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 function useUnreadCount(): number {
   const { demoData } = useAuth();
@@ -54,6 +55,7 @@ function useUnreadCount(): number {
  * field of its own: a second one would just be this one, drawn twice.
  */
 function HeaderSearch() {
+  const t = useT();
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const searchParams = useSearchParams();
@@ -127,6 +129,7 @@ function HeaderSearch() {
 }
 
 export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
+  const t = useT();
   const { session, demoData } = useAuth();
   const panelSwitch = usePanelSwitch();
   const router = useRouter();
@@ -168,6 +171,7 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        <LanguageSwitcher compact />
         {demoData ? (
           <Button
             variant="ghost"

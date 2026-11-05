@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { QueryClient } from "@tanstack/query-core";
 
+import { en } from "@/lib/i18n/en";
 import { api, ApiClientError, MOTION_CURSOR_HEADER, queryKeys } from "@/lib/api/client";
 import {
   createDraftSaver,
@@ -49,9 +50,9 @@ test("only a conflict or an unknown outcome reads the motion back", () => {
 });
 
 test("a refusal keeps its words, and an unknown outcome says so", () => {
-  assert.equal(motionWriteFailureMessage(new ApiClientError(400, "Bad window.")), "Bad window.");
-  assert.equal(motionWriteFailureMessage(new ApiClientError(503, "Busy.")), "Busy.");
-  assert.match(motionWriteFailureMessage(new ApiClientError(0, "No network.")), /could not confirm/);
+  assert.equal(motionWriteFailureMessage(new ApiClientError(400, "Bad window."), en), "Bad window.");
+  assert.equal(motionWriteFailureMessage(new ApiClientError(503, "Busy."), en), "Busy.");
+  assert.match(motionWriteFailureMessage(new ApiClientError(0, "No network."), en), /could not confirm/);
   assert.equal(motionOutcomeUnknown(new Error("x")), false);
 });
 

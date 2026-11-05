@@ -12,7 +12,7 @@ import { FormCheckbox, FormError, FormInput } from "@/components/ui/form-field";
 import { register as registerAccount } from "@/lib/auth/client-actions";
 import { registerSchema, type RegisterInput } from "@/lib/auth/schemas";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Creating an account does not sign anyone in.
@@ -23,6 +23,7 @@ import { t } from "@/lib/i18n";
  * gap — see `docs/BACKEND-CONTRACT.md` §1.4.
  */
 export function RegisterForm() {
+  const t = useT();
   const [formError, setFormError] = useState<string | null>(null);
   const [created, setCreated] = useState(false);
 
@@ -31,7 +32,7 @@ export function RegisterForm() {
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<RegisterInput>({
-    resolver: zodResolver(registerSchema),
+    resolver: zodResolver(registerSchema(t)),
     defaultValues: {
       email: "",
       password: "",

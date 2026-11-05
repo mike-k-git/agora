@@ -9,7 +9,7 @@ import {
 } from "@/lib/api/ballot-client";
 import { ApiClientError } from "@/lib/api/client";
 import type { OrgMembership } from "@/lib/api/types";
-import { t } from "@/lib/i18n";
+import { en as t } from "@/lib/i18n/en";
 
 const MOTION = "11111111-1111-4111-8111-111111111111";
 const UNIT = "22222222-2222-4222-8222-222222222222";
@@ -35,11 +35,11 @@ describe("the units on a ballot", () => {
       building("a", [held("u1", "1A"), held("u1", "1A"), held(null, null), held("u2", null)]),
       building("b", [held("u3", "3C")]),
     ];
-    assert.deepEqual(ballotUnitsIn(scope, "a"), [
+    assert.deepEqual(ballotUnitsIn(scope, "a", t), [
       { unitId: "u1", label: "1A" },
       { unitId: "u2", label: t.common.notAvailable },
     ]);
-    assert.deepEqual(ballotUnitsIn(scope, "nowhere"), []);
+    assert.deepEqual(ballotUnitsIn(scope, "nowhere", t), []);
   });
 });
 
@@ -52,7 +52,7 @@ describe("a failed write, as the voter reads it", () => {
       new ApiClientError(500, "boom"),
       new TypeError("unexpected"),
     ]) {
-      const view = describeBallotFailure(error, "cast");
+      const view = describeBallotFailure(error, "cast", t);
       assert.equal(view.failure, "unknown");
       assert.equal(view.message, t.ballots.failure.unknown);
       assert.match(view.message, /may have been recorded/);
@@ -61,31 +61,31 @@ describe("a failed write, as the voter reads it", () => {
       assert.equal(view.needsReadBack, true);
     }
     assert.equal(
-      describeBallotFailure(new ApiClientError(0, "offline"), "withdraw").message,
+      describeBallotFailure(new ApiClientError(0, "offline"), "withdraw", t).message,
       t.ballots.failure.unknownWithdraw,
     );
   });
 
   test("only a known lock refusal offers to send again", () => {
-    const locked = describeBallotFailure(new ApiClientError(423, t.ballots.failure.locked), "cast");
+    const locked = describeBallotFailure(new ApiClientError(423, t.ballots.failure.locked), "cast", t);
     assert.deepEqual(
       { failure: locked.failure, canResend: locked.canResend, needsReadBack: locked.needsReadBack },
       { failure: "locked", canResend: true, needsReadBack: false },
     );
     for (const status of [400, 401, 403, 409, 501, 503, 429]) {
-      assert.equal(describeBallotFailure(new ApiClientError(status, "x"), "cast").canResend, false, `${status}`);
+      assert.equal(describeBallotFailure(new ApiClientError(status, "x"), "cast", t).canResend, false, `${status}`);
     }
   });
 
   test("a closed vote reads the motion again and keeps the BFF's words", () => {
-    const view = describeBallotFailure(new ApiClientError(409, t.ballots.failure.notOpen), "cast");
+    const view = describeBallotFailure(new ApiClientError(409, t.ballots.failure.notOpen), "cast", t);
     assert.equal(view.failure, "notOpen");
     assert.equal(view.needsReadBack, true);
     assert.equal(view.message, t.ballots.failure.notOpen);
   });
 
   test("the firewall's own words survive a 403", () => {
-    const view = describeBallotFailure(new ApiClientError(403, t.errors.blockedByFilter), "cast");
+    const view = describeBallotFailure(new ApiClientError(403, t.errors.blockedByFilter), "cast", t);
     assert.equal(view.message, t.errors.blockedByFilter);
   });
 });
@@ -122,7 +122,7 @@ describe("a cast from the browser", () => {
       const { result, calls } = await withAnswer(200, body, () => castConfirmedBallot(MOTION, UNIT, "yes"));
       assert.ok(result instanceof ApiClientError);
       assert.equal(result.status, 200);
-      assert.equal(describeBallotFailure(result, "cast").failure, "unknown");
+      assert.equal(describeBallotFailure(result, "cast", t).failure, "unknown");
       assert.equal(calls(), 1);
     }
   });
@@ -161,7 +161,7 @@ describe("a withdrawal from the browser", () => {
           globalThis.fetch = previous;
         });
       assert.ok(error instanceof ApiClientError, name);
-      const view = describeBallotFailure(error, "withdraw");
+      const view = describeBallotFailure(error, "withdraw", t);
       assert.equal(view.failure, "unknown", name);
       assert.equal(view.message, t.ballots.failure.unknownWithdraw, name);
       assert.equal(calls, 1, name);

@@ -20,11 +20,13 @@ import { useAuth, useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { MotionDetail } from "@/lib/api/types";
 import { formatDateTime, isPast } from "@/lib/format";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import type { MotionView } from "@/lib/schemas/motion-draft";
+import { useT } from "@/lib/i18n/provider";
 
 function ChoiceMeaning({ motion }: { motion: MotionDetail }) {
+  const t = useT();
   const rows = [
     { label: t.motions.detail.meansYes, text: motion.choiceMeaning.yes },
     { label: t.motions.detail.meansNo, text: motion.choiceMeaning.no },
@@ -53,6 +55,7 @@ function ChoiceMeaning({ motion }: { motion: MotionDetail }) {
  * available, not that nobody voted.
  */
 function MotionShowroom({ motion }: { motion: MotionView }) {
+  const t = useT();
   const canAdminister = useCan("motion:cancel");
   const { demoData } = useAuth();
 
@@ -117,6 +120,7 @@ export default function MotionDetailPage({
 }: {
   params: Promise<{ motionId: string }>;
 }) {
+  const t = useT();
   // `use` unwraps the params promise inside a client component.
   const { motionId } = use(params);
   const canCreate = useCan("motion:create");
@@ -164,7 +168,7 @@ export default function MotionDetailPage({
             <dl className="mt-4 flex flex-wrap gap-x-6 gap-y-1.5 text-xs text-muted-foreground">
               <div className="flex gap-1.5">
                 <dt>{t.motions.opens}</dt>
-                <dd className="text-foreground">{formatDateTime(data.opensAt)}</dd>
+                <dd className="text-foreground">{formatDateTime(data.opensAt, t)}</dd>
               </div>
               <div className="flex gap-1.5">
                 <dt>{isPast(data.closesAt) ? t.motions.closed : t.motions.closes}</dt>

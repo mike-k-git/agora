@@ -9,9 +9,10 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
 } from "@/components/ui/dropdown-menu";
-import { t } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
-const OPTIONS = [
+const themeOptions = (t: Dictionary) => [
   { value: "light", label: t.nav.themeLight, icon: Sun },
   { value: "dark", label: t.nav.themeDark, icon: Moon },
   { value: "system", label: t.nav.themeSystem, icon: Monitor },
@@ -28,13 +29,14 @@ const OPTIONS = [
  * markup mismatching, which is a hydration error.
  */
 export function ThemeToggle() {
+  const t = useT();
   const { theme, setTheme } = useTheme();
 
   return (
     <DropdownMenuGroup>
       <DropdownMenuLabel>{t.nav.theme}</DropdownMenuLabel>
       <DropdownMenuRadioGroup value={theme ?? "system"} onValueChange={setTheme}>
-        {OPTIONS.map(({ value, label, icon: Icon }) => (
+        {themeOptions(t).map(({ value, label, icon: Icon }) => (
           <DropdownMenuRadioItem key={value} value={value}>
             <Icon aria-hidden />
             {label}

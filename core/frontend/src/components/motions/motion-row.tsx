@@ -1,3 +1,5 @@
+"use client";
+
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 
@@ -5,15 +7,16 @@ import { MotionStatusBadge, MotionTypeBadge } from "@/components/badges";
 import { OrgBadge } from "@/components/org-badge";
 import { RelativeTime } from "@/components/relative-time";
 import { isPast } from "@/lib/format";
-import { t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import type { MotionView } from "@/lib/schemas/motion-draft";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * A motion in a list: what it is, where it is in its life, and the next date
  * that matters. Core sends no ballots or turnout, so a row says nothing of them.
  */
 export function MotionRow({ motion }: { motion: MotionView }) {
+  const t = useT();
   const beforeOpening = motion.status === "DRAFT" || motion.status === "PUBLISHED";
 
   return (

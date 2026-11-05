@@ -17,16 +17,19 @@ import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { UnitParticipation, VoteChoice } from "@/lib/api/types";
 import { formatDate, percentage } from "@/lib/format";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
+import type { Dictionary } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
-const VOTE_LABEL: Record<VoteChoice, string> = {
+const voteLabel = (t: Dictionary): Record<VoteChoice, string> => ({
   YES: t.motions.detail.voteYes,
   NO: t.motions.detail.voteNo,
   ABSTAIN: t.motions.detail.voteAbstain,
-};
+});
 
 function ParticipationRow({ entry }: { entry: UnitParticipation }) {
+  const t = useT();
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-4 py-3 last:border-b-0">
       <span
@@ -46,14 +49,14 @@ function ParticipationRow({ entry }: { entry: UnitParticipation }) {
 
       <Link
         href={routes.motion(entry.motionId)}
-        className="min-w-0 flex-1 truncate text-sm hover:text-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+        className="min-w-0 flex-1 basis-48 truncate text-sm hover:text-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
       >
         {entry.motionTitle}
       </Link>
 
       {entry.ownChoice ? (
         <Badge variant="secondary">
-          {fill(t.units.detail.yourChoice, { choice: VOTE_LABEL[entry.ownChoice] })}
+          {fill(t.units.detail.yourChoice, { choice: voteLabel(t)[entry.ownChoice] })}
         </Badge>
       ) : (
         <span className="text-xs text-muted-foreground">
@@ -65,7 +68,7 @@ function ParticipationRow({ entry }: { entry: UnitParticipation }) {
 
       {entry.sealedAt ? (
         <span className="text-xs text-muted-foreground">
-          {formatDate(entry.sealedAt)}
+          {formatDate(entry.sealedAt, t)}
         </span>
       ) : null}
     </li>
@@ -77,6 +80,7 @@ export default function UnitDetailPage({
 }: {
   params: Promise<{ unitId: string }>;
 }) {
+  const t = useT();
   const { unitId } = use(params);
   const canView = useCan("resident:view");
   const canAssign = useCan("resident:assign");

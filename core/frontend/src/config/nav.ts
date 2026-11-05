@@ -11,7 +11,7 @@ import {
 
 import type { Panel } from "@/lib/api/types";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
 
 export type NavItem = {
   name: string;
@@ -28,7 +28,7 @@ export type NavItem = {
  * votes in flight on the other. Two lists say that plainly, and no component
  * has to reason about rights to render a sidebar.
  */
-const residentNav: NavItem[] = [
+const residentNav = (t: Dictionary): NavItem[] => [
   { name: t.nav.dashboard, href: routes.dashboard, icon: LayoutDashboard },
   { name: t.nav.motions, href: routes.motions, icon: Vote },
   { name: t.nav.bylaws, href: routes.bylaws, icon: BookText },
@@ -41,7 +41,7 @@ const residentNav: NavItem[] = [
   // { name: t.nav.units, href: routes.units, icon: Users },
 ];
 
-const adminNav: NavItem[] = [
+const adminNav = (t: Dictionary): NavItem[] => [
   { name: t.nav.dashboard, href: routes.dashboard, icon: LayoutDashboard },
   { name: t.nav.motions, href: routes.motions, icon: Vote },
   { name: t.nav.proposals, href: routes.proposals, icon: Lightbulb },
@@ -50,18 +50,18 @@ const adminNav: NavItem[] = [
   { name: t.nav.chat, href: routes.chat, icon: MessageCircle },
 ];
 
-export function navFor(panel: Panel): NavItem[] {
-  return panel === "admin" ? adminNav : residentNav;
+export function navFor(panel: Panel, t: Dictionary): NavItem[] {
+  return panel === "admin" ? adminNav(t) : residentNav(t);
 }
 
 /**
  * Managing the building, set apart from the daily work above and pinned to the
  * bottom. A resident manages nothing, so their panel has no such block.
  */
-const adminManagementNav: NavItem[] = [
+const adminManagementNav = (t: Dictionary): NavItem[] => [
   { name: t.nav.organizationSettings, href: routes.organizationSettings, icon: Settings },
 ];
 
-export function managementNavFor(panel: Panel): NavItem[] {
-  return panel === "admin" ? adminManagementNav : [];
+export function managementNavFor(panel: Panel, t: Dictionary): NavItem[] {
+  return panel === "admin" ? adminManagementNav(t) : [];
 }

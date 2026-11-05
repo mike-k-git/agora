@@ -10,9 +10,10 @@ import {
   type ScopedViewer,
   type Viewer,
 } from "@/lib/auth/viewer";
+import { translatedForRequest } from "@/lib/i18n/server";
 import { ApiError } from "@/lib/mock/store";
 
-function toErrorResponse(error: unknown): NextResponse {
+async function toErrorResponse(error: unknown): Promise<NextResponse> {
   if (error instanceof ApiError) {
     // A 4xx is the caller's problem and the response already says so. A 5xx is
     // this deployment's problem — an unreachable backend, a missing endpoint, a
@@ -22,7 +23,10 @@ function toErrorResponse(error: unknown): NextResponse {
     if (error.status >= 500) {
       console.error(`[api] ${error.status} — ${error.message}`);
     }
-    return NextResponse.json({ detail: error.message }, { status: error.status });
+    return NextResponse.json(
+      { detail: await translatedForRequest(error.message) },
+      { status: error.status },
+    );
   }
 
   // Anything that is not an ApiError escaped without being described, so its
@@ -31,8 +35,9 @@ function toErrorResponse(error: unknown): NextResponse {
   console.error("[api] unhandled route handler error:", error);
   return NextResponse.json(
     {
-      detail:
+      detail: await translatedForRequest(
         "Something went wrong on our side. Nothing you did caused it — try again in a moment.",
+      ),
     },
     { status: 500 },
   );
@@ -53,7 +58,10 @@ export async function withSession<T>(
 ): Promise<NextResponse> {
   const identity = await getSession();
   if (!identity) {
-    return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
+    return NextResponse.json(
+      { detail: await translatedForRequest("Not authenticated.") },
+      { status: 401 },
+    );
   }
 
   // An authenticated API call is the app's definition of "still working", and
@@ -92,7 +100,10 @@ export async function withScope<T>(
 ): Promise<NextResponse> {
   const identity = await getSession();
   if (!identity) {
-    return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
+    return NextResponse.json(
+      { detail: await translatedForRequest("Not authenticated.") },
+      { status: 401 },
+    );
   }
 
   await touchSession();

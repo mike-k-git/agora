@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { castBallot, handleCast, handleWithdraw, withdrawBallot } from "@/lib/api/ballots";
 import type { ScopedViewer } from "@/lib/auth/viewer";
-import { t } from "@/lib/i18n";
+import { en as t } from "@/lib/i18n/en";
 
 const MOTION = "11111111-1111-4111-8111-111111111111";
 const UNIT = "22222222-2222-4222-8222-222222222222";

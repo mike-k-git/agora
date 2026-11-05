@@ -8,15 +8,19 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import { getT } from "@/lib/i18n/server";
 
-export const metadata: Metadata = { title: t.auth.loginTitle };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t.auth.loginTitle };
+}
 
 export default async function LoginPage({
   searchParams,
 }: {
   searchParams: Promise<{ accountDeleted?: string }>;
 }) {
+  const t = await getT();
   const { accountDeleted } = await searchParams;
 
   return (

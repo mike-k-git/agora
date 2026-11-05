@@ -11,9 +11,9 @@ import { Card } from "@/components/ui/card";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import { refreshAccess } from "@/lib/auth/client-actions";
-import { t } from "@/lib/i18n";
 import type { OrganizationSettingsView } from "@/lib/schemas/organization-settings";
 import { updateBuildingSchema, type UpdateBuildingValues } from "@/lib/schemas/resident";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Renames a building, or corrects where it is.
@@ -27,6 +27,7 @@ export function OrganizationDetailsForm({
 }: {
   organization: OrganizationSettingsView;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const router = useRouter();
   /** Saved upstream, but the session could not be re-read to show it. */
@@ -37,7 +38,7 @@ export function OrganizationDetailsForm({
     handleSubmit,
     formState: { errors, isDirty },
   } = useForm<UpdateBuildingValues>({
-    resolver: zodResolver(updateBuildingSchema),
+    resolver: zodResolver(updateBuildingSchema(t)),
     values: {
       orgId: organization.orgId,
       name: organization.name,

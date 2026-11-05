@@ -17,11 +17,13 @@ import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { ClauseSummary } from "@/lib/api/types";
 import { formatDate } from "@/lib/format";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/provider";
 
 function ClauseRow({ clause }: { clause: ClauseSummary }) {
+  const t = useT();
   const repealed = clause.status === "repealed";
   const pending = clause.pendingAmendment;
 
@@ -67,7 +69,7 @@ function ClauseRow({ clause }: { clause: ClauseSummary }) {
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <p className="text-xs text-muted-foreground">
           {clause.lastAmendedAt
-            ? fill(t.bylaws.lastAmended, { date: formatDate(clause.lastAmendedAt) })
+            ? fill(t.bylaws.lastAmended, { date: formatDate(clause.lastAmendedAt, t) })
             : t.bylaws.neverAmended}
         </p>
         {pending ? (
@@ -75,7 +77,7 @@ function ClauseRow({ clause }: { clause: ClauseSummary }) {
             <Badge variant="secondary">{t.bylaws.pending.badge}</Badge>
             <span className="text-xs text-muted-foreground">
               {fill(t.bylaws.pending.takesEffect, {
-                date: formatDate(pending.effectiveAt),
+                date: formatDate(pending.effectiveAt, t),
               })}
             </span>
           </>
@@ -86,6 +88,7 @@ function ClauseRow({ clause }: { clause: ClauseSummary }) {
 }
 
 export default function BylawsPage() {
+  const t = useT();
   const canPropose = useCan("bylaw:propose");
   const [includeRepealed, setIncludeRepealed] = useState(false);
 

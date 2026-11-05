@@ -12,13 +12,13 @@ import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import type { AccountSettings } from "@/lib/api/types";
 import { refreshAccess } from "@/lib/auth/client-actions";
-import { t } from "@/lib/i18n";
 import {
   profileFormSchema,
   toProfilePatch,
   type ProfileFormValues,
   type ProfilePatch,
 } from "@/lib/schemas/settings";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * The account's name and address. The name is editable when the settings carry the
@@ -26,6 +26,7 @@ import {
  * and cannot say what changed is worse than one that says why it is off.
  */
 export function ProfileForm({ settings }: { settings: AccountSettings }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const router = useRouter();
   const [saved, setSaved] = useState<string | null>(null);
@@ -35,7 +36,7 @@ export function ProfileForm({ settings }: { settings: AccountSettings }) {
     handleSubmit,
     formState: { errors, isDirty },
   } = useForm<ProfileFormValues>({
-    resolver: zodResolver(profileFormSchema(settings)),
+    resolver: zodResolver(profileFormSchema(settings, t)),
     values: { firstName: settings.firstName ?? "", lastName: settings.lastName ?? "" },
   });
 

@@ -18,12 +18,13 @@ import {
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import { refreshAccess } from "@/lib/auth/client-actions";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import {
   isDeletionConfirmed,
   type OrganizationSettingsView,
 } from "@/lib/schemas/organization-settings";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * The bottom of the page, set apart the way GitHub sets it apart.
@@ -38,6 +39,7 @@ export function OrganizationDangerZone({
 }: {
   organization: OrganizationSettingsView;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const router = useRouter();
   const [open, setOpen] = useState(false);

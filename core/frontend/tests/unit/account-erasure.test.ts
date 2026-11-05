@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 
 import { z } from "zod";
 
+import { en } from "@/lib/i18n/en";
 import { describeErasureFailure } from "@/lib/auth/account-erasure";
 import { coreEraseAccount, coreLogin } from "@/lib/auth/core-client";
 import { UpstreamUnreachableError } from "@/lib/api/upstream";
-import { t } from "@/lib/i18n";
+import { en as t } from "@/lib/i18n/en";
 import { ApiError, ErasureRefusedError } from "@/lib/mock/store";
 import { accountErasureFormSchema } from "@/lib/schemas/account-erasure";
 
@@ -173,6 +174,6 @@ test("only a 204 confirms the erasure", async () => {
 });
 
 test("the form requires a password, and sets no rule of its own beyond that", () => {
-  assert.equal(accountErasureFormSchema.safeParse({ password: "" }).success, false);
-  assert.equal(accountErasureFormSchema.safeParse({ password: "x" }).success, true);
+  assert.equal(accountErasureFormSchema(en).safeParse({ password: "" }).success, false);
+  assert.equal(accountErasureFormSchema(en).safeParse({ password: "x" }).success, true);
 });

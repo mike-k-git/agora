@@ -1,10 +1,13 @@
+"use client";
+
 import { CheckCircle2, XCircle } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import type { MotionDecision } from "@/lib/api/types";
 import { formatDateTime, percentage } from "@/lib/format";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 const TALLY_BAR_CLASS = {
   yes: "bg-primary",
@@ -23,6 +26,7 @@ function TallyRow({
   total: number;
   tone: keyof typeof TALLY_BAR_CLASS;
 }) {
+  const t = useT();
   // Weights are quotas, but a quota out of context says nothing. What decides
   // the vote is the share, so the share is what the screen shows.
   const share = percentage(weight, total);
@@ -49,6 +53,7 @@ function TallyRow({
 }
 
 export function MotionResult({ decision }: { decision: MotionDecision }) {
+  const t = useT();
   const { participatedWeight, totalEligibleWeight } = decision;
 
   return (
@@ -104,7 +109,7 @@ export function MotionResult({ decision }: { decision: MotionDecision }) {
         </div>
         <div>
           <dt className="text-xs text-muted-foreground">{t.motions.detail.sealedAt}</dt>
-          <dd className="mt-0.5">{formatDateTime(decision.sealedAt)}</dd>
+          <dd className="mt-0.5">{formatDateTime(decision.sealedAt, t)}</dd>
         </div>
         <div>
           <dt className="text-xs text-muted-foreground">{t.motions.detail.anchoredTx}</dt>

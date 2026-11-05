@@ -27,11 +27,14 @@ import type {
 import { formatDate } from "@/lib/format";
 import { claimUrl } from "@/lib/invites";
 import { inviteResidentSchema, type InviteResidentValues } from "@/lib/schemas/resident";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
-const COPY = {
+const seatCopy = (t: Dictionary) => ({
   owner: {
     label: t.units.owner,
+    inline: t.units.ownerInline,
     invite: t.units.inviteOwner,
     remove: t.units.removeOwner,
     removeDescription: t.units.removeDescriptionOwner,
@@ -39,12 +42,13 @@ const COPY = {
   },
   tenant: {
     label: t.units.tenant,
+    inline: t.units.tenantInline,
     invite: t.units.inviteTenant,
     remove: t.units.removeTenant,
     removeDescription: t.units.removeDescriptionTenant,
     empty: t.units.noTenant,
   },
-} as const;
+}) as const;
 
 /**
  * The claim link, built where the origin is known.
@@ -55,6 +59,7 @@ const COPY = {
  */
 /** The link, with a copy button. Shown once and never retrievable again. */
 function ClaimLink({ token }: { token: string }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   const url = claimUrl(token);
 
@@ -95,12 +100,13 @@ export function ResidentSeat({
   unit: UnitDetail;
   role: ResidentRole;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [removing, setRemoving] = useState<UnitOccupant | null>(null);
   const [added, setAdded] = useState<ResidentAdded | null>(null);
 
-  const copy = COPY[role];
+  const copy = seatCopy(t)[role];
   const occupants = unit.occupants.filter((occupant) => occupant.role === role);
   const pending = unit.pendingInvites.filter((invite) => invite.role === role);
 
@@ -110,7 +116,7 @@ export function ResidentSeat({
     reset,
     formState: { errors },
   } = useForm<InviteResidentValues>({
-    resolver: zodResolver(inviteResidentSchema),
+    resolver: zodResolver(inviteResidentSchema(t)),
     defaultValues: { email: "" },
   });
 
@@ -158,20 +164,23 @@ export function ResidentSeat({
   return (
     <div className="border-b border-border px-4 py-3 last:border-b-0">
       <div className="flex flex-wrap items-start gap-3">
-        <span className="w-16 shrink-0 pt-1.5 text-xs text-muted-foreground">
+        <span className="w-20 shrink-0 pt-1.5 text-xs text-muted-foreground">
           {copy.label}
         </span>
 
         {/* A list, not a name: a unit can hold more than one active membership
             of a role upstream, and a second owner has to be visible to be
             removable. */}
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1">
           {occupants.length === 0 ? (
             <span className="pt-1 text-sm text-muted-foreground">{copy.empty}</span>
           ) : (
             occupants.map((occupant) => (
-              <div key={occupant.membershipId} className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate text-sm">
+              <div
+                key={occupant.membershipId}
+                className="flex flex-wrap items-center gap-x-2 gap-y-1"
+              >
+                <span className="min-w-32 flex-1 truncate text-sm">
                   {occupant.email ?? t.common.notAvailable}
                 </span>
                 <Button
@@ -196,12 +205,12 @@ export function ResidentSeat({
       {pending.map((entry) => (
         <div
           key={entry.inviteId}
-          className="mt-2 flex flex-wrap items-center gap-2 pl-16 text-xs text-muted-foreground"
+          className="mt-2 flex flex-wrap items-center gap-2 pl-20 text-xs text-muted-foreground"
         >
           <span className="rounded-full bg-muted px-2 py-0.5">
             {t.units.invitePending}
           </span>
-          <span className="min-w-0 flex-1 truncate">
+          <span className="min-w-32 flex-1 truncate">
             {fill(t.units.invitePendingHint, { email: entry.email })}
           </span>
           <Button
@@ -216,7 +225,7 @@ export function ResidentSeat({
       ))}
 
       {revoke.isError ? (
-        <FormError className="mt-2 pl-16">{revoke.error.message}</FormError>
+        <FormError className="mt-2 pl-20">{revoke.error.message}</FormError>
       ) : null}
 
       <Dialog
@@ -231,7 +240,7 @@ export function ResidentSeat({
                 <DialogDescription>
                   {fill(t.units.assignedWho, {
                     email: added.occupant.email ?? t.common.notAvailable,
-                    role: copy.label.toLowerCase(),
+                    role: copy.inline,
                     unit: unit.unitNumber,
                   })}
                 </DialogDescription>
@@ -248,10 +257,10 @@ export function ResidentSeat({
                 <DialogDescription>
                   {fill(t.units.inviteCreatedFor, {
                     email: added.invite.email,
-                    role: copy.label.toLowerCase(),
+                    role: copy.inline,
                   })}{" "}
                   {fill(t.units.inviteExpires, {
-                    date: formatDate(added.invite.expiresAt),
+                    date: formatDate(added.invite.expiresAt, t),
                   })}
                 </DialogDescription>
               </DialogHeader>

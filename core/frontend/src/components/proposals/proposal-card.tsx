@@ -17,7 +17,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { Proposal, Reaction } from "@/lib/api/types";
 import { routes } from "@/lib/routes";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Presentational. The page owns the mutation and passes `onReact`; clicking
@@ -47,6 +48,7 @@ export function ProposalCard({
   action?: ReactNode;
   className?: string;
 }) {
+  const t = useT();
   const isArchived = proposal.status === "archived";
 
   return (

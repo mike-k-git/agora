@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { logout } from "@/lib/auth/client-actions";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Sign-out on its own, for pages outside the app shell.
@@ -17,6 +17,7 @@ import { t } from "@/lib/i18n";
  * without this the only way out is clearing a cookie by hand.
  */
 export function SignOutButton() {
+  const t = useT();
   const router = useRouter();
   const [pending, setPending] = useState(false);
 

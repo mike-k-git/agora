@@ -16,12 +16,12 @@ import {
 } from "@/components/ui/dialog";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { eraseAccount } from "@/lib/auth/client-actions";
-import { t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import {
   accountErasureFormSchema,
   type AccountErasureFormValues,
 } from "@/lib/schemas/account-erasure";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Deletes the account after asking for the current password, as RFC D11 says.
@@ -33,6 +33,7 @@ import {
  * takes every cached answer about this account with it.
  */
 export function DeleteAccountDialog() {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   /** The button turns off only after a render, so a double click gets here twice. */
@@ -44,7 +45,7 @@ export function DeleteAccountDialog() {
     reset,
     formState: { errors, isSubmitting },
   } = useForm<AccountErasureFormValues>({
-    resolver: zodResolver(accountErasureFormSchema),
+    resolver: zodResolver(accountErasureFormSchema(t)),
     defaultValues: { password: "" },
   });
 

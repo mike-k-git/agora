@@ -11,11 +11,12 @@ import { FormError, FormInput } from "@/components/ui/form-field";
 import { login } from "@/lib/auth/client-actions";
 import { safeLoginRedirect } from "@/lib/auth/redirect";
 import { loginSchema, type LoginInput } from "@/lib/auth/schemas";
-import { t } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 const DEMO_PASSWORD = "demo1234";
 
-const DEMO_ACCOUNTS = [
+const demoAccountsList = (t: Dictionary) => [
   { email: "admin@agora.test", role: t.auth.demoRoleAdmin },
   { email: "owner@agora.test", role: t.auth.demoRoleOwner },
   { email: "tenant@agora.test", role: t.auth.demoRoleTenant },
@@ -32,6 +33,7 @@ const DEMO_ACCOUNTS = [
  * a live sign-in form, and every one of them would fail.
  */
 export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) {
+  const t = useT();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [formError, setFormError] = useState<string | null>(null);
@@ -42,7 +44,7 @@ export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) 
     setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginInput>({
-    resolver: zodResolver(loginSchema),
+    resolver: zodResolver(loginSchema(t)),
     defaultValues: { email: "", password: "" },
   });
 
@@ -99,15 +101,15 @@ export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) 
             {t.auth.demoAccountsHint}
           </p>
           <ul className="mt-3 flex flex-col gap-1">
-            {DEMO_ACCOUNTS.map((account) => (
+            {demoAccountsList(t).map((account) => (
               <li key={account.email}>
                 <button
                   type="button"
                   onClick={() => fillDemo(account.email)}
-                  className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                  className="flex w-full flex-wrap items-center justify-between gap-x-3 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
                 >
                   <span className="font-mono text-xs">{account.email}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {account.role}
                   </span>
                 </button>

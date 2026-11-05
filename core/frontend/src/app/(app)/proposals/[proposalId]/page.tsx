@@ -24,8 +24,9 @@ import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import type { Reaction } from "@/lib/api/types";
 import { formatDate } from "@/lib/format";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
+import { useT } from "@/lib/i18n/provider";
 
 const MIN_REASON_LENGTH = 10;
 
@@ -34,6 +35,7 @@ export default function ProposalDetailPage({
 }: {
   params: Promise<{ proposalId: string }>;
 }) {
+  const t = useT();
   const { proposalId } = use(params);
   const canReact = useCan("proposal:react");
   const canArchive = useCan("proposal:archive");
@@ -153,7 +155,7 @@ export default function ProposalDetailPage({
               <p className="mt-1.5 text-sm text-pretty">{data.archiveReason}</p>
               {data.archivedAt ? (
                 <p className="mt-2 text-xs text-muted-foreground">
-                  {fill(t.proposals.archivedOn, { date: formatDate(data.archivedAt) })}
+                  {fill(t.proposals.archivedOn, { date: formatDate(data.archivedAt, t) })}
                 </p>
               ) : null}
             </Card>

@@ -9,8 +9,8 @@ import { managementNavFor, navFor, type NavItem } from "@/config/nav";
 import { useAuth } from "@/context/auth-context";
 import { isDemoOnlyPath } from "@/lib/demo-only";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/provider";
 
 function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
@@ -46,9 +46,10 @@ function SidebarLink({
 }
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+  const t = useT();
   const { panel, demoData } = useAuth();
   const pathname = usePathname();
-  const managementNav = managementNavFor(panel);
+  const managementNav = managementNavFor(panel, t);
 
   return (
     <div className="flex h-full w-64 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar">
@@ -74,7 +75,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         aria-label={panel === "admin" ? t.panel.admin : t.panel.resident}
         className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2.5"
       >
-        {navFor(panel)
+        {navFor(panel, t)
           .filter((item) => demoData || !isDemoOnlyPath(item.href))
           .map((item) => (
           <SidebarLink

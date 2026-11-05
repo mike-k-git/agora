@@ -9,6 +9,7 @@ import {
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { parseBody, withScope } from "@/lib/api/handler";
 import { upstreamAuth } from "@/lib/api/upstream";
+import { en } from "@/lib/i18n/en";
 import { inviteResidentSchema } from "@/lib/schemas/resident";
 import { addResident, deleteUnit, getUnit } from "@/lib/mock/store";
 
@@ -37,7 +38,7 @@ export async function GET(
   });
 }
 
-const addResidentBodySchema = inviteResidentSchema.extend({
+const addResidentBodySchema = inviteResidentSchema(en).extend({
   role: z.enum(["owner", "tenant"]),
 });
 

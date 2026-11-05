@@ -3,15 +3,17 @@ import { FileCheck2, ScrollText, Users } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
+import { getT } from "@/lib/i18n/server";
 
-const PROMISES = [
+const promises = (t: Dictionary) => [
   { icon: ScrollText, ...t.marketing.promise.one },
   { icon: FileCheck2, ...t.marketing.promise.two },
   { icon: Users, ...t.marketing.promise.three },
 ];
 
-export default function LandingPage() {
+export default async function LandingPage() {
+  const t = await getT();
   return (
     <div className="flex min-h-full flex-col">
       <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-4 py-5 sm:px-6">
@@ -42,7 +44,7 @@ export default function LandingPage() {
         </div>
 
         <ul className="mt-16 grid gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-3">
-          {PROMISES.map(({ icon: Icon, title, body }) => (
+          {promises(t).map(({ icon: Icon, title, body }) => (
             <li key={title} className="bg-card p-5">
               <Icon className="size-5 text-primary" aria-hidden />
               <h2 className="mt-3 font-heading text-sm font-semibold">{title}</h2>
