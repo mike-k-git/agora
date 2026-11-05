@@ -206,7 +206,7 @@ test("auth logging: successful token/account responses do not log response crede
   const capture = await withLoggedApp({
     async login() { return { accessToken, refreshToken: refresh.token, refreshExpiresAt: new Date("2026-12-01T00:00:00Z") }; },
     async verifyAccessToken() { return userId; },
-    async getCurrentUser() { return { id: userId, email: secrets.email, name, organizations: [] }; },
+    async getCurrentUser() { return { id: userId, email: secrets.email, name, firstName: name, lastName: null, organizations: [] }; },
   }, async (app) => {
     const login = await app.inject({ method: "POST", url: "/auth/login", headers: sensitiveHeaders, payload: { email: secrets.email, password: secrets.password } });
     assert.equal(login.statusCode, 200);
@@ -320,4 +320,33 @@ test("auth logging: request serializer cannot be replaced accidentally by inject
   assert.notEqual(options.serializers?.req, unsafe);
   assert.equal(options.level, "debug");
   assert.equal(safeRequestLogger(false), false);
+});
+
+
+test("profile logging: edits and persistence failures expose no personal input or provider cause", async () => {
+  const userId = randomUUID();
+  const firstName = "SYNTHETIC-private-profile-first";
+  const lastName = "SYNTHETIC-private-profile-last";
+  const current = { id: userId, email: secrets.email, firstName, lastName, name: `${firstName} ${lastName}`, organizations: [] };
+  for (const status of [200, 400, 401, 503, 500]) {
+    const capture = await withLoggedApp({
+      async verifyAccessToken() { return userId; },
+      async getCurrentUser() { return current; },
+      async updateCurrentUser(actor, patch) {
+        assert.equal(actor, userId);
+        assert.deepEqual(patch, { firstName, lastName });
+        if (status === 401) return null;
+        if (status === 503) throw new ApplicationError({ statusCode: 503, detail: "The request could not be completed. Please retry.", cause: providerFailure() });
+        if (status === 500) throw providerFailure();
+        return current;
+      },
+    }, async app => {
+      const response = await app.inject({ method: "PATCH", url: "/auth/me", headers: sensitiveHeaders, payload: status === 400 ? { firstName, lastName, email: secrets.email } : { firstName, lastName } });
+      assert.equal(response.statusCode, status);
+      assert.equal(response.headers["cache-control"], "no-store");
+      if (status !== 200) assertAbsent(response.body, { ...secrets, firstName, lastName, userId });
+      if (status === 401) assert.match(String(response.headers["www-authenticate"]), /invalid_token/u);
+    });
+    assertAbsent(capture.text, { ...secrets, firstName, lastName, userId });
+  }
 });

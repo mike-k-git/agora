@@ -5,6 +5,7 @@ import type { AccessTokenService } from "./access-token";
 import { createAccountErasureService } from "./account-erasure";
 import type { AccountErasureNotices } from "./account-erasure-notice";
 import type { PasswordService } from "./password";
+import { parseProfilePatch, type ProfilePatch } from "./profile-input";
 import type { RefreshCredentialService } from "./refresh-credential";
 import {
   EmailAlreadyExistsError,
@@ -34,6 +35,8 @@ export interface CurrentUserOrganization {
 }
 
 export interface CurrentUser {
+  firstName: string | null;
+  lastName: string | null;
   id: string;
   name: string | null;
   email: string;
@@ -47,6 +50,7 @@ export interface TokenBundleResult {
 }
 
 export interface AuthService {
+  updateCurrentUser(userId: string, patch: ProfilePatch): Promise<CurrentUser | null>;
   register(email: string, password: string): Promise<RegisteredUser>;
   login(email: string, password: string): Promise<TokenBundleResult>;
   refresh(refreshToken: string): Promise<TokenBundleResult>;
@@ -122,7 +126,14 @@ export function createAuthService({
     notices: erasureNotices,
   });
 
-  return {
+  const service: AuthService = {
+    async updateCurrentUser(userId, input) {
+      const patch = parseProfilePatch(input);
+      if (await repository.updateNameParts(userId, patch) === null) {
+        return null;
+      }
+      return service.getCurrentUser(userId);
+    },
     async register(inputEmail, password) {
       const email = canonicalizeEmail(inputEmail);
       const existingUser = await repository.findCredentialsByEmail(email);
@@ -313,6 +324,8 @@ export function createAuthService({
 
       return {
         id: user.id,
+        firstName: user.firstName,
+        lastName: user.lastName,
         name,
         email: user.email,
         organizations: [...organizations.values()]
@@ -334,4 +347,5 @@ export function createAuthService({
       };
     },
   };
+  return service;
 }
