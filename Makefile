@@ -293,7 +293,7 @@ prod: init-prod
 	$(DC_PROD) up -d $$services
 	@# vms last: vms-preflight fails while the chain RPC does not answer, and
 	@# Core and nginx must be up by then (#313)
-	@$(DC_PROD) up -d vms || { \
+	@$(DC_PROD) up -d --force-recreate vms || { \
 		echo "\033[31m\nvms did not start; Core and nginx are running. vms-preflight fails while BLOCKCHAIN_RPC_URL does not answer or has no contract at ANCHOR_CONTRACT_ADDRESS (.env.prod). Once it answers, run 'make prod-vms'.\033[0m" >&2; \
 		exit 1; }
 	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
