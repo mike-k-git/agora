@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import { Button } from "@/components/ui/button";
@@ -13,6 +12,7 @@ import { safeLoginRedirect } from "@/lib/auth/redirect";
 import { loginSchema, type LoginInput } from "@/lib/auth/schemas";
 import type { Dictionary } from "@/lib/i18n";
 import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 const DEMO_PASSWORD = "demo1234";
 
@@ -43,7 +43,7 @@ export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) 
     handleSubmit,
     setValue,
     formState: { errors, isSubmitting },
-  } = useForm<LoginInput>({
+  } = useLocalizedForm<LoginInput>({
     resolver: zodResolver(loginSchema(t)),
     defaultValues: { email: "", password: "" },
   });

@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Trash2 } from "lucide-react";
 
@@ -22,6 +21,7 @@ import {
   type AccountErasureFormValues,
 } from "@/lib/schemas/account-erasure";
 import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 /**
  * Deletes the account after asking for the current password, as RFC D11 says.
@@ -44,7 +44,7 @@ export function DeleteAccountDialog() {
     handleSubmit,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<AccountErasureFormValues>({
+  } = useLocalizedForm<AccountErasureFormValues>({
     resolver: zodResolver(accountErasureFormSchema(t)),
     defaultValues: { password: "" },
   });

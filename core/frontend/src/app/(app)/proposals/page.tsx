@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { FilePlus2, Plus } from "lucide-react";
 
@@ -36,6 +35,7 @@ import {
 } from "@/lib/schemas/proposal";
 import { routes } from "@/lib/routes";
 import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 type Status = "open" | "archived";
 
@@ -132,7 +132,7 @@ function SubmitProposalDialog({
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm<CreateProposalValues>({
+  } = useLocalizedForm<CreateProposalValues>({
     resolver: zodResolver(createProposalSchema(t)),
     defaultValues: { orgId: defaultOrgId, title: "", body: "" },
   });

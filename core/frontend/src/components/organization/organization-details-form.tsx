@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import { Button } from "@/components/ui/button";
@@ -14,6 +13,7 @@ import { refreshAccess } from "@/lib/auth/client-actions";
 import type { OrganizationSettingsView } from "@/lib/schemas/organization-settings";
 import { updateBuildingSchema, type UpdateBuildingValues } from "@/lib/schemas/resident";
 import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 /**
  * Renames a building, or corrects where it is.
@@ -37,7 +37,7 @@ export function OrganizationDetailsForm({
     register,
     handleSubmit,
     formState: { errors, isDirty },
-  } = useForm<UpdateBuildingValues>({
+  } = useLocalizedForm<UpdateBuildingValues>({
     resolver: zodResolver(updateBuildingSchema(t)),
     values: {
       orgId: organization.orgId,

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import { Button } from "@/components/ui/button";
@@ -13,6 +12,7 @@ import {
   type OrganizationStatusView,
 } from "@/lib/schemas/organization-request";
 import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 /** Asks for a new building. What happens next is the parent's to show. */
 export function RequestOrganizationForm({
@@ -32,7 +32,7 @@ export function RequestOrganizationForm({
     handleSubmit,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<OrganizationRequestFormValues>({
+  } = useLocalizedForm<OrganizationRequestFormValues>({
     resolver: zodResolver(organizationRequestFormSchema(t)),
     defaultValues: { name: "", address: "" },
   });
