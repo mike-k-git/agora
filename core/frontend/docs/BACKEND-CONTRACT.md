@@ -331,7 +331,6 @@ has no clause picker. It returns with a bylaws contract.
 | `GET /notifications` | `getNotifications` | |
 | `POST /notifications/read` | `markNotificationsRead(id \| null)` | `null` = mark all |
 | `GET /search?q=` | `search` | spans bylaws, motions and residents; minimum query length is 2 |
-| `GET /settings` / `PATCH /settings` | `getSettings`, `updateProfile` | |
 
 **Correction to an earlier draft.** This document used to say that the
 dashboard and notifications were the only two endpoints that may span
