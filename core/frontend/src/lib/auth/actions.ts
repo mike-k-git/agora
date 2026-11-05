@@ -80,19 +80,6 @@ export async function register(input: RegisterInput): Promise<ActionResult> {
     return { ok: false, message: "Check the form and try again." };
   }
 
-  // Accepted by the form, refused here, and deliberately not sent upstream:
-  // `POST /auth/register` takes `{email, password}` and nothing else, so a code
-  // would either be rejected as an unknown field or — worse — silently dropped,
-  // leaving someone convinced they had joined a building they had not.
-  if (parsed.data.inviteCode) {
-    return {
-      ok: false,
-      message:
-        "Invite codes are not accepted yet. Leave the field empty to create the " +
-        "account, and ask your administrator to add you to the building.",
-    };
-  }
-
   try {
     await authProvider.register(parsed.data.email, parsed.data.password);
   } catch (error) {

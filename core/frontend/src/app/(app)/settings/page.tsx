@@ -6,6 +6,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Info, ShieldCheck } from "lucide-react";
 
+import { OrganizationRequests } from "@/components/auth/organization-requests";
 import { PageContainer, PageHeader, Section } from "@/components/page-header";
 import { DeleteAccountDialog } from "@/components/settings/delete-account-dialog";
 import { ErrorState, LoadingState } from "@/components/states";
@@ -177,6 +178,12 @@ export default function SettingsPage() {
                 ))
               )}
             </Card>
+          </Section>
+
+          {/* Belonging to one building does not stop anyone asking for another, and
+              `/welcome` is closed to an account that already has a building. */}
+          <Section title={t.settings.requestBuildingTitle}>
+            <OrganizationRequests />
           </Section>
 
           <Section title={t.settings.security}>

@@ -19,7 +19,6 @@ schema and through Core itself, and the answers agree except where this table sa
 | Register | email | trimmed, valid, at most 255 | the same, lowercased | message under the field; a taken address gets Core's words |
 | Register | password, repeat | 8 to 128 code points, both equal | 8 to 128 code points | message under the field |
 | Register | terms | must be ticked | not sent: recording it is #225 | message under the field |
-| Register | invitation code | at most 64, then refused with a sentence | not part of `POST /auth/register` | the form says codes are not accepted yet |
 | Join a building | token | 43 base64url characters | the same, and it must decode to 32 bytes | Core's words for a token of the right shape that is not real |
 | Ask for a building | name | trimmed, 1 to 255 | the same | message under the field |
 | Ask for a building | address | trimmed, at most 255, empty means none | the same, may be null | message under the field |

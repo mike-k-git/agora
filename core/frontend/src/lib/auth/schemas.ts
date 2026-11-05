@@ -66,16 +66,6 @@ export const registerSchema = z
     password: newPasswordSchema,
     passwordConfirmation: z.string().min(1, "Repeat your password."),
     /**
-     * Optional, and an empty string means "not given" — the field starts empty
-     * and a form cannot report absence any other way.
-     *
-     * No `.transform()` here on purpose: it would make the schema's input type
-     * differ from its output type, and react-hook-form types the form against
-     * the input while the resolver produces the output. Normalising in
-     * `actions.ts` keeps the two the same shape.
-     */
-    inviteCode: z.string().trim().max(64, "That code is too long.").optional(),
-    /**
      * A boolean that must be true, rather than `z.literal(true)`: the box starts
      * unticked, and a literal would make `false` an invalid default value.
      *

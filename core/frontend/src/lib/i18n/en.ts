@@ -112,7 +112,7 @@ export const en = {
     signIn: "Sign in",
     createAccount: "Create an account",
     promise: {
-      one: { title: "No rule without a vote", body: "Every clause in the bylaws links back to the motion that created it." },
+      one: { title: "No rule without a vote", body: "Every decision your building makes goes through a motion its members can read." },
       two: { title: "No vote disappears", body: "Ballots are append-only and every sealed result stays auditable." },
       three: { title: "Everyone sees the same record", body: "Residents and administrators read from one shared history." },
     },
@@ -221,9 +221,6 @@ export const en = {
     newPassword: "Password",
     newPasswordHint: "At least 8 characters.",
     passwordConfirmation: "Repeat password",
-    inviteCode: "Invitation code",
-    inviteCodeOptional: "Optional",
-    inviteCodeHint: "If your administrator sent you one. Leave empty otherwise.",
     acceptLegalBefore: "I accept the ",
     acceptLegalTerms: "Terms of Service",
     acceptLegalBetween: " and the ",
@@ -238,7 +235,7 @@ export const en = {
       "The request didn't go through: too many attempts, or a problem on our side. Wait a minute and try again.",
     registerDoneTitle: "Account created",
     registerDoneBody:
-      "You are not in a building yet. Ask your administrator to add your unit, then sign in.",
+      "You are not in a building yet. Sign in to paste an invitation code, or to ask for a building of your own.",
     registerDoneAction: "Go to sign in",
     /* The signed-in-but-building-less state. Not an error — a waiting room. */
     welcomeTitle: "You're signed in",
@@ -677,6 +674,7 @@ export const en = {
     emailReadOnly: "Managed by your sign-in provider and cannot be changed here.",
     saved: "Profile updated.",
     accessTitle: "Your access",
+    requestBuildingTitle: "Your own building",
     accessAdmin: "Administrator",
     accessNoUnit: "No unit held here",
     accessEmpty: "You do not belong to a building yet.",
