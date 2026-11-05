@@ -338,6 +338,7 @@ export async function refreshAccess(): Promise<{
  */
 function accessFingerprint(identity: AuthIdentity): string {
   return JSON.stringify([
+    identity.name,
     identity.panel,
     identity.activeOrgId,
     identity.activeUnitId,

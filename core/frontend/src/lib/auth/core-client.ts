@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { proxyJson } from "@/lib/api/upstream";
 import { ApiError } from "@/lib/mock/store";
+import type { ProfilePatch } from "@/lib/schemas/settings";
 
 /**
  * The Core backend's authentication endpoints, and nothing else.
@@ -130,9 +131,19 @@ const coreOrganizationSchema = z.object({
  */
 const currentUserSchema = z.object({
   id: z.uuid(),
-  name: z.string().max(511).nullable(),
+  // Core allows 511 code points, so an emoji counts as one, not as two.
+  name: z
+    .string()
+    .refine((value) => Array.from(value).length <= 511)
+    .nullable(),
   email: z.email(),
   organizations: z.array(coreOrganizationSchema),
+});
+
+/** The same answer with the stored name parts, for the one screen that edits them. */
+const coreProfileSchema = currentUserSchema.extend({
+  firstName: z.string().nullable(),
+  lastName: z.string().nullable(),
 });
 
 export type CoreCredential = CoreTokenBundle;
@@ -219,6 +230,22 @@ export async function coreMe(accessToken: string): Promise<CoreCurrentUser> {
   const body = await proxyJson<unknown>("/auth/me", { accessToken });
 
   return parse(currentUserSchema, body, "GET /auth/me");
+}
+
+/** The account with its stored name parts. An absent token comes back as a 401. */
+export async function coreReadProfile(accessToken: string | undefined) {
+  const body = await proxyJson<unknown>("/auth/me", { accessToken });
+  return parse(coreProfileSchema, body, "GET /auth/me");
+}
+
+/** Saves the parts in `patch`. Core answers with the account as it now stands. */
+export async function coreUpdateProfile(accessToken: string | undefined, patch: ProfilePatch) {
+  const body = await proxyJson<unknown>("/auth/me", {
+    accessToken,
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+  return parse(coreProfileSchema, body, "PATCH /auth/me");
 }
 
 /**

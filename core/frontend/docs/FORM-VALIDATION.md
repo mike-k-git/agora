@@ -27,6 +27,7 @@ schema and through Core itself, and the answers agree except where this table sa
 | Building settings | name | trimmed, 1 to 255 | the same | message under the field |
 | Building settings | address | trimmed, at most 255, empty sends null | trimmed, 1 to 255, may be null | message under the field |
 | Invite a resident | email | trimmed, valid, at most 255 | the same, lowercased | message under the field |
+| Settings | first and last name | trimmed, 1 to 255 code points, no NUL. Empty keeps a part unset, and a saved part cannot be emptied | the same, a strict subset of the two | message under the field |
 
 Core's password check also refuses a lone surrogate, which the form does not copy. No
 keyboard produces one, and if a paste did, it would be refused by Core with a 400.
@@ -51,7 +52,6 @@ is off. A rule here is the demo's own, not an agreed one.
 
 | Form | Field | Rule | Why it does not reach Core |
 |---|---|---|---|
-| Settings | display name | 2 to 80 characters | no `PATCH /auth/me` yet (#261), so the field is off |
 | Proposals, chat, search | text | required | no Core route (`lib/demo-only.ts`) |
 | Delete a building | typed name | must equal the building's name | no `DELETE /organizations/:id`, so Core's 404 reads as not available |
 

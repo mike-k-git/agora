@@ -54,6 +54,7 @@ import { byBuildingThen, compareRecordNumber } from "@/lib/api/ordering";
 import { can, denialMessage, roleOf, type Capability } from "@/lib/auth/permissions";
 import type { ScopedViewer, Viewer } from "@/lib/auth/viewer";
 import type { BallotCastBody, CoreBallotAnswer } from "@/lib/schemas/ballot";
+import type { ProfilePatch } from "@/lib/schemas/settings";
 import * as seed from "@/lib/mock/seed";
 import { fill, t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
@@ -2705,20 +2706,22 @@ export function getSettings(viewer: ScopedViewer): AccountSettings {
   if (!account) throw new ApiError(404, "Account not found.");
   return {
     name: account.name,
+    firstName: account.firstName ?? null,
+    lastName: account.lastName ?? null,
     email: account.email,
     authProvider: account.authProvider,
     twoFactorEnabled: account.twoFactorEnabled,
-    // The store holds the profile it serves, so it can change it. Core cannot,
-    // and the page renders the form on this answer rather than on the mode.
     canEditProfile: true,
     access: membershipsOf(account),
   };
 }
 
-export function updateProfile(viewer: ScopedViewer, name: string): AccountSettings {
+export function updateProfile(viewer: ScopedViewer, patch: ProfilePatch): AccountSettings {
   const account = db.accounts.find((a) => a.id === viewer.userId);
   if (!account) throw new ApiError(404, "Account not found.");
-  account.name = name;
+  if (patch.firstName !== undefined) account.firstName = patch.firstName;
+  if (patch.lastName !== undefined) account.lastName = patch.lastName;
+  account.name = [account.firstName, account.lastName].filter(Boolean).join(" ");
   return getSettings(viewer);
 }
 
