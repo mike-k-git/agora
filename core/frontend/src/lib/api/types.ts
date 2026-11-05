@@ -780,6 +780,9 @@ export type ChatAnswer = {
  */
 export type AccountSettings = {
   name: string | null;
+  /** The stored parts `name` is built from. Null until someone fills them in. */
+  firstName: string | null;
+  lastName: string | null;
   email: string;
   authProvider: "password" | "oauth" | null;
   twoFactorEnabled: boolean | null;
@@ -788,6 +791,3 @@ export type AccountSettings = {
   access: OrgMembership[];
 };
 
-export type UpdateProfileInput = {
-  name: string;
-};

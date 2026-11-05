@@ -73,6 +73,9 @@ export type AccountRecord = {
   password: string;
   authProvider: "password" | "oauth";
   twoFactorEnabled: boolean;
+  /** Set once someone edits their name, as in Core. Absent until then. */
+  firstName?: string;
+  lastName?: string;
 };
 
 export const accounts: AccountRecord[] = [
