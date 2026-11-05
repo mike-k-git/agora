@@ -34,6 +34,26 @@ export interface MotionCatalogRepository {
   findVisible(actorUserId: string, motionId: string): Promise<MotionCatalogRecord | null>;
 }
 
+const actor = (userId: string): Prisma.UserWhereInput => ({ id: userId, anonymizedAt: null });
+const admin = (userId: string): Prisma.OrganizationWhereInput => ({
+  organizationAdmins: { some: { userId, user: actor(userId) } },
+});
+function organizationAccess(userId: string, sampledAt: Date): Prisma.OrganizationWhereInput {
+  return { OR: [admin(userId), { memberships: { some: {
+    userId, user: actor(userId),
+    AND: [
+      { OR: [{ validFrom: null }, { validFrom: { lte: sampledAt } }] },
+      { OR: [{ validTo: null }, { validTo: { gt: sampledAt } }] },
+    ],
+  } } }] };
+}
+export function motionVisibility(userId: string, sampledAt: Date): Prisma.MotionWhereInput {
+  return { OR: [
+    { organization: admin(userId) },
+    { status: { notIn: ["DRAFT", "IN_PROGRESS"] }, organization: organizationAccess(userId, sampledAt) },
+  ] };
+}
+
 export function createMotionCatalogRepository(
   prisma: PrismaClient,
   options: { createId?: () => string; now?: () => Date; lifecycleTimeouts?: UserLifecycleTimeouts } = {},
@@ -41,26 +61,6 @@ export function createMotionCatalogRepository(
   const createId = options.createId ?? randomUUID;
   const now = options.now ?? (() => new Date());
   const timeouts = options.lifecycleTimeouts ?? DEFAULT_USER_LIFECYCLE_TIMEOUTS;
-  const actor = (userId: string): Prisma.UserWhereInput => ({ id: userId, anonymizedAt: null });
-  const admin = (userId: string): Prisma.OrganizationWhereInput => ({
-    organizationAdmins: { some: { userId, user: actor(userId) } },
-  });
-  function organizationAccess(userId: string): Prisma.OrganizationWhereInput {
-    const sampledAt = now();
-    return { OR: [admin(userId), { memberships: { some: {
-      userId, user: actor(userId),
-      AND: [
-        { OR: [{ validFrom: null }, { validFrom: { lte: sampledAt } }] },
-        { OR: [{ validTo: null }, { validTo: { gt: sampledAt } }] },
-      ],
-    } } }] };
-  }
-  function visibility(userId: string): Prisma.MotionWhereInput {
-    return { OR: [
-      { organization: admin(userId) },
-      { status: { notIn: ["DRAFT", "IN_PROGRESS"] }, organization: organizationAccess(userId) },
-    ] };
-  }
 
   return {
     async createDraft(actorUserId, input) {
@@ -156,7 +156,7 @@ export function createMotionCatalogRepository(
         throw new Error("Motion catalog limit must be between 1 and 100");
       }
       const organization = await prisma.organization.findFirst({
-        where: { id: organizationId, ...organizationAccess(actorUserId) }, select: { id: true },
+        where: { id: organizationId, ...organizationAccess(actorUserId, now()) }, select: { id: true },
       });
       if (organization === null) return null;
       // Recheck access in the actual metadata query; a revocation between the
@@ -165,13 +165,13 @@ export function createMotionCatalogRepository(
         where: {
           organizationId, ...(statuses === undefined ? {} : { status: { in: [...statuses] } }),
           ...(afterId === undefined ? {} : { id: { gt: afterId } }),
-          AND: [visibility(actorUserId)],
+          AND: [motionVisibility(actorUserId, now())],
         },
         select: metadata, orderBy: { id: "asc" }, take: limit + (includeNext ? 1 : 0),
       });
     },
     findVisible(actorUserId, motionId) {
-      return prisma.motion.findFirst({ where: { id: motionId, ...visibility(actorUserId) }, select: metadata });
+      return prisma.motion.findFirst({ where: { id: motionId, ...motionVisibility(actorUserId, now()) }, select: metadata });
     },
   };
 }
