@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Personal notes and scripts, ignored by git (see .gitignore).
+    ".work/**",
   ]),
   {
     rules: {
