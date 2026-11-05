@@ -214,7 +214,7 @@ A case with an unknown state fails the VMS tests. A registered state without a c
 `core` names the Core handling that Core approved. Contract v2 (#132) covers `open`, with the cancel
 rule of #132 comment 5974310789. #145 covers the erasure. #211 comment 6248504099 covers `cancel`.
 \#212 comment 6248507228 covers `seal`. #213 comment 6249442236 covers cast and withdraw. #214
-comment 6251047389 covers the reads. The review of #NNN covers the subject ballots read. VMS
+comment 6251047389 covers the reads. The review of #331 covers the subject ballots read. VMS
 checks only that the value is valid. The Core consumer tests assert the handling.
 
 | Value | Core handling |

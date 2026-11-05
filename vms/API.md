@@ -947,7 +947,7 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Version history
 
-- **0.5.0** (amended by #NNN) – The engine adds `GET /internal/v1/subjects/{subject_id}/ballots`
+- **0.5.0** (amended by #331) – The engine adds `GET /internal/v1/subjects/{subject_id}/ballots`
   for the data export of Core. The other paths, bodies and statuses do not change.
 - **0.5.0** (amended by #299) – After an RPC failure of a chain read before or after the write,
   `open` returns `503 chain_unavailable`, as `seal` does. A retry of `open` on a cancelled motion
