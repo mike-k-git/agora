@@ -22,6 +22,8 @@ export const resultSchema = z.strictObject({
   anchor: z.strictObject({ status: z.literal("withheld") }),
 });
 
+export const receiptUnitsSchema = z.strictObject({ unitIds: z.array(z.uuid()).max(100_000) });
+
 type Failure = "access_refused" | "result_pending" | "no_result" | "no_receipt" | "result_unavailable" | "receipt_unavailable";
 type Read<T> = { value: T } | { error: Failure };
 
@@ -109,6 +111,12 @@ export function createResultReceiptService({ repository, provider, trusted }: {
     async result(target: ResultTarget): Promise<Read<z.infer<typeof resultSchema>>> {
       const result = finalized(await repository.result(target), "result_unavailable");
       return "error" in result ? result : { value: result.value };
+    },
+    async receiptUnits(target: ResultTarget): Promise<Read<z.infer<typeof receiptUnitsSchema>>> {
+      const discovery = await repository.receiptUnits(target);
+      if (!discovery) return { error: "access_refused" };
+      const result = finalized(discovery.row, "result_unavailable");
+      return "error" in result ? result : { value: { unitIds: discovery.unitIds } };
     },
     async receipt(input: ReceiptTarget): Promise<Read<ReceiptProfile & { receipt: Receipt; anchored_tx: string }>> {
       const target = { ...input };

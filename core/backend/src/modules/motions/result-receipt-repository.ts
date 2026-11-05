@@ -29,6 +29,38 @@ export function createResultReceiptRepository(
       withActiveUserLifecycle(prisma, userId, (tx) => tx.motion.findFirst({
         where: { id: motionId, ...motionVisibility(userId, now()) }, select: evidence,
       }), options.lifecycleTimeouts),
+    receiptUnits: ({ userId, motionId }: ResultTarget) =>
+      withActiveUserLifecycle(prisma, userId, async (tx) => {
+        const authorization = { userId };
+        const row = await tx.motion.findFirst({
+          where: {
+            id: motionId,
+            OR: [
+              motionVisibility(userId, now()),
+              { rosterSnapshot: { units: { some: { authorizations: { some: authorization } } } } },
+            ],
+          },
+          select: {
+            ...evidence,
+            rosterSnapshot: { select: {
+              ...evidence.rosterSnapshot.select,
+              units: {
+                ...evidence.rosterSnapshot.select.units,
+                orderBy: { unitId: "asc" },
+                select: {
+                  ...evidence.rosterSnapshot.select.units.select,
+                  authorizations: { where: authorization, take: 1, select: { id: true } },
+                },
+              },
+            } },
+          },
+        });
+        if (!row) return null;
+        const unitIds = row.rosterSnapshot?.units
+          .filter((unit) => unit.authorizations.length > 0)
+          .map((unit) => unit.unitId) ?? [];
+        return { row, unitIds };
+      }, options.lifecycleTimeouts),
     receipt: ({ userId, motionId, unitId }: ReceiptTarget) =>
       withActiveUserLifecycle(prisma, userId, async (tx) => {
         const authority = await tx.motionRosterAuthorization.findFirst({

@@ -22,6 +22,7 @@ const { receipt, anchored_tx, ...trusted } = vector;
 const motionId = receipt.motion_id;
 const unitId = receipt.unit_id;
 const resultUrl = `/motions/${motionId}/result`;
+const discoveryUrl = `/motions/${motionId}/receipt-units`;
 const receiptUrl = `/motions/${motionId}/receipt/${unitId}`;
 const statuses = { passed: "CLOSED_YES", failed: "CLOSED_NO", no_quorum: "CANCELLED_NO_QUORUM" } as const;
 
@@ -160,12 +161,43 @@ test("B07 DB/HTTP: exact aggregate and receipt, separate live and frozen authori
   });
 });
 
+test("B07 DB/HTTP: discovery returns only the caller's frozen units without reading receipts", async () => {
+  await fixture(async ({ database, app, headers, owner, coOwner, admin, newcomer, foreign, calls, logs }) => {
+    const roster = await database.prisma.motionRosterUnit.findMany({
+      where: { motionId }, orderBy: { unitId: "asc" }, select: { unitId: true },
+    });
+    for (const [actor, unitIds] of [
+      [owner, roster.map((unit) => unit.unitId)], [coOwner, [unitId]], [admin, []], [newcomer, []],
+    ] as const) {
+      const response = await app.inject({ url: discoveryUrl, headers: await headers(actor) });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.deepEqual(response.json(), { unitIds });
+      assert.equal(response.headers["cache-control"], "private, no-store");
+      assert.equal(response.headers.vary, "Authorization");
+    }
+
+    const unrelated = await app.inject({ url: discoveryUrl, headers: await headers(foreign) });
+    const missing = await app.inject({ url: discoveryUrl.replace(motionId, randomUUID()), headers: await headers(owner) });
+    for (const denied of [unrelated, missing]) {
+      assert.equal(denied.statusCode, 403);
+      assert.deepEqual(denied.json(), { outcome: "refused", errorCode: "access_refused" });
+    }
+    assert.equal((await app.inject({ url: discoveryUrl })).statusCode, 401);
+    assert.equal((await app.inject({ url: discoveryUrl + "?unitId=" + unitId, headers: await headers(owner) })).statusCode, 400);
+    assert.equal(calls(), 0);
+    assert.ok(!logs().includes(unitId));
+  });
+});
+
 for (const state of ["failed", "no_quorum", "SEAL_FAILED", "CANCELLED_BY_ADMIN", "legacy"] as const) {
   test(`B07 DB/HTTP: ${state} maps without exposing fabricated or pending totals`, async () => {
     await fixture(async ({ app, headers, admin, owner, calls }) => {
       const result = await app.inject({ url: resultUrl, headers: await headers(admin) });
       const expected = state === "legacy" ? 503 : state === "SEAL_FAILED" || state === "CANCELLED_BY_ADMIN" ? 409 : 200;
       assert.equal(result.statusCode, expected, result.body);
+      const discovery = await app.inject({ url: discoveryUrl, headers: await headers(admin) });
+      assert.equal(discovery.statusCode, expected, discovery.body);
+      assert.deepEqual(discovery.json(), expected === 200 ? { unitIds: [] } : result.json());
       if (expected === 200) {
         assert.equal(result.json().outcome, state);
         assert.equal(result.json().ballotUnitCount, state === "no_quorum" ? 0 : 3);
