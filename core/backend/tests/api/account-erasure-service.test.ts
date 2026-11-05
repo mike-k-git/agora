@@ -14,6 +14,8 @@ import type {
 const userId = "0f76483d-3f66-42f1-b6e9-18f0eea04d26";
 const eventId = "7a276757-c789-4d66-8a7a-0f824b396afd";
 const passwordHash = "$argon2id$stored-hash";
+const email = "synthetic@example.test";
+const committed = { kind: "erased" as const, recipient: email, erasedAt: new Date("2026-10-28T10:00:00Z") };
 
 test("account erasure verifies a snapshot before starting the transaction", async () => {
   const events: string[] = [];
@@ -22,12 +24,12 @@ test("account erasure verifies a snapshot before starting the transaction", asyn
     async findAccountErasureCredentials(requestedUserId) {
       events.push("snapshot-read");
       assert.equal(requestedUserId, userId);
-      return { id: userId, passwordHash };
+      return { id: userId, passwordHash, email };
     },
     async eraseAccount(input) {
       events.push("transaction-started");
       erasedWith = input;
-      return "erased";
+      return committed;
     },
   };
   const passwords: PasswordService = {
@@ -66,7 +68,7 @@ test("account erasure uses one authorization failure for every credential race",
   > = null;
   let transactionResult: Awaited<
     ReturnType<AccountErasureRepository["eraseAccount"]>
-  > = "erased";
+  > = committed;
   let passwordMatches = true;
   let dummyVerificationCount = 0;
   let realVerificationCount = 0;
@@ -106,9 +108,9 @@ test("account erasure uses one authorization failure for every credential race",
   };
 
   await assertUnauthorized();
-  credentials = { id: userId, passwordHash: null };
+  credentials = { id: userId, passwordHash: null, email };
   await assertUnauthorized();
-  credentials = { id: userId, passwordHash };
+  credentials = { id: userId, passwordHash, email };
   passwordMatches = false;
   await assertUnauthorized();
   passwordMatches = true;
@@ -124,7 +126,7 @@ test("account erasure preserves repository failures", async () => {
   const databaseFailure = new Error("database unavailable");
   const repository: AccountErasureRepository = {
     async findAccountErasureCredentials() {
-      return { id: userId, passwordHash };
+      return { id: userId, passwordHash, email };
     },
     async eraseAccount() {
       throw databaseFailure;

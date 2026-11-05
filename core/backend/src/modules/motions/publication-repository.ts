@@ -13,8 +13,8 @@ export interface MotionPublicationRepository {
   publish(actorUserId: string, motionId: string): Promise<MotionCatalogRecord | null>;
 }
 
-// Inactive candidate. Requires the separately reviewed SQL prototype under
-// tests/fixtures, which is NOT a production migration or a runtime feature flag.
+// Uses the landed publication migration and journal/fanout guards.
+// This repository neither schedules OPEN nor calls VMS.
 export function createMotionPublicationRepository(
   prisma: PrismaClient,
   options: { lifecycleTimeouts?: UserLifecycleTimeouts } = {},

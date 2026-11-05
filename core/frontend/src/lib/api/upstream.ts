@@ -1,7 +1,19 @@
 import "server-only";
 
 import { getUpstreamCredential } from "@/lib/auth/session";
-import { ApiError } from "@/lib/mock/store";
+import { ApiError, ErasureRefusedError } from "@/lib/mock/store";
+
+/**
+ * Nothing answered. Still a 503 for a read, but a write has to be told apart
+ * from Core's own 503: that one is a refusal, while here the write may have
+ * reached Core and committed before the answer was lost.
+ */
+export class UpstreamUnreachableError extends ApiError {
+  constructor(message: string) {
+    super(503, message);
+    this.name = "UpstreamUnreachableError";
+  }
+}
 
 /**
  * The seam between this app and the Core backend.
@@ -24,7 +36,7 @@ import { ApiError } from "@/lib/mock/store";
  */
 const inDevelopment = process.env.NODE_ENV !== "production";
 
-function upstreamBase(): string | null {
+export function upstreamBase(): string | null {
   const raw = process.env.AGORA_API_URL?.trim();
   if (!raw) return null;
   return raw.replace(/\/+$/, "");
@@ -107,7 +119,7 @@ function logUpstreamFailure(
  * rather than from an endpoint, and it must not be turned into a placeholder
  * sentence here.
  */
-function readDetail(body: unknown): string | null {
+export function readDetail(body: unknown): string | null {
   if (typeof body !== "object" || body === null || !("detail" in body)) return null;
 
   const detail = (body as { detail: unknown }).detail;
@@ -190,6 +202,20 @@ function isUnauthenticatedRoute(path: string): boolean {
 const CORE_ROUTE_NOT_FOUND = "The requested route does not exist.";
 
 /**
+ * Routes that confirm the current password, where a `401` has two meanings. A dead
+ * token comes with `WWW-Authenticate`, as `createAuthenticate` sends it; a refusal by
+ * the erasure service does not, and may have more than one cause. Core's words are
+ * not parsed to tell them apart.
+ */
+function isErasureRefusal(path: string, response: Response): boolean {
+  return (
+    path === "/auth/account-erasure" &&
+    response.status === 401 &&
+    !response.headers.has("www-authenticate")
+  );
+}
+
+/**
  * True for a `404` that means "this app called a route the backend does not
  * serve", as opposed to one that means "no such record".
  *
@@ -206,7 +232,7 @@ const CORE_ROUTE_NOT_FOUND = "The requested route does not exist.";
  * the screen as Core's bare wording, naming neither the route nor the fact that
  * nothing is broken.
  */
-function isRouteMissing(status: number, detail: string | null): boolean {
+export function isRouteMissing(status: number, detail: string | null): boolean {
   return status === 404 && (detail === null || detail === CORE_ROUTE_NOT_FOUND);
 }
 
@@ -234,6 +260,11 @@ function unexplainedFailure(status: number): string {
   return "That request could not be completed.";
 }
 
+/** Names the status the backend actually answered, for the person reading it. */
+function withStatus(message: string, status: number): string {
+  return `${message} (HTTP ${status})`;
+}
+
 /**
  * Forwards a request to the backend and returns its JSON body.
  *
@@ -252,10 +283,12 @@ export async function proxyJson<T>(
 ): Promise<T> {
   const { accessToken, headers, ...rest } = init;
   const method = rest.method ?? "GET";
+  // A query can hold what no log may: Core's list cursor carries the account's id.
+  const loggedPath = path.split("?")[0];
 
   const base = upstreamBase();
   if (!base) {
-    logUpstreamFailure(method, path, "no backend address: AGORA_API_URL is not set");
+    logUpstreamFailure(method, loggedPath, "no backend address: AGORA_API_URL is not set");
     throw new ApiError(
       500,
       withDeveloperHint(
@@ -267,6 +300,7 @@ export async function proxyJson<T>(
   }
 
   const url = `${base}${path}`;
+  const loggedUrl = `${base}${loggedPath}`;
 
   let response: Response;
   try {
@@ -295,13 +329,12 @@ export async function proxyJson<T>(
     // simply not reachable right now, which is a temporary condition worth
     // retrying. Reporting it as "not implemented" would send whoever reads the
     // status looking for missing code instead of a stopped container.
-    logUpstreamFailure(method, path, "no response from the backend", { url, cause });
-    throw new ApiError(
-      503,
+    logUpstreamFailure(method, loggedPath, "no response from the backend", { url: loggedUrl, cause });
+    throw new UpstreamUnreachableError(
       withDeveloperHint(
         "Agora cannot reach its backend right now. This is usually temporary — " +
           "try again in a moment.",
-        `nothing answered at ${url}`,
+        `nothing answered at ${loggedUrl}`,
       ),
     );
   }
@@ -317,6 +350,10 @@ export async function proxyJson<T>(
 
   const detail = readDetail(body);
 
+  if (isErasureRefusal(path, response)) {
+    throw new ErasureRefusedError(detail ?? unexplainedFailure(response.status));
+  }
+
   if (response.status === 401 && !isUnauthenticatedRoute(path)) {
     // A 401 on any route that expects a credential means the session can no
     // longer act, whether this app sent a dead token or sent none because the
@@ -327,36 +364,41 @@ export async function proxyJson<T>(
     // without a credential — they are how one is obtained. There a 401 means
     // the password was wrong, and rewriting that into "your session has
     // expired" would tell someone who never had a session that theirs ran out.
-    logUpstreamFailure(method, path, "401: the session cannot act upstream", { url });
+    logUpstreamFailure(method, loggedPath, "401: the session cannot act upstream", { url: loggedUrl });
     throw new ApiError(401, "Your session has expired. Sign in again.");
   }
 
   if (isRouteMissing(response.status, detail)) {
     // The backend is up and answering — it simply serves no such route. Said
     // plainly, because "not built yet" and "broken" call for different people.
-    logUpstreamFailure(method, path, "404: the backend serves no such route", { url });
+    logUpstreamFailure(method, loggedPath, "404: the backend serves no such route", { url: loggedUrl });
     throw new ApiError(
       501,
       withDeveloperHint(
-        "This part of Agora is not available yet. The service is running, but " +
-          "this feature has not been built on it.",
-        `${response.status} from ${method} ${path} — not implemented upstream`,
+        withStatus(
+          "This part of Agora is not available yet. The service is running, but " +
+            "this feature has not been built on it.",
+          response.status,
+        ),
+        `from ${method} ${loggedPath} — not implemented upstream`,
       ),
     );
   }
 
   if (!response.ok) {
     // A `detail` is the backend's own words, written for the person who will
-    // read them (§3.1), so it is passed through untouched. What the backend
-    // cannot say is which of this app's calls produced it — the browser never
-    // saw the upstream request — so in development the status and the route are
-    // appended. Without them a screenful of refusals is indistinguishable from
-    // one refusal rendered several times.
+    // read them (§3.1). The status is added in every build, so someone reporting
+    // a problem can say what came back, and not only that something failed. The
+    // routes that obtain a credential are the exception: a wrong password is an
+    // answer, not a fault. In development the route is appended as well.
     const message = detail ?? unexplainedFailure(response.status);
-    logUpstreamFailure(method, path, `${response.status}: ${message}`, { url });
+    logUpstreamFailure(method, loggedPath, `${response.status}: ${message}`, { url: loggedUrl });
     throw new ApiError(
       response.status,
-      withDeveloperHint(message, `${response.status} from ${method} ${path}`),
+      withDeveloperHint(
+        isUnauthenticatedRoute(path) ? message : withStatus(message, response.status),
+        `from ${method} ${loggedPath}`,
+      ),
     );
   }
 

@@ -18,6 +18,7 @@
 # Usage: shipped.sh
 #   COMPOSE_PROJECT_NAME  project to check              (default: agora)
 #   ELASTICSEARCH_URL     where Elasticsearch answers   (default: http://localhost:9200)
+#   ENV_FILE              holds the dev elastic login   (default: .env.dev)
 #   SMOKE_LOG_WINDOW      a time like 5m or 30s         (default: 5m)
 #   SMOKE_LOG_WAIT        seconds to wait for a line
 #                         that is on its way            (default: 30)
@@ -35,7 +36,7 @@ command -v curl >/dev/null 2>&1 || fail "curl is required"
 
 # count <query as JSON>: the number of documents in agora-logs-* that match
 count() {
-  count_reply=$(curl -sf -H 'Content-Type: application/json' -d "{\"query\":$1}" "$es/agora-logs-*/_count") \
+  count_reply=$(sh "$(dirname "$0")/../curl-dev.sh" -sf -H 'Content-Type: application/json' -d "{\"query\":$1}" "$es/agora-logs-*/_count") \
     || fail "Elasticsearch at $es did not answer the query; is the stack up, and is SMOKE_LOG_WINDOW ($window) a time like 5m or 30s?"
   count_value=$(printf '%s' "$count_reply" | sed -n 's/.*"count":\([0-9][0-9]*\).*/\1/p')
   [ -n "$count_value" ] || fail "no count in the answer of Elasticsearch: $count_reply"

@@ -83,7 +83,7 @@ export async function withSession<T>(
  * panel's coarse role: in the aggregate scope `roleOf` sees no membership and
  * answers "admin" for the admin panel. Rights are held per building, so a
  * handler that needs a capability must resolve it against each membership —
- * `roleOf(viewer.panel, membership)` — the way `src/app/api/residents/route.ts`
+ * `roleOf(viewer.panel, membership)` — the way `src/app/api/units/route.ts`
  * does. Checking `viewer.role` once would wave through buildings where the
  * account administers nothing.
  */
@@ -102,6 +102,12 @@ export async function withScope<T>(
   } catch (error) {
     return toErrorResponse(error);
   }
+}
+
+/** Marks an answer that holds one person's data as never to be stored. */
+export function noStore<T extends Response>(response: T): T {
+  response.headers.set("Cache-Control", "no-store");
+  return response;
 }
 
 /** Parses and validates a JSON request body, throwing `ApiError` on failure. */

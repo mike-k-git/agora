@@ -31,7 +31,7 @@ function TallyRow({
       <div className="flex items-baseline justify-between gap-3 text-sm">
         <span className="font-medium">{label}</span>
         <span className="tabular-nums text-muted-foreground">
-          {fill(t.residents.weightShare, { value: share })}
+          {fill(t.units.weightShare, { value: share })}
         </span>
       </div>
       <div

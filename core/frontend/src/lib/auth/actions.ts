@@ -3,6 +3,7 @@
 import type { AuthIdentity, Panel } from "@/lib/api/types";
 import { ApiError } from "@/lib/mock/store";
 import { coreLogout } from "@/lib/auth/core-client";
+import { describeErasureFailure } from "@/lib/auth/account-erasure";
 import { authProvider } from "@/lib/auth/provider";
 import {
   claimInviteSchema,
@@ -19,6 +20,21 @@ import {
   issueSession,
   peekRefreshToken,
 } from "@/lib/auth/session";
+import {
+  accountErasureFormSchema,
+  type AccountErasureFormValues,
+} from "@/lib/schemas/account-erasure";
+import {
+  coreOrganizationRequestSchema,
+  coreOwnOrganizationRequestsSchema,
+  organizationRequestFormSchema,
+  toCreateOrganizationRequestBody,
+  toOrganizationRequestsView,
+  toOrganizationStatusView,
+  type OrganizationRequestFormValues,
+  type OrganizationRequestsView,
+  type OrganizationStatusView,
+} from "@/lib/schemas/organization-request";
 
 export type ActionResult = { ok: true } | { ok: false; message: string };
 
@@ -64,19 +80,6 @@ export async function register(input: RegisterInput): Promise<ActionResult> {
     return { ok: false, message: "Check the form and try again." };
   }
 
-  // Accepted by the form, refused here, and deliberately not sent upstream:
-  // `POST /auth/register` takes `{email, password}` and nothing else, so a code
-  // would either be rejected as an unknown field or — worse — silently dropped,
-  // leaving someone convinced they had joined a building they had not.
-  if (parsed.data.inviteCode) {
-    return {
-      ok: false,
-      message:
-        "Invite codes are not accepted yet. Leave the field empty to create the " +
-        "account, and ask your administrator to add you to the building.",
-    };
-  }
-
   try {
     await authProvider.register(parsed.data.email, parsed.data.password);
   } catch (error) {
@@ -115,6 +118,32 @@ export async function logout(): Promise<ActionResult> {
 }
 
 /**
+ * Erases the signed-in account, then ends the session here. Core has already
+ * revoked the credentials, so there is nothing to sign out of upstream.
+ *
+ * A Server Action, not a Route Handler: the WAF leaves the password out of its
+ * inspection and audit log only on a Server Action body. Nothing logs it here.
+ */
+export async function eraseAccount(input: AccountErasureFormValues): Promise<ActionResult> {
+  const parsed = accountErasureFormSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: "Enter your current password." };
+
+  const session = await getSession();
+  if (!session) return { ok: false, message: "Your session has expired." };
+
+  try {
+    await authProvider.eraseAccount(session, parsed.data.password);
+  } catch (error) {
+    const message = describeErasureFailure(error);
+    if (message !== null) return { ok: false, message };
+    throw error;
+  }
+
+  await clearSessionCookie();
+  return { ok: true };
+}
+
+/**
  * Accepts an invitation and re-issues the session with what it granted.
  *
  * The cookie has to be rewritten, not refreshed by a page load: the account was
@@ -134,6 +163,76 @@ export async function claimInvite(input: ClaimInviteInput): Promise<ActionResult
   try {
     const next = await authProvider.claimInvite(session, parsed.data.token);
     await issueSession(next, await getUpstreamCredential());
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+/**
+ * Asks for a new building. It changes nothing in the session: the account gains
+ * a building only when a superuser approves it, and `refreshAccess` picks that
+ * up.
+ */
+export async function requestOrganization(
+  input: OrganizationRequestFormValues,
+): Promise<
+  { ok: true; request: OrganizationStatusView | null } | { ok: false; message: string }
+> {
+  const parsed = organizationRequestFormSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, message: "Check the building's name and address." };
+  }
+
+  const session = await getSession();
+  if (!session) return { ok: false, message: "Your session has expired." };
+
+  try {
+    const created = await authProvider.createOrganizationRequest(
+      session,
+      toCreateOrganizationRequestBody(parsed.data),
+    );
+    return {
+      ok: true,
+      request: toOrganizationStatusView(coreOrganizationRequestSchema.parse(created)),
+    };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+/** The account's own requests, for the welcome page. */
+export async function listOrganizationRequests(): Promise<
+  { ok: true; view: OrganizationRequestsView } | { ok: false; message: string }
+> {
+  const session = await getSession();
+  if (!session) return { ok: false, message: "Your session has expired." };
+
+  try {
+    const own = await authProvider.listOrganizationRequests(session);
+    return {
+      ok: true,
+      view: toOrganizationRequestsView(
+        own === null ? null : coreOwnOrganizationRequestsSchema.parse(own),
+      ),
+    };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+/** Takes back a request that nobody has reviewed yet. */
+export async function withdrawOrganizationRequest(
+  requestId: string,
+): Promise<ActionResult> {
+  const session = await getSession();
+  if (!session) return { ok: false, message: "Your session has expired." };
+
+  try {
+    await authProvider.withdrawOrganizationRequest(session, requestId);
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return { ok: false, message: error.message };
@@ -239,6 +338,7 @@ export async function refreshAccess(): Promise<{
  */
 function accessFingerprint(identity: AuthIdentity): string {
   return JSON.stringify([
+    identity.name,
     identity.panel,
     identity.activeOrgId,
     identity.activeUnitId,

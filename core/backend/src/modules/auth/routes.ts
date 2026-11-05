@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { ApplicationError } from "../../errors/application-error";
 import { ACCESS_TOKEN_TTL_SECONDS } from "./access-token";
+import { profilePatchSchema } from "./profile-input";
 import {
   createAuthenticate,
   setInvalidTokenChallenge,
@@ -66,7 +67,9 @@ const currentUserOrganizationResponseSchema = z
 const currentUserResponseSchema = z
   .object({
     id: z.string().uuid(),
-    name: z.string().max(511).nullable(),
+    name: z.string().refine((value) => Array.from(value).length <= 511).nullable(),
+    firstName: z.string().nullable(),
+    lastName: z.string().nullable(),
     email: z.string().email(),
     organizations: z.array(currentUserOrganizationResponseSchema),
   })
@@ -289,9 +292,45 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
     },
   );
 
+  app.patch("/auth/me", {
+    onRequest: async (_request, reply) => {
+      reply.header("cache-control", "no-store");
+    },
+    preHandler: authenticate,
+    schema: {
+      operationId: "updateCurrentCoreUser",
+      summary: "Update the authenticated user's name parts",
+      description: "Only supplied name parts change. Concurrent overlapping edits use the last committed value.",
+      tags: ["Authentication"],
+      security: [{ CoreAccessToken: [] }],
+      body: profilePatchSchema,
+      response: {
+        200: currentUserResponseSchema,
+        400: detailErrorSchema,
+        401: detailErrorSchema,
+        500: detailErrorSchema,
+        503: detailErrorSchema,
+      },
+    },
+  }, async (request, reply) => {
+    const authentication = request.authentication;
+    if (authentication === null) {
+      throw new Error("Authentication pre-handler did not set request identity");
+    }
+    const user = await auth.updateCurrentUser(authentication.userId, request.body);
+    if (user === null) {
+      setInvalidTokenChallenge(reply);
+      throw new ApplicationError({ detail: "Not authenticated.", statusCode: 401 });
+    }
+    return user;
+  });
+
   app.get(
     "/auth/me",
     {
+      onRequest: async (_request, reply) => {
+        reply.header("cache-control", "no-store");
+      },
       preHandler: authenticate,
       schema: {
         operationId: "getCurrentCoreUser",

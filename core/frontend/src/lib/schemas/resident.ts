@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { emailSchema } from "@/lib/auth/schemas";
 import { t } from "@/lib/i18n";
 
 /**
@@ -10,7 +11,7 @@ import { t } from "@/lib/i18n";
  * something the person typed.
  */
 export const inviteResidentSchema = z.object({
-  email: z.email("Enter a valid email address."),
+  email: emailSchema,
 });
 
 export type InviteResidentValues = z.infer<typeof inviteResidentSchema>;
@@ -52,7 +53,9 @@ export type CreateUnitValues = z.infer<typeof createUnitSchema>;
  */
 export const updateBuildingSchema = z
   .object({
-    orgId: z.uuid(),
+    // A plain string: `membershipFor` decides whether it names a building of
+    // the viewer's own, and Core validates it again.
+    orgId: z.string().min(1),
     name: z.string().trim().min(1).max(255).optional(),
     address: z.string().trim().max(255).nullable().optional(),
   })

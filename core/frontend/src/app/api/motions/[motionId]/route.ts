@@ -1,23 +1,23 @@
-import { mockDataEnabled } from "@/lib/api/data-mode";
-import { withScope } from "@/lib/api/handler";
-import type { MotionDetail } from "@/lib/api/types";
-import { proxyJson, upstreamAuth } from "@/lib/api/upstream";
-import { getMotion } from "@/lib/mock/store";
+import { noStore, withScope } from "@/lib/api/handler";
+import { readMotion, saveMotionDraft } from "@/lib/api/motions";
 
+/** A motion in another building comes back as 404, so ids reveal nothing. */
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ motionId: string }> },
 ) {
   const { motionId } = await params;
 
-  return withScope(async (viewer) => {
-    if (mockDataEnabled()) return getMotion(viewer, motionId);
+  return noStore(await withScope((viewer) => readMotion(viewer, motionId)));
+}
 
-    // A motion in another building must come back as 404, not 403 — the
-    // backend has to agree, or this leaks which ids exist.
-    return proxyJson<MotionDetail>(
-      `/motions/${encodeURIComponent(motionId)}`,
-      await upstreamAuth(viewer),
-    );
-  });
+/** Saves part of a draft. The body is checked against Core's contract, not trusted. */
+export async function PATCH(
+  request: Request,
+  { params }: { params: Promise<{ motionId: string }> },
+) {
+  const { motionId } = await params;
+  const body: unknown = await request.json().catch(() => null);
+
+  return noStore(await withScope((viewer) => saveMotionDraft(viewer, motionId, body)));
 }

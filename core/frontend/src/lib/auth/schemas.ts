@@ -18,8 +18,21 @@ function characterCount(password: string): number {
   return Array.from(password).length;
 }
 
+/**
+ * The address the way Core reads it: trimmed first, so a space from a paste is not an
+ * error, and at most 255 characters. Core also lowercases it, which needs nothing here.
+ */
+export const emailSchema = z
+  .string()
+  .trim()
+  .pipe(
+    z
+      .email("Enter a valid email address.")
+      .max(255, "Email addresses are at most 255 characters."),
+  );
+
 export const loginSchema = z.object({
-  email: z.email("Enter a valid email address."),
+  email: emailSchema,
   password: z
     .string()
     .min(1, "Enter your password.")
@@ -49,19 +62,9 @@ const newPasswordSchema = z
 
 export const registerSchema = z
   .object({
-    email: z.email("Enter a valid email address."),
+    email: emailSchema,
     password: newPasswordSchema,
     passwordConfirmation: z.string().min(1, "Repeat your password."),
-    /**
-     * Optional, and an empty string means "not given" — the field starts empty
-     * and a form cannot report absence any other way.
-     *
-     * No `.transform()` here on purpose: it would make the schema's input type
-     * differ from its output type, and react-hook-form types the form against
-     * the input while the resolver produces the output. Normalising in
-     * `actions.ts` keeps the two the same shape.
-     */
-    inviteCode: z.string().trim().max(64, "That code is too long.").optional(),
     /**
      * A boolean that must be true, rather than `z.literal(true)`: the box starts
      * unticked, and a literal would make `false` an invalid default value.

@@ -1,3 +1,14 @@
+import { t } from "@/lib/i18n";
+import type { BallotCastBody } from "@/lib/schemas/ballot";
+import type { OrganizationDeletionResult } from "@/lib/schemas/organization-settings";
+import type { ProfilePatch } from "@/lib/schemas/settings";
+import type {
+  CoreMotionCreateBody,
+  CoreMotionPatchBody,
+  MotionPageView,
+  MotionScope,
+  MotionView,
+} from "@/lib/schemas/motion-draft";
 import type {
   EstateSummary,
   AccountSettings,
@@ -7,20 +18,20 @@ import type {
   ClauseDetail,
   ClauseSummary,
   ResidentAdded,
-  CreateMotionInput,
   CreateProposalInput,
   CreateUnitInput,
   DashboardSummary,
   MotionDetail,
-  MotionSummary,
   Proposal,
   Reaction,
   ResidentRole,
   SearchResult,
   UnitDetail,
   UnitSummary,
-  VoteChoice,
 } from "@/lib/api/types";
+
+/** How the browser hands the BFF a list cursor. See `getMotionPage`. */
+export const MOTION_CURSOR_HEADER = "X-Motion-Cursor";
 
 /** Error shape every endpoint returns: `{ detail: string }`. */
 export class ApiClientError extends Error {
@@ -51,7 +62,10 @@ const BASE_URL = "";
  * of a bare status line.
  */
 function errorDetail(body: unknown, status: number): string {
-  const fallback = `Request failed with status ${status}.`;
+  // Only the web application firewall refuses without a body of ours: a 403 that
+  // is not JSON came from it, and "status 403" tells nobody what to change.
+  const fallback =
+    status === 403 ? t.errors.blockedByFilter : `Request failed with status ${status}.`;
   if (typeof body !== "object" || body === null || !("detail" in body)) return fallback;
 
   const detail = (body as { detail: unknown }).detail;
@@ -92,7 +106,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch {
+    // The status said yes and the body did not arrive. Whether that matters is the
+    // caller's to decide, so it stays a typed failure that keeps the status.
+    throw new ApiClientError(response.status, t.errors.unreadableResponse);
+  }
 }
 
 function post<T>(path: string, body: unknown): Promise<T> {
@@ -106,15 +126,16 @@ function post<T>(path: string, body: unknown): Promise<T> {
 export const queryKeys = {
   dashboard: ["dashboard"] as const,
   estate: ["estate"] as const,
-  motions: (scope: "active" | "past") => ["motions", scope] as const,
+  motions: (orgId: string, scope: MotionScope) => ["motions", orgId, scope] as const,
   motion: (motionId: string) => ["motions", "detail", motionId] as const,
+  motionShowroom: (motionId: string) => ["motions", "showroom", motionId] as const,
   bylaws: (includeRepealed: boolean) => ["bylaws", { includeRepealed }] as const,
   clause: (clauseId: string) => ["bylaws", "detail", clauseId] as const,
   clauseOptions: (orgId: string) => ["bylaws", "options", orgId] as const,
   proposals: (status: "open" | "archived") => ["proposals", status] as const,
   proposal: (proposalId: string) => ["proposals", "detail", proposalId] as const,
-  residents: ["residents"] as const,
-  resident: (unitId: string) => ["residents", "detail", unitId] as const,
+  units: ["units"] as const,
+  unit: (unitId: string) => ["units", "detail", unitId] as const,
   notifications: ["notifications"] as const,
   search: (query: string) => ["search", query] as const,
   settings: ["settings"] as const,
@@ -136,13 +157,36 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
-  getMotions: (scope: "active" | "past") =>
-    request<MotionSummary[]>(`/api/motions?scope=${scope}`),
-  getMotion: (motionId: string) => request<MotionDetail>(`/api/motions/${motionId}`),
-  createMotion: (input: CreateMotionInput & { publish: boolean }) =>
-    post<MotionSummary>("/api/motions", input),
-  vote: (motionId: string, choice: VoteChoice, unitId: string) =>
-    post<MotionDetail>(`/api/motions/${motionId}/vote`, { choice, unitId }),
+  deleteOrganization: (orgId: string) =>
+    request<OrganizationDeletionResult>(`/api/organizations/${orgId}`, {
+      method: "DELETE",
+    }),
+
+  getMotionPage: (query: { organizationId: string; scope: MotionScope; cursor?: string }) =>
+    request<MotionPageView>(
+      `/api/motions?${new URLSearchParams({
+        organizationId: query.organizationId,
+        scope: query.scope,
+      })}`,
+      // In a header, because a URL ends up in access logs and this cursor carries
+      // the account's id.
+      query.cursor === undefined ? undefined : { headers: { [MOTION_CURSOR_HEADER]: query.cursor } },
+    ),
+  getMotion: (motionId: string) => request<MotionView>(`/api/motions/${motionId}`),
+  getMotionShowroom: (motionId: string) =>
+    request<MotionDetail>(`/api/motions/${motionId}/showroom`),
+  createMotionDraft: (body: CoreMotionCreateBody) => post<MotionView>("/api/motions", body),
+  saveMotionDraft: (motionId: string, body: CoreMotionPatchBody) =>
+    request<MotionView>(`/api/motions/${motionId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  publishMotion: (motionId: string) =>
+    post<MotionView>(`/api/motions/${motionId}/publish`, {}),
+  castBallot: (motionId: string, body: BallotCastBody) =>
+    post<unknown>(`/api/motions/${encodeURIComponent(motionId)}/ballots`, body),
+  withdrawBallot: (motionId: string, unitId: string) =>
+    post<unknown>(`/api/motions/${encodeURIComponent(motionId)}/ballots/withdrawal`, { unitId }),
   cancelMotion: (motionId: string, reason: string) =>
     post<MotionDetail>(`/api/motions/${motionId}/cancel`, { reason }),
   sealMotion: (motionId: string) => post<MotionDetail>(`/api/motions/${motionId}/seal`, {}),
@@ -164,18 +208,20 @@ export const api = {
   archiveProposal: (proposalId: string, reason: string) =>
     post<Proposal>(`/api/proposals/${proposalId}/archive`, { reason }),
 
-  getUnits: () => request<UnitSummary[]>("/api/residents"),
+  getUnits: () => request<UnitSummary[]>("/api/units"),
   createUnit: (input: CreateUnitInput) =>
-    post<UnitSummary>("/api/residents", input),
-  getUnit: (unitId: string) => request<UnitDetail>(`/api/residents/${unitId}`),
+    post<UnitSummary>("/api/units", input),
+  getUnit: (unitId: string) => request<UnitDetail>(`/api/units/${unitId}`),
+  deleteUnit: (unitId: string) =>
+    request<{ id: string }>(`/api/units/${unitId}`, { method: "DELETE" }),
   addResident: (unitId: string, role: ResidentRole, email: string) =>
-    post<ResidentAdded>(`/api/residents/${unitId}`, { email, role }),
+    post<ResidentAdded>(`/api/units/${unitId}`, { email, role }),
   revokeInvite: (unitId: string, inviteId: string) =>
-    request<UnitDetail>(`/api/residents/${unitId}/invites/${inviteId}`, {
+    request<UnitDetail>(`/api/units/${unitId}/invites/${inviteId}`, {
       method: "DELETE",
     }),
   endMembership: (unitId: string, membershipId: string) =>
-    request<UnitDetail>(`/api/residents/${unitId}/memberships/${membershipId}`, {
+    request<UnitDetail>(`/api/units/${unitId}/memberships/${membershipId}`, {
       method: "DELETE",
     }),
 
@@ -187,10 +233,10 @@ export const api = {
     request<SearchResult[]>(`/api/search?q=${encodeURIComponent(query)}`),
 
   getSettings: () => request<AccountSettings>("/api/settings"),
-  updateProfile: (name: string) =>
+  updateProfile: (patch: ProfilePatch) =>
     request<AccountSettings>("/api/settings", {
       method: "PATCH",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(patch),
     }),
 
   ask: (question: string) => post<ChatAnswer>("/api/chat", { question }),

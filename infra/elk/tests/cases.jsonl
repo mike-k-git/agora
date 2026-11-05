@@ -85,3 +85,6 @@
 {"name": "blank line", "container": "agora-vms-1", "message": "", "dropped": true}
 {"name": "spaces only", "container": "agora-core-db-1", "message": "   ", "dropped": true}
 {"name": "container without a parser", "container": "agora-core-migrate-1", "message": "1 migration found in prisma/migrations", "level": "UNKNOWN", "tag": "_no_parser"}
+{"name": "late line of 8 days ago", "container": "agora-core-backend-1", "age_hours": 192, "message": "{\"level\": 30, \"time\": 1768471200000, \"msg\": \"shipped after a backlog\"}", "dropped": true}
+{"name": "late line of 6 days ago", "container": "agora-core-backend-1", "age_hours": 144, "message": "{\"level\": 30, \"time\": 1768471200000, \"msg\": \"shipped after a backlog\"}", "level": "INFO", "not_tag": "_future_timestamp"}
+{"name": "line dated 2 days ahead", "container": "agora-core-backend-1", "age_hours": -48, "message": "{\"level\": 30, \"time\": 1768471200000, \"msg\": \"wrong clock\"}", "level": "INFO", "tag": "_future_timestamp"}

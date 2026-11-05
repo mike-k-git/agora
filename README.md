@@ -167,14 +167,17 @@ services' secrets inside Vault: they are never in `.env.prod`. `make prod`
 asks for the key, then for the operator password, on every start.
 `make vault-unseal-prod` asks for the key again after a Vault restart.
 
-Two values cannot be generated: the anchor wallet key, and `SMTP_PASSWORD`
-when `SMTP_USER` is set in `.env.prod`. While Vault has no value for them,
-`make vault-init-prod` and `make prod` ask for both at once: paste
+Three values cannot be generated: the anchor wallet key, `SMTP_PASSWORD`
+when `SMTP_USER` is set in `.env.prod`, and `KIBANA_ADMIN_PASSWORD`, the
+operator's own Kibana login (user `agora_admin`, at least 12 characters;
+[infra/elk/README.md](infra/elk/README.md#access)). While Vault has no value
+for them, `make vault-init-prod` and `make prod` ask for them at once: paste
 `NAME=value` lines (hidden), then an empty line, for example
 
 ```text
 ANCHOR_WALLET_PRIVATE_KEY=0x<64 hex digits>
 SMTP_PASSWORD=<the SMTP server's password>
+KIBANA_ADMIN_PASSWORD=<the Kibana password you choose>
 ```
 
 A name that is not asked stops it, and nothing is stored. Without a terminal
@@ -203,6 +206,7 @@ recreates the containers that read it:
 | `CORE_ACCESS_TOKEN_SECRET` | generated; every access token ends | core-backend |
 | `SMTP_PASSWORD` | asked, as above | core-backend |
 | `VMS_USER_PRIVATE_KEY_BASE64`, `VMS_SERVICE_PRIVATE_KEY_BASE64`, `VMS_ERASURE_PRIVATE_KEY_BASE64` | a new pair; the public file is replaced | core-backend, vms |
+| `KIBANA_ADMIN_PASSWORD` | asked, as above; also the way back from a lost one | elasticsearch-setup, which sets it in Elasticsearch: log in to Kibana with the new password to confirm |
 
 It refuses two kinds of value. `ANCHOR_WALLET_PRIVATE_KEY`: the anchor
 contract accepts writes only from the wallet that deployed it
@@ -213,12 +217,14 @@ the same time (`ALTER USER ... PASSWORD`), or every login fails. Neither is
 automated.
 
 Prod keeps its data in volumes of its own: `vault-prod-data`,
-`core-db-prod-data`, `vms-db-prod-data` and `es-prod-data`. Nothing written
+`core-db-prod-data`, `vms-db-prod-data`, `es-prod-data` and
+`es-prod-snapshots`. Nothing written
 while the dev stack runs reaches prod, on the same machine too, and prod's
 generated passwords always meet a database created with them.
 
-A prod Vault set up before the Core database logins existed stops `make prod`
-with "Could not read the role_id of core-seed-dev". Its generated passwords
+A prod Vault set up before the Core database logins or the ELK logins existed
+stops `make prod` with "Could not read the role_id of core-seed-dev" (or of
+`elasticsearch`). Its generated passwords
 belong to the prod databases, so the Vault and those databases go together.
 This deletes the prod data:
 
@@ -320,12 +326,12 @@ In Kibana the same audit lines are under the container `agora-vault-1`.
 | VMS (direct) | http://localhost:8001 | Same engine, bypasses NGINX for curl (dev only) |
 | Frontend | http://localhost:3000 | React/TypeScript |
 | NGINX | https://localhost:8443 | Entry point, WAF (ModSecurity, OWASP CRS), routes to services. Port 81 redirects to 8443 |
-| Kibana | http://localhost:5601 | Log search and dashboards ([log standard](infra/elk/README.md)) |
-| Elasticsearch | http://localhost:9200 | Log storage (also used by Kibana) |
+| Kibana | https://localhost:5601 | Log search and dashboards; login `agora_admin`, password `KIBANA_ADMIN_PASSWORD` of `.env.dev` ([access](infra/elk/README.md#access)). Prod publishes it too, on `127.0.0.1` |
+| Elasticsearch | http://localhost:9200 | Log storage (also used by Kibana); login required (dev only) |
 | Core DB | localhost:5434 | PostgreSQL (Core) |
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
 | Blockchain | localhost:8545 | Local Anvil node (dev only) |
-| Vault | not published | Secret store, with one AppRole for each service; delivers every secret (database passwords, token and signing keys, SMTP password, wallet key) |
+| Vault | not published | Secret store, with one AppRole for each service; delivers every secret (database passwords, token and signing keys, SMTP password, wallet key, ELK passwords) |
 
 Every dev port binds to `127.0.0.1`.
 

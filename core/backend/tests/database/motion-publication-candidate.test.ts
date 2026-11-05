@@ -1,3 +1,4 @@
+import { assertAccountErased } from "../helpers/account-erasure-result";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
@@ -383,7 +384,7 @@ test("queued actor erasure prevents stale publication even after authority was i
       await waitFor(f, "query LIKE '%FROM users%'");
       const publishing = createMotionPublicationRepository(f.database.prisma).publish(f.admin, row.id); pending.push(publishing); void publishing.catch(() => {});
       await waitFor(f, "query LIKE '%FROM users%'", 2);
-      await blocker.query("COMMIT"); assert.equal(await erasing, "erased");
+      await blocker.query("COMMIT"); assertAccountErased(await erasing);
       await assert.rejects(publishing, InactiveUserError);
       assert.deepEqual(await counts(f, row.id), { status: "DRAFT", transitions: 0, notices: 0 });
     } finally { await blocker.query("ROLLBACK").catch(() => {}); await Promise.allSettled(pending); blocker.release(); }

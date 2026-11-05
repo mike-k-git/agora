@@ -1,0 +1,6 @@
+{
+  "cluster": ["monitor"],
+  "indices": [
+    { "names": ["agora-logs-*"], "privileges": ["create_index", "index"] }
+  ]
+}

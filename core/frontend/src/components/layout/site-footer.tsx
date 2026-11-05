@@ -21,6 +21,7 @@ export function SiteFooter({className}: {className?: string}) {
           {t.receiptCheck.title}
         </Link>
       </nav>
+      <p className="mt-2 text-xs text-muted-foreground">{t.legal.prototypeNotice}</p>
     </footer>
   );
 }

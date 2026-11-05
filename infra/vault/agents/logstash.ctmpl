@@ -1,0 +1,3 @@
+{{ with secret "secret/data/logstash/app" -}}
+LOGSTASH_ES_PASSWORD='{{ .Data.data.logstash_es_password | replaceAll "'" "'\\''" }}'
+{{ end -}}

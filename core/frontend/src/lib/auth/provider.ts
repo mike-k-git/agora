@@ -5,9 +5,13 @@ import { canUsePanel } from "@/lib/api/types";
 import type { CoreOrganizationAccess } from "@/lib/auth/core-client";
 import {
   coreClaimInvite,
+  coreCreateOrganizationRequest,
+  coreEraseAccount,
+  coreListOwnOrganizationRequests,
   coreLogin,
   coreMe,
   coreRegister,
+  coreWithdrawOrganizationRequest,
 } from "@/lib/auth/core-client";
 import { selectScope } from "@/lib/auth/identity";
 import { getUpstreamCredential, type UpstreamCredential } from "@/lib/auth/session";
@@ -15,10 +19,14 @@ import {
   ApiError,
   authenticate,
   claimInvite,
+  createOrganizationRequest,
+  eraseAccount,
+  listOwnOrganizationRequests,
   refreshAccess,
   switchOrganization,
   switchPanel,
   switchUnit,
+  withdrawOrganizationRequest,
 } from "@/lib/mock/store";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { withDeveloperHint } from "@/lib/api/upstream";
@@ -65,6 +73,24 @@ export type AuthProvider = {
   claimInvite(identity: AuthIdentity, token: string): Promise<AuthIdentity>;
 
   /**
+   * Asks for a new building, for an account that may hold none yet: that is why
+   * these three live here and not behind a building-scoped route. Each answers
+   * the Core DTO unparsed, from either provider, and the caller maps it.
+   */
+  createOrganizationRequest(
+    identity: AuthIdentity,
+    body: { name: string; address: string | null },
+  ): Promise<unknown>;
+
+  /** The account's own requests, or null while Core serves no such route. */
+  listOrganizationRequests(identity: AuthIdentity): Promise<unknown | null>;
+
+  withdrawOrganizationRequest(identity: AuthIdentity, requestId: string): Promise<void>;
+
+  /** Erases the account after checking its current password. */
+  eraseAccount(identity: AuthIdentity, password: string): Promise<void>;
+
+  /**
    * Re-resolves the identity against a different building. Must reject
    * buildings the account does not belong to — the switcher is a client
    * control and cannot be trusted.
@@ -103,6 +129,16 @@ export type AuthProvider = {
 };
 
 /**
+ * The credential for a Core call, if there is one. With none the call still goes
+ * out, as `upstreamAuth`'s do: Core answers 401 when it is up, and `proxyJson`
+ * reports no connection when it is not. Refusing here would tell someone whose
+ * backend is down that their session had expired.
+ */
+async function accessToken(): Promise<string | undefined> {
+  return (await getUpstreamCredential())?.accessToken;
+}
+
+/**
  * Backed by `src/lib/mock/store.ts`. Data lives in the Next process, so a
  * restart resets the demo — acceptable while there is no backend.
  */
@@ -129,6 +165,22 @@ const mockAuthProvider: AuthProvider = {
 
   async claimInvite(identity, token) {
     return claimInvite(identity, token);
+  },
+
+  async createOrganizationRequest(identity, body) {
+    return createOrganizationRequest(identity, body);
+  },
+
+  async listOrganizationRequests(identity) {
+    return listOwnOrganizationRequests(identity);
+  },
+
+  async withdrawOrganizationRequest(identity, requestId) {
+    withdrawOrganizationRequest(identity, requestId);
+  },
+
+  async eraseAccount(identity, password) {
+    eraseAccount(identity, password);
   },
 
   async setActiveOrganization(identity, orgId) {
@@ -187,14 +239,17 @@ function toMembership(organization: CoreOrganizationAccess): OrgMembership {
  * administrator keep the admin panel for as long as they avoided signing out.
  * The cost is one round trip on a control used a few times a day.
  */
-async function readAccess(): Promise<OrgMembership[]> {
+async function readAccount() {
   const credential = await getUpstreamCredential();
   if (!credential) {
     throw new ApiError(401, "Your session has expired. Sign in again.");
   }
 
-  const user = await coreMe(credential.accessToken);
-  return user.organizations.map(toMembership);
+  return coreMe(credential.accessToken);
+}
+
+async function readAccess(): Promise<OrgMembership[]> {
+  return (await readAccount()).organizations.map(toMembership);
 }
 
 /**
@@ -249,6 +304,30 @@ const coreAuthProvider: AuthProvider = {
     // having never asked for an account they cannot yet use. They sign in when
     // they choose to — see `docs/BACKEND-CONTRACT.md` §1.4.
     await coreRegister(email, password);
+  },
+
+  async createOrganizationRequest(_identity, body) {
+    return coreCreateOrganizationRequest(await accessToken(), body);
+  },
+
+  async listOrganizationRequests() {
+    try {
+      return await coreListOwnOrganizationRequests(await accessToken());
+    } catch (error) {
+      // 501 is `proxyJson` reporting a route Core does not serve. The list is
+      // then unknown, which is not a failure of the welcome page: the form still
+      // works, and Core's own 409 stops a request it cannot accept.
+      if (error instanceof ApiError && error.status === 501) return null;
+      throw error;
+    }
+  },
+
+  async withdrawOrganizationRequest(_identity, requestId) {
+    await coreWithdrawOrganizationRequest(await accessToken(), requestId);
+  },
+
+  async eraseAccount(_identity, password) {
+    await coreEraseAccount(await accessToken(), password);
   },
 
   async claimInvite(identity, token) {
@@ -325,10 +404,12 @@ const coreAuthProvider: AuthProvider = {
   },
 
   async refreshAccess(identity) {
-    const memberships = await readAccess();
+    const user = await readAccount();
+    const memberships = user.organizations.map(toMembership);
 
     return {
       ...identity,
+      name: user.name,
       memberships,
       ...selectScope(memberships, {
         panel: identity.panel,

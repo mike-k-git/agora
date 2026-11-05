@@ -36,7 +36,6 @@ export function RegisterForm() {
       email: "",
       password: "",
       passwordConfirmation: "",
-      inviteCode: "",
       acceptLegal: false,
     },
   });
@@ -103,21 +102,6 @@ export function RegisterForm() {
         placeholder={t.auth.passwordPlaceholder}
         error={errors.passwordConfirmation?.message}
         {...register("passwordConfirmation")}
-      />
-
-      <FormInput
-        label={
-          <span className="flex items-baseline gap-2">
-            {t.auth.inviteCode}
-            <span className="text-xs font-normal text-muted-foreground">
-              {t.auth.inviteCodeOptional}
-            </span>
-          </span>
-        }
-        autoComplete="off"
-        description={t.auth.inviteCodeHint}
-        error={errors.inviteCode?.message}
-        {...register("inviteCode")}
       />
 
       <FormCheckbox

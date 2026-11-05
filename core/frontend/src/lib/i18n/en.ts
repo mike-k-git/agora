@@ -33,13 +33,13 @@ export const en = {
     motions: "Motions",
     bylaws: "Bylaws",
     proposals: "Proposals",
-    residents: "Residents",
+    units: "Units",
     chat: "Ask Agora",
-    notifications: "Notifications",
     settings: "Settings",
+    organizationSettings: "Organization settings",
     search: "Search",
     signOut: "Sign out",
-    account: "Account",
+    management: "Building management",
     openMenu: "Open account menu",
     theme: "Theme",
     themeLight: "Light",
@@ -112,7 +112,7 @@ export const en = {
     signIn: "Sign in",
     createAccount: "Create an account",
     promise: {
-      one: { title: "No rule without a vote", body: "Every clause in the bylaws links back to the motion that created it." },
+      one: { title: "No rule without a vote", body: "Every decision your building makes goes through a motion its members can read." },
       two: { title: "No vote disappears", body: "Ballots are append-only and every sealed result stays auditable." },
       three: { title: "Everyone sees the same record", body: "Residents and administrators read from one shared history." },
     },
@@ -122,6 +122,39 @@ export const en = {
     privacyTitle: "Privacy Policy",
     termsTitle: "Terms of Service",
     footerLabel: "Legal",
+    prototypeNotice:
+      "Agora is a student prototype from 42 Berlin. Use test data only, and do not rely on it for real decisions.",
+  },
+
+  ballots: {
+    title: "Cast your ballot",
+    unitLegend: "Which unit are you voting for?",
+    unitOption: "Unit {unit}",
+    chooseUnitFirst: "Choose a unit to vote or to withdraw.",
+    noUnit: "You hold no unit in this building, so there is no ballot to cast here.",
+    /* There is no way to read a ballot back, so this says so before anyone reloads. */
+    stateNotShown:
+      "Each unit has one ballot, and casting again replaces it until voting closes. Agora does not show how a unit voted once you leave this page.",
+    withdraw: "Withdraw this unit's ballot",
+    resend: "Send again",
+    castConfirmed: "The ballot for unit {unit} is recorded: {choice}.",
+    withdrawConfirmed: "The ballot for unit {unit} is withdrawn.",
+    confirmationCode: "Confirmation code",
+    failure: {
+      invalid: "That ballot could not be sent. Reload the page and try again.",
+      signIn: "Your session has expired. Sign in again.",
+      forbidden: "This request did not come from an Agora page, so it was refused.",
+      noAccess: "This account has no ballot for that unit on this motion.",
+      notOpen: "Voting is not open for this motion.",
+      locked: "Another ballot for this unit is being processed, and yours was not sent. You can send it again.",
+      notBuilt: "Voting is not available for this motion yet.",
+      unavailable: "Voting is temporarily unavailable. Try again later.",
+      /* Never "rejected" or "not counted": either could be false. */
+      unknown:
+        "Your ballot may have been recorded, but we could not confirm it. To be sure, you can cast it again.",
+      unknownWithdraw:
+        "Your withdrawal may have gone through, but we could not confirm it. To be sure, you can withdraw again.",
+    },
   },
 
   receiptCheck: {
@@ -171,6 +204,7 @@ export const en = {
   auth: {
     loginTitle: "Sign in to Agora",
     loginSubtitle: "Use your building account to continue.",
+    accountDeleted: "Your account has been deleted.",
     email: "Email",
     emailPlaceholder: "you@example.com",
     password: "Password",
@@ -187,9 +221,6 @@ export const en = {
     newPassword: "Password",
     newPasswordHint: "At least 8 characters.",
     passwordConfirmation: "Repeat password",
-    inviteCode: "Invitation code",
-    inviteCodeOptional: "Optional",
-    inviteCodeHint: "If your administrator sent you one. Leave empty otherwise.",
     acceptLegalBefore: "I accept the ",
     acceptLegalTerms: "Terms of Service",
     acceptLegalBetween: " and the ",
@@ -204,7 +235,7 @@ export const en = {
       "The request didn't go through: too many attempts, or a problem on our side. Wait a minute and try again.",
     registerDoneTitle: "Account created",
     registerDoneBody:
-      "You are not in a building yet. Ask your administrator to add your unit, then sign in.",
+      "You are not in a building yet. Sign in to paste an invitation code, or to ask for a building of your own.",
     registerDoneAction: "Go to sign in",
     /* The signed-in-but-building-less state. Not an error — a waiting room. */
     welcomeTitle: "You're signed in",
@@ -222,8 +253,26 @@ export const en = {
     welcomeOwnOrgTitle: "Do you manage a building?",
     welcomeOwnOrgBody:
       "You can ask for a building of your own. Once it is approved you become its administrator and can add units and residents yourself.",
-    welcomeOwnOrgAction: "Request a building",
-    welcomeOwnOrgUnavailable: "Not available yet",
+    requestOrgName: "Building name",
+    requestOrgNameRequired: "Enter the building's name.",
+    requestOrgNameTooLong: "That name is too long.",
+    requestOrgAddress: "Address (optional)",
+    requestOrgAddressTooLong: "That address is too long.",
+    requestOrgAction: "Request a building",
+    requestOrgWorking: "Sending…",
+    requestOrgStatusesTitle: "Your buildings",
+    requestOrgSubmitted: "Sent on {date}",
+    requestOrgAwaitingBadge: "Not active yet",
+    requestOrgAwaitingBody:
+      "A superuser reviews this request. Once it is approved, you become the building's administrator.",
+    requestOrgRejectedBadge: "Rejected",
+    requestOrgRejectedBody: "This request was not approved. You can send a new one.",
+    requestOrgRejectedReason: "Reason: {reason}",
+    requestOrgDeletionBadge: "Will be deleted",
+    requestOrgDeletionBody:
+      "This building is locked and will be deleted on {date}.",
+    requestOrgWithdraw: "Withdraw request",
+    requestOrgWithdrawing: "Withdrawing…",
     welcomeSignOut: "Sign out",
 
     demoAccountsTitle: "Demo accounts",
@@ -232,6 +281,7 @@ export const en = {
     demoRoleOwner: "Owner of 3B",
     demoRoleTenant: "Tenant in 1A",
     demoRoleMultiUnit: "Owner of 1B, tenant in 3A",
+    demoRoleNewcomer: "No building yet",
   },
 
   dashboard: {
@@ -253,14 +303,6 @@ export const en = {
     estateTenants: "Tenants",
     estatePeopleNote:
       "Counted by person, not by unit. Somebody who owns one unit and rents another is counted in both.",
-    estateSavedNotShown:
-      "Saved, but the rest of the app still shows the old name until you sign in again.",
-    estateEdit: "Edit",
-    estateEditTitle: "Building details",
-    estateEditDescription: "The name and address everyone in this building sees.",
-    estateName: "Name",
-    estateAddress: "Address",
-    estateAddressHint: "Leave empty to remove it.",
     estateInvites: "{count} invitation(s) waiting to be accepted.",
     activeMotions: "Motions you can vote on",
     activeMotionsEmpty: "No motions are open for your unit right now.",
@@ -273,19 +315,27 @@ export const en = {
   },
 
   motions: {
+    notFound: "Motion not found.",
+    invalidRequest: "That motion could not be saved: part of it is not valid.",
+    outcomeUnknown:
+      "We could not confirm whether this went through. It may have been saved, so check the motion before trying again.",
     title: "Motions",
     subtitle: "Every formal decision put to the building.",
+    tabDrafts: "Drafts",
     tabActive: "Active",
     tabPast: "Past",
+    emptyDrafts: "No drafts.",
     emptyActive: "No active motions.",
     emptyPast: "No past motions yet.",
     create: "New motion",
     quorum: "Quorum",
     quorumValue: "{value}% of eligible weight",
+    passingValue: "{value}% of votes to pass",
+    chooseBuilding: "Motions are listed per building. Choose which one to open.",
+    loadMore: "Load more",
     opens: "Opens",
     closes: "Closes",
     closesIn: "Closes in {duration}",
-    opensIn: "Opens in {duration}",
     closed: "Closed",
     youVoted: "You voted {choice}",
     notVoted: "You have not voted",
@@ -307,6 +357,9 @@ export const en = {
     statusCancelledByAdmin: "Cancelled",
     statusSealFailed: "Seal failed",
     detail: {
+      votingNotAvailable: "Voting and results are not available for this motion yet.",
+      publishedNotice:
+        "This motion is published and in its reading period. Voting starts only once it is confirmed open.",
       whatItMeans: "What your vote means",
       meansYes: "Voting YES",
       meansNo: "Voting NO",
@@ -320,19 +373,9 @@ export const en = {
       newClauseWording: "Wording that would be added",
       attachment: "Attachment",
       cancelled: "This motion was cancelled",
-      votingPanel: "Cast your vote",
-      votingPanelUnits: "Cast your votes",
-      // Each unit votes on its own, so the buttons are grouped per unit and the
-      // group has to say which one it belongs to.
-      ballotForUnit: "Unit {unit}",
-      ballotsHint:
-        "You hold {count} units in this building. Each one has its own ballot and they can differ.",
       voteYes: "Yes",
       voteNo: "No",
       voteAbstain: "Abstain",
-      voteSaved: "Your vote is recorded. You can change it until voting closes.",
-      changeVoteHint: "Selecting a different option replaces your previous vote.",
-      votingNotOpen: "Voting has not opened yet.",
       votingClosed: "Voting is closed.",
       results: "Result",
       quorumMet: "Quorum met",
@@ -363,8 +406,14 @@ export const en = {
     },
     form: {
       title: "Create a motion",
-      subtitle:
-        "Once published, no field can be edited. To correct a mistake, cancel the motion and publish a new one.",
+      subtitle: "Save a draft first. You can edit it until it is published.",
+      edit: "Edit draft",
+      editTitle: "Edit draft",
+      backToMotion: "Back to the motion",
+      noLongerDraft: "This motion is no longer a draft, so it cannot be edited.",
+      fieldPassingHint: "At 50%, a tie passes.",
+      createOutcomeUnknown:
+        "We could not confirm whether this draft was saved. Check the Drafts tab before saving it again.",
       fieldTitle: "Title",
       fieldTitlePlaceholder: "Install a secure bike storage rack in the courtyard",
       fieldDescription: "Description",
@@ -374,34 +423,23 @@ export const en = {
       fieldTypeTenant: "Tenant vote",
       fieldTypeOwner: "Owner vote",
       fieldQuorum: "Quorum threshold (%)",
+      fieldPassing: "Passing threshold (%)",
+      errorTitleRequired: "Give the motion a title.",
+      errorTitleTooLong: "That title is too long.",
+      errorDescriptionRequired: "Explain what is being decided.",
+      errorInvalidText: "This text holds a character that cannot be saved.",
+      errorPercent: "Enter a percentage from 0 to 100, with at most two decimals.",
+      errorPassingZero: "The passing threshold must be above 0.",
+      errorDateRequired: "Choose a date and time.",
+      errorWindowTooShort: "Voting must stay open for at least 30 minutes.",
       fieldOpensAt: "Voting opens",
       fieldClosesAt: "Voting closes",
-      fieldAmendment: "Change to the bylaws",
-      amendmentNone: "None — this motion changes no rule",
-      amendmentAmend: "Reword an existing clause",
-      amendmentRepeal: "Strike out a clause",
-      amendmentNew: "Add a new clause",
-      fieldNewClauseNumber: "Clause number",
-      fieldNewClauseNumberPlaceholder: "8.1",
-      fieldNewClauseTitle: "Clause title",
-      fieldNewClauseTitlePlaceholder: "Short-term letting",
-      errorClauseRequired: "Choose which clause this motion changes.",
-      errorClauseNumberRequired: "Give the new clause a number.",
-      errorClauseTitleRequired: "Give the new clause a title.",
-      repealNotice:
-        "If this passes, the clause stops applying on the day the motion is sealed. Its wording stays readable in the history.",
-      fieldClause: "Clause this motion changes",
-      fieldClauseNone: "Choose a clause",
-      fieldProposedText: "Proposed new wording",
-      fieldProposedTextPlaceholder: "Paste the replacement text for the clause…",
       saveDraft: "Save as draft",
       publish: "Publish",
       publishTitle: "Publish this motion?",
       publishDescription:
         "Publishing is irreversible and notifies every eligible unit. No field can be edited afterward.",
       publishConfirm: "Publish motion",
-      created: "Motion created.",
-      errorClosesBeforeOpens: "The closing time must be after the opening time.",
       errorProposedTextRequired: "Provide the proposed wording for the selected clause.",
     },
   },
@@ -473,9 +511,16 @@ export const en = {
     reactionLocked: "Archived proposals cannot be reacted to.",
   },
 
-  residents: {
-    title: "Residents",
-    subtitle: "Who lives in the building and how each unit has participated.",
+  units: {
+    title: "Units",
+    subtitle: "The building's units, who holds them and how each has participated.",
+    deleteUnit: "Delete unit",
+    deleteUnitTitle: "Delete this unit?",
+    deleteUnitDescription:
+      "Unit {unit} is removed from the building. This cannot be undone.",
+    deleteUnitOccupied:
+      "A unit with residents or pending invitations cannot be deleted.",
+    deleteUnitWorking: "Deleting…",
     empty: "No units have been registered yet.",
     unit: "Unit",
     owner: "Owner",
@@ -596,19 +641,49 @@ export const en = {
       "Answers will cite the exact clause version or sealed motion they came from once the backend index is connected.",
   },
 
+  organizationSettings: {
+    title: "Organization settings",
+    subtitle: "Settings of one building. Switching building shows that building's settings.",
+    chooseBuilding: "Choose which building to open.",
+    notFound: "That building is not available in this panel.",
+    detailsTitle: "Details",
+    name: "Name",
+    address: "Address",
+    addressHint: "Leave empty to remove it.",
+    saved: "Saved.",
+    savedNotShown: "Saved, but the new name could not be shown everywhere yet.",
+    dangerTitle: "Danger zone",
+    deleteHeading: "Delete this organization",
+    deleteWarning:
+      "This asks to delete the organization for everyone in it. Whether it can be deleted, and when, is decided by the rules of the service.",
+    deleteAction: "Delete this organization",
+    deleteDialogTitle: "Delete {name}?",
+    deleteDialogBody:
+      "Everyone in this building depends on it. To confirm, type the building's name.",
+    deleteConfirmLabel: "Building name",
+    deleteConfirm: "I understand, delete this organization",
+    deleteWorking: "Sending…",
+  },
+
   settings: {
     title: "Account settings",
     subtitle: "Your profile, security and data.",
     profile: "Profile",
     displayName: "Display name",
+    firstName: "First name",
+    lastName: "Last name",
+    nameCannotBeEmptied: "A saved name can be changed, but not removed.",
+    nameInvalid: "Use at most 255 characters.",
     email: "Email",
     emailReadOnly: "Managed by your sign-in provider and cannot be changed here.",
     saved: "Profile updated.",
+    savedNotShown: "Saved, but the new name may take a moment to show everywhere.",
     accessTitle: "Your access",
+    requestBuildingTitle: "Your own building",
     accessAdmin: "Administrator",
     accessNoUnit: "No unit held here",
     accessEmpty: "You do not belong to a building yet.",
-    profileReadOnly: "The backend serves no way to change this yet.",
+    profileReadOnly: "Your name could not be loaded, so it cannot be changed right now.",
     notReported: "Not reported",
     security: "Security",
     changePassword: "Change password",
@@ -628,6 +703,18 @@ export const en = {
     deleteRetained:
       "Your pseudonymous account record, historical memberships and governance history remain. Under the pre-MVP policy, Core and VMS retain an erasure record and tombstone indefinitely to prevent identity restoration. Current memberships end. Frozen unit eligibility remains, and erasure itself does not change a unit's current ballot. VMS removes your roster identity asynchronously; an issued voting capability may work until that update or for at most 330 seconds from issuance. Unlinked invites and free text are not searched.",
     deleteConfirm: "Delete account",
+    deleteTitle: "Delete your account?",
+    deleteWarning:
+      "Enter your password to permanently delete your account. This takes effect immediately and cannot be undone.",
+    deletePassword: "Current password",
+    deletePasswordRequired: "Enter your current password.",
+    deleteWorking: "Deleting…",
+    /* Signing in can prove the account is still there. Failing to says nothing: Core
+       may be down, or the password wrong. So neither message reads deletion into it. */
+    deleteRefused:
+      "We could not delete your account with that password. If you are sure it is right, try signing in: if you can, your account is still there.",
+    deleteOutcomeUnknown:
+      "We could not confirm whether your account was deleted. Try signing in: if you can, it was not deleted. If you cannot, that alone does not tell you either way, so try again later.",
     backendPending: "This action needs the backend and is not available in this preview.",
   },
 
@@ -666,6 +753,9 @@ export const en = {
     goToDashboard: "Go to dashboard",
     unauthorized: "You do not have access to this page.",
     loadFailed: "Could not load this data.",
+    unreadableResponse: "The answer from the server could not be read.",
+    blockedByFilter:
+      "The security filter refused this text. Remove any HTML tags, scripts or file paths, then try again. (HTTP 403)",
   },
 } as const;
 

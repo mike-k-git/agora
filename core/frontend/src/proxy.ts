@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
 
+import { isDemoOnlyPath } from "@/lib/demo-only";
 import { routes } from "@/lib/routes";
 import { hasBuilding, isAuthIdentity } from "@/lib/api/types";
 import { SESSION_COOKIE, getSessionSecret } from "@/lib/auth/secret";
@@ -11,11 +12,12 @@ const PROTECTED_PREFIXES = [
   routes.motions,
   routes.bylaws,
   routes.proposals,
-  routes.residents,
+  routes.units,
   routes.chat,
   routes.search,
   routes.notifications,
   routes.settings,
+  routes.organizationSettings,
 ];
 
 /**
@@ -23,7 +25,11 @@ const PROTECTED_PREFIXES = [
  * directory is here because it lists who owns and rents every unit, which is
  * administrative rather than neighbourly information.
  */
-const ADMIN_PANEL_PATHS = [routes.residents, routes.motionsNew];
+const ADMIN_PANEL_PATHS = [
+  routes.units,
+  routes.motionsNew,
+  routes.organizationSettings,
+];
 
 /** Signed-in users have no reason to see these. */
 const AUTH_PAGES: string[] = [routes.login, routes.register];
@@ -122,6 +128,12 @@ export async function proxy(request: NextRequest) {
   // panel — so `panel === "admin"` already implies administrator rights over
   // whatever the session is scoped to. Switching to a building where the viewer
   // is an ordinary resident is impossible without leaving the panel first.
+  // A section with no Core behind it, reached by an old link or a typed address.
+  // Read here directly: this file cannot import the `server-only` data-mode module.
+  if (process.env.USE_MOCK_DATA !== "true" && isDemoOnlyPath(pathname)) {
+    return NextResponse.redirect(new URL(routes.dashboard, request.url));
+  }
+
   const isAdminPanelPath = ADMIN_PANEL_PATHS.some((p) => startsWithPath(pathname, p));
   if (isAdminPanelPath && session.panel !== "admin") {
     return NextResponse.redirect(new URL(routes.dashboard, request.url));
@@ -138,11 +150,12 @@ export const config = {
     "/motions/:path*",
     "/bylaws/:path*",
     "/proposals/:path*",
-    "/residents/:path*",
+    "/units/:path*",
     "/chat/:path*",
     "/search/:path*",
     "/notifications/:path*",
     "/settings/:path*",
+    "/organization-settings/:path*",
     "/admin/:path*",
     "/welcome",
     "/join",

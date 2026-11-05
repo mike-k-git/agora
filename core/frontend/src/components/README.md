@@ -5,7 +5,7 @@
 There are exactly two reasons for a folder to exist here.
 
 **A product domain** — a section of the app's navigation: `motions`, `bylaws`,
-`proposals`, `residents`, `notifications`, `auth`. The folder exists even when
+`proposals`, `units`, `notifications`, `auth`. The folder exists even when
 it holds one file. It is a slot that matches a section of the product, so
 "where is the component about proposals" has one answer, always.
 
@@ -38,7 +38,7 @@ A file under `ui/` that imports something domain-aware is a bug.
 ## Single-use components are fine
 
 Several components have exactly one consumer. That is not a smell when the
-component is an extracted section of a long page — `voting-panel`,
+component is an extracted section of a long page — `ballot-panel`,
 `motion-result`, `resident-seat` and their neighbours exist so that
 `motions/[motionId]` is 165 lines instead of 600. Reuse is one reason to pull
 something out; readability is another.

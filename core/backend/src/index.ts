@@ -10,6 +10,7 @@ import { createPasswordService } from "./modules/auth/password";
 import { createRefreshCredentialService } from "./modules/auth/refresh-credential";
 import { createAuthRepository } from "./modules/auth/repository";
 import { createAuthService } from "./modules/auth/service";
+import { createAccountErasureNotices } from "./modules/auth/account-erasure-notice";
 import { createMailServiceFromEnvironment } from "./modules/mail/setup";
 import { createInvitationTokenService } from "./modules/invitations/invitation-token";
 import { createInvitationsRepository } from "./modules/invitations/repository";
@@ -20,6 +21,7 @@ import { createOrganizationRequestsRepository } from "./modules/organization-req
 import { createOrganizationRequestsService } from "./modules/organization-requests/service";
 import { createOrganizationsRepository } from "./modules/organizations/repository";
 import { createOrganizationsService } from "./modules/organizations/service";
+import { createMotionServices } from "./modules/motions/setup";
 import { createVmsErasureClient } from "./modules/auth/vms-erasure-client";
 
 async function start(): Promise<void> {
@@ -41,6 +43,9 @@ async function start(): Promise<void> {
     passwords,
     accessTokens,
     refreshCredentials: createRefreshCredentialService(),
+    // The delegate is invoked only by requests after mail/notices are initialized
+    // below and before app.listen; the app logger is shared with #273's service.
+    erasureNotices: { prepare: (recipient) => accountErasureNotices.prepare(recipient) },
   });
   const organizationsRepository = createOrganizationsRepository(
     database.prisma,
@@ -72,12 +77,14 @@ async function start(): Promise<void> {
     invitations,
     memberships,
     organizationRequests,
+    ...createMotionServices(database.prisma, lifecycleTimeouts),
     database,
     documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
   });
-  // The account-mail service (#183). Nothing sends account mail yet: the
-  // routes of #219 take it from here (core/backend/docs/mail-service.md).
+  // The account-mail service (#183). Erasure sends only a post-commit notice;
+  // confirmation/reset/invite/export integrations remain separate work.
   const mail = createMailServiceFromEnvironment(environment, app.log);
+  const accountErasureNotices = createAccountErasureNotices({ mail, logger: app.log });
   app.log.info(
     { smtpHost: environment.SMTP_HOST, smtpPort: environment.SMTP_PORT },
     "Mail service configured",

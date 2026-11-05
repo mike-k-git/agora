@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { proxyJson } from "@/lib/api/upstream";
 import { ApiError } from "@/lib/mock/store";
+import type { ProfilePatch } from "@/lib/schemas/settings";
 
 /**
  * The Core backend's authentication endpoints, and nothing else.
@@ -130,9 +131,19 @@ const coreOrganizationSchema = z.object({
  */
 const currentUserSchema = z.object({
   id: z.uuid(),
-  name: z.string().max(511).nullable(),
+  // Core allows 511 code points, so an emoji counts as one, not as two.
+  name: z
+    .string()
+    .refine((value) => Array.from(value).length <= 511)
+    .nullable(),
   email: z.email(),
   organizations: z.array(coreOrganizationSchema),
+});
+
+/** The same answer with the stored name parts, for the one screen that edits them. */
+const coreProfileSchema = currentUserSchema.extend({
+  firstName: z.string().nullable(),
+  lastName: z.string().nullable(),
 });
 
 export type CoreCredential = CoreTokenBundle;
@@ -221,12 +232,28 @@ export async function coreMe(accessToken: string): Promise<CoreCurrentUser> {
   return parse(currentUserSchema, body, "GET /auth/me");
 }
 
+/** The account with its stored name parts. An absent token comes back as a 401. */
+export async function coreReadProfile(accessToken: string | undefined) {
+  const body = await proxyJson<unknown>("/auth/me", { accessToken });
+  return parse(coreProfileSchema, body, "GET /auth/me");
+}
+
+/** Saves the parts in `patch`. Core answers with the account as it now stands. */
+export async function coreUpdateProfile(accessToken: string | undefined, patch: ProfilePatch) {
+  const body = await proxyJson<unknown>("/auth/me", {
+    accessToken,
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+  return parse(coreProfileSchema, body, "PATCH /auth/me");
+}
+
 /**
  * Accepts an invitation, which is how an account gains its first building.
  *
  * Not an `/auth` route, and here anyway: it changes what the session *is*,
  * which is what this file is for. Everything else about a building goes through
- * `src/lib/api/core-residents.ts`, but nothing there can alter the identity.
+ * `src/lib/api/core-units.ts`, but nothing there can alter the identity.
  *
  * The response is the membership that was created. It is discarded — the caller
  * re-reads `GET /auth/me` rather than patching one row into the session, since
@@ -241,6 +268,57 @@ export async function coreClaimInvite(
     method: "POST",
     body: JSON.stringify({ token }),
   });
+}
+
+/**
+ * Asks for a new building. Answers the stored request, unparsed here because
+ * the mapper is shared with the demo store.
+ */
+export async function coreCreateOrganizationRequest(
+  accessToken: string | undefined,
+  body: { name: string; address: string | null },
+): Promise<unknown> {
+  return proxyJson<unknown>("/organizations/requests", {
+    accessToken,
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** PROPOSED: Core does not serve this yet, and answers 404 until it does. */
+export async function coreListOwnOrganizationRequests(
+  accessToken: string | undefined,
+): Promise<unknown> {
+  return proxyJson<unknown>("/organizations/requests/mine", { accessToken });
+}
+
+/** PROPOSED: Core does not serve this yet. */
+export async function coreWithdrawOrganizationRequest(
+  accessToken: string | undefined,
+  requestId: string,
+): Promise<void> {
+  await proxyJson<unknown>(
+    `/organizations/requests/${encodeURIComponent(requestId)}`,
+    { accessToken, method: "DELETE" },
+  );
+}
+
+/**
+ * Erases the account behind this token. Empty 204 on success. The password goes
+ * in the body and nowhere else: `proxyJson` never logs one.
+ */
+export async function coreEraseAccount(
+  accessToken: string | undefined,
+  password: string,
+): Promise<void> {
+  const answer = await proxyJson<unknown>("/auth/account-erasure", {
+    accessToken,
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+  // `proxyJson` answers undefined for a 204 and nothing else. Only that confirms the
+  // erasure: any other success is not Core's acknowledgement, so the session stays.
+  if (answer !== undefined) throw new ApiError(502, "Core did not confirm the erasure.");
 }
 
 /**

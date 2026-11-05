@@ -7,13 +7,16 @@ from cryptography.hazmat.primitives.asymmetric.ec import (
     EllipticCurvePublicKey,
 )
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from app.ballot import BallotError, MotionNotOpen, TokenExpired, UnitNotHeld
 from app.chain import connect, verify, writer_address
 from app.config import settings
-from app.deps import AppState, SessionDep, set_app_state
+from app.deps import CHALLENGE_INVALID_TOKEN, AppState, SessionDep, set_app_state
+from app.proof import ProofError
 from app.routers import erasure, motion
 
 
@@ -110,6 +113,36 @@ app = create_app(openapi_enabled=settings.openapi_enabled)
 
 app.include_router(motion.router)
 app.include_router(erasure.router)
+
+
+@app.exception_handler(ProofError)
+async def proof_error(_request: Request, exc: ProofError) -> JSONResponse:
+    return JSONResponse(
+        {"detail": exc.detail}, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+    )
+
+
+@app.exception_handler(BallotError)
+async def ballot_error(_request: Request, exc: BallotError) -> JSONResponse:
+    match exc:
+        case UnitNotHeld():
+            return JSONResponse(
+                {"detail": "voter is not authorized for this unit"},
+                status.HTTP_403_FORBIDDEN,
+            )
+        case TokenExpired():
+            return JSONResponse(
+                {"detail": "invalid_token"},
+                status.HTTP_401_UNAUTHORIZED,
+                headers={"WWW-Authenticate": CHALLENGE_INVALID_TOKEN},
+            )
+        case MotionNotOpen():
+            return JSONResponse(
+                {"detail": "motion is not open"},
+                status.HTTP_409_CONFLICT,
+            )
+        case _:
+            raise exc
 
 
 @app.get("/health")

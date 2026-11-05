@@ -1,23 +1,19 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { Info, ShieldCheck, Trash2 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Info, ShieldCheck } from "lucide-react";
 
+import { OrganizationRequests } from "@/components/auth/organization-requests";
 import { PageContainer, PageHeader, Section } from "@/components/page-header";
+import { DeleteAccountDialog } from "@/components/settings/delete-account-dialog";
+import { ProfileForm } from "@/components/settings/profile-form";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { FormError, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
-import { refreshAccess } from "@/lib/auth/client-actions";
 import { buildingLabel } from "@/lib/format";
-import { updateProfileSchema, type UpdateProfileValues } from "@/lib/schemas/settings";
 import { fill, t } from "@/lib/i18n";
-import { cn } from "@/lib/utils";
 
 function BackendPendingNote() {
   return (
@@ -29,35 +25,9 @@ function BackendPendingNote() {
 }
 
 export default function SettingsPage() {
-  const queryClient = useQueryClient();
-  const router = useRouter();
-
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.settings,
     queryFn: api.getSettings,
-  });
-
-  const {
-    register,
-    handleSubmit,
-    formState: { errors, isDirty },
-  } = useForm<UpdateProfileValues>({
-    resolver: zodResolver(updateProfileSchema),
-    // The form mounts only once `data` exists, so this reads the loaded value.
-    values: { name: data?.name ?? "" },
-  });
-
-  const updateProfile = useMutation({
-    mutationFn: (values: UpdateProfileValues) => api.updateProfile(values.name),
-    onSuccess: async (updated) => {
-      queryClient.setQueryData(queryKeys.settings, updated);
-
-      // The header greets the viewer by the name in the session, which is a
-      // cookie and not a query — invalidating a key would reach nothing. A new
-      // one has to be issued and the server tree re-rendered with it.
-      await refreshAccess();
-      router.refresh();
-    },
   });
 
   return (
@@ -72,62 +42,7 @@ export default function SettingsPage() {
       {data ? (
         <div className="mt-6 flex flex-col gap-8">
           <Section title={t.settings.profile}>
-            <Card
-              render={
-                <form
-                  onSubmit={handleSubmit((values) => updateProfile.mutate(values))}
-                  noValidate
-                />
-              }
-              padding="lg"
-              className="flex flex-col gap-4"
-            >
-              {/* Read-only where the source of truth has no write path. A
-                  field that accepts typing and discards it is worse than one
-                  that says why it cannot. */}
-              {data.canEditProfile ? (
-                <FormInput
-                  label={t.settings.displayName}
-                  error={errors.name?.message}
-                  {...register("name")}
-                />
-              ) : (
-                <FormInput
-                  label={t.settings.displayName}
-                  value={data.name ?? t.common.notAvailable}
-                  readOnly
-                  disabled
-                  description={t.settings.profileReadOnly}
-                />
-              )}
-
-              <FormInput
-                label={t.settings.email}
-                value={data.email}
-                readOnly
-                disabled
-                description={
-                  data.authProvider === "oauth" ? t.settings.emailReadOnly : undefined
-                }
-              />
-
-              {updateProfile.isError ? (
-                <FormError>{updateProfile.error.message}</FormError>
-              ) : null}
-
-              <div
-                className={cn("flex items-center gap-3", !data.canEditProfile && "hidden")}
-              >
-                <Button type="submit" disabled={!isDirty} loading={updateProfile.isPending}>
-                  {updateProfile.isPending ? t.common.saving : t.common.save}
-                </Button>
-                {updateProfile.isSuccess ? (
-                  <span aria-live="polite" className="text-sm text-primary">
-                    {t.settings.saved}
-                  </span>
-                ) : null}
-              </div>
-            </Card>
+            <ProfileForm settings={data} />
           </Section>
 
           {/* The question the page is really asked in a multi-building app:
@@ -166,8 +81,8 @@ export default function SettingsPage() {
                                 unit: held.unit ?? t.common.notAvailable,
                                 role:
                                   held.unitRole === "OWNER"
-                                    ? t.residents.owner.toLowerCase()
-                                    : t.residents.tenant.toLowerCase(),
+                                    ? t.units.owner.toLowerCase()
+                                    : t.units.tenant.toLowerCase(),
                               }),
                             )
                             .join(" · ")}
@@ -176,6 +91,12 @@ export default function SettingsPage() {
                 ))
               )}
             </Card>
+          </Section>
+
+          {/* Belonging to one building does not stop anyone asking for another, and
+              `/welcome` is closed to an account that already has a building. */}
+          <Section title={t.settings.requestBuildingTitle}>
+            <OrganizationRequests />
           </Section>
 
           <Section title={t.settings.security}>
@@ -234,13 +155,8 @@ export default function SettingsPage() {
               </dl>
 
               <div className="flex flex-wrap items-center gap-3">
-                <Button variant="destructive" size="sm" disabled>
-                  <Trash2 aria-hidden />
-                  {t.settings.deleteConfirm}
-                </Button>
+                <DeleteAccountDialog />
               </div>
-
-              <BackendPendingNote />
             </Card>
           </Section>
         </div>

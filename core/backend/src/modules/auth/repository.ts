@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { getPostgresErrorCode } from "../../database/errors";
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
+import { parseProfilePatch, type ProfilePatch } from "./profile-input";
 import {
   configureUserLifecycleTransaction,
   DEFAULT_USER_LIFECYCLE_TIMEOUTS,
@@ -54,7 +55,18 @@ export interface EraseAccountInput {
   userId: string;
 }
 
-export type EraseAccountResult = "erased" | "not-authorized";
+export interface AccountErasureCredentials extends CredentialUser {
+  email: string | null;
+}
+
+// Ephemeral return value after commit, never stored in the event/outbox or
+// serialized by the HTTP route. Capture the actual locked recipient and time.
+export interface ErasedAccountNoticeContext {
+  kind: "erased";
+  recipient: string | null;
+  erasedAt: Date;
+}
+export type EraseAccountResult = ErasedAccountNoticeContext | "not-authorized";
 
 export interface CreateRefreshSessionInput {
   id: string;
@@ -123,6 +135,7 @@ export interface DeleteExpiredRefreshFamiliesResult {
 }
 
 export interface AuthRepository extends AccountErasureRepository {
+  updateNameParts(userId: string, patch: ProfilePatch): Promise<PublicUser | null>;
   createPasswordUser(email: string, passwordHash: string): Promise<PublicUser>;
   createRefreshSession(
     input: CreateRefreshSessionInput,
@@ -144,7 +157,7 @@ export interface AuthRepository extends AccountErasureRepository {
 
 export interface AccountErasureRepository {
   eraseAccount(input: EraseAccountInput): Promise<EraseAccountResult>;
-  findAccountErasureCredentials(userId: string): Promise<CredentialUser | null>;
+  findAccountErasureCredentials(userId: string): Promise<AccountErasureCredentials | null>;
 }
 
 export class EmailAlreadyExistsError extends Error {
@@ -459,6 +472,36 @@ export function createAuthRepository(
         },
       });
     },
+    async updateNameParts(userId, input) {
+      const patch = parseProfilePatch(input);
+      try {
+        return await prisma.$transaction(async (transaction) => {
+          await configureUserLifecycleTransaction(transaction, lifecycleTimeouts);
+          // Same exclusive lifecycle row lock as erasure; never upgrade a shared
+          // lock while another editor is also waiting to update this account.
+          const active = await lockUserLifecycleExclusive(transaction, userId);
+          if (active === null || active.anonymizedAt !== null || active.email === null) {
+            return null;
+          }
+          const user = await transaction.user.findUniqueOrThrow({
+            where: { id: userId },
+            select: { id: true, email: true, firstName: true, lastName: true },
+          });
+          const changed = (patch.firstName !== undefined && patch.firstName !== user.firstName)
+            || (patch.lastName !== undefined && patch.lastName !== user.lastName);
+          if (!changed) {
+            return user;
+          }
+          return transaction.user.update({
+            where: { id: userId },
+            data: { ...patch, updatedAt: currentTime() },
+            select: { id: true, email: true, firstName: true, lastName: true },
+          });
+        }, USER_LIFECYCLE_TRANSACTION_OPTIONS);
+      } catch (error: unknown) {
+        throwUserLifecycleTimeout(error);
+      }
+    },
     async findUserOrganizationAccess(userId, now) {
       const [memberships, admins] = await Promise.all([
         prisma.membership.findMany({
@@ -749,7 +792,7 @@ export function createAuthRepository(
     findAccountErasureCredentials(userId) {
       return prisma.user.findFirst({
         where: { id: userId, anonymizedAt: null },
-        select: { id: true, passwordHash: true },
+        select: { id: true, passwordHash: true, email: true },
       });
     },
     async eraseAccount(input) {
@@ -831,7 +874,7 @@ export function createAuthRepository(
               },
             });
 
-            return "erased";
+            return { kind: "erased", recipient: user.email, erasedAt };
           },
           USER_LIFECYCLE_TRANSACTION_OPTIONS,
         );

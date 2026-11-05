@@ -1,119 +1,109 @@
 # Integration status: frontend ↔ Core
 
-What is wired today, endpoint by endpoint. A point-in-time reading — the
-specification is `docs/BACKEND-CONTRACT.md`.
+What is wired today, endpoint by endpoint. A point-in-time reading: the rules are
+in `docs/BACKEND-CONTRACT.md`.
 
-Read from source on 2026-08-29 against `origin/main` (`db14dbd`).
+Read from source on 2026-11-04 against `origin/main` (`cc417bb`) plus the ballot work
+on `feat/191-ballot-cast-withdraw`.
 
 ---
 
 ## 1. What Core serves
 
+**Registered in `core/backend/src/app.ts`, so reachable today:**
+
 | Module | Endpoints |
 |---|---|
-| `auth` | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/account-erasure`, `GET /auth/me` |
+| `auth` | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/account-erasure`, `GET`/`PATCH /auth/me` |
 | `organizations` | `GET /organizations`, `GET`/`PATCH /organizations/{id}`, `POST /organizations/{id}/units`, `PATCH`/`DELETE /units/{id}` |
 | `memberships` | `POST /organizations/{id}/memberships`, `PATCH /memberships/{id}` |
 | `invitations` | `POST`/`GET /organizations/{id}/invites`, `DELETE /invites/{id}`, `POST /invites/claim`, `GET /organizations/{id}/memberships` |
 | `organization-requests` | `POST /organizations/requests`, `GET /organization-requests`, `PATCH /organization-requests/{id}` |
 
-Plus `/health` and `/ready`. **Nothing else exists** — motions, proposals,
-bylaws, notifications, search, settings and chat have no endpoints at all,
-though the tables are modelled.
+Plus `/health` and `/ready`.
 
-`GET /auth/me` answers the account and its complete access:
+**Written but not registered, so they answer 404:**
 
-```
-{ id, name, email, organizations: [
-    { organizationId, organizationName, organizationAddress, isAdmin,
-      memberships: [ { membershipId, unitRole, unit, unitId } ] } ] }
-```
+| Routes | Where | State |
+|---|---|---|
+| `POST`/`GET /motions`, `GET`/`PATCH /motions/{id}`, `POST /motions/{id}/publish` | `motions/catalog-routes.ts`, `publication-routes.ts` | registered by #315; publication does not open a vote |
+| `POST /motions/{id}/ballots`, `DELETE /motions/{id}/ballots/{unitId}` | `motions/ballot-routes.ts`, merged in #300 | frontend agreement given; registration needs the #132 gates |
 
-One entry per building, units grouped underneath, only memberships in force,
-deterministic order. `POST /auth/register` deliberately still answers
-`{id, email}`. Do not flatten the nesting — `BACKEND-CONTRACT.md` §1.1 says why.
-
-### Stored but never served
-
-| | Consequence |
-|---|---|
-| `first_name` / `last_name` | served to the caller as `name`; **absent from the membership serializer**, so the directory names neighbours by email |
-| `super_users` | nothing reports superuser status, so §5's review dashboard cannot decide whether to render |
-| voting weight | no column anywhere. The residents screen prints "—" rather than inventing a share |
+Results and the receipt download have no Core route yet. Their contract is B07 on
+#276. Proposals, bylaws, notifications, search, settings, the dashboard and chat
+have no endpoints at all.
 
 ---
 
 ## 2. What the frontend calls
 
-Every row is a Route Handler that already calls the backend. There is no
-per-endpoint opt-in, only `USE_MOCK_DATA`, so an unbuilt endpoint surfaces as a
-`501` naming the method and path.
+Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 demo store only
 
-Legend: ✅ working · 🟡 working, upstream incomplete · ❌ upstream absent
-
-| Caller | BFF handler | Core path | |
+| Caller | BFF | Core | |
 |---|---|---|---|
-| `login` / `logout` (actions) | — | `POST /auth/login`, `/auth/logout` | ✅ |
-| — | `upstreamAuth`, on demand | `POST /auth/refresh` | ✅ rotates, collapses concurrent spends, re-issues the cookie |
-| — | — | `GET /auth/me` | ✅ read at login and again on every building or panel switch |
-| `register` (action) | — | `POST /auth/register` | ✅ the account starts with no building |
-| `claimInvite` (action) | — | `POST /invites/claim` | ✅ re-issues the session with what it granted |
-| `getUnits` | `/api/residents` | `GET /organizations/{id}` + `/memberships` | 🟡 no weight, no name, no status |
-| `createUnit` | `POST /api/residents` | `POST /organizations/{id}/units` | ✅ |
-| `getUnit` | `/api/residents/{unitId}` | `GET /organizations/{id}` + `/memberships` + `/invites` | ✅ assembled; `GET /units/{id}` does not exist |
-| `addResident` | `POST /api/residents/{unitId}` | `POST /organizations/{id}/memberships` **or** `/invites` | ✅ seats a known account, invites an unknown one — see below |
-| `revokeInvite` | `…/invites/{id}` | `DELETE /invites/{id}` | ✅ |
-| `updateBuilding` | `PATCH /api/estate` | `PATCH /organizations/{id}` | ✅ renames it, and `address: null` clears |
-| `getEstate` | `/api/estate` | `GET /organizations/{id}` + `/memberships` + `/invites` | ✅ the counts an administrator opens the dashboard for |
-| `refreshAccess` (action) | — | `GET /auth/me` | ✅ re-read when the app opens and when the tab is returned to |
-| `endMembership` | `…/memberships/{id}` | `PATCH /memberships/{id}` with `validTo` | ✅ the tenure ends, the row stays |
+| `login`, `logout`, `register` (actions) | — | `/auth/login`, `/auth/logout`, `/auth/register` | ✅ |
+| refresh, on demand | `upstreamAuth` | `/auth/refresh` | ✅ rotates, collapses concurrent spends, re-issues the cookie |
+| `refreshAccess`, switches (actions) | — | `GET /auth/me` | ✅ read at login, on each switch, on opening the app and on return to the tab |
+| `claimInvite` (action) | — | `POST /invites/claim` | ✅ |
+| `requestOrganization` (action) | — | `POST /organizations/requests` | ✅ one pending request; a second gets Core's 409 |
+| `listOrganizationRequests`, `withdrawOrganizationRequest` (actions) | — | `/organizations/requests/mine`, `/organizations/requests/{id}` | 🟡 proposed, not accepted (`BACKEND-CONTRACT.md` §5) |
 | `getSession` | `/api/session` | — | ✅ local, reads the cookie |
-| everything governance-shaped | `/api/motions`, `/bylaws`, `/proposals`, `/notifications`, `/search`, `/settings`, `/chat`, `/dashboard` | — | ❌ no upstream at all |
+| `getUnits`, `getUnit` | `/api/units` | `GET /organizations/{id}` + `/memberships` + `/invites` | ✅ assembled; no weight and no name |
+| `createUnit` | `POST /api/units` | `POST /organizations/{id}/units` | ✅ |
+| `deleteUnit` | `DELETE /api/units/{unitId}` | `DELETE /units/{id}` | ✅ Core's 409 for any membership or invite row is shown as written |
+| `addResident` | `POST /api/units/{unitId}` | `/memberships` **or** `/invites` | ✅ seats a known account, invites an unknown one |
+| `revokeInvite`, `endMembership` | `/api/units/{unitId}/…` | `DELETE /invites/{id}`, `PATCH /memberships/{id}` | ✅ |
+| `getEstate`, `updateBuilding` | `/api/estate` | `GET`/`PATCH /organizations/{id}` + reads | ✅ organization settings and the dashboard |
+| `deleteOrganization` | `DELETE /api/organizations/{orgId}` | `DELETE /organizations/{id}` | 🟡 proposed, not accepted |
+| `getSettings` | `GET /api/settings` | `GET /auth/me` | ✅ the stored name parts. If they cannot be read, the page still renders with the form off |
+| `updateProfile` | `PATCH /api/settings` | `PATCH /auth/me` | ✅ only the parts that changed |
+| `getMotionPage` | `GET /api/motions` | `GET /motions` | ✅ one building, by cursor |
+| `getMotion` | `GET /api/motions/{id}` | `GET /motions/{id}` | ✅ |
+| `createMotionDraft` | `POST /api/motions` | `POST /motions` | ✅ strict body, no publish flag |
+| `saveMotionDraft` | `PATCH /api/motions/{id}` | `PATCH /motions/{id}` | ✅ only what changed |
+| `publishMotion` | `POST /api/motions/{id}/publish` | `POST /motions/{id}/publish` with `{}` | ✅ |
+| `castBallot` | `POST /api/motions/{id}/ballots` | `POST /motions/{id}/ballots` | 🟡 `salt` stops at the BFF; 501 until the route is registered |
+| `withdrawBallot` | `POST /api/motions/{id}/ballots/withdrawal` | `DELETE /motions/{id}/ballots/{unitId}` | 🟡 the unit stays out of nginx's log; 501 until the route is registered |
+| `getMotionShowroom`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 demo only; results wait for B07 |
+| proposals, bylaws, notifications, search, dashboard, chat | `/api/…` | — | 🎭 no upstream |
 
-`vote` sends `{choice, unitId}`: one ballot per unit, per §2.2 of the contract.
-Holding two units in a building means casting two.
+🟡 needs no frontend change once the route exists. Until then the BFF answers
+`501` and the screen says "not available yet (HTTP 404)". Registering a
+route is not the same as accepting a payload: these calls already send the
+accepted shape, and the old shape is gone.
 
 ### Adding a resident takes whichever of two routes works
 
-One administrative action, two outcomes, decided by a fact about the building
-rather than by the administrator.
-
 `POST /organizations/{id}/memberships` places a person directly and takes a
-**`userId`**. Core now serves that id on `GET /organizations/{id}/memberships`
-beside `userEmail`, so anybody who has **ever** held a unit in the building can
-be identified from its own membership list and seated at once — moving somebody
-who left back in is an assignment, not a fresh invitation.
+`userId`, which Core serves on the membership list. So anybody who has ever held
+a unit in the building can be seated at once. Nothing turns an arbitrary email
+into a user, so a stranger is invited instead.
 
-For an address the building has never seen there is still nothing to look up:
-no endpoint turns an arbitrary email into a user. That case is invited, which is
-also the honest one — a stranger joining a building accepts rather than being
-placed in it.
-
-Two things the backend should know:
-
-1. **Nothing delivers the token.** Core has no mailer, so the claim credential
-   comes back in the response body and the administrator passes it on by hand.
-2. **The token is a bearer credential.** `claimInvite` looks the invite up by
-   token hash alone and never compares the invited address with the caller's,
-   so whoever opens the link joins the unit under whatever account they are
-   signed into. The UI says so; the backend should close it.
+Two things to know: invite tokens are not delivered (Core has a mail service, but
+invitations do not use it yet, so the administrator passes the link on by hand),
+and `claimInvite` does not compare the invited address with the caller's (#219),
+so the link is a bearer credential. The UI says so.
 
 ---
 
-## 3. Where this leaves the product
+## 3. Known limits
 
-Identity is done. A real login resolves a name, a panel, a building, every unit
-held in it and which of them the session stands in; switching re-reads rights
-from Core, and so does opening the app or returning to the tab, so a right
-granted while somebody is signed in reaches them without signing out.
+| Limit | Consequence | Where it gets fixed |
+|---|---|---|
+| Motions stop at `PUBLISHED` | Drafts, edits and publication ran through nginx and the WAF on 2026-11-04, but nothing opens a motion yet, so no ballot appears on the live stack | OPEN and governance (#132) |
+| A ballot on a live motion says "not available yet", and results and receipts show nothing | Honest, but no vote can finish in the browser yet | ballot registration (#132), #276 |
+| Ballots have not run against a registered Core route | The contract was checked by running the real `ballot-routes.ts` in the Core container, against a synthetic ballot service | #132, then a live run |
+| No CSP or `frame-ancestors`. `Origin` is checked only on the ballot routes | Every other mutating `/api/*` has `SameSite=Lax` as its only cross-site guard | security headers work, before live voting |
+| No timeout on BFF → Core calls | A hung Core means a long wait. A ballot that loses its connection already counts as unknown | once #132 G2 has measured what a ballot may take |
+| WAF refuses `<script>`, `onload=` and `../` in free text | Motion text with those gets a 403, and the form explains it. Other tags such as `<b>`, apostrophes, `select`, `union`, `&`, `<` and long text pass (checked on the dev stack, 2026-11-04) | infra's decision; the screen explains the refusal |
+| Refresh collapse is per Node process | Several instances can race; the worst case is a forced sign-in | if the deployment scales out |
+| API types are hand-written | Two services can drift until a schema parse fails | Core publishes OpenAPI; generating types is open |
+| Dashboard reads the rich demo shape | No live dashboard | its own Core endpoints |
+| A building waiting for deletion is locked only on its settings page | The rest of the app needs Core's rules first | if Core accepts a waiting period |
 
-An administrator can run a building end to end — create a unit, add somebody to
-it, withdraw an invitation, end a tenure, rename the building — and see it
-counted: units, occupancy, residents, owners, tenants, invitations waiting.
-
-What is missing is governance, not identity. Motions, proposals, bylaws and
-notifications have no endpoints, so **that half of the product exists only in
-the demo store**. `USE_MOCK_DATA=true` is how you see it.
+Already right, and worth keeping: the Core token never reaches client JavaScript;
+a tampered cookie is a `401`; developer hints cannot leak from a production
+bundle; the dev gallery is a 404 in production; login is rate-limited in nginx.
 
 ---
 
@@ -121,40 +111,26 @@ the demo store**. `USE_MOCK_DATA=true` is how you see it.
 
 ### Core
 
-| | | Effort |
-|---|---|---|
-| 1 | **Check the invited address on claim.** The link is a bearer credential today | small, and it is a real hole |
-| 2 | Decide where **voting weight** lives. Nothing holds it, and the screen prints "—" | needs a product decision |
-| 3 | Select `first_name`/`last_name` in the membership serializer | trivial |
-| 3a | Map the unique-index violation on a duplicate unit number to `409`. It leaks as `500` today (`P2002`), while the route's own schema declares `409` | trivial |
-| 4 | Report **superuser status** on `/auth/me` — §5's dashboard is blocked on it | small |
-| 5 | Deliver invite tokens | medium, needs mail |
-| 6 | `GET /units/{unitId}` — the read is missing while PATCH and DELETE exist | small |
-| 7 | Confirm whether `unitId: null` is reachable on a membership; if not, narrow to a uuid | trivial |
-| 8 | Motions — the centre of the product, entirely unbuilt | large |
-
-Done: `GET /auth/me` returns the caller's access (PR #95), nested for the reason
-in `BACKEND-CONTRACT.md` §1.1; and the membership serializer now carries
-`userId`, which is what made direct assignment reachable at all.
+| | |
+|---|---|
+| 1 | Open motions: roster, OPEN and governance (#132) |
+| 2 | Register the ballot routes, once the #132 gates are met |
+| 3 | Scoped result and receipt routes, after B07 (#276) |
+| 4 | Check the invited address on claim (#219) |
+| 5 | A data export route (#124) |
 
 ### Frontend
 
-| | | Effort |
-|---|---|---|
-| 1 | Superuser review dashboard and the request form (§5) | medium, blocked on Core reporting superuser status |
-| 2 | Rate-limit the login Server Action | small, see `FRONTEND-REVIEW.md` §1.5 |
-| 3 | Wire account erasure — `POST /auth/account-erasure` exists and the button is still disabled | small |
-| 4 | Tests for the components and the route handlers, which need a React and a Next runtime | medium |
-
-Done: the refresh cycle, upstream logout, the removal of `AGORA_AUTH_BRIDGE`,
-the session identity and its active unit, unit creation, adding a resident by
-either route, ending a tenure, claiming, renaming a building, the building
-summary, and two rounds of tests over `src/lib` at 80% or better.
+| | |
+|---|---|
+| 1 | A live run of ballots, once Core registers the routes |
+| 2 | Export screen, once its route exists |
+| 3 | Security headers, and `Origin` checks on the other mutating routes, before live voting |
+| 4 | Clean console and validation table (#198) |
+| 5 | Browser flow tests on the runner from #270 (#197) |
 
 ### Both
 
-Voting weight is the one neither side can settle alone. It is not a missing
-column but an unanswered governance question — floor area, share of the
-freehold, or one unit one vote — and wherever the answer lands it belongs in
-the bylaws before it belongs in the schema. Until then the frontend refuses to
-invent a number.
+Voting weight per unit has no column on `units`, and the frozen roster holds one
+(`motion_roster_units.weight`). Where the weight comes from is a governance
+question, and the frontend refuses to invent a number.

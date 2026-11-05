@@ -44,6 +44,7 @@ function createFakeRepository(
   };
 
   const repository: AuthRepository = {
+    async updateNameParts() { throw new Error("Not used by this test"); },
     async eraseAccount() {
       throw new Error("Not part of the cleanup contract");
     },

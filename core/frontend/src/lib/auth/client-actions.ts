@@ -16,7 +16,24 @@ export type { ActionResult } from "@/lib/auth/actions";
 export const login = safe(actions.login, refused);
 export const register = safe(actions.register, refused);
 export const logout = safe(actions.logout, refused);
+// A refused call may still have run (see `safe`), so this one does not say "failed".
+export const eraseAccount = safe(actions.eraseAccount, {
+  ok: false,
+  message: t.settings.deleteOutcomeUnknown,
+});
 export const claimInvite = safe(actions.claimInvite, refused);
+export const requestOrganization = safe(actions.requestOrganization, {
+  ok: false,
+  message: t.auth.requestFailed,
+});
+export const listOrganizationRequests = safe(actions.listOrganizationRequests, {
+  ok: false,
+  message: t.auth.requestFailed,
+});
+export const withdrawOrganizationRequest = safe(
+  actions.withdrawOrganizationRequest,
+  refused,
+);
 export const setActiveOrganization = safe(actions.setActiveOrganization, refused);
 export const setActiveUnit = safe(actions.setActiveUnit, refused);
 export const setPanel = safe(actions.setPanel, refused);

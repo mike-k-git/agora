@@ -44,6 +44,8 @@ export type OrganizationRecord = {
    * handling of a missing address has something to render.
    */
   address: string | null;
+  /** Set once an administrator has asked for the building to be deleted. */
+  scheduledDeletionAt?: string | null;
 };
 
 export const BUILDING_1 = "org-1";
@@ -71,6 +73,9 @@ export type AccountRecord = {
   password: string;
   authProvider: "password" | "oauth";
   twoFactorEnabled: boolean;
+  /** Set once someone edits their name, as in Core. Absent until then. */
+  firstName?: string;
+  lastName?: string;
 };
 
 export const accounts: AccountRecord[] = [
@@ -111,6 +116,15 @@ export const accounts: AccountRecord[] = [
     twoFactorEnabled: false,
   },
   // Directory-only accounts: they appear as owners/tenants but never log in.
+  // Belongs to no building, so the demo can reach the welcome page.
+  {
+    id: "a-newcomer",
+    name: "Noa Newcomer",
+    email: "newcomer@agora.test",
+    password: "demo1234",
+    authProvider: "password",
+    twoFactorEnabled: false,
+  },
   { id: "a-elena", name: "Elena Ferrer", email: "elena@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
   { id: "a-pau", name: "Pau Serra", email: "pau@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
   { id: "a-nadia", name: "Nadia Haddad", email: "nadia@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
@@ -125,6 +139,24 @@ export const accounts: AccountRecord[] = [
   { id: "a-hana", name: "Hana Kovac", email: "hana@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
   { id: "a-omar", name: "Omar Diallo", email: "omar@agora.test", password: "demo1234", authProvider: "password", twoFactorEnabled: false },
 ];
+
+/* ------------------------------------------------------------------ */
+/* Organization requests                                               */
+/* ------------------------------------------------------------------ */
+
+/** The whole Core DTO, so the demo store answers no less and no more than it. */
+export type OrganizationRequestRecord = {
+  id: string;
+  requesterUserId: string;
+  organizationName: string;
+  address: string | null;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  reviewedByUserId: string | null;
+  reviewedAt: string | null;
+  rejectionReason: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+};
 
 /* ------------------------------------------------------------------ */
 /* Memberships — which account belongs to which building               */
@@ -480,6 +512,11 @@ export type MotionRecord = {
   motionType: MotionType;
   status: MotionStatus;
   quorumThreshold: number;
+  /** Core's ratio string, set by the draft flow. Older records mean "0.5000". */
+  passingThreshold?: string;
+  /** Set by the draft flow. Older records fall back to their opening time. */
+  createdAt?: string;
+  updatedAt?: string;
   publishedAt: string | null;
   opensAt: string;
   closesAt: string;
@@ -1221,7 +1258,7 @@ export const notifications: NotificationRecord[] = [
     type: "UNIT_LIST_CHANGED",
     title: "Unit list updated",
     body: "Unit 4B was marked inactive pending the completion of its sale.",
-    href: "/residents",
+    href: "/units",
     createdAt: at(-27),
   },
   {

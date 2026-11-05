@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import secrets
 import uuid
 from collections import Counter
 from collections.abc import Sequence
@@ -13,9 +12,9 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app import chain
-from app.config import ANCHOR_READ_TIMEOUT_SECONDS, JWT_LEEWAY, settings
+from app.ballot import record_choice
+from app.config import ANCHOR_READ_TIMEOUT_SECONDS, settings
 from app.deps import (
-    CHALLENGE_INVALID_TOKEN,
     ContractDep,
     CurrentUserDep,
     MotionDep,
@@ -26,16 +25,11 @@ from app.deps import (
 )
 from app.lifecycle import anchor_and_record
 from app.merkle import (
-    ballot_leaf,
     canonical_weight,
-    commitment,
     inclusion_path,
     merkle_root,
-    policy_leaf,
-    roster_leaf,
 )
 from app.models import (
-    BallotEvent,
     Choice,
     Decision,
     Motion,
@@ -45,10 +39,9 @@ from app.models import (
     RosterEntry,
 )
 from app.outcome import collapse, decide, quorum, tally
+from app.proof import roster_tree, verify_decision
 from app.queries import (
     get_live_ballots,
-    get_voter_entries,
-    latest_ballot,
     leaf_of,
     lock_motion,
     lock_tombstones,
@@ -68,7 +61,7 @@ from app.schemas import (
     TxHash,
 )
 from app.signing import PREIMAGE_VERSION, decision_digest, roster_digest, sign
-from app.verify import verify_root, verify_signature
+from app.verify import verify_signature
 
 logger = logging.getLogger(__name__)
 
@@ -82,19 +75,13 @@ def _build_root_and_signature(
     quorum_basis: QuorumBasis,
     quorum_threshold: Decimal,
 ) -> tuple[bytes, bytes]:
-
-    try:
-        units = collapse((e.unit_id, e.weight) for e in entries).items()
-    except ValueError as exc:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="roster_weights_disagree"
-        ) from exc
-
-    leaves = [roster_leaf(motion_id, unit_id, weight) for unit_id, weight in units] + [
-        policy_leaf(motion_id, threshold, quorum_basis, quorum_threshold)
-    ]
-
-    root = merkle_root(leaves)
+    _, root = roster_tree(
+        motion_id,
+        ((e.unit_id, e.weight) for e in entries),
+        threshold,
+        quorum_basis,
+        quorum_threshold,
+    )
 
     roster_digest_primitive = roster_digest(
         motion_id, chain.Kind.ROSTER_ROOT, PREIMAGE_VERSION, root
@@ -359,55 +346,18 @@ async def cast_ballot(
     current_user: CurrentUserDep,
     motion: MotionDep,
 ) -> BallotReceipt:
-
-    entries = await get_voter_entries(
-        motion_id=motion_id, user_id=current_user.user_id, session=session
+    _ = motion  # MotionDep gives the 404, after the auth check.
+    recorded = await record_choice(
+        session,
+        motion_id=motion_id,
+        user_id=current_user.user_id,
+        unit_id=body.unit_id,
+        choice=Choice(body.choice.value),
+        token_exp=current_user.exp,
     )
-
-    entry = entries.get(body.unit_id)
-
-    if entry is None:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, detail="voter is not authorized for this unit"
-        )
-
-    motion = await lock_motion(motion_id=motion.id, session=session)
-
-    if current_user.exp + JWT_LEEWAY < datetime.now(tz=UTC):
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            detail="invalid_token",
-            headers={"WWW-Authenticate": CHALLENGE_INVALID_TOKEN},
-        )
-
-    if motion.motion_status != MotionStatus.open:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
-
-    choice = Choice(body.choice.value)
-    latest = await latest_ballot(
-        motion_id=motion.id, unit_id=entry.unit_id, session=session
-    )
-
-    if latest and latest.choice == choice:
+    if not recorded.created:
         response.status_code = status.HTTP_200_OK
-        return BallotReceipt.model_validate(latest)
-
-    salt = secrets.token_bytes(32)
-    weight = entry.weight
-    c = commitment(entry.unit_id, salt)
-    leaf = ballot_leaf(motion.id, c, choice, weight)
-    ballot_event = BallotEvent(
-        motion_id=motion.id,
-        unit_id=entry.unit_id,
-        choice=choice,
-        weight=weight,
-        salt=salt.hex(),
-        leaf_hash=leaf.hex(),
-    )
-    session.add(ballot_event)
-    await session.commit()
-    await session.refresh(ballot_event)
-    return BallotReceipt.model_validate(ballot_event)
+    return BallotReceipt.model_validate(recorded.ballot)
 
 
 # A withdrawal removes the unit from the live ballot set.
@@ -422,50 +372,15 @@ async def withdraw(
     current_user: CurrentUserDep,
     motion: MotionDep,
 ):
-    entries = await get_voter_entries(
-        motion_id=motion_id, user_id=current_user.user_id, session=session
-    )
-
-    entry = entries.get(unit_id)
-
-    if entry is None:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, detail="voter is not authorized for this unit"
-        )
-
-    motion = await lock_motion(motion_id=motion.id, session=session)
-
-    if current_user.exp + JWT_LEEWAY < datetime.now(tz=UTC):
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            detail="invalid_token",
-            headers={"WWW-Authenticate": CHALLENGE_INVALID_TOKEN},
-        )
-
-    if motion.motion_status != MotionStatus.open:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is not open")
-
-    latest = await latest_ballot(
-        motion_id=motion.id, unit_id=entry.unit_id, session=session
-    )
-
-    if latest is None or latest.choice == Choice.withdrawn:
-        return
-
-    salt = secrets.token_bytes(32)
-    weight = entry.weight
-    c = commitment(entry.unit_id, salt)
-    leaf = ballot_leaf(motion.id, c, Choice.withdrawn, weight)
-    ballot_event = BallotEvent(
-        motion_id=motion.id,
-        unit_id=entry.unit_id,
+    _ = motion  # MotionDep gives the 404, after the auth check.
+    _ = await record_choice(
+        session,
+        motion_id=motion_id,
+        user_id=current_user.user_id,
+        unit_id=unit_id,
         choice=Choice.withdrawn,
-        weight=weight,
-        salt=salt.hex(),
-        leaf_hash=leaf.hex(),
+        token_exp=current_user.exp,
     )
-    session.add(ballot_event)
-    await session.commit()
     return
 
 
@@ -675,12 +590,6 @@ async def receipt(
             detail="decision does not exist for sealed motion",
         )
 
-    if not verify_root(leaves, decision.sealed_root):
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="rebuilt and provided root do not match",
-        )
-
     roster_root = await session.scalar(
         select(RosterCommitment.merkle_root).where(
             RosterCommitment.id == decision.roster_commitment_id
@@ -693,30 +602,7 @@ async def receipt(
             detail="roster root does not exist for sealed motion",
         )
 
-    decision_digest_primitive = decision_digest(
-        motion_id,
-        chain.Kind.SEALED_ROOT,
-        decision.preimage_version,
-        bytes.fromhex(roster_root),
-        bytes.fromhex(decision.sealed_root),
-        motion.threshold,
-        motion.quorum_basis,
-        motion.quorum_threshold,
-        decision.tally_yes,
-        decision.tally_no,
-        decision.quorum_met,
-        decision.outcome,
-    )
-
-    if not verify_signature(
-        decision_digest_primitive,
-        bytes.fromhex(decision.signature),
-        chain.writer_address(settings.anchor_wallet_private_key),
-    ):
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="could not verify decision digest signature",
-        )
+    decision_digest_primitive = verify_decision(motion, decision, roster_root, leaves)
 
     return Receipt(
         motion_id=motion_id,
@@ -782,39 +668,10 @@ async def published_tally(
             detail="roster root does not exist for sealed motion",
         )
 
-    decision_digest_primitive = decision_digest(
-        motion_id,
-        chain.Kind.SEALED_ROOT,
-        decision.preimage_version,
-        bytes.fromhex(roster_root),
-        bytes.fromhex(decision.sealed_root),
-        motion.threshold,
-        motion.quorum_basis,
-        motion.quorum_threshold,
-        decision.tally_yes,
-        decision.tally_no,
-        decision.quorum_met,
-        decision.outcome,
-    )
-
-    if not verify_signature(
-        decision_digest_primitive,
-        bytes.fromhex(decision.signature),
-        chain.writer_address(settings.anchor_wallet_private_key),
-    ):
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="could not verify decision digest signature",
-        )
-
     live_ballots = await get_live_ballots(motion_id, session)
     leaves = [leaf_of(ballot) for ballot in live_ballots]
 
-    if not verify_root(leaves, decision.sealed_root):
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="rebuilt and provided root do not match",
-        )
+    decision_digest_primitive = verify_decision(motion, decision, roster_root, leaves)
 
     return TallyResponse(
         motion_id=motion_id,
@@ -877,28 +734,15 @@ async def published_roster(
         )
     ).all()
 
-    try:
-        collapsed_units = collapse((e.unit_id, e.weight) for e in entries)
-    except ValueError as exc:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="roster_weights_disagree"
-        ) from exc
+    units, root = roster_tree(
+        motion_id,
+        ((e.unit_id, e.weight) for e in entries),
+        motion.threshold,
+        motion.quorum_basis,
+        motion.quorum_threshold,
+    )
 
-    if not verify_root(
-        [
-            roster_leaf(motion_id, unit_id, weight)
-            for unit_id, weight in collapsed_units.items()
-        ]
-        + [
-            policy_leaf(
-                motion_id,
-                motion.threshold,
-                motion.quorum_basis,
-                motion.quorum_threshold,
-            )
-        ],
-        roster.merkle_root,
-    ):
+    if root != bytes.fromhex(roster.merkle_root):
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="rebuilt and provided root do not match",
@@ -926,7 +770,7 @@ async def published_roster(
         frozen_at=roster.frozen_at,
         entries=[
             RosterEntryRead(unit_id=unit_id, weight=weight)
-            for unit_id, weight in collapsed_units.items()
+            for unit_id, weight in units.items()
         ],
         roster_root=roster.merkle_root,
         signature=roster.signature,

@@ -1431,7 +1431,7 @@ async def test_tampered_signature_no_longer_verifies(
         f"/motions/{motion}/tally", headers=bearer(service_token())
     )
     assert tally.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-    assert tally.json()["detail"] == "could not verify decision digest signature"
+    assert tally.json()["detail"] == "rebuilt and provided root do not match"
 
     rec = await client.get(
         f"/motions/{motion}/receipt/{SHARED_UNIT}", headers=bearer(service_token())
