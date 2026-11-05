@@ -47,6 +47,7 @@ def load_case(p: Path) -> Case:
 
 
 _OPEN_REQUEST = FIXTURES / "motions-open/request.json"
+_ERASURE_REQUEST = FIXTURES / "account-erasures/request.json"
 
 
 def _open_request() -> dict[str, JsonValue]:
@@ -138,6 +139,11 @@ def with_motion_id(text: str, motion_id: uuid.UUID) -> str:
 def open_body(motion_id: uuid.UUID) -> dict[str, JsonValue]:
     body = _open_request()
     return {**body, "id": str(motion_id)}
+
+
+def erasure_body(subject_id: uuid.UUID) -> dict[str, JsonValue]:
+    body = _BODY.validate_json(_ERASURE_REQUEST.read_bytes())
+    return {**body, "subjectId": str(subject_id)}
 
 
 def expected_body(body: JsonValue, motion_id: uuid.UUID) -> JsonValue:

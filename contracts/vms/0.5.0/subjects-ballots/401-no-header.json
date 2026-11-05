@@ -1,0 +1,15 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "401-no-header",
+  "state": "new_motion",
+  "request": {
+    "method": "GET",
+    "path": "/internal/v1/subjects/461a84f2-0b04-4ef1-8ecb-1978df7e911a/ballots",
+    "auth": "none"
+  },
+  "response": {
+    "status": 401,
+    "body": { "detail": "Unauthorized" }
+  },
+  "core": "operator"
+}
