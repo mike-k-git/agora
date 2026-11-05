@@ -1,16 +1,35 @@
 /**
- * The single source of every user-facing string. JSX must not contain literal
- * copy — import `t` from `@/lib/i18n` instead.
+ * The single source of every user-facing string, and the shape every other language
+ * follows. JSX must not contain literal copy: a client component takes `useT()` from
+ * `@/lib/i18n/provider`, and a server one `getT()` from `@/lib/i18n/server`.
  *
- * Adding a language later means adding a sibling file with the same shape and
- * selecting between them in `@/lib/i18n`; no component changes.
+ * A language is a sibling file typed as `Dictionary`, listed in `locales.ts` and
+ * `dictionaries.ts`, so the compiler refuses one with a missing key.
  */
 export const en = {
+  meta: {
+    /** The locale dates and numbers are written in. */
+    intl: "en-GB",
+    /** This language, in itself, as the switcher shows it. */
+    languageName: "English",
+    description:
+      "Governance for residential buildings: no rule without a vote, no vote that disappears.",
+  },
+
+  language: {
+    label: "Language",
+    switch: "Change language",
+    automatic: "Automatic",
+    automaticHint: "Follows your browser's language.",
+    settingsHint: "Applies on this device.",
+  },
+
   common: {
     appName: "Agora",
     loading: "Loading…",
     retry: "Try again",
     cancel: "Cancel",
+    close: "Close",
     confirm: "Confirm",
     save: "Save changes",
     saving: "Saving…",
@@ -80,6 +99,7 @@ export const en = {
     fieldHint: "Which building this belongs to.",
     choose: "Choose a building…",
     errorRequired: "Choose which building this belongs to.",
+    errorNothingToChange: "Change a name or an address.",
     pickBuildingTitle: "Choose a building",
     pickBuildingBody:
       "This page covers one building at a time. Pick the one you want to work in.",
@@ -122,6 +142,8 @@ export const en = {
     privacyTitle: "Privacy Policy",
     termsTitle: "Terms of Service",
     footerLabel: "Legal",
+    /** Above a translated legal text. English is the original, so it shows none. */
+    translationNotice: "",
     prototypeNotice:
       "Agora is a student prototype from 42 Berlin. Use test data only, and do not rely on it for real decisions.",
   },
@@ -480,7 +502,25 @@ export const en = {
     },
   },
 
+  validation: {
+    emailInvalid: "Enter a valid email address.",
+    emailTooLong: "Email addresses are at most 255 characters.",
+    passwordRequired: "Enter your password.",
+    passwordTooShort: "Passwords are at least 8 characters.",
+    passwordTooLong: "Passwords are at most 128 characters.",
+    newPasswordRequired: "Choose a password.",
+    newPasswordTooShort: "Use at least 8 characters.",
+    newPasswordTooLong: "Use at most 128 characters.",
+    passwordRepeat: "Repeat your password.",
+    passwordsDiffer: "The two passwords do not match.",
+    acceptLegal: "Accept the Terms of Service and the Privacy Policy to continue.",
+    inviteCodeInvalid: "That does not look like an invitation code.",
+  },
+
   proposals: {
+    errorTitleTooShort: "Give the proposal a descriptive title.",
+    errorBodyTooShort: "Explain the problem and what you would like done.",
+    errorArchiveReasonTooShort: "An archive reason of at least 10 characters is required.",
     title: "Proposals",
     subtitle: "Ideas from residents, ranked by support. Proposals are not votes.",
     tabOpen: "Open",
@@ -512,6 +552,9 @@ export const en = {
   },
 
   units: {
+    errorNumberRequired: "Give the unit a number.",
+    errorNumberTooLong: "Unit numbers are at most 255 characters.",
+    errorNameTooLong: "Unit names are at most 255 characters.",
     title: "Units",
     subtitle: "The building's units, who holds them and how each has participated.",
     deleteUnit: "Delete unit",
@@ -525,6 +568,9 @@ export const en = {
     unit: "Unit",
     owner: "Owner",
     tenant: "Tenant",
+    /** The role inside a sentence. German keeps its capital, so this is not derived. */
+    ownerInline: "owner",
+    tenantInline: "tenant",
     noTenant: "No tenant",
     noOwner: "No owner assigned",
     status: "Status",
@@ -747,6 +793,8 @@ export const en = {
   },
 
   errors: {
+    requestFailedStatus: "Request failed with status {status}.",
+    unreachable: "Could not reach the server. Check your connection.",
     generic: "Something went wrong while loading this page.",
     notFound: "Page not found",
     notFoundBody: "The page you were looking for does not exist or has moved.",
@@ -759,4 +807,11 @@ export const en = {
   },
 } as const;
 
-export type Dictionary = typeof en;
+/** Same keys as English, with any text as the value. */
+type Widen<T> = T extends string
+  ? string
+  : T extends readonly string[]
+    ? readonly string[]
+    : { [K in keyof T]: Widen<T[K]> };
+
+export type Dictionary = Widen<typeof en>;
