@@ -90,6 +90,8 @@ so the link is a bearer credential. The UI says so.
 
 | Limit | Consequence | Where it gets fixed |
 |---|---|---|
+| The language choice is a cookie, not an account field | It stays on one device | `locale` on `/auth/me` in Core |
+| Core answers in English, and its emails are English | Known sentences are translated at the BFF. A new one stays English until it is added to `lib/i18n/server-messages.ts` | That table, and Core for the emails |
 | Motions stop at `PUBLISHED` | Drafts, edits and publication ran through nginx and the WAF on 2026-11-04, but nothing opens a motion yet, so no ballot appears on the live stack | OPEN and governance (#132) |
 | A ballot on a live motion says "not available yet", and results and receipts show nothing | Honest, but no vote can finish in the browser yet | ballot registration (#132), #276 |
 | Ballots have not run against a registered Core route | The contract was checked by running the real `ballot-routes.ts` in the Core container, against a synthetic ballot service | #132, then a live run |
@@ -118,6 +120,7 @@ bundle; the dev gallery is a 404 in production; login is rate-limited in nginx.
 | 3 | Scoped result and receipt routes, after B07 (#276) |
 | 4 | Check the invited address on claim (#219) |
 | 5 | A data export route (#124) |
+| 6 | A saved language on the account: `locale` on `GET` and `PATCH /auth/me` |
 
 ### Frontend
 

@@ -90,7 +90,7 @@ src/
     │   └── permissions.ts  THE capability matrix. Server and client read the same one
     │
     ├── mock/               The demo store: seed.ts (fixtures) + store.ts (selectors)
-    ├── i18n/               en.ts is the dictionary. No UI string in JSX
+    ├── i18n/               en, de, ru dictionaries and which one a request gets. No UI string in JSX
     ├── schemas/            zod: forms, Core DTOs, UI models and their mappers
     └── routes.ts           Every path in the app. No string literal paths in JSX
 ```
@@ -183,7 +183,7 @@ Breaking these is a review comment, not a preference.
 | `(app)/` gets data only through TanStack Query | One cache, one set of loading/error states, one invalidation story |
 | Paths come from `src/lib/routes.ts` | A renamed route is one edit, not a grep |
 | Navigation is generated from `src/config/nav.ts` | The sidebar cannot drift from the panel model |
-| UI strings come from `src/lib/i18n/en.ts` | A second language is a new file, not a rewrite |
+| UI strings come from `useT()` in a client component and `await getT()` on the server | One process serves many people, so a language is never held in a module-level constant |
 | A new Core contract gets a schema and a mapper in `src/lib/schemas/`, with tests | Screens read the UI model, so a Core change is one edit, and a mismatch fails at the parse. Older shapes are in `src/lib/api/types.ts` |
 | UI primitives come from `src/components/ui/` (shadcn) | Write your own only when no analogue exists |
 | `any` is banned, TypeScript is strict | |
@@ -197,6 +197,18 @@ Breaking these is a review comment, not a preference.
 a spinner. `src/app/(app)/units/page.tsx` is the canonical example.
 
 ---
+
+
+### Languages
+
+English, German and Russian. Each request gets its language in this order: the saved choice, the browser's `Accept-Language`, then English. A language we do not have is skipped.
+
+- `en.ts` is the shape. `de.ts` and `ru.ts` are typed against it, so a missing key does not compile.
+- A language is a new dictionary, a line in `locales.ts` and `dictionaries.ts`, and a translation of each file in `content/legal/`. The tests fail until the keys, placeholders and legal versions match.
+- The root layout reads the request, so every page is rendered per request.
+- Code outside a render uses `browserT()` in the browser, which reads `<html lang>`.
+- Server code writes English. `translateServerMessage` translates it, and Core's sentences, once at the BFF boundary. An unknown sentence stays English.
+- English legal text is the original. Translations carry a notice that says so.
 
 ## 6. Errors, and who each message is for
 
