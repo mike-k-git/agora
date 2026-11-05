@@ -955,13 +955,14 @@ test("refresh and logout reject malformed bodies before repository access", asyn
   });
 });
 
-test("credential failures share one response for unknown, wrong, and null hashes", async () => {
+test("1.5-A: credential failures share one response for unknown, wrong, and null hashes", async () => {
   await withTestApp(async ({ app, repository }) => {
-    await app.inject({
+    const registered = await app.inject({
       method: "POST",
       url: "/auth/register",
       payload: { email: "known@example.com", password: "correct-password" },
     });
+    assert.equal(registered.statusCode, 201);
     repository.add({
       anonymizedAt: null,
       id: randomUUID(),
