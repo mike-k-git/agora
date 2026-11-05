@@ -1,21 +1,21 @@
-*This project has been created as part of the 42 curriculum by [login-eduardo], [login-mikhail], mmillhof, [login-oleksandr].*
+*This project has been created as part of the 42 curriculum by edugonza, mkugan, mmillhof, akuzmin.*
 
 # Agora
 
 ## Description
 
-Agora is a governance and voting platform for residential buildings (condominiums and homeowners' associations). A building's administrator manages its units and residents; residents vote on the building's decisions; every result is sealed and anchored on a public test blockchain, so any resident can check, with a receipt and without trusting us, that their vote was counted and that nobody changed the result afterwards.
+Agora is a governance and voting platform for residential buildings (condominiums and homeowners' associations). A building's administrator manages its units and residents; residents vote on the building's decisions; the voting engine seals each result and anchors a fingerprint of it on a public test blockchain. A resident's receipt lets them check that their unit's latest ballot is included in the sealed result, that the decision digest rebuilds from the published figures, and that the signer and the chain commitment match. It does not publish every ballot and is not an independent recount of the totals.
 
-Goal: show that a small community can take binding decisions online with the guarantees of a paper ballot box: one vote per unit, a count anyone can check, a result nobody can rewrite.
+Goal: show how a small community can take decisions online with one vote per unit and a sealed result that can be checked afterwards against a public commitment. This is a prototype for synthetic data only (`DATA_RETENTION.md`): it is not approved for real personal data or for binding decisions.
 
 Key features:
 - Accounts with email and password; a building is created on request and approved by a platform operator (superuser).
 - Building administration: units, invitations for owners and tenants, memberships, roles (administrator, owner, tenant).
 - Motions: draft, publish, scheduled opening, voting with change of mind until the close, automatic close and seal. *(Core runtime not active yet.)*
-- Verifiable results: a Merkle commitment of the ballots is anchored on Avalanche; each voter gets a receipt that a browser page (`/verify`) or an offline script (`vms/verifier.py`) checks against the chain.
+- Verifiable results: a Merkle commitment of the ballots is anchored on Avalanche; each unit's latest ballot gets a receipt that a browser page (`/verify`) or an offline script (`vms/verifier.py`) checks (inclusion in the sealed tree, decision digest, signer, and with chain access the anchored value). The ballots themselves are not published, so a receipt is not a recount.
 - Append-only history: decisions and their corrections are new records, never edits.
 - Security: HTTPS only, a web application firewall (ModSecurity, OWASP CRS), every secret held in HashiCorp Vault, centralised logs in ELK.
-- Privacy: Privacy Policy and Terms of Service pages; account deletion that also erases the person's link to their ballots.
+- Privacy: Privacy Policy and Terms of Service pages; account deletion cleans the person's data in Core at once and sends an erasure message to the VMS, which then clears the person's link to their ballots. Delivery is asynchronous and off by default in the example configuration (`ERASURE_DELIVERY_ENABLED=false`); ballots and pseudonymous history are kept.
 
 Full design: `RFC.md` (invariants, decisions), `PRODUCT_ARCHITECTURE.md` (pages and flows), `DATA_RETENTION.md`, `CONTRACTS.md` (API).
 
@@ -403,10 +403,10 @@ agora/
 
 | Member | 42 login | Role(s) | Responsibilities |
 | --- | --- | --- | --- |
-| Eduardo | [login] | Product Owner, Infrastructure | product scope and priorities; infrastructure (Vault, ELK, nginx/WAF), mail service, end-to-end flow tests *(to confirm)* |
-| Mikhail | [login] | Technical Lead, VMS / Voting Engine | architecture; VMS (voting engine), smart contract and chain anchoring, production deployment *(to confirm)* |
+| Eduardo | edugonza | Product Owner, Infrastructure | product scope and priorities; infrastructure (Vault, ELK, nginx/WAF), mail service, end-to-end flow tests |
+| Mikhail | mkugan | Technical Lead, VMS / Voting Engine | VMS architecture and the Core–VMS contract; VMS (ballots, seal, Merkle commitment, receipts and inclusion proofs, erasure endpoint); the `Anchors` smart contract and chain anchoring; the offline verifier `vms/verifier.py`; VMS production images |
 | Matthias | mmillhof | Core Backend, Auth, User Management | Core API and data model; accounts, authentication and sessions; organisations, invitations and memberships; motion authoring/publication and lifecycle integration; erasure delivery, concurrency safeguards and provider/consumer contract tests |
-| Oleksandr | [login] | Frontend, Search, Proposals | Next.js application, its server-side API layer (BFF), screens and forms *(to confirm)* |
+| Oleksandr | akuzmin | Frontend, Search, Proposals | Next.js application, its server-side API layer (BFF), screens and forms |
 
 ## Project management
 
@@ -432,30 +432,30 @@ agora/
 | Tests | Node test runner (Core), pytest (VMS), end-to-end flow tests through the running stack |
 
 **Why these choices:**
-- **Two services, Core and VMS.** Core knows who people are (accounts, buildings, roles); the VMS knows how they voted. Keeping ballots in a separate service with its own database means a bug or leak in the identity side doesn't expose votes, and the VMS can be checked on its own. They talk over REST with signed tokens, one key pair per capability (user, service, erasure), so a leaked key can't be used for anything beyond its own capability.
+- **Two services, Core and VMS.** Core knows who people are (accounts, buildings, roles); the VMS keeps the ballots, keyed by unit, in its own database, so the identity database holds no ballots and the VMS can be checked on its own. The split is about ownership and capabilities, not secrecy against a compromised Core: Core holds the signing keys the VMS trusts (including the service key used for reads), and the VMS keeps the frozen links between people and units until an erasure message arrives. They talk over REST with signed tokens, one key pair per capability (user, service, erasure), each scoped to its own capability.
 - **PostgreSQL.** The rules that matter most are enforced by the database itself, not only by the code: for example, the database refuses to delete a motion once it has left draft (append-only history, `RFC.md` I1). That needs transactions, constraints and triggers; PostgreSQL gives all three.
 - **Next.js.** One framework for the pages and for a server-side layer (BFF) that keeps the user's tokens out of the browser: the browser only holds an HttpOnly session cookie.
 - **Fastify + Prisma for Core.** Fastify gives Core a small plugin-based HTTP layer with shared authentication, explicit request/response schemas and OpenAPI descriptions; its injected requests let the API tests exercise routing and error handling without a network listener. Prisma provides a typed client and a schema/migration workflow for the relational account and building model. It does not replace database concurrency controls: lifecycle locks, atomic transitions, constraints and immutable-history triggers use reviewed PostgreSQL SQL where needed. Tests check those rules against real PostgreSQL, not only mocked repositories.
-- **Python + FastAPI for the VMS.** [team: confirm reason; e.g. the cryptography and chain libraries (web3.py) and a typed API from Pydantic models].
+- **Python + FastAPI for the VMS.** Pydantic models validate every request at the service boundary. SQLAlchemy 2.1 with asyncpg takes the row lock that serializes a ballot change against the seal. web3.py writes each anchor and reads it back from the chain. The Merkle tree uses only `hashlib`. The offline verifier `vms/verifier.py` rebuilds the tree with `hashlib` and needs only `eth-account`, `eth-typing` and `eth-utils` beyond the standard library.
 - **Avalanche Fuji.** A public test network: anyone can read the anchored result without our servers, at no cost. The chain stores only a fingerprint of each result, never votes or personal data.
 - **Vault, ModSecurity, ELK.** No secret in the repository or in Compose files; requests filtered before they reach the services; one place to search every service's logs, with a retention limit.
 
 ## Resources
 
-[classic references: each member adds what they used; suggestions:]
-- Next.js, React, Fastify, Prisma, FastAPI, SQLAlchemy, PostgreSQL documentation
+- Next.js and frontend: [Next.js documentation](https://nextjs.org/docs), [TanStack Query](https://tanstack.com/query/latest/docs), [React Hook Form](https://react-hook-form.com/docs), [zod](https://zod.dev), [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 - Core references: [Fastify validation and serialization](https://fastify.dev/docs/latest/Reference/Validation-and-Serialization/), [Prisma ORM documentation](https://www.prisma.io/docs/orm) (use the version matching Core’s pinned Prisma 7), and [PostgreSQL explicit locking](https://www.postgresql.org/docs/18/explicit-locking.html). Project-specific authority, lifecycle and retention rules are recorded in `RFC.md`, `CONTRACTS.md` and `DATA_RETENTION.md`.
-- Solidity and Avalanche documentation (Fuji test network)
-- HashiCorp Vault, ModSecurity / OWASP CRS, Elastic Stack documentation
-- [papers or articles on verifiable voting and Merkle trees the team used]
+- VMS references: [FastAPI](https://fastapi.tiangolo.com/), [Pydantic](https://pydantic.dev/docs/validation/), [SQLAlchemy 2.1 asyncio](https://docs.sqlalchemy.org/en/21/orm/extensions/asyncio.html), [web3.py](https://web3py.readthedocs.io/), [Foundry](https://getfoundry.sh/).
+- [RFC 6962 §2.1](https://www.rfc-editor.org/rfc/rfc6962#section-2.1): the leaf and node prefixes (`0x00`, `0x01`) that keep a ballot leaf hash apart from an internal node hash. The VMS adds `0x02` for roster leaves and `0x03` for the policy leaf.
+- [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725): JWT best practices, the reason the VMS pins the accepted algorithm (`JWT_ALGORITHMS = ["ES256"]`).
+- [OWASP: Web Application Firewall](https://community.owasp.org/Web_Application_Firewall).
+- Infrastructure: HashiCorp Vault, ModSecurity / OWASP CRS and Elastic Stack documentation.
 
 ### How AI was used
 
-[each member: which tasks, which parts. Draft for Eduardo:]
 - Eduardo: Claude (Claude Code) as an assistant for reading and reviewing pull requests, drafting test plans and controls, writing infrastructure scripts and documentation (Vault, ELK, CI), checking claims against the code.
-- Mikhail: […]
+- Mikhail: I used Claude (Claude Code) as a pair engineer for the VMS: design review, PR plans, review of diffs and of other members' PRs, drafts of issue and PR texts, and checks of written claims against the code. Claude did not write implementation code. I made every commit myself.
 - Matthias: Codex assisted with reading and reviewing code and PRs, developing Core services and integration wiring, drafting tests and negative controls, diagnosing failures, reconciling branches and preparing documentation. Changes were checked against the source, type checks, builds, API tests and real-database tests; relevant browser flows were also exercised. AI output and passing component tests are not treated as proof of deployed or production acceptance.
-- Oleksandr: […]
+- Oleksandr: Claude (Claude Code) for reviewing frontend and BFF code, running browser checks and test scenarios, consolidating information from the code, issues and pull requests, and drafting pull request text. I made every commit myself.
 
 ## Database schema
 
