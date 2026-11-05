@@ -1,6 +1,7 @@
 import { t } from "@/lib/i18n";
 import type { BallotCastBody } from "@/lib/schemas/ballot";
 import type { OrganizationDeletionResult } from "@/lib/schemas/organization-settings";
+import type { ProfilePatch } from "@/lib/schemas/settings";
 import type {
   CoreMotionCreateBody,
   CoreMotionPatchBody,
@@ -232,10 +233,10 @@ export const api = {
     request<SearchResult[]>(`/api/search?q=${encodeURIComponent(query)}`),
 
   getSettings: () => request<AccountSettings>("/api/settings"),
-  updateProfile: (name: string) =>
+  updateProfile: (patch: ProfilePatch) =>
     request<AccountSettings>("/api/settings", {
       method: "PATCH",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(patch),
     }),
 
   ask: (question: string) => post<ChatAnswer>("/api/chat", { question }),

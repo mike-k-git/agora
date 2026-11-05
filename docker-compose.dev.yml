@@ -7,6 +7,10 @@ services:
       - "127.0.0.1:8443:443"
     volumes:
       - ./infra/certs:/etc/nginx/certs:ro
+    # Added to base's core-backend: dev's nginx proxies /api/vms/
+    depends_on:
+      vms:
+        condition: service_healthy
 
   core-backend:
     build:

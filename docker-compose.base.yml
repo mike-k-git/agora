@@ -41,10 +41,11 @@ services:
       target: runtime
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    # Prod's nginx does not route to vms, so it waits only for Core, and
+    # Core's pages answer while the chain RPC is down (#313). Dev's nginx
+    # proxies /api/vms/ and waits for vms too (docker-compose.dev.yml).
     depends_on:
       core-backend:
-        condition: service_healthy
-      vms:
         condition: service_healthy
 
   core-backend:

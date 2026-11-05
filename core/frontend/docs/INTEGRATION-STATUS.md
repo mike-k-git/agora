@@ -14,7 +14,7 @@ on `feat/191-ballot-cast-withdraw`.
 
 | Module | Endpoints |
 |---|---|
-| `auth` | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/account-erasure`, `GET /auth/me` |
+| `auth` | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/account-erasure`, `GET`/`PATCH /auth/me` |
 | `organizations` | `GET /organizations`, `GET`/`PATCH /organizations/{id}`, `POST /organizations/{id}/units`, `PATCH`/`DELETE /units/{id}` |
 | `memberships` | `POST /organizations/{id}/memberships`, `PATCH /memberships/{id}` |
 | `invitations` | `POST`/`GET /organizations/{id}/invites`, `DELETE /invites/{id}`, `POST /invites/claim`, `GET /organizations/{id}/memberships` |
@@ -55,6 +55,8 @@ Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 de
 | `revokeInvite`, `endMembership` | `/api/units/{unitId}/…` | `DELETE /invites/{id}`, `PATCH /memberships/{id}` | ✅ |
 | `getEstate`, `updateBuilding` | `/api/estate` | `GET`/`PATCH /organizations/{id}` + reads | ✅ organization settings and the dashboard |
 | `deleteOrganization` | `DELETE /api/organizations/{orgId}` | `DELETE /organizations/{id}` | 🟡 proposed, not accepted |
+| `getSettings` | `GET /api/settings` | `GET /auth/me` | ✅ the stored name parts. If they cannot be read, the page still renders with the form off |
+| `updateProfile` | `PATCH /api/settings` | `PATCH /auth/me` | ✅ only the parts that changed |
 | `getMotionPage` | `GET /api/motions` | `GET /motions` | ✅ one building, by cursor |
 | `getMotion` | `GET /api/motions/{id}` | `GET /motions/{id}` | ✅ |
 | `createMotionDraft` | `POST /api/motions` | `POST /motions` | ✅ strict body, no publish flag |
@@ -63,7 +65,7 @@ Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 de
 | `castBallot` | `POST /api/motions/{id}/ballots` | `POST /motions/{id}/ballots` | 🟡 `salt` stops at the BFF; 501 until the route is registered |
 | `withdrawBallot` | `POST /api/motions/{id}/ballots/withdrawal` | `DELETE /motions/{id}/ballots/{unitId}` | 🟡 the unit stays out of nginx's log; 501 until the route is registered |
 | `getMotionShowroom`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 demo only; results wait for B07 |
-| proposals, bylaws, notifications, search, settings, dashboard, chat | `/api/…` | — | 🎭 no upstream |
+| proposals, bylaws, notifications, search, dashboard, chat | `/api/…` | — | 🎭 no upstream |
 
 🟡 needs no frontend change once the route exists. Until then the BFF answers
 `501` and the screen says "not available yet (HTTP 404)". Registering a
@@ -114,16 +116,15 @@ bundle; the dev gallery is a 404 in production; login is rate-limited in nginx.
 | 1 | Open motions: roster, OPEN and governance (#132) |
 | 2 | Register the ballot routes, once the #132 gates are met |
 | 3 | Scoped result and receipt routes, after B07 (#276) |
-| 4 | `PATCH /auth/me` with `firstName` and `lastName` (#261) |
-| 5 | Check the invited address on claim (#219) |
-| 6 | A data export route (#124) |
+| 4 | Check the invited address on claim (#219) |
+| 5 | A data export route (#124) |
 
 ### Frontend
 
 | | |
 |---|---|
 | 1 | A live run of ballots, once Core registers the routes |
-| 2 | Export and profile screens, once their routes exist |
+| 2 | Export screen, once its route exists |
 | 3 | Security headers, and `Origin` checks on the other mutating routes, before live voting |
 | 4 | Clean console and validation table (#198) |
 | 5 | Browser flow tests on the runner from #270 (#197) |

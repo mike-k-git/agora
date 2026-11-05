@@ -72,10 +72,12 @@ vault_operator = \
 # older template or an older Vault; a service reads that file only at start.
 # Their other dependencies (anvil, mailpit, ...) are started when missing and
 # recreated only when their configuration changed, as with a plain `up -d`.
+# An optional $(3) (an extended regex, whole name) names services that are
+# not started here; their agents are still recreated.
 vault_recreate = \
 	agents=$$($(1) config --services | grep -E -- '$(2)'); \
 	[ -n "$$agents" ] || { echo "No Vault agent matches '$(2)'" >&2; exit 1; }; \
-	$(1) up -d --force-recreate $$agents $$(printf '%s\n' $$agents | sed 's/-vault$$//')
+	$(1) up -d --force-recreate $$agents $$(printf '%s\n' $$agents | sed 's/-vault$$//' $(if $(3),| grep -vxE -- '$(3)'))
 
 # Dev: start and unseal Vault, then vault_operator
 vault_dev_ready = \
@@ -285,8 +287,15 @@ prod: init-prod
 	@$(MAKE) --no-print-directory vault-unseal-prod
 	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
 	@$(DC_PROD) build
-	@set -e; $(call vault_operator,$(DC_PROD),prod); $(call vault_recreate,$(DC_PROD),-vault$$)
-	@$(DC_PROD) up -d
+	@set -e; $(call vault_operator,$(DC_PROD),prod); $(call vault_recreate,$(DC_PROD),-vault$$,vms)
+	@set -e; services=$$($(DC_PROD) config --services | grep -vxE 'vms|vms-preflight'); \
+	[ -n "$$services" ] || { echo "No prod service found besides vms" >&2; exit 1; }; \
+	$(DC_PROD) up -d $$services
+	@# vms last: vms-preflight fails while the chain RPC does not answer, and
+	@# Core and nginx must be up by then (#313)
+	@$(DC_PROD) up -d --force-recreate vms || { \
+		echo "\033[31m\nvms did not start; Core and nginx are running. vms-preflight fails while BLOCKCHAIN_RPC_URL does not answer or has no contract at ANCHOR_CONTRACT_ADDRESS (.env.prod). Once it answers, run 'make prod-vms'.\033[0m" >&2; \
+		exit 1; }
 	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
 
 # Prod, on the server: the superuser account under SUPERUSER_BOOTSTRAP_ID

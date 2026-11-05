@@ -53,7 +53,7 @@ test("API client sends every endpoint through same-origin fetch", async () => {
       api.markNotificationsRead(null),
       api.search("two words"),
       api.getSettings(),
-      api.updateProfile("Name"),
+      api.updateProfile({ firstName: "Name" }),
       api.ask("Question"),
     ]);
   } finally {

@@ -239,14 +239,17 @@ function toMembership(organization: CoreOrganizationAccess): OrgMembership {
  * administrator keep the admin panel for as long as they avoided signing out.
  * The cost is one round trip on a control used a few times a day.
  */
-async function readAccess(): Promise<OrgMembership[]> {
+async function readAccount() {
   const credential = await getUpstreamCredential();
   if (!credential) {
     throw new ApiError(401, "Your session has expired. Sign in again.");
   }
 
-  const user = await coreMe(credential.accessToken);
-  return user.organizations.map(toMembership);
+  return coreMe(credential.accessToken);
+}
+
+async function readAccess(): Promise<OrgMembership[]> {
+  return (await readAccount()).organizations.map(toMembership);
 }
 
 /**
@@ -401,10 +404,12 @@ const coreAuthProvider: AuthProvider = {
   },
 
   async refreshAccess(identity) {
-    const memberships = await readAccess();
+    const user = await readAccount();
+    const memberships = user.organizations.map(toMembership);
 
     return {
       ...identity,
+      name: user.name,
       memberships,
       ...selectScope(memberships, {
         panel: identity.panel,

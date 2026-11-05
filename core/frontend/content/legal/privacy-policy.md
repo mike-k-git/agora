@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Version: 2026-11-04
+Version: 2026-11-05
 
 Agora is a student project of 42 Berlin: a prototype for running votes in residential buildings. This version covers the prototype as it runs for the team and for the 42 evaluation, with test accounts and test data. It will be rewritten before the service opens to the public.
 
@@ -21,7 +21,7 @@ This prototype may only hold test data. Use a made-up name and email address (fo
 | What | Why | How long |
 | --- | --- | --- |
 | Your email address | To sign you in, and to send account emails: confirmation, password reset, invitations, data requests (not active yet) | Until you delete your account (see Invitations) |
-| Your name, if you add one (not active yet) | To show who you are to the members of your building | Until you delete your account or change it |
+| Your first and last name, if you add them | To show who you are to the members of your building | Until you delete your account or change it |
 | Your password | Stored only as a salted hash (Argon2id); nobody, including the team, can read it | Until you delete your account or change it |
 | Your second-factor secret and recovery codes (not active yet) | For two-factor sign-in; the recovery codes are stored only as hashes | Until you delete your account |
 | Your sessions | To keep you signed in | 60 minutes without activity in the browser; at most 30 days in total |
