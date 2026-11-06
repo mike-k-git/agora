@@ -283,3 +283,14 @@ def test_expected_body_keeps_every_other_value():
         "unit_id": FIXTURE_MOTION_ID,
         "nested": {"motion_id": FIXTURE_MOTION_ID},
     }
+
+
+def test_expected_body_replaces_the_motion_id_in_each_row():
+    body: JsonValue = {
+        "unit_ballots": [{"motion_id": FIXTURE_MOTION_ID, "unit_id": FIXTURE_MOTION_ID}]
+    }
+    assert expected_body(body, NEW_MOTION_ID) == {
+        "unit_ballots": [
+            {"motion_id": str(NEW_MOTION_ID), "unit_id": FIXTURE_MOTION_ID}
+        ]
+    }

@@ -20,8 +20,9 @@ The edge serves vms under `/api/vms/`. `infra/nginx/nginx.conf` maps `location /
 below without `/api/vms`. A browser calls `/api/vms/motions/<id>/tally`. The engine handles
 `/motions/<id>/tally`.
 
-The engine has two routers: `/motions/*` serves the voting lifecycle. `/internal/v1/account-erasures/*`
-serves the GDPR erasure sink. `/health` belongs to neither router.
+The engine has three routers: `/motions/*` serves the voting lifecycle. `/internal/v1/account-erasures/*`
+serves the GDPR erasure sink. `/internal/v1/subjects/*` serves the data export. `/health` belongs
+to none of the three routers.
 
 ## Authentication
 
@@ -32,7 +33,7 @@ pins `JWT_ALGORITHMS` to `["ES256"]` as the defence against `alg:none`.
 | Token | Typ | Aud | Public key (dev) | Sent by | Guards |
 | --- | --- | --- | --- | --- | --- |
 | user | `voting-user+jwt` | `cast-withdraw` | `infra/keys/user_pub.pem` | a resident who votes | `POST`/`DELETE` on `…/ballots…` |
-| service | `voting-service+jwt` | `open-seal` | `infra/keys/service_pub.pem` | Core | `open`, `seal`, `cancel`, and every `GET` under `/motions` |
+| service | `voting-service+jwt` | `open-seal` | `infra/keys/service_pub.pem` | Core | `open`, `seal`, `cancel`, every `GET` under `/motions`, and `GET …/subjects/{subject_id}/ballots` |
 | erasure | `voting-erasure+jwt` | `account-erasure` | `infra/keys/erasure_pub.pem` | Core's erasure job | `PUT …/account-erasures/{event_id}` |
 
 Send the token in the header: `Authorization: Bearer <jwt>`.
@@ -583,6 +584,51 @@ change the unit, the weight of the unit, or any ballot leaf.
 
 ---
 
+## GET /internal/v1/subjects/{subject_id}/ballots
+
+Get the unit ballots of one subject, for the data export of Core. Send a service token.
+
+**Path:** `subject_id`, a lowercase and hyphenated UUID. An uppercase UUID is a 422.
+
+**200** (`SubjectBallots`):
+
+```
+{
+  "unit_ballots": [
+    {
+      "motion_id": UUID,
+      "unit_id": UUID,
+      "weight": "<decimal string, 4 dp>",
+      "choice": "yes"|"no"|"withdrawn" | null,
+      "cast_at": "<ISO 8601 with offset>" | null
+    },
+    …
+  ]
+}
+```
+
+The list holds one row for each roster row of the subject, in `motion_id`, `unit_id` order. It also
+holds the rows of a motion in `anchoring` or `cancelled`, because `open` writes the roster before
+it anchors. `weight` is the roster weight of the unit. A row holds the latest ballot event of the
+unit. A co-owner of the unit may have cast it. After a withdrawal, `choice` is `withdrawn` and
+`cast_at` is the time of the withdrawal. A unit without a ballot has a `null` `choice` and
+`cast_at`.
+
+The list is empty when no roster row holds the subject. After an erasure, the roster rows do not
+hold the subject, so the list is empty. The ballot events of the unit stay. The engine reads the
+rows at request time, in one statement. All the rows therefore come from one snapshot. The route
+does not take a lock.
+
+**Errors:**
+
+| Status | `detail` | Trigger |
+| --- | --- | --- |
+| 401 | `Unauthorized` | no `Authorization` header |
+| 401 | `invalid_token` | the service token fails verification, or the caller sends a user or erasure token |
+| 422 | `list` | `subject_id` is not canonical. `msg` is `Value error, uuid must be lowercase and hyphenated` |
+
+---
+
 ## GET /health
 
 The route needs no token.
@@ -876,33 +922,33 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Adoption status
 
-- **One consumer, on one route.** Core calls the erasure sink from
-  `core/backend/src/modules/auth/vms-erasure-client.ts`. That client `PUT`s to
-  `/internal/v1/account-erasures/{event_id}`. Nothing calls the motion routes. No Core code and no
-  frontend code casts, withdraws, opens, seals or reads a tally. The shapes above are the
-  declaration of the engine, and not a negotiated agreement. No separate vms-to-Core contract
-  document exists for them, and no ADR exists for them. This file is that record.
-  `vms-erasure-client.ts` still signs with the service key and the service typ. VMS returns 401 to
-  it until Core switches under #132.
+- **Six Core clients, on seven routes.** Core calls the engine from `core/backend/src/modules/`:
+  `auth/vms-erasure-client.ts` (`PUT …/account-erasures/{event_id}`, with the erasure token),
+  `motions/vms-open-client.ts` (`open`), `motions/vms-seal-client.ts` (`seal`),
+  `motions/vms-state-client.ts` (`GET /motions/{motion_id}`), `motions/vms-tally-client.ts`
+  (`/tally`) and `motions/vms-ballot-client.ts` (`cast` and `withdraw`). Core does not call
+  `cancel`, `/receipt`, `/roster` or the subject ballots route yet. The shapes above are the
+  declaration of the engine. `contracts/vms/0.5.0/` holds the cases that Core and VMS share.
 - **Breaking changes in #119** (issue #36), against the previous engine surface: withdrawal moved
   from `DELETE /motions/{motion_id}/ballots` to `DELETE /motions/{motion_id}/ballots/{unit_id}`,
   and `BallotCreate` gained a required `unit_id`. The engine keeps no compatibility route. The old
   cast shape is 422. The old withdrawal path answers **405**, not 404, because the cast route still
   owns `/motions/{motion_id}/ballots` and only the method does not match.
-- **To confirm with Core when a ballot client is built:** the request shapes and the path shapes of
-  cast and withdraw above.
 - **Provider coverage:** `vms/tests/test_api_declaration.py` pins two things. It pins that the served
   version equals the **0.5.0** declared above. It pins the 405 on the retired withdrawal path.
-  `test_open.py`, `test_ballot.py`, `test_seal.py`, `test_cancel.py`, `test_erasure.py`, `test_lifecycle.py`,
-  `test_state.py`, `test_openapi_gate.py` and `test_health.py` pin the status codes on the paths
-  that they exercise. The provider test of `contracts/vms/0.5.0/` pins the whole response of every
-  `open` and erasure case. Not every `detail` string above has a test. `unknown motion` and the
-  roster and receipt 500s are documented from the code, and not from a test.
+  `test_open.py`, `test_ballot.py`, `test_seal.py`, `test_cancel.py`, `test_erasure.py`,
+  `test_lifecycle.py`, `test_state.py`, `test_subject_ballots.py`, `test_openapi_gate.py`
+  and `test_health.py` pin the status codes on the paths that they exercise. The provider test of
+  `contracts/vms/0.5.0/` pins the whole response of every case. Not every `detail` string above has
+  a test. `unknown motion` and the roster and receipt 500s are documented from the code, and not
+  from a test.
 
 ---
 
 ## Version history
 
+- **0.5.0** (amended by #331) – The engine adds `GET /internal/v1/subjects/{subject_id}/ballots`
+  for the data export of Core. The other paths, bodies and statuses do not change.
 - **0.5.0** (amended by #299) – After an RPC failure of a chain read before or after the write,
   `open` returns `503 chain_unavailable`, as `seal` does. A retry of `open` on a cancelled motion
   returns it where it returned 500. A failed write on a node of another chain returns

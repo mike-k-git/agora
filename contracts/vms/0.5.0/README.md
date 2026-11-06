@@ -39,6 +39,8 @@ contains the byte vectors. Neither directory is an operation.
     <status>-<name>.json
   motions-state/            # GET /motions/{motion_id}
     <status>-<name>.json
+  subjects-ballots/         # GET /internal/v1/subjects/{subject_id}/ballots
+    <status>-<name>.json    # no request.json: a read does not take a body
   tokens/
     service.json            # the service token template
     erasure.json            # the erasure token template
@@ -116,11 +118,13 @@ Core consumer tests keep the literal id and compare the path exactly.
 | `motions-tally/` | the literal in the path and in the top-level `motion_id` of a 200 body |
 | `motions-roster/` | the literal in the path and in the top-level `motion_id` of a 200 body |
 | `motions-state/` | the literal in the path and in the top-level `motion_id` of a 200 body |
+| `subjects-ballots/` | the literal in the `motion_id` of each row of `unit_ballots`. The path holds the subject id |
 
 The literal is `b032b3e2-5ed0-4875-9b39-4fea2fa5c86e`, the `id` of `motions-open/request.json`.
-The provider tests replace that literal only in a path and in the top-level `motion_id` of a
-response body. A case therefore does not use `id` as a key for another purpose. It also does not
-use the literal for another value.
+The provider tests replace that literal only in three places: a path, the top-level `motion_id` of
+a response body, and the `motion_id` of each object in a list under a top-level key. A case
+therefore does not use `id` as a key for another purpose. It also does not use the literal for
+another value.
 
 ### The event id
 
@@ -144,6 +148,29 @@ of `200-live-ballot` and `404-withdrawn`. `404-no-ballot` holds
 `899c4aeb-0d43-45a0-8425-b21ed5ab57c8`, a roster unit without a ballot. The provider tests keep
 the unit id.
 
+### The subject id
+
+The path of a `subjects-ballots` case holds a subject id. In every case except `200-unknown-subject`
+and `422-uppercase-subject-id`, it is `461a84f2-0b04-4ef1-8ecb-1978df7e911a`, the `sub` of
+`tokens/user.json`. That subject shares the unit `674d9051-de44-48a2-970d-b76e506a4567` with
+`f55b38da-ed80-41f9-9cc1-97def1b88987`, the co-owner who casts in the states. `200-unknown-subject`
+holds `4f649d2a-6a6c-400c-b9f9-bc8153c59634`, the subject of `user-not-on-roster`.
+`422-uppercase-subject-id` holds the first subject in uppercase. The provider tests keep the
+subject id, because each state opens the motion with the roster of `motions-open/request.json`.
+
+### The unit ballots
+
+A 200 of `subjects-ballots` holds one row for each roster row of the subject, in `motion_id`,
+`unit_id` order. The list also holds the rows of a motion in `anchoring` or `cancelled`. A row
+holds the latest ballot event of the unit. A co-owner of the unit may have cast it, as in
+`200-co-owner-voted`. After a withdrawal, the row holds `withdrawn` and the time of the withdrawal.
+A unit without a ballot has a row with a `null` `choice` and `cast_at`.
+
+An erasure nulls the subject on its roster rows, so the route then returns an empty list, as in
+`200-erased`. The erasure does not remove the ballot events of the unit. VMS reads the rows at
+request time, in one statement. The rows of a response come from one snapshot. The route does not
+take a lock.
+
 ## Response comparison
 
 The comparison covers the status and the body. It does not cover the headers. A 401 also returns a
@@ -159,10 +186,11 @@ that changes from run to run, such as `tx_hash`. A pattern uses only the syntax 
 and JavaScript `RegExp` share. Write `[0-9]`, not `\d`. Python `\d` also matches non-ASCII digits.
 The match covers the whole string, as `re.fullmatch` does.
 
-A cast response and the 200 of a read hold `motion_id`. A Core consumer test compares the literal
-motion id exactly. A VMS provider test first replaces the literal in the top-level `motion_id` of
-the expected body with the motion id of the case. It does not replace any other value. A response
-for another motion therefore fails.
+A cast response and the 200 of a read hold `motion_id`, at the top level or in the rows of a list.
+A Core consumer test compares the literal motion id exactly. A VMS provider test first replaces
+the literal with the motion id of the case. It replaces the top-level `motion_id` of the expected
+body and the `motion_id` of each object in a list under a top-level key. It does not replace any
+other value. A response for another motion therefore fails.
 
 `"body": null` means that the response has no bytes. Only a 204 case uses it. It is not a JSON
 `null`. The VMS provider tests compare the content with empty bytes and do not parse it. A 422
@@ -187,8 +215,8 @@ A case with an unknown state fails the VMS tests. A registered state without a c
 `core` names the Core handling that Core approved. Contract v2 (#132) covers `open`, with the cancel
 rule of #132 comment 5974310789. #145 covers the erasure. #211 comment 6248504099 covers `cancel`.
 \#212 comment 6248507228 covers `seal`. #213 comment 6249442236 covers cast and withdraw. #214
-comment 6251047389 covers the reads. VMS checks only that the value is valid. The Core consumer
-tests assert the handling.
+comment 6251047389 covers the reads. The review of #331 covers the subject ballots read. VMS
+checks only that the value is valid. The Core consumer tests assert the handling.
 
 | Value | Core handling |
 | --- | --- |

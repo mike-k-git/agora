@@ -1,6 +1,9 @@
 import asyncio
+import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import override
 
 from cryptography.hazmat.primitives.asymmetric.ec import (
     SECP256R1,
@@ -31,7 +34,26 @@ from app.lifecycle import (
     WrongChain,
 )
 from app.proof import ProofError
-from app.routers import erasure, motion
+from app.routers import erasure, motion, subjects
+
+
+class RedactSubject(logging.Filter):
+    @override
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (
+            isinstance(record.args, tuple)
+            and len(record.args) == 5
+            and isinstance(record.args[2], str)
+        ):
+            args = list(record.args)
+            args[2] = re.sub(
+                r"(/internal/v1/subjects/)[^/?]+", r"\1<redacted>", record.args[2]
+            )
+            record.args = tuple(args)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(RedactSubject())
 
 
 def load_es256_public_key(path: Path) -> EllipticCurvePublicKey:
@@ -127,6 +149,7 @@ app = create_app(openapi_enabled=settings.openapi_enabled)
 
 app.include_router(motion.router)
 app.include_router(erasure.router)
+app.include_router(subjects.router)
 
 
 @app.exception_handler(ProofError)

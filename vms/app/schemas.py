@@ -113,6 +113,18 @@ class TallyResponse(BaseModel):
     quorum_threshold: CanonicalDecimal
 
 
+class UnitBallot(BaseModel):
+    motion_id: uuid.UUID
+    unit_id: uuid.UUID
+    weight: CanonicalWeight
+    choice: Choice | None
+    cast_at: datetime | None
+
+
+class SubjectBallots(BaseModel):
+    unit_ballots: list[UnitBallot]
+
+
 class RosterEntryRead(BaseModel):
     unit_id: uuid.UUID
     weight: CanonicalWeight

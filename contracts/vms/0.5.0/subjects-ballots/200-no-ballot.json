@@ -1,0 +1,25 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "200-no-ballot",
+  "state": "opened",
+  "request": {
+    "method": "GET",
+    "path": "/internal/v1/subjects/461a84f2-0b04-4ef1-8ecb-1978df7e911a/ballots",
+    "auth": "service"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "unit_ballots": [
+        {
+          "motion_id": "b032b3e2-5ed0-4875-9b39-4fea2fa5c86e",
+          "unit_id": "674d9051-de44-48a2-970d-b76e506a4567",
+          "weight": "1.0000",
+          "choice": null,
+          "cast_at": null
+        }
+      ]
+    }
+  },
+  "core": "success"
+}

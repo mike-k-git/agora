@@ -37,7 +37,7 @@ from app.models import (
 from app.schemas import CastChoice, RosterRow
 from tests.auth_helpers import bearer, user_token
 from tests.conftest import DeadContract, MakeMotion, MakeTombstone
-from tests.contract.loader import auth_headers
+from tests.contract.loader import auth_headers, erasure_body
 from tests.contract.models import Auth
 from tests.fault_chain import Faults
 
@@ -384,6 +384,7 @@ opened_with_a_failing_broadcast = _after_open(broadcast_fails)
 _SECOND_CO_OWNER = uuid.UUID("f55b38da-ed80-41f9-9cc1-97def1b88987")
 _SINGLE_UNIT = uuid.UUID("899c4aeb-0d43-45a0-8425-b21ed5ab57c8")
 _SHARED_UNIT = uuid.UUID("674d9051-de44-48a2-970d-b76e506a4567")
+_SUBJECT = uuid.UUID("461a84f2-0b04-4ef1-8ecb-1978df7e911a")
 
 
 async def _cast(ctx: Ctx, user: uuid.UUID, choice: CastChoice) -> None:
@@ -676,6 +677,18 @@ async def ballot_weight_edited_after_cast(ctx: Ctx) -> AsyncGenerator[None]:
         yield
 
 
+@asynccontextmanager
+async def opened_then_erased(ctx: Ctx) -> AsyncGenerator[None]:
+    await _open(ctx, ctx.open_body)
+    r = await ctx.client.put(
+        "/internal/v1/account-erasures/1bd5e30a-9a9e-4a41-956d-2fcc3c364773",
+        json=erasure_body(_SUBJECT),
+        headers=auth_headers(Auth.ERASURE),
+    )
+    assert r.status_code == status.HTTP_204_NO_CONTENT
+    yield
+
+
 STATES = {
     "new_motion": new_motion,
     "opened_with_the_same_body": opened_with_the_same_body,
@@ -726,4 +739,5 @@ STATES = {
     "sealing_after_a_failed_broadcast": sealing_after_a_failed_broadcast,
     "sealed_with_a_deleted_ballot": sealed_with_a_deleted_ballot,
     "ballot_weight_edited_after_cast": ballot_weight_edited_after_cast,
+    "opened_then_erased": opened_then_erased,
 }
