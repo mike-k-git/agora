@@ -1,3 +1,4 @@
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
@@ -286,3 +287,32 @@ async def test_an_erasure_between_the_reads_does_not_show(
 
     assert len(ballots) == 1
     assert ballots[0]["choice"] is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"/api/vms/internal/v1/subjects/{SUBJECT}/ballots",
+        f"/internal/v1/subjects/{SUBJECT}/ballots",
+    ],
+    ids=["dev", "prod"],
+)
+async def test_the_access_log_redacts_the_subject(path: str):
+    record = logging.LogRecord(
+        name="uvicorn.access",
+        level=logging.INFO,
+        pathname="/",
+        lineno=1,
+        msg='%s - "%s %s HTTP/%s" %d',
+        args=(
+            "127.0.0.1:5000",
+            "GET",
+            path,
+            "1.1",
+            200,
+        ),
+        exc_info=None,
+    )
+    _ = logging.getLogger("uvicorn.access").filter(record)
+    assert "<redacted>" in record.getMessage()
+    assert str(SUBJECT) not in record.getMessage()
