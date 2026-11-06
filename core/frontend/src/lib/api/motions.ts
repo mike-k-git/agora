@@ -81,15 +81,20 @@ async function write<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * One motion. A page render passes its own `auth`, read without a refresh; a Route
+ * Handler leaves it out and gets a token refreshed when due.
+ */
 export async function readMotion(
   viewer: ScopedViewer,
   motionId: string,
+  auth?: { accessToken?: string },
 ): Promise<MotionView> {
   if (mockDataEnabled()) return toView(viewer, store.readCoreMotion(viewer, motionId));
 
   return toView(
     viewer,
-    await proxyJson<unknown>(motionPath(motionId), await upstreamAuth(viewer)),
+    await proxyJson<unknown>(motionPath(motionId), auth ?? (await upstreamAuth(viewer))),
   );
 }
 

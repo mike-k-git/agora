@@ -203,6 +203,26 @@ export async function getUpstreamCredential(): Promise<UpstreamCredential | null
 }
 
 /**
+ * How long a token must stay good for a page render to use it. A render can take a
+ * few seconds against a slow Core, and a token refused halfway is a page with a hole.
+ */
+const RENDER_TOKEN_MARGIN_MS = 60_000;
+
+/**
+ * The access token as stored, if it stays good for another minute. Never refreshes.
+ *
+ * For page renders. A render cannot write cookies, so a refresh there would spend the
+ * refresh credential and lose its successor. The browser's next request would then
+ * send the spent one, and Core, seeing a replay, revokes the whole family: the viewer
+ * is signed out. Null means "let the browser ask": its Route Handlers can refresh.
+ */
+export async function peekLiveAccessToken(): Promise<string | null> {
+  const credential = (await readPayload())?.upstream;
+  if (!credential || credential.expiresAt - RENDER_TOKEN_MARGIN_MS <= Date.now()) return null;
+  return credential.accessToken;
+}
+
+/**
  * Spends the refresh credential, re-issues the session cookie, and returns the
  * successor.
  *

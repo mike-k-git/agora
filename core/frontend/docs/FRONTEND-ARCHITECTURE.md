@@ -51,6 +51,7 @@ src/
 ├── app/                    Next.js App Router
 │   ├── (marketing)/        Public pages. Server components — 'use client' is banned here
 │   ├── (app)/              The signed-in product. Client components, data via TanStack Query
+│   │                       (a motion's page fills that cache on the server first: SSR.md)
 │   ├── (dev)/              Component gallery. 404s in production
 │   ├── welcome/            Signed in, but part of no building yet
 │   └── api/                THE BFF. One Route Handler per endpoint
@@ -258,7 +259,9 @@ Two things there are load-bearing:
   at once signs the viewer out.
 - **Only Route Handlers and Server Actions may set cookies.** That is why the
   refresh lives on this path and not in a Server Component; a page render
-  cannot re-issue the cookie and would throw.
+  cannot re-issue the cookie and would throw. A render that reads Core takes
+  `peekLiveAccessToken`, which never refreshes, and leaves the read to the
+  browser when the token has less than a minute left (`SSR.md`).
 
 Signing out revokes the family upstream before clearing the cookie — best
 effort, because the cookie must be cleared even when Core is unreachable.
