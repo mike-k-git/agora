@@ -804,6 +804,7 @@ export const en = {
     unreadableResponse: "The answer from the server could not be read.",
     blockedByFilter:
       "The security filter refused this text. Remove any HTML tags, scripts or file paths, then try again. (HTTP 403)",
+    crossSiteWrite: "This request did not come from an Agora page, so it was refused.",
   },
 } as const;
 

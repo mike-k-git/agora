@@ -2,7 +2,7 @@
  * Whether a write came from this app's own pages.
  *
  * The session is a cookie, so another site could make a browser send one. `SameSite`
- * covers most of that, and a ballot is worth a second check: the browser sets `Origin`
+ * covers most of that, and every write gets a second check: the browser sets `Origin`
  * itself on every write, and a page cannot forge it. No `Origin` means no browser
  * page of ours, so it is refused too.
  *
@@ -19,4 +19,12 @@ export function isSameOriginWrite(headers: Headers): boolean {
   } catch {
     return false;
   }
+}
+
+/** Methods that change nothing. A browser leaves `Origin` off some of them. */
+const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** Whether a request to the BFF is a write from somewhere other than our pages. */
+export function isCrossSiteWrite(method: string, headers: Headers): boolean {
+  return !READ_METHODS.has(method.toUpperCase()) && !isSameOriginWrite(headers);
 }
