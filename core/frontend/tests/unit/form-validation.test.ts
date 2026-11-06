@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 
 import { en } from "@/lib/i18n/en";
 import { emailSchema, loginSchema, registerSchema } from "@/lib/auth/schemas";
-import { createUnitSchema, inviteResidentSchema } from "@/lib/schemas/resident";
+import {
+  createUnitSchema,
+  inviteResidentSchema,
+  updateBuildingSchema,
+} from "@/lib/schemas/resident";
 
 const long = (length: number) => `${"a".repeat(length - "@example.test".length)}@example.test`;
 
@@ -51,4 +55,13 @@ test("a unit's number and name stop at Core's 255 characters", () => {
   assert.equal(createUnitSchema(en).safeParse(unit("1".repeat(256))).success, false);
   assert.equal(createUnitSchema(en).safeParse(unit("1", "n".repeat(256))).success, false);
   assert.equal(createUnitSchema(en).safeParse(unit("   ")).success, false);
+});
+
+test("a building's name and address explain themselves in the language given", () => {
+  const issue = (values: object) =>
+    updateBuildingSchema(en).safeParse({ orgId: "o", ...values }).error?.issues[0].message;
+  assert.equal(issue({ name: "   " }), en.auth.requestOrgNameRequired);
+  assert.equal(issue({ name: "n".repeat(256) }), en.auth.requestOrgNameTooLong);
+  assert.equal(issue({ address: "a".repeat(256) }), en.auth.requestOrgAddressTooLong);
+  assert.ok(updateBuildingSchema(en).safeParse({ orgId: "o", name: "n".repeat(255) }).success);
 });

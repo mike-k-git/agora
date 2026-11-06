@@ -55,8 +55,13 @@ export const updateBuildingSchema = (t: Dictionary) =>
       // A plain string: `membershipFor` decides whether it names a building of
       // the viewer's own, and Core validates it again.
       orgId: z.string().min(1),
-      name: z.string().trim().min(1).max(255).optional(),
-      address: z.string().trim().max(255).nullable().optional(),
+      name: z
+        .string()
+        .trim()
+        .min(1, t.auth.requestOrgNameRequired)
+        .max(255, t.auth.requestOrgNameTooLong)
+        .optional(),
+      address: z.string().trim().max(255, t.auth.requestOrgAddressTooLong).nullable().optional(),
     })
     .refine((values) => values.name !== undefined || values.address !== undefined, {
       message: t.organization.errorNothingToChange,

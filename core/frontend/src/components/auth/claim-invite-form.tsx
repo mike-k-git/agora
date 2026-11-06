@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import { Button } from "@/components/ui/button";
@@ -11,6 +10,7 @@ import { claimInvite } from "@/lib/auth/client-actions";
 import { claimInviteSchema, type ClaimInviteInput } from "@/lib/auth/schemas";
 import { routes } from "@/lib/routes";
 import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 /**
  * Accepts an invitation from the welcome page.
@@ -35,7 +35,7 @@ export function ClaimInviteForm() {
     handleSubmit,
     setValue,
     formState: { errors, isSubmitting },
-  } = useForm<ClaimInviteInput>({
+  } = useLocalizedForm<ClaimInviteInput>({
     resolver: zodResolver(claimInviteSchema(t)),
     defaultValues: { token: "" },
   });

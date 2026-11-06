@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef } from "react";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import { BuildingSelect } from "@/components/building-select";
@@ -18,6 +17,7 @@ import {
 } from "@/lib/schemas/motion-draft";
 import type { Dictionary } from "@/lib/i18n";
 import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 const voteTypeOptions = (t: Dictionary) => [
   { value: "TENANT_VOTING", label: t.motions.form.fieldTypeTenant },
@@ -68,7 +68,7 @@ export function MotionDraftForm({
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<MotionDraftFormValues>({
+  } = useLocalizedForm<MotionDraftFormValues>({
     resolver: zodResolver(motionDraftFormSchema(t)),
     defaultValues: initialValues,
   });

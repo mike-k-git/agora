@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Check, Copy, UserMinus, UserPlus } from "lucide-react";
 
@@ -30,6 +29,7 @@ import { inviteResidentSchema, type InviteResidentValues } from "@/lib/schemas/r
 import { fill } from "@/lib/i18n";
 import type { Dictionary } from "@/lib/i18n";
 import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 const seatCopy = (t: Dictionary) => ({
   owner: {
@@ -115,7 +115,7 @@ export function ResidentSeat({
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm<InviteResidentValues>({
+  } = useLocalizedForm<InviteResidentValues>({
     resolver: zodResolver(inviteResidentSchema(t)),
     defaultValues: { email: "" },
   });

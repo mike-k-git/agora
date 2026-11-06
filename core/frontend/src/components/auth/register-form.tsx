@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CheckCircle2 } from "lucide-react";
 
@@ -13,6 +12,7 @@ import { register as registerAccount } from "@/lib/auth/client-actions";
 import { registerSchema, type RegisterInput } from "@/lib/auth/schemas";
 import { routes } from "@/lib/routes";
 import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 /**
  * Creating an account does not sign anyone in.
@@ -31,7 +31,7 @@ export function RegisterForm() {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
-  } = useForm<RegisterInput>({
+  } = useLocalizedForm<RegisterInput>({
     resolver: zodResolver(registerSchema(t)),
     defaultValues: {
       email: "",

@@ -3,7 +3,6 @@
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import { Button } from "@/components/ui/button";
@@ -19,6 +18,7 @@ import {
   type ProfilePatch,
 } from "@/lib/schemas/settings";
 import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 /**
  * The account's name and address. The name is editable when the settings carry the
@@ -35,7 +35,7 @@ export function ProfileForm({ settings }: { settings: AccountSettings }) {
     register,
     handleSubmit,
     formState: { errors, isDirty },
-  } = useForm<ProfileFormValues>({
+  } = useLocalizedForm<ProfileFormValues>({
     resolver: zodResolver(profileFormSchema(settings, t)),
     values: { firstName: settings.firstName ?? "", lastName: settings.lastName ?? "" },
   });
