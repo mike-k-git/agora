@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { RelativeTime, useHasPassed } from "@/components/relative-time";
 import { Button } from "@/components/ui/button";
 import { FormError } from "@/components/ui/form-field";
 import { useAuth } from "@/context/auth-context";
@@ -14,7 +15,6 @@ import {
   type BallotFailureView,
 } from "@/lib/api/ballot-client";
 import { invalidateAfterMotionWrite } from "@/lib/api/motion-cache";
-import { formatDuration } from "@/lib/format";
 import { fill } from "@/lib/i18n";
 import type { BallotChoice } from "@/lib/schemas/ballot";
 import type { MotionView } from "@/lib/schemas/motion-draft";
@@ -64,6 +64,7 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
   const { scope } = useAuth();
   const queryClient = useQueryClient();
   const units = ballotUnitsIn(scope, motion.orgId, t);
+  const closed = useHasPassed(motion.closesAt);
 
   const [unitId, setUnitId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -104,15 +105,21 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
           {t.ballots.title}
         </h2>
         <span className="text-xs text-muted-foreground">
-          {fill(t.motions.closesIn, { duration: formatDuration(motion.closesAt, t) })}
+          {closed ? t.motions.closed : t.motions.closes} <RelativeTime iso={motion.closesAt} />
         </span>
       </div>
+
+      {closed ? (
+        <p role="status" className="mt-3 text-sm text-pretty">
+          {t.ballots.deadlinePassed}
+        </p>
+      ) : null}
 
       {units.length === 0 ? (
         <p className="mt-3 text-sm text-muted-foreground text-pretty">{t.ballots.noUnit}</p>
       ) : (
         <>
-          <fieldset className="mt-3" disabled={busy}>
+          <fieldset className="mt-3" disabled={busy || closed}>
             <legend className="text-xs font-medium text-muted-foreground">
               {t.ballots.unitLegend}
             </legend>
@@ -140,7 +147,7 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
                 size="lg"
                 variant="outline"
                 className="min-w-24 flex-1 sm:flex-none"
-                disabled={unitId === null}
+                disabled={unitId === null || closed}
                 loading={busy}
                 onClick={() => {
                   if (unitId) void send({ operation: "cast", unitId, choice: choice.value });
@@ -152,7 +159,7 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
             <Button
               size="lg"
               variant="ghost"
-              disabled={unitId === null}
+              disabled={unitId === null || closed}
               loading={busy}
               onClick={() => {
                 if (unitId) void send({ operation: "withdraw", unitId });
@@ -169,7 +176,7 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
           {failure ? (
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <FormError>{failure.view.message}</FormError>
-              {failure.view.canResend ? (
+              {failure.view.canResend && !closed ? (
                 <Button
                   size="sm"
                   variant="outline"

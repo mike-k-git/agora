@@ -155,6 +155,7 @@ export const en = {
     chooseUnitFirst: "Choose a unit to vote or to withdraw.",
     noUnit: "You hold no unit in this building, so there is no ballot to cast here.",
     /* There is no way to read a ballot back, so this says so before anyone reloads. */
+    deadlinePassed: "Voting has closed. A ballot can no longer be cast, changed or withdrawn.",
     stateNotShown:
       "Each unit has one ballot, and casting again replaces it until voting closes. Agora does not show how a unit voted once you leave this page.",
     withdraw: "Withdraw this unit's ballot",
@@ -357,7 +358,6 @@ export const en = {
     loadMore: "Load more",
     opens: "Opens",
     closes: "Closes",
-    closesIn: "Closes in {duration}",
     closed: "Closed",
     youVoted: "You voted {choice}",
     notVoted: "You have not voted",

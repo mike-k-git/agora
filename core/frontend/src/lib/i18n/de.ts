@@ -140,6 +140,7 @@ export const de: Dictionary = {
     unitOption: "Einheit {unit}",
     chooseUnitFirst: "Wählen Sie eine Einheit aus, um abzustimmen oder die Stimme zurückzuziehen.",
     noUnit: "Sie haben in diesem Gebäude keine Einheit, daher können Sie hier nicht abstimmen.",
+    deadlinePassed: "Die Abstimmung ist beendet. Eine Stimme kann nicht mehr abgegeben, geändert oder zurückgezogen werden.",
     stateNotShown:
       "Jede Einheit hat eine Stimme, und eine neue Stimmabgabe ersetzt die alte, bis die Abstimmung endet. Agora zeigt nicht mehr an, wie eine Einheit abgestimmt hat, sobald Sie diese Seite verlassen.",
     withdraw: "Stimme dieser Einheit zurückziehen",
@@ -337,7 +338,6 @@ export const de: Dictionary = {
     loadMore: "Mehr laden",
     opens: "Beginnt",
     closes: "Endet",
-    closesIn: "Endet in {duration}",
     closed: "Beendet",
     youVoted: "Ihre Stimme: {choice}",
     notVoted: "Sie haben nicht abgestimmt",

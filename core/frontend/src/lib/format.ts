@@ -12,11 +12,17 @@ export function formatDate(iso: string, t: Dictionary): string {
   return new Intl.DateTimeFormat(t.meta.intl, dateOptions).format(new Date(iso));
 }
 
-export function formatDateTime(iso: string, t: Dictionary): string {
+/**
+ * Date and time, in the runtime's own time zone unless `timeZone` names one, which is
+ * then written out ("UTC"). A server and a browser rarely share a zone, so whatever
+ * both render before hydration has to name it.
+ */
+export function formatDateTime(iso: string, t: Dictionary, timeZone?: string): string {
   return new Intl.DateTimeFormat(t.meta.intl, {
     ...dateOptions,
     hour: "2-digit",
     minute: "2-digit",
+    ...(timeZone ? { timeZone, timeZoneName: "short" } : {}),
   }).format(new Date(iso));
 }
 
@@ -40,17 +46,6 @@ export function formatRelative(iso: string, t: Dictionary, from: number = Date.n
     return relativeFormatter.format(Math.round(delta / DAY), "day");
   }
   return relativeFormatter.format(Math.round(delta / (30 * DAY)), "month");
-}
-
-/** "3 days" / "5 hours" — the bare span, for countdown copy. */
-export function formatDuration(iso: string, t: Dictionary, from: number = Date.now()): string {
-  const span = (value: number, unit: "minute" | "hour" | "day") =>
-    new Intl.NumberFormat(t.meta.intl, { style: "unit", unit, unitDisplay: "long" }).format(value);
-  const absolute = Math.abs(new Date(iso).getTime() - from);
-
-  if (absolute < HOUR) return span(Math.max(1, Math.round(absolute / MINUTE)), "minute");
-  if (absolute < DAY) return span(Math.round(absolute / HOUR), "hour");
-  return span(Math.round(absolute / DAY), "day");
 }
 
 export function isPast(iso: string, from: number = Date.now()): boolean {

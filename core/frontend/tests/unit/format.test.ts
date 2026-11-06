@@ -6,7 +6,6 @@ import {
   compareBuildings,
   formatDate,
   formatDateTime,
-  formatDuration,
   formatRelative,
   isPast,
   percentage,
@@ -107,23 +106,17 @@ describe("formatRelative", () => {
   });
 });
 
-describe("formatDuration", () => {
-  test("is unsigned, and singular where it should be", () => {
-    assert.equal(formatDuration(at(-1 * MINUTE), t, NOON), "1 minute");
-    assert.equal(formatDuration(at(90 * MINUTE), t, NOON), "2 hours");
-    assert.equal(formatDuration(at(3 * DAY), t, NOON), "3 days");
-  });
-
-  test("never rounds a real gap down to zero", () => {
-    // "0 minutes left" on a vote that is still open reads as closed.
-    assert.equal(formatDuration(at(1_000), t, NOON), "1 minute");
+describe("formatDateTime with a named zone", () => {
+  test("converts to that zone and writes its name", () => {
+    // A server and a browser both render this before hydration, so it must not depend on either.
+    assert.equal(formatDateTime("2026-12-01T10:30:00.000Z", t, "UTC").includes("10:30"), true);
+    assert.match(formatDateTime("2026-12-01T10:30:00.000Z", t, "UTC"), /UTC/);
+    assert.match(formatDateTime("2026-12-01T10:30:00.000Z", t, "Europe/Berlin"), /11:30/);
   });
 });
 
 describe("in another language", () => {
-  test("durations and dates follow the dictionary they are given", () => {
-    assert.equal(formatDuration(at(3 * DAY), de, NOON), "3 Tage");
-    assert.equal(formatDuration(at(3 * DAY), ru, NOON), "3 дня");
+  test("dates follow the dictionary they are given", () => {
     assert.equal(formatDate(at(0), de), "26. Juli 2026");
     assert.match(formatDate(at(0), ru), /июл/);
   });
