@@ -771,5 +771,6 @@ export const de: Dictionary = {
     unreadableResponse: "Die Antwort des Servers konnte nicht gelesen werden.",
     blockedByFilter:
       "Der Sicherheitsfilter hat diesen Text abgelehnt. Entfernen Sie HTML-Tags, Skripte oder Dateipfade und versuchen Sie es erneut. (HTTP 403)",
+    crossSiteWrite: "Diese Anfrage kam nicht von einer Agora-Seite und wurde deshalb abgelehnt.",
   },
 };

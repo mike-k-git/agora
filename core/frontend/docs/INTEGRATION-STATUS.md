@@ -95,7 +95,7 @@ so the link is a bearer credential. The UI says so.
 | Motions stop at `PUBLISHED` | Drafts, edits and publication ran through nginx and the WAF on 2026-11-04, but nothing opens a motion yet, so no ballot appears on the live stack | OPEN and governance (#132) |
 | A ballot on a live motion says "not available yet", and results and receipts show nothing | Honest, but no vote can finish in the browser yet | ballot registration (#132), #276 |
 | Ballots have not run against a registered Core route | The contract was checked by running the real `ballot-routes.ts` in the Core container, against a synthetic ballot service | #132, then a live run |
-| No CSP or `frame-ancestors`. `Origin` is checked only on the ballot routes | Every other mutating `/api/*` has `SameSite=Lax` as its only cross-site guard | security headers work, before live voting |
+| No CSP or `frame-ancestors` | Another site can frame the app. Writes are safe: every mutating `/api/*` needs our `Origin` (`src/proxy.ts`), Server Actions get Next's own check | security headers work, before live voting |
 | No timeout on BFF → Core calls | A hung Core means a long wait. A ballot that loses its connection already counts as unknown | once #132 G2 has measured what a ballot may take |
 | WAF refuses `<script>`, `onload=` and `../` in free text | Motion text with those gets a 403, and the form explains it. Other tags such as `<b>`, apostrophes, `select`, `union`, `&`, `<` and long text pass (checked on the dev stack, 2026-11-04) | infra's decision; the screen explains the refusal |
 | Refresh collapse is per Node process | Several instances can race; the worst case is a forced sign-in | if the deployment scales out |
@@ -128,7 +128,7 @@ bundle; the dev gallery is a 404 in production; login is rate-limited in nginx.
 |---|---|
 | 1 | A live run of ballots, once Core registers the routes |
 | 2 | Export screen, once its route exists |
-| 3 | Security headers, and `Origin` checks on the other mutating routes, before live voting |
+| 3 | Security headers, before live voting |
 | 4 | Clean console and validation table (#198) |
 | 5 | Browser flow tests on the runner from #270 (#197) |
 
