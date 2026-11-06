@@ -164,7 +164,7 @@ ordinary resident in every other. That is why:
 
 | Layer | File | What it decides |
 |---|---|---|
-| Edge | `src/proxy.ts` | Can this session load this URL at all |
+| Edge | `src/proxy.ts` | Can this session load this URL at all. Did a write to `/api/*` come from our own pages |
 | Route Handler | `src/lib/auth/permissions.ts` via `can()` | Can this viewer perform this operation, in this building |
 | UI | `useCan()` in `src/context/auth-context.tsx` | Should this button render |
 
