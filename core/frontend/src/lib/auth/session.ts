@@ -181,6 +181,30 @@ const ACCESS_TOKEN_SKEW_MS = 30_000;
 const refreshesInFlight = new Map<string, Promise<UpstreamCredential | null>>();
 
 /**
+ * How long a spent refresh credential still maps to its successor.
+ *
+ * `refreshesInFlight` covers requests that arrive while a refresh runs. It does not
+ * cover one that the browser sent with the old cookie a moment before the new cookie
+ * reached it, and that arrives after the refresh finished: a second vote, a second tab.
+ * That request would spend the old credential again, and Core would revoke the whole
+ * family. So for a minute it gets the successor instead, with the cookie re-issued.
+ *
+ * Only a holder of the signed old cookie can ask, and that cookie already carried an
+ * access token good for minutes, so this hands out nothing a thief did not have.
+ */
+const SUCCESSOR_GRACE_MS = 60_000;
+
+const recentSuccessors = new Map<string, { next: UpstreamCredential; until: number }>();
+
+function rememberSuccessor(spent: string, next: UpstreamCredential): void {
+  const now = Date.now();
+  for (const [token, entry] of recentSuccessors) {
+    if (entry.until <= now) recentSuccessors.delete(token);
+  }
+  recentSuccessors.set(spent, { next, until: now + SUCCESSOR_GRACE_MS });
+}
+
+/**
  * The backend credential for the current session, refreshed if it is due.
  *
  * Null means the session can no longer act upstream — the refresh family
@@ -238,6 +262,12 @@ async function refreshUpstreamCredential(
   const pending = refreshesInFlight.get(credential.refreshToken);
   if (pending) return pending;
 
+  const recent = recentSuccessors.get(credential.refreshToken);
+  if (recent && recent.until > Date.now()) {
+    await issueSession(identity, recent.next);
+    return recent.next;
+  }
+
   const attempt = (async (): Promise<UpstreamCredential | null> => {
     let bundle;
     try {
@@ -255,6 +285,7 @@ async function refreshUpstreamCredential(
       refreshExpiresAt: Date.parse(bundle.refreshExpiresAt),
     };
 
+    rememberSuccessor(credential.refreshToken, next);
     await issueSession(identity, next);
     return next;
   })();
