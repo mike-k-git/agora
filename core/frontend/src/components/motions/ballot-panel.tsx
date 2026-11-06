@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { BallotPassWarning, useBallotPass } from "@/components/motions/ballot-pass";
 import { RelativeTime, useHasPassed } from "@/components/relative-time";
 import { Button } from "@/components/ui/button";
 import { FormError } from "@/components/ui/form-field";
@@ -65,6 +66,9 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
   const queryClient = useQueryClient();
   const units = ballotUnitsIn(scope, motion.orgId, t);
   const closed = useHasPassed(motion.closesAt);
+  // Ten minutes per opened ballot, renewed only by the voter; then the Dashboard.
+  const ballot = useBallotPass(motion.id, motion.closesAt, units.length > 0);
+  const locked = closed || !ballot.ready;
 
   const [unitId, setUnitId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -87,6 +91,8 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
       invalidateAfterMotionWrite(queryClient);
     } catch (error) {
       const view = describeBallotFailure(error, intent.operation, t);
+      // Nothing reached Core. Same way out as when the timer runs out.
+      if (view.failure === "passExpired") ballot.expired();
       setFailure({ view, intent });
       if (view.needsReadBack) invalidateAfterMotionWrite(queryClient);
     } finally {
@@ -115,11 +121,31 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
         </p>
       ) : null}
 
+      {ballot.pass.status === "failed" && !closed ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <FormError>
+            {t.ballots.passFailed} {ballot.pass.message}
+          </FormError>
+          <Button size="sm" variant="outline" loading={ballot.renewing} onClick={() => void ballot.renew()}>
+            {t.common.retry}
+          </Button>
+        </div>
+      ) : null}
+
+      {ballot.warning && ballot.pass.status === "open" && !closed ? (
+        <BallotPassWarning
+          expiresAt={ballot.pass.expiresAt}
+          renewing={ballot.renewing}
+          onContinue={() => void ballot.renew()}
+          onDismiss={ballot.dismissWarning}
+        />
+      ) : null}
+
       {units.length === 0 ? (
         <p className="mt-3 text-sm text-muted-foreground text-pretty">{t.ballots.noUnit}</p>
       ) : (
         <>
-          <fieldset className="mt-3" disabled={busy || closed}>
+          <fieldset className="mt-3" disabled={busy || locked}>
             <legend className="text-xs font-medium text-muted-foreground">
               {t.ballots.unitLegend}
             </legend>
@@ -147,7 +173,7 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
                 size="lg"
                 variant="outline"
                 className="min-w-24 flex-1 sm:flex-none"
-                disabled={unitId === null || closed}
+                disabled={unitId === null || locked}
                 loading={busy}
                 onClick={() => {
                   if (unitId) void send({ operation: "cast", unitId, choice: choice.value });
@@ -159,7 +185,7 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
             <Button
               size="lg"
               variant="ghost"
-              disabled={unitId === null || closed}
+              disabled={unitId === null || locked}
               loading={busy}
               onClick={() => {
                 if (unitId) void send({ operation: "withdraw", unitId });

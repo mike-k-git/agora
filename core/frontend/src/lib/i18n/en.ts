@@ -156,6 +156,10 @@ export const en = {
     noUnit: "You hold no unit in this building, so there is no ballot to cast here.",
     /* There is no way to read a ballot back, so this says so before anyone reloads. */
     deadlinePassed: "Voting has closed. A ballot can no longer be cast, changed or withdrawn.",
+    passTitle: "Still voting?",
+    passWarning: "This ballot closes for you in {seconds} s. You then go back to the Dashboard, still signed in.",
+    passContinue: "Continue voting",
+    passFailed: "This ballot could not be opened, so it cannot send a vote yet.",
     stateNotShown:
       "Each unit has one ballot, and casting again replaces it until voting closes. Agora does not show how a unit voted once you leave this page.",
     withdraw: "Withdraw this unit's ballot",
@@ -169,6 +173,7 @@ export const en = {
       forbidden: "This request did not come from an Agora page, so it was refused.",
       noAccess: "This account has no ballot for that unit on this motion.",
       notOpen: "Voting is not open for this motion.",
+      passExpired: "Your time on this ballot ran out, and nothing was sent. Open the motion again to vote.",
       locked: "Another ballot for this unit is being processed, and yours was not sent. You can send it again.",
       notBuilt: "Voting is not available for this motion yet.",
       unavailable: "Voting is temporarily unavailable. Try again later.",

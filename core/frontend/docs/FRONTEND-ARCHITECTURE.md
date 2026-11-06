@@ -256,7 +256,9 @@ Two things there are load-bearing:
 - **Refresh credentials rotate, and Core revokes the whole family on a replay.**
   Concurrent refreshes are therefore collapsed into one in-flight call keyed by
   the credential being spent. Remove that guard and a page firing four queries
-  at once signs the viewer out.
+  at once signs the viewer out. A request that left the browser with the old
+  cookie and arrives after the refresh finished gets the successor too, for 60
+  seconds (`recentSuccessors`), instead of spending the old credential again.
 - **Only Route Handlers and Server Actions may set cookies.** That is why the
   refresh lives on this path and not in a Server Component; a page render
   cannot re-issue the cookie and would throw. A render that reads Core takes
@@ -290,6 +292,23 @@ through TanStack Query, so anyone doing anything produces several a minute,
 while a tab left open on a rendered page produces none. `issueSession` caps
 every deadline at the ceiling, so activity can postpone a sign-in but never
 abolish one.
+
+### A ballot lasts ten minutes, the session does not change
+
+A ballot panel is narrower than the session. A panel opened and left on a
+shared machine must stop being able to vote, without signing anyone out.
+
+| Step | What happens |
+|---|---|
+| The panel appears | `POST /api/motions/{id}/ballots/pass` issues a pass: an httpOnly, `SameSite=Strict` cookie, signed, for this user and this motion, on the path `/api/motions/{id}/ballots` only. The answer is a duration (`expiresIn: 600`), counted on the browser's clock |
+| A vote or a withdrawal | `guarded` in `src/lib/api/ballots.ts` checks origin, session, then the pass. No live pass: `428 passExpired`, nothing goes to Core |
+| One minute left | A dialog counts down. "Continue voting" asks for a new pass. Nothing renews it on its own: a tab left alone must run out |
+| Time is up, or the server answered 428 | The page goes to the Dashboard. The session stays: the Dashboard's requests refresh it as usual |
+
+The pass only refuses. Core still checks the token, the frozen roster and the
+deadline. In production Core is not reachable from outside (nginx serves only
+the frontend, and the superuser port only `/auth` and building requests), so
+the pass cannot be bypassed by calling Core directly.
 
 ---
 

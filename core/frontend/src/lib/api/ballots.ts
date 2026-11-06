@@ -1,5 +1,6 @@
 import "server-only";
 
+import { hasBallotPass, issueBallotPass } from "@/lib/api/ballot-pass";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { isSameOriginWrite } from "@/lib/api/same-origin";
 import { isRouteMissing, readDetail, upstreamAuth, upstreamBase } from "@/lib/api/upstream";
@@ -32,6 +33,7 @@ import {
 
 const CAST_ROUTE = "POST /motions/:motionId/ballots";
 const WITHDRAW_ROUTE = "DELETE /motions/:motionId/ballots/:unitId";
+const PASS_ROUTE = "POST /api/motions/:motionId/ballots/pass";
 
 /** One person's ballot: never stored by anything between here and the browser. */
 const PRIVATE = { "Cache-Control": "private, no-store", Vary: "Cookie" };
@@ -139,11 +141,13 @@ export async function withdrawBallot(
 }
 
 /**
- * What both routes do before and around the write: the origin and the session first,
- * and from then on any throw counts as unknown, since the write may have gone out.
+ * What both routes do before and around the write: the origin, the session and the
+ * ballot pass first, and from then on any throw counts as unknown, since the write may
+ * have gone out. A missing or spent pass means nothing went to Core.
  */
 async function guarded(
   request: Request,
+  motionId: string,
   route: string,
   run: (viewer: ScopedViewer) => Promise<Response>,
 ): Promise<Response> {
@@ -151,6 +155,7 @@ async function guarded(
 
   const identity = await getSession();
   if (!identity) return refuse("signIn", route);
+  if (!(await hasBallotPass(identity.userId, motionId))) return refuse("passExpired", route);
   await touchSession();
 
   try {
@@ -161,7 +166,7 @@ async function guarded(
 }
 
 export function handleCast(request: Request, motionId: string): Promise<Response> {
-  return guarded(request, CAST_ROUTE, async (viewer) => {
+  return guarded(request, motionId, CAST_ROUTE, async (viewer) => {
     const body = ballotCastBodySchema.safeParse(await request.json().catch(() => null));
     return ballotIdSchema.safeParse(motionId).success && body.success
       ? castBallot(viewer, motionId, body.data)
@@ -170,10 +175,28 @@ export function handleCast(request: Request, motionId: string): Promise<Response
 }
 
 export function handleWithdraw(request: Request, motionId: string): Promise<Response> {
-  return guarded(request, WITHDRAW_ROUTE, async (viewer) => {
+  return guarded(request, motionId, WITHDRAW_ROUTE, async (viewer) => {
     const body = ballotWithdrawBodySchema.safeParse(await request.json().catch(() => null));
     return ballotIdSchema.safeParse(motionId).success && body.success
       ? withdrawBallot(viewer, motionId, body.data.unitId)
       : refuse("invalid", WITHDRAW_ROUTE);
   });
+}
+
+/**
+ * Opens, or renews, the ballot of one motion for ten minutes. Asked when the panel
+ * appears and when the voter presses "Continue", never by a timer: a tab left alone
+ * must run out. It counts as activity, so it also keeps the session alive.
+ */
+export async function handlePass(request: Request, motionId: string): Promise<Response> {
+  if (!isSameOriginWrite(request)) return refuse("forbidden", PASS_ROUTE);
+  if (!ballotIdSchema.safeParse(motionId).success) return refuse("invalid", PASS_ROUTE);
+
+  const identity = await getSession();
+  if (!identity) return refuse("signIn", PASS_ROUTE);
+  await touchSession();
+
+  // A duration, not a moment: the browser counts it on its own clock, which may be off.
+  const expiresIn = await issueBallotPass(identity.userId, motionId);
+  return Response.json({ expiresIn }, { headers: PRIVATE });
 }

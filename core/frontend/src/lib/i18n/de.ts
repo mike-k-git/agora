@@ -141,6 +141,10 @@ export const de: Dictionary = {
     chooseUnitFirst: "Wählen Sie eine Einheit aus, um abzustimmen oder die Stimme zurückzuziehen.",
     noUnit: "Sie haben in diesem Gebäude keine Einheit, daher können Sie hier nicht abstimmen.",
     deadlinePassed: "Die Abstimmung ist beendet. Eine Stimme kann nicht mehr abgegeben, geändert oder zurückgezogen werden.",
+    passTitle: "Stimmen Sie noch ab?",
+    passWarning: "Diese Stimmabgabe schließt sich für Sie in {seconds} s. Danach kehren Sie zur Übersicht zurück und bleiben angemeldet.",
+    passContinue: "Weiter abstimmen",
+    passFailed: "Diese Stimmabgabe konnte nicht geöffnet werden, deshalb kann sie noch keine Stimme senden.",
     stateNotShown:
       "Jede Einheit hat eine Stimme, und eine neue Stimmabgabe ersetzt die alte, bis die Abstimmung endet. Agora zeigt nicht mehr an, wie eine Einheit abgestimmt hat, sobald Sie diese Seite verlassen.",
     withdraw: "Stimme dieser Einheit zurückziehen",
@@ -154,6 +158,7 @@ export const de: Dictionary = {
       forbidden: "Diese Anfrage kam nicht von einer Agora-Seite und wurde deshalb abgelehnt.",
       noAccess: "Dieses Konto hat für diese Einheit bei diesem Antrag keine Stimme.",
       notOpen: "Für diesen Antrag läuft keine Abstimmung.",
+      passExpired: "Ihre Zeit für diese Stimmabgabe ist abgelaufen, und nichts wurde gesendet. Öffnen Sie den Antrag erneut, um abzustimmen.",
       locked: "Eine andere Stimme für diese Einheit wird gerade verarbeitet, Ihre wurde nicht gesendet. Sie können sie erneut senden.",
       notBuilt: "Die Abstimmung ist für diesen Antrag noch nicht verfügbar.",
       unavailable: "Die Abstimmung ist vorübergehend nicht verfügbar. Versuchen Sie es später erneut.",

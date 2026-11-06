@@ -8,8 +8,9 @@ export function cookies() {
       const value = globalThis.testCookies?.get(name);
       return value === undefined ? undefined : { name, value };
     },
-    set(name, value) {
+    set(name, value, options) {
       globalThis.testCookies?.set(name, value);
+      globalThis.testCookieOptions?.set(name, options);
     },
     delete(name) {
       globalThis.testCookies?.delete(name);

@@ -77,6 +77,14 @@ describe("a failed write, as the voter reads it", () => {
     }
   });
 
+  test("a spent ballot pass is its own failure, never sent again", () => {
+    const view = describeBallotFailure(new ApiClientError(428, t.ballots.failure.passExpired), "cast", t);
+    assert.deepEqual(
+      { failure: view.failure, canResend: view.canResend, message: view.message },
+      { failure: "passExpired", canResend: false, message: t.ballots.failure.passExpired },
+    );
+  });
+
   test("a closed vote reads the motion again and keeps the BFF's words", () => {
     const view = describeBallotFailure(new ApiClientError(409, t.ballots.failure.notOpen), "cast", t);
     assert.equal(view.failure, "notOpen");

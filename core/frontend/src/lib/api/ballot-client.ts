@@ -72,6 +72,7 @@ const FAILURE_BY_STATUS: Record<number, BallotFailure> = {
   403: "noAccess",
   409: "notOpen",
   423: "locked",
+  428: "passExpired",
   501: "notBuilt",
   503: "unavailable",
 };

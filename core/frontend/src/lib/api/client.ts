@@ -189,6 +189,8 @@ export const api = {
     post<MotionView>(`/api/motions/${motionId}/publish`, {}),
   castBallot: (motionId: string, body: BallotCastBody) =>
     post<unknown>(`/api/motions/${encodeURIComponent(motionId)}/ballots`, body),
+  openBallotPass: (motionId: string) =>
+    post<{ expiresIn: number }>(`/api/motions/${encodeURIComponent(motionId)}/ballots/pass`, {}),
   withdrawBallot: (motionId: string, unitId: string) =>
     post<unknown>(`/api/motions/${encodeURIComponent(motionId)}/ballots/withdrawal`, { unitId }),
   cancelMotion: (motionId: string, reason: string) =>
