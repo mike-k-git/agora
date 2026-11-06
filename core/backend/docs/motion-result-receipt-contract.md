@@ -2,7 +2,7 @@
 
 The projection, access rules and errors were accepted on [#276](https://github.com/mike-k-git/agora/pull/276#issuecomment-6644994987). Tests compose the candidate using the repository, service, provider client and HTTP plugin. Application registration is a separate rollout step.
 
-Both routes use Core bearer authentication and derive the actor from it. Paths take UUIDs. Request bodies and query fields are rejected. Responses carry `Cache-Control: private, no-store` and `Vary: Authorization`.
+All routes use Core bearer authentication and derive the actor from it. Paths take UUIDs. Request bodies and query fields are rejected. Responses carry `Cache-Control: private, no-store` and `Vary: Authorization`.
 
 ## GET /motions/:motionId/result
 
@@ -35,6 +35,23 @@ The active account must have frozen authorization for the requested unit. Co-own
 The response contains exactly `receipt`, `anchored_tx`, `chain_id`, `contract` and `writer`. The nested receipt keeps VMS API 0.5.0 fields. The existing frontend three-unit receipt vector exercises the same envelope and its odd-node Merkle proof in Core. `anchored_tx` comes from the matching retained SEAL evidence and is an unsigned locator for browser verification. The trusted deployment profile must match the retained chain, contract, writer and block tag.
 
 Core captures authority and evidence in a bounded lifecycle transaction, completes it, then uses a service token for one bounded provider request. The deadline covers signing, headers and the body. Core rechecks active account, frozen authority and evidence after the request, including for missing-ballot responses. The final read determines which side of a concurrent erasure may return a receipt. The receipt must match the target, frozen weight, retained count, roots, aggregate fields and signature, and pass the existing digest/signature recipes and Merkle inclusion.
+
+## GET /motions/:motionId/receipt-units
+
+The caller must be active and either have motion visibility or hold a frozen roster authorization. A missing motion or a caller with neither kind of access receives the same `403 access_refused`. With finalized evidence, a caller who can see the motion but has no frozen authorization receives `200` with `{"unitIds":[]}`.
+
+The response lists only the caller's frozen unit UUIDs, once each in ascending UUID order. Former tenures retain access while their frozen authorization remains. Current tenure and administrator standing alone grant no entries. Discovery reads the same finalized evidence as the result route and reports pending or cancelled states in the same way. Unavailable evidence maps to `503 result_unavailable`.
+
+```json
+{
+  "unitIds": [
+    "22222222-2222-4222-8222-222222222222",
+    "33333333-3333-4333-8333-333333333333"
+  ]
+}
+```
+
+Discovery makes no VMS request and reveals neither ballot participation nor receipt availability. The receipt download still checks authority independently. See the [frontend agreement on #314](https://github.com/mike-k-git/agora/issues/314#issuecomment-6662119613).
 
 ## Failure mapping
 

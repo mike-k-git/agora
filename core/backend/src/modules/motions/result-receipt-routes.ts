@@ -6,7 +6,7 @@ import { createAuthenticate, setInvalidTokenChallenge } from "../auth/authentica
 import type { AuthService } from "../auth/service";
 import { InactiveUserError } from "../auth/user-lifecycle";
 import { receiptEnvelopeSchema } from "./receipt-evidence";
-import { resultSchema, type createResultReceiptService } from "./result-receipt-service";
+import { receiptUnitsSchema, resultSchema, type createResultReceiptService } from "./result-receipt-service";
 
 const id = z.uuid().transform((value) => value.toLowerCase());
 const detail = z.strictObject({ detail: z.string() });
@@ -67,6 +67,15 @@ export const motionResultReceiptRoutes: FastifyPluginAsyncZod<{
     schema: { ...common, operationId: "readCoreMotionResultCandidate",
       params: z.strictObject({ motionId: id }), response: { ...failures, 200: resultSchema, 503: operator("result_unavailable") } },
   }, async (request, reply) => respond(reply, () => reads.result({
+    ...request.params, userId: request.authentication!.userId,
+  }), "result_unavailable"));
+  app.get("/motions/:motionId/receipt-units", {
+    exposeHeadRoute: false,
+    preHandler: authenticate,
+    schema: { ...common, operationId: "discoverCoreMotionReceiptUnitsCandidate",
+      params: z.strictObject({ motionId: id }),
+      response: { ...failures, 200: receiptUnitsSchema, 503: operator("result_unavailable") } },
+  }, async (request, reply) => respond(reply, () => reads.receiptUnits({
     ...request.params, userId: request.authentication!.userId,
   }), "result_unavailable"));
   app.get("/motions/:motionId/receipt/:unitId", {
