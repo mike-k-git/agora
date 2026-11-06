@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.merkle import ballot_leaf, commitment
 from app.models import (
@@ -94,23 +95,26 @@ async def get_live_ballots(
 async def subject_ballots(
     subject_id: uuid.UUID, session: AsyncSession
 ) -> list[tuple[RosterEntry, BallotEvent | None]]:
-    entries = (
-        await session.scalars(
-            select(RosterEntry)
-            .where(RosterEntry.user_id == subject_id)
-            .order_by(RosterEntry.motion_id, RosterEntry.unit_id)
-        )
-    ).all()
-    if not entries:
-        return []
-    latest = await session.scalars(
+    motions = select(RosterEntry.motion_id).where(RosterEntry.user_id == subject_id)
+    latest = (
         select(BallotEvent)
-        .where(BallotEvent.motion_id.in_({e.motion_id for e in entries}))
+        .where(BallotEvent.motion_id.in_(motions))
         .ext(distinct_on(BallotEvent.motion_id, BallotEvent.unit_id))
         .order_by(BallotEvent.motion_id, BallotEvent.unit_id, *LATEST_FIRST)
+        .subquery()
     )
-    by_key = {(b.motion_id, b.unit_id): b for b in latest}
-    return [(e, by_key.get((e.motion_id, e.unit_id))) for e in entries]
+    ballot = aliased(BallotEvent, latest)
+    rows = await session.execute(
+        select(RosterEntry, ballot)
+        .outerjoin(
+            ballot,
+            (ballot.motion_id == RosterEntry.motion_id)
+            & (ballot.unit_id == RosterEntry.unit_id),
+        )
+        .where(RosterEntry.user_id == subject_id)
+        .order_by(RosterEntry.motion_id, RosterEntry.unit_id)
+    )
+    return [(e, b) for e, b in rows]
 
 
 def leaf_of(ballot: BallotEvent) -> bytes:

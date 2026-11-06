@@ -616,8 +616,8 @@ unit. A co-owner of the unit may have cast it. After a withdrawal, `choice` is `
 
 The list is empty when no roster row holds the subject. After an erasure, the roster rows do not
 hold the subject, so the list is empty. The ballot events of the unit stay. The engine reads the
-rows at request time, in two statements under READ COMMITTED. A cast between the two statements
-can show in the rows. The route does not take a lock.
+rows at request time, in one statement. All the rows therefore come from one snapshot. The route
+does not take a lock.
 
 **Errors:**
 

@@ -1,9 +1,12 @@
 import uuid
+from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import cast
 
+import pytest
 from fastapi import status
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deps import CHALLENGE_INVALID_TOKEN
 from app.main import app
@@ -11,6 +14,7 @@ from app.models import Motion, MotionStatus
 from app.schemas import CastChoice, RosterRow
 from tests.auth_helpers import bearer, erasure_token, service_token, user_token
 from tests.conftest import MakeMotion
+from tests.contract.loader import erasure_body
 from tests.payloads import (
     OpenAPISchema,
     SubjectBallotsResponseBody,
@@ -237,3 +241,48 @@ async def test_openapi_names_the_service_token():
         ][0]["ServiceToken"]
         == []
     )
+
+
+def after_first_call[**P, R](
+    fn: Callable[P, Awaitable[R]], hook: Callable[[], Awaitable[None]]
+) -> Callable[P, Awaitable[R]]:
+    armed = [True]
+
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        result = await fn(*args, **kwargs)
+        if armed[0]:
+            armed[0] = False
+            await hook()
+        return result
+
+    return wrapper
+
+
+async def test_an_erasure_between_the_reads_does_not_show(
+    client: AsyncClient,
+    make_motion: MakeMotion,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    motion = await make_motion(
+        roster=[
+            RosterRow(user_id=SUBJECT, unit_id=UNIT_A, weight=Decimal("1.0000")),
+            RosterRow(user_id=OTHER, unit_id=UNIT_A, weight=Decimal("1.0000")),
+        ],
+    )
+
+    async def erase_then_cast() -> None:
+        r = await client.put(
+            f"/internal/v1/account-erasures/{uuid.uuid4()}",
+            json=erasure_body(SUBJECT),
+            headers=bearer(erasure_token()),
+        )
+        assert r.status_code == status.HTTP_204_NO_CONTENT
+        await cast_ballot(client, motion, OTHER, UNIT_A, CastChoice.yes)
+
+    monkeypatch.setattr(
+        AsyncSession, "execute", after_first_call(AsyncSession.execute, erase_then_cast)
+    )
+    ballots = await get_ballots(client, SUBJECT)
+
+    assert len(ballots) == 1
+    assert ballots[0]["choice"] is None

@@ -168,7 +168,8 @@ A unit without a ballot has a row with a `null` `choice` and `cast_at`.
 
 An erasure nulls the subject on its roster rows, so the route then returns an empty list, as in
 `200-erased`. The erasure does not remove the ballot events of the unit. VMS reads the rows at
-request time, in two statements. A cast between the two statements can show in the rows.
+request time, in one statement. The rows of a response come from one snapshot. The route does not
+take a lock.
 
 ## Response comparison
 
