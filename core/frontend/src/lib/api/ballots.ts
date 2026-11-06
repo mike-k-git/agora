@@ -147,7 +147,7 @@ async function guarded(
   route: string,
   run: (viewer: ScopedViewer) => Promise<Response>,
 ): Promise<Response> {
-  if (!isSameOriginWrite(request.headers)) return refuse("forbidden", route);
+  if (!isSameOriginWrite(request)) return refuse("forbidden", route);
 
   const identity = await getSession();
   if (!identity) return refuse("signIn", route);

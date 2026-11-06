@@ -77,7 +77,7 @@ export async function proxy(request: NextRequest) {
   // A write to the BFF from another site is refused before anything else, whatever
   // session the browser attached to it. Reads pass on to their Route Handler.
   if (startsWithPath(pathname, API_PREFIX)) {
-    return isCrossSiteWrite(request.method, request.headers)
+    return isCrossSiteWrite(request)
       ? refuseCrossSiteWrite(request)
       : NextResponse.next();
   }
