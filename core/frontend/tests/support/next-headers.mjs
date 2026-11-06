@@ -17,6 +17,7 @@ export function cookies() {
   };
 }
 
+/** No request headers, unless a test sets `globalThis.testHeaders` to an object. */
 export function headers() {
-  return new Headers();
+  return new Headers(globalThis.testHeaders ?? {});
 }
