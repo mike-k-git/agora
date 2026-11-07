@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 
 import type { AuthIdentity } from "@/lib/api/types";
-import { getUpstreamCredential, issueSession, SESSION_COOKIE } from "@/lib/auth/session";
+import {
+  clearSessionCookie,
+  getUpstreamCredential,
+  issueSession,
+  SESSION_COOKIE,
+} from "@/lib/auth/session";
 
 const jar = new Map<string, string>();
 (globalThis as { testCookies?: Map<string, string> }).testCookies = jar;
@@ -76,5 +81,54 @@ describe("a request that arrives with the cookie a refresh just replaced", () =>
     await getUpstreamCredential();
 
     assert.equal(refreshes, 2, "Core decides, and on a real Core that is a replay");
+  });
+});
+
+describe("after sign-out, a late request with an old cookie", () => {
+  test("gets no credential from the grace path, and no new cookie", async () => {
+    const oldCookie = await signInExpired("spent-after-logout");
+    assert.equal((await getUpstreamCredential())?.accessToken, "next-access-1");
+
+    // Sign-out: Core revokes the family, then the cookie is cleared here.
+    await clearSessionCookie();
+    assert.equal(jar.has(SESSION_COOKIE), false);
+
+    // Core refuses a revoked family, as it would after logout.
+    globalThis.fetch = (async () => {
+      refreshes += 1;
+      return Response.json({ detail: "Refresh credential is invalid." }, { status: 401 });
+    }) as typeof fetch;
+
+    jar.set(SESSION_COOKIE, oldCookie);
+    assert.equal(await getUpstreamCredential(), null, "the cached successor is gone");
+    assert.equal(refreshes, 2, "Core was asked, and refused");
+    assert.equal(jar.get(SESSION_COOKIE), oldCookie, "no session was issued from the cache");
+  });
+
+  test("clears the whole chain, not only the last link", async () => {
+    const firstCookie = await signInExpired("chain-1");
+    await getUpstreamCredential();
+    // A second refresh within the minute: chain-1 -> next-refresh-1 -> next-refresh-2.
+    await issueSession(identity, {
+      accessToken: "next-access-1",
+      expiresAt: Date.now() - 1_000,
+      refreshToken: "next-refresh-1",
+      refreshExpiresAt: Date.now() + 86_400_000,
+    });
+    const secondCookie = jar.get(SESSION_COOKIE)!;
+    await getUpstreamCredential();
+    assert.equal(refreshes, 2);
+
+    await clearSessionCookie();
+    globalThis.fetch = (async () => {
+      refreshes += 1;
+      return Response.json({ detail: "Refresh credential is invalid." }, { status: 401 });
+    }) as typeof fetch;
+
+    for (const cookie of [firstCookie, secondCookie]) {
+      jar.set(SESSION_COOKIE, cookie);
+      assert.equal(await getUpstreamCredential(), null);
+    }
+    assert.equal(refreshes, 4, "both old cookies went to Core, and Core refused them");
   });
 });

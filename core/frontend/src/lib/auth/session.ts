@@ -205,6 +205,27 @@ function rememberSuccessor(spent: string, next: UpstreamCredential): void {
 }
 
 /**
+ * Drops every remembered successor in the family of `refreshToken`, in both
+ * directions along the chain. After a sign-out the grace path must not hand back a
+ * credential: Core has revoked the family, but an access token stays valid until it
+ * expires, so a cached successor would quietly undo the sign-out.
+ */
+function forgetSuccessors(refreshToken: string): void {
+  const family = new Set([refreshToken]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [spent, { next }] of recentSuccessors) {
+      if (family.has(spent) || family.has(next.refreshToken)) {
+        recentSuccessors.delete(spent);
+        family.add(spent).add(next.refreshToken);
+        grew = true;
+      }
+    }
+  }
+}
+
+/**
  * The backend credential for the current session, refreshed if it is due.
  *
  * Null means the session can no longer act upstream — the refresh family
@@ -358,6 +379,12 @@ export async function peekRefreshToken(): Promise<string | null> {
   return payload?.upstream?.refreshToken ?? null;
 }
 
+/**
+ * Ends the session here. Sign-out and account erasure both come through this, so
+ * it is also where the session's family leaves the successor grace path.
+ */
 export async function clearSessionCookie(): Promise<void> {
+  const refreshToken = (await readPayload())?.upstream?.refreshToken;
+  if (refreshToken) forgetSuccessors(refreshToken);
   (await cookies()).delete(SESSION_COOKIE);
 }
