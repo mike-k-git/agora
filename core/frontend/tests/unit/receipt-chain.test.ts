@@ -9,6 +9,7 @@ import type { Verdict } from "@/lib/receipt/verify";
 import { utf8ToBytes, concatBytes, hexToBytes, bytesToHex } from "@noble/hashes/utils.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
+import { receiptText } from "@/lib/receipt/buttons";
 
 describe("findDeployment", () => {
   test("anvil row", () => {
@@ -552,4 +553,11 @@ describe("checkReceipt, the link", () => {
       { kind: "not_counted", failed: "chain" },
     );
   });
+});
+
+test("the download and the file give one verdict", async () => {
+  const expected = await checkReceipt(FIXTURE, fakeFetch(answers()));
+  assert.equal(expected.kind, "counted");
+  const actual = await checkReceipt(receiptText(JSON.parse(FIXTURE)), fakeFetch(answers()));
+  assert.deepEqual(actual, expected);
 });

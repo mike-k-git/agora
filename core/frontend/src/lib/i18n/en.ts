@@ -179,6 +179,39 @@ export const en = {
     },
   },
 
+  results: {
+    failure: {
+      invalid: "This request is not valid. Reload the page and try again.",
+      signIn: "Your session has expired. Sign in again.",
+      accessRefused: "This account cannot see the result of this motion.",
+      resultPending: "The result is not sealed yet. Try again later.",
+      noResult: "This motion was cancelled, so it has no result.",
+      noReceipt: "This unit has no ballot in the sealed result, so it has no receipt.",
+      notBuilt: "Results are not available for this motion yet.",
+      resultUnavailable: "The result is temporarily unavailable. Try again later.",
+      receiptUnavailable: "The receipt is temporarily unavailable. Try again later.",
+    },
+    outcome: {
+      passed: "Passed",
+      failed: "Rejected",
+      no_quorum: "No quorum",
+    },
+    rows: {
+      tallyYes: "Yes (weight)",
+      tallyNo: "No (weight)",
+      passingThreshold: "Passing threshold",
+      quorumThreshold: "Quorum threshold (units)",
+      eligibleWeight: "Eligible weight",
+      eligibleUnitCount: "Eligible units",
+      ballotUnitCount: "Live ballots",
+    },
+    receipt: {
+      title: "Your receipts",
+      download: "Download receipt",
+      verify: "Verify vote",
+    },
+  },
+
   receiptCheck: {
     title: "Check a vote receipt",
     intro: "Your receipt file shows how your unit voted. This page checks that your ballot is in the final count and that the result is on the public blockchain. The file stays on this device.",
