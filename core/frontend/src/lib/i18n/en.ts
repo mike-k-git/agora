@@ -191,6 +191,20 @@ export const en = {
       resultUnavailable: "The result is temporarily unavailable. Try again later.",
       receiptUnavailable: "The receipt is temporarily unavailable. Try again later.",
     },
+    outcome: {
+      passed: "Passed",
+      failed: "Rejected",
+      no_quorum: "No quorum",
+    },
+    rows: {
+      tallyYes: "Yes (weight)",
+      tallyNo: "No (weight)",
+      passingThreshold: "Passing threshold",
+      quorumThreshold: "Quorum threshold (units)",
+      eligibleWeight: "Eligible weight",
+      eligibleUnitCount: "Eligible units",
+      ballotUnitCount: "Live ballots",
+    },
   },
 
   receiptCheck: {

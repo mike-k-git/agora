@@ -10,6 +10,7 @@ import type {
   MotionScope,
   MotionView,
 } from "@/lib/schemas/motion-draft";
+import type { CoreResult } from "@/lib/schemas/motion-result";
 import type {
   EstateSummary,
   AccountSettings,
@@ -29,6 +30,7 @@ import type {
   SearchResult,
   UnitDetail,
   UnitSummary,
+  MotionStatus,
 } from "@/lib/api/types";
 
 /** How the browser hands the BFF a list cursor. See `getMotionPage`. */
@@ -133,6 +135,7 @@ export const queryKeys = {
   motions: (orgId: string, scope: MotionScope) => ["motions", orgId, scope] as const,
   motion: (motionId: string) => ["motions", "detail", motionId] as const,
   motionShowroom: (motionId: string) => ["motions", "showroom", motionId] as const,
+  motionResult: (motionId: string, status: MotionStatus) => ["motions", "result", motionId, status] as const,
   bylaws: (includeRepealed: boolean) => ["bylaws", { includeRepealed }] as const,
   clause: (clauseId: string) => ["bylaws", "detail", clauseId] as const,
   clauseOptions: (orgId: string) => ["bylaws", "options", orgId] as const,
@@ -179,6 +182,8 @@ export const api = {
   getMotion: (motionId: string) => request<MotionView>(`/api/motions/${motionId}`),
   getMotionShowroom: (motionId: string) =>
     request<MotionDetail>(`/api/motions/${motionId}/showroom`),
+  getMotionResult: (motionId: string) =>
+    request<CoreResult>(`/api/motions/${encodeURIComponent(motionId)}/result`),
   createMotionDraft: (body: CoreMotionCreateBody) => post<MotionView>("/api/motions", body),
   saveMotionDraft: (motionId: string, body: CoreMotionPatchBody) =>
     request<MotionView>(`/api/motions/${motionId}`, {

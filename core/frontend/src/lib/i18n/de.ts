@@ -175,6 +175,20 @@ export const de: Dictionary = {
       resultUnavailable: "Das Ergebnis ist vorübergehend nicht verfügbar. Versuchen Sie es später erneut.",
       receiptUnavailable: "Der Beleg ist vorübergehend nicht verfügbar. Versuchen Sie es später erneut.",
     },
+    outcome: {
+      passed: "Angenommen",
+      failed: "Abgelehnt",
+      no_quorum: "Kein Quorum",
+    },
+    rows: {
+      tallyYes: "Ja (Gewicht)",
+      tallyNo: "Nein (Gewicht)",
+      passingThreshold: "Annahmeschwelle",
+      quorumThreshold: "Quorum (Einheiten)",
+      eligibleWeight: "Stimmberechtigtes Gewicht",
+      eligibleUnitCount: "Stimmberechtigte Einheiten",
+      ballotUnitCount: "Gültige Stimmzettel",
+    },
   },
 
   receiptCheck: {

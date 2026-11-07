@@ -175,6 +175,20 @@ export const ru: Dictionary = {
       resultUnavailable: "Результат временно недоступен. Попробуйте позже.",
       receiptUnavailable: "Квитанция временно недоступна. Попробуйте позже.",
     },
+    outcome: {
+      passed: "Принято",
+      failed: "Отклонено",
+      no_quorum: "Нет кворума",
+    },
+    rows: {
+      tallyYes: "За (вес)",
+      tallyNo: "Против (вес)",
+      passingThreshold: "Порог принятия",
+      quorumThreshold: "Порог кворума (помещения)",
+      eligibleWeight: "Вес участников",
+      eligibleUnitCount: "Помещения с правом голоса",
+      ballotUnitCount: "Действующие бюллетени",
+    },
   },
 
   receiptCheck: {

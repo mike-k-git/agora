@@ -78,3 +78,5 @@ export const RESULT_FAILURE_STATUS: Record<ResultFailure, number> = {
   signIn: 401,
   invalid: 400,
 };
+
+export type CoreResult = z.infer<typeof coreResultSchema>;
