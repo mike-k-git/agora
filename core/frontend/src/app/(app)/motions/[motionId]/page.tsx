@@ -86,7 +86,7 @@ function MotionShowroom({ motion }: { motion: MotionView }) {
     // An open motion has its ballot on the page, and that says for itself what works.
     if (motion.status === "DRAFT" || motion.status === "OPEN") return null;
     if (!demoData && ASKS_FOR_RESULT[motion.status])
-      return <SealedResult motionId={motion.id} status={motion.status} />;
+      return <SealedResult motionId={motion.id} orgId={motion.orgId} status={motion.status} />;
     return (
       <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
         {t.motions.detail.votingNotAvailable}

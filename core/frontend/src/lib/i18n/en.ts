@@ -205,6 +205,11 @@ export const en = {
       eligibleUnitCount: "Eligible units",
       ballotUnitCount: "Live ballots",
     },
+    receipt: {
+      title: "Your receipts",
+      download: "Download receipt",
+      verify: "Verify vote",
+    },
   },
 
   receiptCheck: {

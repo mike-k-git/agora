@@ -189,6 +189,11 @@ export const ru: Dictionary = {
       eligibleUnitCount: "Помещения с правом голоса",
       ballotUnitCount: "Действующие бюллетени",
     },
+    receipt: {
+      title: "Ваши квитанции",
+      download: "Скачать квитанцию",
+      verify: "Проверить голос",
+    },
   },
 
   receiptCheck: {

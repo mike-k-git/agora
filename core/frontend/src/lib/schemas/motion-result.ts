@@ -80,3 +80,5 @@ export const RESULT_FAILURE_STATUS: Record<ResultFailure, number> = {
 };
 
 export type CoreResult = z.infer<typeof coreResultSchema>;
+
+export type ReceiptUnits = z.infer<typeof receiptUnitsSchema>;

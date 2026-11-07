@@ -189,6 +189,11 @@ export const de: Dictionary = {
       eligibleUnitCount: "Stimmberechtigte Einheiten",
       ballotUnitCount: "Gültige Stimmzettel",
     },
+    receipt: {
+      title: "Ihre Belege",
+      download: "Beleg herunterladen",
+      verify: "Stimme prüfen",
+    },
   },
 
   receiptCheck: {

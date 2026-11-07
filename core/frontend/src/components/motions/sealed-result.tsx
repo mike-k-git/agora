@@ -8,8 +8,17 @@ import { ErrorState, LoadingState } from "@/components/states";
 import { resultRows, resultState } from "@/lib/motion-result-view";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { ReceiptPanel } from "@/components/motions/receipt-panel";
 
-export function SealedResult({ motionId, status }: { motionId: string; status: MotionStatus }) {
+export function SealedResult({
+  motionId,
+  orgId,
+  status,
+}: {
+  motionId: string;
+  orgId: string;
+  status: MotionStatus;
+}) {
   const t = useT();
   const { data, error, isPending } = useQuery({
     queryKey: queryKeys.motionResult(motionId, status),
@@ -43,6 +52,7 @@ export function SealedResult({ motionId, status }: { motionId: string; status: M
           </div>
         ))}
       </dl>
+      <ReceiptPanel motionId={motionId} orgId={orgId} />
     </Card>
   );
 }

@@ -10,7 +10,7 @@ import type {
   MotionScope,
   MotionView,
 } from "@/lib/schemas/motion-draft";
-import type { CoreResult } from "@/lib/schemas/motion-result";
+import type { CoreResult, ReceiptUnits } from "@/lib/schemas/motion-result";
 import type {
   EstateSummary,
   AccountSettings,
@@ -136,6 +136,7 @@ export const queryKeys = {
   motion: (motionId: string) => ["motions", "detail", motionId] as const,
   motionShowroom: (motionId: string) => ["motions", "showroom", motionId] as const,
   motionResult: (motionId: string, status: MotionStatus) => ["motions", "result", motionId, status] as const,
+  receiptUnits: (motionId: string) => ["motions", "receipt-units", motionId] as const,
   bylaws: (includeRepealed: boolean) => ["bylaws", { includeRepealed }] as const,
   clause: (clauseId: string) => ["bylaws", "detail", clauseId] as const,
   clauseOptions: (orgId: string) => ["bylaws", "options", orgId] as const,
@@ -184,6 +185,10 @@ export const api = {
     request<MotionDetail>(`/api/motions/${motionId}/showroom`),
   getMotionResult: (motionId: string) =>
     request<CoreResult>(`/api/motions/${encodeURIComponent(motionId)}/result`),
+  getReceiptUnits: (motionId: string) =>
+    request<ReceiptUnits>(`/api/motions/${encodeURIComponent(motionId)}/receipt-units`),
+  getReceipt: (motionId: string, unitId: string) =>
+    request<unknown>(`/api/motions/${encodeURIComponent(motionId)}/receipt/${encodeURIComponent(unitId)}`),
   createMotionDraft: (body: CoreMotionCreateBody) => post<MotionView>("/api/motions", body),
   saveMotionDraft: (motionId: string, body: CoreMotionPatchBody) =>
     request<MotionView>(`/api/motions/${motionId}`, {
