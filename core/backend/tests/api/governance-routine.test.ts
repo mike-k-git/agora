@@ -18,11 +18,13 @@ function fixture(overrides: Partial<Options> = {}) {
   return { calls, logs, services, logger, routine: createGovernanceRoutine({ services, logger, enabled: true, stopTimeoutMs: 10, ...overrides }) };
 }
 
-test("governance routine is disabled by default and manual", async () => {
+test("governance routine is disabled by default even when scheduling is requested", async () => {
   const f = fixture({ enabled: undefined });
+  f.routine.start(10);
   const result = await f.routine.runOnce(); assert.deepEqual(f.calls, []);
   for (const phase of phases) assert.equal(result[phase].kind, "not-run");
-  assert.equal("start" in f.routine, false); assert.equal("finalize" in result, false);
+  assert.equal("finalize" in result, false);
+  await f.routine.drain();
 });
 
 test("governance routine executes sequential bounded phases and retains their distinct summaries", async () => {
@@ -122,4 +124,102 @@ test("governance stop publishes one drain promise before a child can synchronous
  f.services.deliverOpen.stop=async()=>{f.calls.push("stop:deliverOpen");nested=f.routine.stop();};
  const first=f.routine.stop();assert.equal(first,nested);assert.equal(await first,"drained");
  assert.deepEqual(f.calls,phases.map(name=>`stop:${name}`));
+});
+
+test("governance scheduling skips busy ticks and stop cancels future passes", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const f = fixture(), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let admissions = 0;
+  const original = f.services.prepareOpen.runOnce;
+  f.services.prepareOpen.runOnce = async () => {
+    admissions++;
+    entered.resolve();
+    await release.promise;
+    return original();
+  };
+  f.routine.start(100);
+  f.routine.start(100);
+  await entered.promise;
+  t.mock.timers.tick(500);
+  assert.equal(admissions, 1);
+  release.resolve();
+  await f.routine.runOnce();
+  assert.equal(admissions, 1, "busy ticks must not queue another pass");
+  t.mock.timers.tick(100);
+  await f.routine.runOnce();
+  assert.equal(admissions, 2);
+  await f.routine.drain();
+  t.mock.timers.tick(1000);
+  f.routine.start(100);
+  await f.routine.runOnce();
+  assert.equal(admissions, 2);
+});
+
+test("governance scheduling validates cadence before admitting work", async () => {
+  const f = fixture();
+  for (const cadence of [0, -1, 1.5, NaN, Infinity, 86_400_001]) {
+    assert.throws(() => f.routine.start(cadence), /Invalid governance cadence/);
+  }
+  assert.deepEqual(f.calls, []);
+  await f.routine.drain();
+});
+
+test("governance drain retains late admitted work after stop reaches its wait bound", async () => {
+  const f = fixture(), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let committed = false, poolClosed = false;
+  const original = f.services.finalizeResults.runOnce;
+  f.services.finalizeResults.runOnce = async () => {
+    entered.resolve();
+    await release.promise;
+    assert.equal(poolClosed, false, "the pool must survive the bounded stop timeout");
+    committed = true;
+    return original();
+  };
+  const pass = f.routine.runOnce();
+  await entered.promise;
+  assert.equal(await f.routine.stop(), "timed-out");
+  const draining = f.routine.drain();
+  assert.equal(f.routine.drain(), draining);
+  const shutdown = draining.then(() => { poolClosed = true; });
+  await Promise.resolve();
+  assert.equal(poolClosed, false);
+  assert.equal(committed, false);
+  release.resolve();
+  assert.equal((await pass).finalizeResults.kind, "completed");
+  await shutdown;
+  assert.equal(committed, true);
+  assert.equal(poolClosed, true);
+  assert.equal(await f.routine.stop(), "timed-out", "historical wait outcome is not rewritten");
+});
+
+test("governance drain waits for child stop completion even without a parent pass", async () => {
+  const f = fixture(), release = Promise.withResolvers<void>();
+  f.services.prepareOpen.stop = () => release.promise;
+  let settled = false;
+  const draining = f.routine.drain().then(() => { settled = true; });
+  assert.equal(await f.routine.stop(), "timed-out");
+  assert.equal(settled, false);
+  release.resolve();
+  await draining;
+  assert.equal(settled, true);
+});
+
+test("governance drain supports synchronous child reentry and detached lifecycle callbacks", async () => {
+  const f = fixture();
+  let nested: ReturnType<typeof f.routine.drain> | undefined;
+  f.services.prepareOpen.stop = async () => { nested = f.routine.drain(); };
+  const { drain } = f.routine;
+  const first = drain();
+  assert.equal(first, nested);
+  await first;
+  assert.equal(await f.routine.stop(), "drained");
+});
+
+
+test("governance drain retains incomplete shutdown after a child stop rejects", async () => {
+  const f = fixture();
+  f.services.prepareOpen.stop = async () => { throw new Error("private stop failure"); };
+  assert.equal(await f.routine.drain(), "incomplete");
+  assert.equal(await f.routine.stop(), "incomplete");
+  assert.deepEqual(f.calls, phases.slice(1).map((name) => `stop:${name}`));
 });

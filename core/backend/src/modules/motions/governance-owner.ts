@@ -95,7 +95,11 @@ export function createInactiveGovernanceOwner(prisma: PrismaClient, input: unkno
     const routine = createGovernanceRoutine({ services, logger: ownedLogger, enabled: false, stopTimeoutMs });
     // Caller cannot replace a method or obtain a child timer/transport/credential.
     // The borrowed Prisma pool is never disconnected, including on stop.
-    return Object.freeze({ runOnce: () => routine.runOnce(), stop: () => routine.stop() });
+    return Object.freeze({
+      runOnce: () => routine.runOnce(),
+      stop: () => routine.stop(),
+      drain: () => routine.drain(),
+    });
   } catch {
     // Zod/key/URL/driver errors can embed trusted inputs. Never propagate them.
     throw new Error("Invalid inactive governance configuration");
