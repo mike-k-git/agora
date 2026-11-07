@@ -292,10 +292,13 @@ probe_method() {
   if [ -n "$body" ]; then
     curl -X "$method" --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
       -H "Content-Type: application/json" \
+      -H "Origin: $base_url" \
       -d "$body" "$base_url$path" || true
   else
     curl -X "$method" --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
-      -H "Content-Type: application/json" "$base_url$path" || true
+      -H "Content-Type: application/json" \
+      -H "Origin: $base_url" \
+      "$base_url$path" || true
   fi
 }
 
