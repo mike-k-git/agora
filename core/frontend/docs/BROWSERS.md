@@ -9,7 +9,7 @@ browsers we support, for the minor module "Support for additional browsers".
 |---|---|---|
 | Chrome | Chromium 158 | Playwright, headless |
 | Firefox | Firefox 159 | Playwright, headless |
-| Safari | — | Pending: macOS, by hand, with the checklist below |
+| Safari | WebKit 27.2 | Playwright, headless, the engine of Safari 26 |
 
 The stack sets the floor. Tailwind CSS v4 needs Chrome 111, Firefox 128 and
 Safari 16.4 or newer. Older versions are not supported.
@@ -33,6 +33,18 @@ Against Chromium, on the dev stack through nginx and in demo mode, on 2026-11-06
 
 Nothing needed a fix.
 
+## What was checked in Safari
+
+Against Chromium, in demo mode, on 2026-11-07, with the same checklist: the
+public pages, both registration forms in English and German, sign-in by
+keyboard, the resident and administrator panels, units and the invite dialog,
+a motion draft with dates, its publication dialog, the settings form and the
+account deletion dialog, the Russian field errors, `/verify` with a pasted
+receipt, an uploaded file and a file that is not a receipt, and the pages at
+768 and 360 px with the navigation menu.
+
+Both engines give the same answer at every step. Nothing needed a fix.
+
 ## Known differences
 
 These follow the browser and are not bugs:
@@ -42,6 +54,11 @@ These follow the browser and are not bugs:
 - The arrow of a native select differs slightly.
 - Text is smoothed differently, so a line can be a few pixels longer or
   shorter. Long titles that are cut with an ellipsis are cut in every browser.
+- Dates are written by the browser's own formatter: Safari writes
+  "5 Jan 2027 at 10:00" where Chrome writes "5 Jan 2027, 10:00".
+- When `/verify` cannot reach the blockchain node, Safari also logs the failed
+  request in the console as an access control error. The page gives the same
+  answer: "Unable to verify".
 
 ## Checklist for a browser
 
