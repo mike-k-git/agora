@@ -206,9 +206,11 @@ test("governance drain waits for child stop completion even without a parent pas
   f.services.prepareOpen.stop = () => release.promise;
   let settled = false;
   const draining = f.routine.drain().then(() => { settled = true; });
-  assert.equal(await f.routine.stop(), "timed-out");
-  assert.equal(settled, false);
-  release.resolve();
+  try {
+    assert.equal(await f.routine.stop(), "timed-out");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(settled, false);
+  } finally { release.resolve(); }
   await draining;
   assert.equal(settled, true);
 });
