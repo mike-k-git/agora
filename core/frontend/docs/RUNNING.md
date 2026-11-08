@@ -128,6 +128,8 @@ and the page shows "Counted".
 To refresh the unit test fixture, write the last `jq` to
 `tests/unit/fixtures/receipt-3-units.json` instead. The new file has a new
 digest, so also change `COMMITTED` in `tests/unit/receipt-chain.test.ts`.
+Copy the refreshed JSON unchanged to `../backend/tests/fixtures/receipt-3-units.json`
+as well; Core's API and database test containers use that copy without the frontend tree.
 
 ---
 
