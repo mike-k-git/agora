@@ -26,6 +26,8 @@ The current motion metadata visibility rule applies. The response comes from the
 }
 ```
 
+Portable consumer JSON examples live in [`tests/fixtures/motion-result/`](../tests/fixtures/motion-result/): `passed.json`, `failed.json`, `no-quorum.json` and `receipt-units.json`. Core parses them with the route response schemas in `result-contract-fixtures.test.ts`. Frontend consumers can read these files without extracting Markdown.
+
 The other pairs are `failed/CLOSED_NO` and `no_quorum/CANCELLED_NO_QUORUM`. Weights and thresholds are exact four-decimal strings. Counts are safe integers. Ballot count is retained live ballot leaves, an unsigned observation. Public hash and explorer link require separate canonical transaction binding.
 
 ## GET /motions/:motionId/receipt/:unitId
