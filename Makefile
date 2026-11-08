@@ -775,6 +775,7 @@ test-ci:
 	@$(MAKE) --no-print-directory test-core
 	@$(MAKE) --no-print-directory test-contracts
 	@$(MAKE) --no-print-directory abi-check
+	@$(MAKE) --no-print-directory receipt-fixture-check
 	@$(MAKE) --no-print-directory test-vms
 	@$(MAKE) --no-print-directory test-logs
 	@$(MAKE) --no-print-directory test-init
@@ -784,7 +785,7 @@ test-ci:
 	@$(MAKE) --no-print-directory test-vault
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault test-elk-access
+test: test-smoke test-core test-contracts abi-check receipt-fixture-check test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault test-elk-access
 
 ############## TEST TARGETS ##############
 
@@ -911,6 +912,11 @@ abi-check:
 	&& echo "\033[32mPASS\033[0m" \
   || (echo "\033[31mFAIL\033[0m"; exit 1)
 
+receipt-fixture-check:
+	@echo "Checking Core/frontend receipt fixture consistency"
+	@cmp core/frontend/tests/unit/fixtures/receipt-3-units.json core/backend/tests/fixtures/receipt-3-units.json \
+		|| { echo "Receipt fixtures differ or are missing. Refresh both copies together; see core/frontend/docs/RUNNING.md." >&2; exit 1; }
+
 test-contracts:
 	@echo "\033[33m\n-- RUNNING CONTRACT TESTS --\033[0m"
 	@$(DC_DEV) --profile test run --build --rm -T anvil-test -vv
@@ -938,5 +944,5 @@ hooks:
 				status health help \
 				test test-ci test-core test-core-db test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod schemas-vms constraints-vms \
-				abi abi-check test-contracts \
+				abi abi-check receipt-fixture-check test-contracts \
 				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset superuser
