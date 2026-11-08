@@ -128,6 +128,8 @@ test("governance stop publishes one drain promise before a child can synchronous
 
 test("governance scheduling skips busy ticks and stop cancels future passes", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
+  const scheduled = t.mock.method(globalThis, "setInterval");
+  const cleared = t.mock.method(globalThis, "clearInterval");
   const f = fixture(), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   let admissions = 0;
   const original = f.services.prepareOpen.runOnce;
@@ -139,6 +141,8 @@ test("governance scheduling skips busy ticks and stop cancels future passes", as
   };
   f.routine.start(100);
   f.routine.start(100);
+  assert.equal(scheduled.mock.callCount(), 1);
+  const timer = scheduled.mock.calls[0].result;
   await entered.promise;
   t.mock.timers.tick(500);
   assert.equal(admissions, 1);
@@ -149,8 +153,13 @@ test("governance scheduling skips busy ticks and stop cancels future passes", as
   await f.routine.runOnce();
   assert.equal(admissions, 2);
   await f.routine.drain();
+  assert.equal(cleared.mock.callCount(), 1);
+  assert.equal(cleared.mock.calls[0].arguments[0], timer);
   t.mock.timers.tick(1000);
   f.routine.start(100);
+  assert.equal(scheduled.mock.callCount(), 1, "stopped routines must not allocate another timer");
+  await f.routine.drain();
+  assert.equal(cleared.mock.callCount(), 1);
   await f.routine.runOnce();
   assert.equal(admissions, 2);
 });
@@ -181,7 +190,7 @@ test("governance drain retains late admitted work after stop reaches its wait bo
   const draining = f.routine.drain();
   assert.equal(f.routine.drain(), draining);
   const shutdown = draining.then(() => { poolClosed = true; });
-  await Promise.resolve();
+  await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(poolClosed, false);
   assert.equal(committed, false);
   release.resolve();

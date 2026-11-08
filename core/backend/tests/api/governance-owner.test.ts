@@ -35,7 +35,7 @@ test("governance owner builds actual private components but cannot start or use 
   input.capacity.openBatch = 0;
   for (const phase of Object.values(await owner.runOnce())) assert.equal(phase.kind, "not-run");
   assert.equal(await owner.stop(), "drained");
-  await owner.drain();
+  assert.equal(await owner.drain(), "settled");
   for (const phase of Object.values(await owner.runOnce())) assert.equal(phase.kind, "not-run");
   assert.equal(await owner.stop(), "drained");
 });

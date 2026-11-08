@@ -185,9 +185,12 @@ test("governance drain retains the pool for a real OPEN preparation committed af
     const draining = routine.drain().then(() => { poolReleaseAllowed = true; });
     try {
       assert.equal(await routine.stop(), "timed-out");
-      assert.equal(poolReleaseAllowed, false);
       assert.equal(await f.database.prisma.motionCommand.count({ where: { motionId: f.motionId } }), 0);
-    } finally { release.resolve(); }
+      assert.equal(poolReleaseAllowed, false);
+    } finally {
+      release.resolve();
+      await pass; // Failed assertions must still finish admitted work before fixture teardown.
+    }
     const result = await pass;
     assert.equal(result.prepareOpen.kind, "completed");
     if (result.prepareOpen.kind === "completed") assert.equal(result.prepareOpen.summary.created, 1);

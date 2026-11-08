@@ -79,8 +79,9 @@ stored/replay/pending/unavailable/rejected/operator/stopped/failed counts.
 The parent publishes its single drain promise before synchronously signalling
 ALL children, catching individual stop exceptions. This closes the old deferred
 microtask signalling window and makes synchronous re-entry safe. Future phases
-cannot start. Parent and child drain waits are bounded; rejected child stops,
-timeouts and successful drains remain distinct outcomes.
+cannot start. Parent and child `stop()` waits are bounded; rejected child stops,
+timeouts and successful stops remain distinct outcomes. The separate `drain()`
+promise has no additional wait bound and tracks actual owned completion.
 
 The result service aborts a private cooperative signal. The actual result flow
 checks it before capture and between capture, HTTP, chain proof and commit. A
@@ -137,3 +138,21 @@ completion, stalled child stop, reentry and incomplete shutdown.
 The full DB suite, live VMS/chain/browser journey, process termination/restart,
 startup failure and deployed timing/grace profile were not exercised. No runtime
 entrypoint, route registration, environment, provider contract or schema changed.
+
+
+### Review test hardening — 8 November 2026
+
+The follow-up review exposed observation-order gaps in two drain regressions.
+The API assertion now waits through an event-loop turn, and the DB assertion
+runs after the database count. The DB failure path also releases and awaits its
+admitted pass before fixture teardown. Timer spies assert one allocation across
+two starts, one cancellation on drain and no allocation after stop. The inactive
+owner test checks the exact `settled` result. Shutdown wording distinguishes the
+bounded stop wait from actual drain completion.
+
+All 27 focused API checks, five focused DB checks and test typechecking pass.
+The final DB test was rerun after the teardown correction. Six disposable
+negative controls fail the intended assertions: premature API drain, premature
+DB drain, removed interval cancellation, removed stopped guard, removed existing
+timer guard, and a facade wired to stop instead of drain. Production source was
+restored after each control; this follow-up changes tests and documentation only.
