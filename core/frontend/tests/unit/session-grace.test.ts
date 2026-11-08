@@ -132,3 +132,65 @@ describe("after sign-out, a late request with an old cookie", () => {
     assert.equal(refreshes, 4, "both old cookies went to Core, and Core refused them");
   });
 });
+
+/**
+ * Holds Core's answer to the next refresh until `release`. `asked` settles once the
+ * request has reached Core, which is the moment the refresh is in flight.
+ */
+function holdRefreshAnswer() {
+  let release!: () => void;
+  let reached!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const asked = new Promise<void>((resolve) => (reached = resolve));
+  const answering = globalThis.fetch;
+  globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
+    reached();
+    await held;
+    return answering(...args);
+  }) as typeof fetch;
+  return { asked, release, answering };
+}
+
+describe("a refresh still waiting for Core when the session signs out", () => {
+  test("does not bring the session back when Core's answer arrives", async () => {
+    const oldCookie = await signInExpired("deferred-1");
+
+    // Core commits the refresh, and its answer is held up on the way back.
+    const core = holdRefreshAnswer();
+    const refreshing = getUpstreamCredential();
+    await core.asked;
+
+    // Sign-out reads the same cookie: the refresh has not written its successor yet.
+    await clearSessionCookie();
+    assert.equal(jar.has(SESSION_COOKIE), false);
+
+    core.release();
+    assert.equal(await refreshing, null, "the late successor is not handed out");
+    assert.equal(refreshes, 1);
+    assert.equal(jar.has(SESSION_COOKIE), false, "no cookie was issued after sign-out");
+
+    // Nor was it remembered: the old cookie, sent again, goes to Core and is refused.
+    globalThis.fetch = (async () => {
+      refreshes += 1;
+      return Response.json({ detail: "Refresh credential is invalid." }, { status: 401 });
+    }) as typeof fetch;
+    jar.set(SESSION_COOKIE, oldCookie);
+    assert.equal(await getUpstreamCredential(), null);
+    assert.equal(refreshes, 2);
+  });
+
+  test("leaves the next refresh of a live session alone", async () => {
+    await signInExpired("deferred-2");
+    const core = holdRefreshAnswer();
+    const refreshing = getUpstreamCredential();
+    await core.asked;
+    await clearSessionCookie();
+    core.release();
+    await refreshing;
+
+    globalThis.fetch = core.answering;
+    await signInExpired("deferred-3");
+    assert.equal((await getUpstreamCredential())?.accessToken, "next-access-2");
+    assert.ok(jar.has(SESSION_COOKIE));
+  });
+});

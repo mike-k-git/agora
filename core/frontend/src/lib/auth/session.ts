@@ -206,11 +206,12 @@ function rememberSuccessor(spent: string, next: UpstreamCredential): void {
 
 /**
  * Drops every remembered successor in the family of `refreshToken`, in both
- * directions along the chain. After a sign-out the grace path must not hand back a
- * credential: Core has revoked the family, but an access token stays valid until it
- * expires, so a cached successor would quietly undo the sign-out.
+ * directions along the chain, and returns the family's refresh credentials. After a
+ * sign-out the grace path must not hand back a credential: Core has revoked the
+ * family, but an access token stays valid until it expires, so a cached successor
+ * would quietly undo the sign-out.
  */
-function forgetSuccessors(refreshToken: string): void {
+function forgetSuccessors(refreshToken: string): Set<string> {
   const family = new Set([refreshToken]);
   let grew = true;
   while (grew) {
@@ -223,7 +224,18 @@ function forgetSuccessors(refreshToken: string): void {
       }
     }
   }
+  return family;
 }
+
+/**
+ * Refreshes that were still waiting for Core when their session signed out.
+ *
+ * Core may have committed such a refresh before the sign-out revoked the family, with
+ * the answer still on its way. When it arrives, its successor is neither remembered
+ * nor written to a cookie: that would sign the viewer back in. An entry lives only as
+ * long as its refresh, so the set holds nothing once Core has answered.
+ */
+const signedOutInFlight = new Set<string>();
 
 /**
  * The backend credential for the current session, refreshed if it is due.
@@ -306,6 +318,9 @@ async function refreshUpstreamCredential(
       refreshExpiresAt: Date.parse(bundle.refreshExpiresAt),
     };
 
+    // Signed out while Core was answering: the successor belongs to a revoked family.
+    if (signedOutInFlight.has(credential.refreshToken)) return null;
+
     rememberSuccessor(credential.refreshToken, next);
     await issueSession(identity, next);
     return next;
@@ -316,6 +331,7 @@ async function refreshUpstreamCredential(
     return await attempt;
   } finally {
     refreshesInFlight.delete(credential.refreshToken);
+    signedOutInFlight.delete(credential.refreshToken);
   }
 }
 
@@ -381,10 +397,15 @@ export async function peekRefreshToken(): Promise<string | null> {
 
 /**
  * Ends the session here. Sign-out and account erasure both come through this, so
- * it is also where the session's family leaves the successor grace path.
+ * it is also where the session's family leaves the successor grace path, and where
+ * a refresh of that family still waiting for Core is told not to sign anyone back in.
  */
 export async function clearSessionCookie(): Promise<void> {
   const refreshToken = (await readPayload())?.upstream?.refreshToken;
-  if (refreshToken) forgetSuccessors(refreshToken);
+  if (refreshToken) {
+    for (const token of forgetSuccessors(refreshToken)) {
+      if (refreshesInFlight.has(token)) signedOutInFlight.add(token);
+    }
+  }
   (await cookies()).delete(SESSION_COOKIE);
 }
