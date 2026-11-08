@@ -284,7 +284,7 @@ leaks() {
   [ "$code" = 403 ] || fail "get G5${run_id}" "$code" "body"
 
   code=$(probe "/?probe=C${run_id}" "text/plain;charset=UTF-8" "$array_body" "abc123")
-  [ "$code" = 404 ] || fail "probe C" "$code" "body"
+  [ "$code" = 400 ] && [ "$(<"${tmp_body}")" = "Invalid Server Action request." ] || fail "probe C" "$code" "body"
 }
 
 probe_method() {
