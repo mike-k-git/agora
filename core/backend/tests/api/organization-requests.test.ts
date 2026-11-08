@@ -265,7 +265,7 @@ test("organization-request endpoints require a bearer token", async () => {
   });
 });
 
-test("an authenticated user can request an organization", async () => {
+test("2.1-A: an authenticated user can request an organization", async () => {
   await withTestApp(async ({ app, requesterId }) => {
     const response = await app.inject({
       method: "POST",

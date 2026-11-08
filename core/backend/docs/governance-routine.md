@@ -20,6 +20,29 @@ one strict trusted configuration; parent and children are all disabled and expos
 no activation switch. Actual deployment/profile and future active lifecycle
 acceptance remain open. Earlier validation totals below are historical.
 
+## Candidate lifecycle follow-up — 8 November 2026
+
+The routine now has an explicit `start(intervalMs)` with no selected deployment
+cadence. It starts one immediate pass, skips ticks while a pass is running, and
+never queues missed ticks. Repeated starts are idempotent; stop cancels the timer
+synchronously and permanently closes admission. The routine remains disabled by
+default. The inactive owner still exposes no scheduler, keeps every child and
+parent disabled, and is absent from app/index/environment wiring.
+
+`stop()` retains the existing bounded outcome. `drain()` signals that same stop
+and returns one retained promise for all child stop calls and the actual parent
+pass. It has no additional wait bound. It returns `settled` after owned work has
+settled, or `incomplete` if a child stop or parent pass rejected. A historical
+`stop()` timeout remains a timeout even after the late work settles. The inactive
+owner exposes the same drain boundary without enabling work.
+
+A future app lifecycle must synchronously stop all owners before awaiting any
+one drain, keep the shared pool available for admitted work, handle `incomplete`
+as an operator condition, and either await actual completion or apply a separately
+accepted forced-termination policy. The guarantee depends on exclusive ownership:
+never start child timers or invoke child passes outside the parent. Neither drain
+nor a timer cancels remote effects or accepts a deployment/grace/finality profile.
+
 ## Scheduling
 
 `createGovernanceRoutine` exclusively owns five component instances and executes
@@ -34,8 +57,9 @@ one single-flight pass sequentially:
 A failed phase is reported separately; later phases may process their own
 already-durable eligible work. A SEAL acknowledgement never counts as a result.
 Do not separately start timers or invoke these owned components concurrently.
-The routine, close service and result service are disabled by default. None of
-these three exposes a timer/start API; this is still manual inactive composition.
+The routine, close service and result service are disabled by default. The parent
+exposes an explicit candidate cadence; close and result children remain manual,
+and the app still has no scheduler registration.
 
 Close preparation retains native post-lock time, confirmation, cancellation and
 atomic enqueue checks. Result discovery takes one UUID-keyset page (1–100 due
@@ -55,14 +79,17 @@ stored/replay/pending/unavailable/rejected/operator/stopped/failed counts.
 The parent publishes its single drain promise before synchronously signalling
 ALL children, catching individual stop exceptions. This closes the old deferred
 microtask signalling window and makes synchronous re-entry safe. Future phases
-cannot start. Parent and child drain waits are bounded; rejected child stops,
-timeouts and successful drains remain distinct outcomes.
+cannot start. Parent and child `stop()` waits are bounded; rejected child stops,
+timeouts and successful stops remain distinct outcomes. The separate `drain()`
+promise has no additional wait bound and tracks actual owned completion.
 
 The result service aborts a private cooperative signal. The actual result flow
 checks it before capture and between capture, HTTP, chain proof and commit. A
 stopped discovery/capture cannot start a tally GET; late HTTP/proof observations
 cannot start later stages or a result write. In-flight HTTP/RPC need not be
-forcibly cancelled: their own bounds still apply, and the drain wait may time out.
+forcibly cancelled: their own bounds still apply, and the bounded `stop()` wait
+may time out.
+The separate `drain()` promise continues to track actual completion.
 A DB commit already admitted before stop may still succeed after the wait; its
 real stored/replay outcome is retained, never reported as cancelled. Stop cannot
 revoke leases, cancel remote effects or authorize resends. A new instance resumes
@@ -96,3 +123,36 @@ migrations and no schema drift pass. The initial imported fixture needed a synta
 correction before the meaningful validation; the reported totals belong to the
 final executable source. Full composed DB/publication and live services/browser/
 Fuji acceptance were not run.
+
+
+## Lifecycle follow-up validation — 8 November 2026
+
+Node 24.18.0: typecheck and all 726 Core API tests pass. Five focused governance
+DB/loopback-HTTP tests pass on disposable PostgreSQL 18.6 using a non-superuser
+CREATEDB owner. The new DB regression pauses an admitted preparation, lets stop
+reach its wait bound, then completes a real OPEN-command transaction while drain
+still retains the pool boundary. No subsequent provider delivery starts. API
+checks cover busy-tick coalescing, repeated start/stop, invalid cadence, late
+completion, stalled child stop, reentry and incomplete shutdown.
+
+The full DB suite, live VMS/chain/browser journey, process termination/restart,
+startup failure and deployed timing/grace profile were not exercised. No runtime
+entrypoint, route registration, environment, provider contract or schema changed.
+
+
+### Review test hardening — 8 November 2026
+
+The follow-up review exposed observation-order gaps in two drain regressions.
+The API assertion now waits through an event-loop turn, and the DB assertion
+runs after the database count. The DB failure path also releases and awaits its
+admitted pass before fixture teardown. Timer spies assert one allocation across
+two starts, one cancellation on drain and no allocation after stop. The inactive
+owner test checks the exact `settled` result. Shutdown wording distinguishes the
+bounded stop wait from actual drain completion.
+
+All 27 focused API checks, five focused DB checks and test typechecking pass.
+The final DB test was rerun after the teardown correction. Six disposable
+negative controls fail the intended assertions: premature API drain, premature
+DB drain, removed interval cancellation, removed stopped guard, removed existing
+timer guard, and a facade wired to stop instead of drain. Production source was
+restored after each control; this follow-up changes tests and documentation only.

@@ -278,7 +278,7 @@ Two consequences to close:
 |---|---|---|
 | Drafts, editing, list, publication | `core/backend/docs/motion-frontend-handoff.md` | `src/lib/schemas/motion-draft.ts`, `src/lib/api/motions.ts` |
 | Cast, change, withdraw | `core/backend/docs/resident-ballot-route-candidate.md`, routes not registered | `src/lib/schemas/ballot.ts`, `src/lib/api/ballots.ts` |
-| Results, receipt download | B07 on #276, not agreed yet | not started |
+| Results, receipt download | `core/backend/docs/motion-result-receipt-contract.md`, routes not registered | `src/lib/schemas/motion-result.ts`, `src/lib/api/motion-result.ts` |
 
 Rules from those contracts that the screens rely on:
 

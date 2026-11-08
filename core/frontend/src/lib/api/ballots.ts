@@ -36,7 +36,7 @@ const WITHDRAW_ROUTE = "DELETE /motions/:motionId/ballots/:unitId";
 const PASS_ROUTE = "POST /api/motions/:motionId/ballots/pass";
 
 /** One person's ballot: never stored by anything between here and the browser. */
-const PRIVATE = { "Cache-Control": "private, no-store", Vary: "Cookie" };
+export const PRIVATE = { "Cache-Control": "private, no-store", Vary: "Cookie" };
 
 async function refuse(failure: BallotFailure, route: string): Promise<Response> {
   // The route's pattern only. Ids, the choice and the receipt stay out of the log.
@@ -50,10 +50,11 @@ async function refuse(failure: BallotFailure, route: string): Promise<Response> 
 }
 
 /**
- * Sends one write to Core. No answer comes back as status 0, which counts as unknown:
- * the write may have arrived and only the reply been lost.
+ * Sends one request to Core and does not send it again. A lost connection gives
+ * status 0. After a write, status 0 is an unknown outcome. Core may have saved the
+ * write and lost only the reply. After a read, status 0 means that Core is unavailable.
  */
-async function askCore(
+export async function askCore(
   path: string,
   viewer: ScopedViewer,
   init: RequestInit,
@@ -71,7 +72,7 @@ async function askCore(
         ...init.headers,
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       },
-      // A redirect would send the ballot somewhere nobody chose.
+      // A redirect would send the request and the token to an address nobody configured.
       redirect: "error",
       cache: "no-store",
     });

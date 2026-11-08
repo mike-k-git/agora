@@ -10,6 +10,7 @@ import { BallotPanel } from "@/components/motions/ballot-panel";
 import { MotionAdminActions } from "@/components/motions/motion-admin-actions";
 import { MotionDraftActions } from "@/components/motions/motion-draft-actions";
 import { MotionResult } from "@/components/motions/motion-result";
+import { SealedResult } from "@/components/motions/sealed-result";
 import { PageContainer, Section } from "@/components/page-header";
 import { DateTime, RelativeTime, useHasPassed } from "@/components/relative-time";
 import { ErrorState, LoadingState } from "@/components/states";
@@ -17,11 +18,24 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useAuth, useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
-import type { MotionDetail } from "@/lib/api/types";
+import type { MotionDetail, MotionStatus } from "@/lib/api/types";
 import { fill } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import type { MotionView } from "@/lib/schemas/motion-draft";
 import { useT } from "@/lib/i18n/provider";
+
+const ASKS_FOR_RESULT: Record<MotionStatus, boolean> = {
+  DRAFT: false,
+  IN_PROGRESS: false,
+  PUBLISHED: false,
+  OPEN: false,
+  SEAL_IN_PROGRESS: true,
+  CLOSED_YES: true,
+  CLOSED_NO: true,
+  CANCELLED_NO_QUORUM: true,
+  CANCELLED_BY_ADMIN: true,
+  SEAL_FAILED: true,
+};
 
 function ChoiceMeaning({ motion }: { motion: MotionDetail }) {
   const t = useT();
@@ -68,7 +82,10 @@ function MotionShowroom({ motion }: { motion: MotionView }) {
 
   if (isError || !demoData) {
     // An open motion has its ballot on the page, and that says for itself what works.
-    return motion.status === "DRAFT" || motion.status === "OPEN" ? null : (
+    if (motion.status === "DRAFT" || motion.status === "OPEN") return null;
+    if (!demoData && ASKS_FOR_RESULT[motion.status])
+      return <SealedResult motionId={motion.id} orgId={motion.orgId} status={motion.status} />;
+    return (
       <Card render={<p />} className="text-sm text-muted-foreground text-pretty">
         {t.motions.detail.votingNotAvailable}
       </Card>

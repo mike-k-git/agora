@@ -284,7 +284,7 @@ leaks() {
   [ "$code" = 403 ] || fail "get G5${run_id}" "$code" "body"
 
   code=$(probe "/?probe=C${run_id}" "text/plain;charset=UTF-8" "$array_body" "abc123")
-  [ "$code" = 404 ] || fail "probe C" "$code" "body"
+  [ "$code" = 400 ] && [ "$(<"${tmp_body}")" = "Invalid Server Action request." ] || fail "probe C" "$code" "body"
 }
 
 probe_method() {
@@ -292,10 +292,13 @@ probe_method() {
   if [ -n "$body" ]; then
     curl -X "$method" --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
       -H "Content-Type: application/json" \
+      -H "Origin: $base_url" \
       -d "$body" "$base_url$path" || true
   else
     curl -X "$method" --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' \
-      -H "Content-Type: application/json" "$base_url$path" || true
+      -H "Content-Type: application/json" \
+      -H "Origin: $base_url" \
+      "$base_url$path" || true
   fi
 }
 

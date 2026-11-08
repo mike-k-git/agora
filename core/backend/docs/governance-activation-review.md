@@ -72,7 +72,7 @@ Core owns one app-level governance instance and exactly one instance of each of
 its five children. The parent is the only caller of their passes/stops. Do not
 also invoke child `start()` timers or expose child instances to another loop.
 The new `createInactiveGovernanceOwner` constructs all five real children privately
-from one strict, cloned configuration. It exposes only a frozen `runOnce`/`stop`
+from one strict, cloned configuration. It exposes only a frozen `runOnce`/`stop`/`drain`
 facade; no child handles, client injection or start methods. All children and the
 parent are explicitly disabled, and activation inputs are rejected. The app must
 still construct exactly one owner; this is not a global singleton or evidence
@@ -83,6 +83,12 @@ Service HTTP clients/signers and verifier context are private to this lifecycle.
 Fresh instances resume from durable command/receipt/aggregate evidence; in-memory
 cursor/handles are not recovery authority.
 
+Candidate follow-up (8 November): the routine now retains actual owned-work
+completion separately as `drain()`, and supports an explicit candidate cadence.
+The inactive owner exposes `drain()` but still cannot schedule or enable work.
+Application ownership, all-owner signalling, startup failure cleanup, process
+termination/restart and deployed grace acceptance remain unimplemented gates.
+
 Required future shutdown order:
 
 1. Stop outer scheduling and reject new governance/admission work; synchronously
@@ -91,7 +97,8 @@ Required future shutdown order:
    the actual in-flight parent pass separately from its bounded stop wait.
 3. Treat timed-out/incomplete as unresolved work, not quiescence. A result commit
    already admitted may finish. Do not disconnect Prisma solely because `stop()`
-   returned: its timed-out result does not expose or await all late completion.
+   returned: its timed-out result does not await all late completion. The separate
+   `drain()` promise now retains that completion; it does not impose a new bound.
 4. Close request/background users of the shared pool and disconnect only after
    actual work settles, or follow an explicit bounded forced-termination policy.
    Forced termination requires durable recovery checks, not an assumption of no

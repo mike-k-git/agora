@@ -475,7 +475,7 @@ test("members see the directory but cannot administer it", async () => {
   });
 });
 
-test("strangers cannot see or modify organizations and units", async () => {
+test("2.8-A: strangers cannot see or modify organizations and units", async () => {
   await withTestApp(async ({ app, repository }) => {
     const organizationId = randomUUID();
     const unitId = randomUUID();

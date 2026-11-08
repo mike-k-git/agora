@@ -169,6 +169,39 @@ export const de: Dictionary = {
     },
   },
 
+  results: {
+    failure: {
+      invalid: "Diese Anfrage ist ungültig. Laden Sie die Seite neu und versuchen Sie es erneut.",
+      signIn: "Ihre Sitzung ist abgelaufen. Melden Sie sich erneut an.",
+      accessRefused: "Dieses Konto kann das Ergebnis dieses Antrags nicht sehen.",
+      resultPending: "Das Ergebnis ist noch nicht versiegelt. Versuchen Sie es später erneut.",
+      noResult: "Dieser Antrag wurde abgebrochen und hat deshalb kein Ergebnis.",
+      noReceipt: "Diese Einheit hat keine Stimme im versiegelten Ergebnis und deshalb keinen Beleg.",
+      notBuilt: "Ergebnisse sind für diesen Antrag noch nicht verfügbar.",
+      resultUnavailable: "Das Ergebnis ist vorübergehend nicht verfügbar. Versuchen Sie es später erneut.",
+      receiptUnavailable: "Der Beleg ist vorübergehend nicht verfügbar. Versuchen Sie es später erneut.",
+    },
+    outcome: {
+      passed: "Angenommen",
+      failed: "Abgelehnt",
+      no_quorum: "Kein Quorum",
+    },
+    rows: {
+      tallyYes: "Ja (Gewicht)",
+      tallyNo: "Nein (Gewicht)",
+      passingThreshold: "Annahmeschwelle",
+      quorumThreshold: "Quorum (Einheiten)",
+      eligibleWeight: "Stimmberechtigtes Gewicht",
+      eligibleUnitCount: "Stimmberechtigte Einheiten",
+      ballotUnitCount: "Gültige Stimmzettel",
+    },
+    receipt: {
+      title: "Ihre Belege",
+      download: "Beleg herunterladen",
+      verify: "Stimme prüfen",
+    },
+  },
+
   receiptCheck: {
     title: "Stimmbeleg prüfen",
     intro: "Ihre Belegdatei zeigt, wie Ihre Einheit abgestimmt hat. Diese Seite prüft, ob Ihre Stimme im Endergebnis enthalten ist und das Ergebnis in der öffentlichen Blockchain steht. Die Datei bleibt auf diesem Gerät.",
