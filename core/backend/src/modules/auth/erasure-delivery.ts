@@ -29,6 +29,8 @@ export interface ErasureDeliverySummary {
 export interface ErasureDeliveryService {
   start(): void;
   stop(): Promise<void>;
+  /** Stop admission and retain actual work after the bounded stop wait. */
+  drain(): Promise<void>;
   runOnce(): Promise<ErasureDeliverySummary>;
   requeueTerminal(eventId: string): Promise<boolean>;
 }
@@ -182,39 +184,52 @@ export function createErasureDeliveryService({
     });
   }
 
+  async function stopOnce(): Promise<void> {
+    stopped = true;
+    if (timer !== undefined) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+    if (running === undefined) return;
+
+    const pass = running;
+    let stopTimer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<"timeout">((resolve) => {
+      stopTimer = setTimeout(() => resolve("timeout"), stopTimeoutMs);
+    });
+    const outcome = await Promise.race([
+      pass.then(() => "completed" as const, () => "completed" as const),
+      timeout,
+    ]);
+    if (stopTimer !== undefined) {
+      clearTimeout(stopTimer);
+      stopTimer = undefined;
+    }
+    if (outcome === "timeout") {
+      logger.error(
+        { timeoutMs: stopTimeoutMs },
+        "Account erasure delivery pass did not finish in time; actual drain still required",
+      );
+    }
+  }
+  let stopping: Promise<void> | undefined;
+  function stop(): Promise<void> {
+    return stopping ??= stopOnce();
+  }
+
   return {
     start(): void {
       if (stopped || !enabled || timer !== undefined) return;
       tick();
       timer = setInterval(tick, intervalSeconds * 1_000);
     },
-    async stop(): Promise<void> {
-      stopped = true;
-      if (timer !== undefined) {
-        clearInterval(timer);
-        timer = undefined;
-      }
-      if (running === undefined) return;
-
+    stop,
+    async drain(): Promise<void> {
+      const bounded = stop();
+      // Capture before a completion can clear running. The stop wait is not
+      // evidence that an admitted transaction/remote request has completed.
       const pass = running;
-      let stopTimer: NodeJS.Timeout | undefined;
-      const timeout = new Promise<"timeout">((resolve) => {
-        stopTimer = setTimeout(() => resolve("timeout"), stopTimeoutMs);
-      });
-      const outcome = await Promise.race([
-        pass.then(() => "completed" as const, () => "completed" as const),
-        timeout,
-      ]);
-      if (stopTimer !== undefined) {
-        clearTimeout(stopTimer);
-        stopTimer = undefined;
-      }
-      if (outcome === "timeout") {
-        logger.error(
-          { timeoutMs: stopTimeoutMs },
-          "Account erasure delivery pass did not finish in time; continuing shutdown",
-        );
-      }
+      await Promise.all([bounded, pass]);
     },
     runOnce,
     requeueTerminal(eventId: string): Promise<boolean> {

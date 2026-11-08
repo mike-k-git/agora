@@ -315,3 +315,34 @@ test("real-client signing failure blocks the event without being a transport ret
   assert.equal(summary.pending, 0);
   assert.equal(repository.calls.find((call) => call.method === "markBlocked")?.args[1], "erasure_signing_failure");
 });
+
+test("erasure drain retains late provider/database completion after the bounded stop wait", async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const repository = fakeRepository([event]);
+  const service = createErasureDeliveryService({
+    repository,
+    client: { requestTimeoutMs: 15_000, async deliver() { entered.resolve(); await release.promise; return { kind: "delivered" }; } },
+    logger: silentLogger(), intervalSeconds: 3600, batchSize: 1,
+    leaseSeconds: 120, maxBackoffSeconds: 3600, enabled: true, stopTimeoutMs: 5,
+  });
+  let drained = false;
+  const pass = service.runOnce();
+  await entered.promise;
+  const draining = service.drain().then(() => { drained = true; });
+  try {
+    await service.stop();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(drained, false);
+    release.resolve();
+    await draining;
+    await pass;
+    assert.equal(drained, true);
+    assert.equal(repository.calls.filter((call) => call.method === "markDelivered").length, 1);
+    await service.runOnce();
+    assert.equal(repository.calls.filter((call) => call.method === "claimPending").length, 1);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([pass, draining]);
+  }
+});
