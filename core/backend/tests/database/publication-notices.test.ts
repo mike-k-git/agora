@@ -9,6 +9,7 @@ import { createAuthService } from "../../src/modules/auth/service";
 import { createRefreshCredentialService } from "../../src/modules/auth/refresh-credential";
 import type { PasswordService } from "../../src/modules/auth/password";
 import { createMotionCatalogRepository } from "../../src/modules/motions/catalog-repository";
+import { createMotionPublicationRepository } from "../../src/modules/motions/publication-repository";
 import { createPublicationNotices } from "../../src/modules/notifications/publication-notices";
 import { publicationNoticeRoutes } from "../../src/modules/notifications/routes";
 import { decodeNoticeCursor, type PublicationNotice } from "../../src/modules/notifications/schema";
@@ -61,7 +62,7 @@ async function setup(count: number) {
   await app.ready();
   const headers = async (userId = owner!) => ({ authorization: `Bearer ${await tokens.issue(userId)}` });
   const list = async (userId = owner!, cursor?: string) => app.inject({ method: "GET", url: `/notifications${cursor ? `?cursor=${cursor}` : ""}`, headers: await headers(userId) });
-  const read = async (id: string, userId = owner!) => app.inject({ method: "POST", url: "/notifications/read", headers: await headers(userId), payload: { notificationId: id } });
+  const read = async (id: string, userId = owner!) => app.inject({ method: "POST", url: "/notifications/read", headers: await headers(userId), payload: { notificationIds: [id] } });
   return { database, pool, app, auth, notices, owner: owner!, coOwner: coOwner!, admin: admin!, tenant: tenant!, outsider: outsider!, memberships, units, motions, organizations, legacy, headers, list, read, logs: () => chunks.join("") };
 }
 function privateResponse(response: { headers: Record<string, unknown> }) {
@@ -78,7 +79,8 @@ test("notice HTTP: own per-membership items across organizations, co-owner indep
     assert.deepEqual(new Set(items.map(n => n.unitId)), new Set(f.units));
     assert.deepEqual(new Set(items.map(n => n.organizationId)), new Set(f.organizations));
     for (const row of items) {
-      assert.deepEqual(Object.keys(row).sort(), ["id", "type", "motionId", "membershipId", "organizationId", "unitId", "createdAt", "readAt"].sort());
+      assert.deepEqual(Object.keys(row).sort(), ["id", "type", "motionId", "motionTitle", "membershipId", "organizationId", "unitId", "createdAt", "readAt"].sort());
+      assert.equal(row.motionTitle, "Compatibility fixture");
       assert.equal(row.type, "MOTION_PUBLISHED"); assert.equal(row.readAt, null);
     }
     const own = items.find(n => n.unitId === f.units[0])!;
@@ -126,7 +128,10 @@ test("notice candidate history policy: ended tenure retains its own notice; repl
   await fixture(async f => {
     await f.pool.query("UPDATE memberships SET valid_to=clock_timestamp()-interval '1 second' WHERE id=$1", [f.memberships[0]]);
     await f.database.prisma.membership.create({ data: { id: randomUUID(), userId: f.outsider, organizationId: f.organizations[0]!, unitId: f.units[0]!, type: "OWNER" } });
-    assert.equal((await f.list()).json<{ items: PublicationNotice[] }>().items.length, 2);
+    const history = (await f.list()).json<{ items: PublicationNotice[] }>().items;
+    assert.equal(history.length, 2);
+    assert.ok(history.every(n => n.motionTitle === "Compatibility fixture"));
+    await assert.rejects(f.pool.query("UPDATE motions SET title='Changed after publication' WHERE id=$1", [history[0]!.motionId]));
     assert.deepEqual((await f.list(f.outsider)).json(), { items: [], nextCursor: null });
     const notice = (await f.list()).json<{ items: PublicationNotice[] }>().items[0]!;
     assert.equal((await f.read(notice.id)).statusCode, 204);
@@ -137,7 +142,7 @@ test("notice HTTP: authentication, strict input and private errors; null mark-al
   await fixture(async f => {
     const unauthenticated = await f.app.inject({ method: "GET", url: "/notifications" });
     assert.equal(unauthenticated.statusCode, 401); privateResponse(unauthenticated);
-    for (const payload of [{}, { notificationId: null }, { notificationId: "bad" }, { notificationId: randomUUID(), userId: f.owner }]) {
+    for (const payload of [{}, { notificationId: randomUUID() }, { notificationIds: null }, { notificationIds: [] }, { notificationIds: ["bad"] }, { notificationIds: Array.from({ length: 51 }, () => randomUUID()) }, { notificationIds: [randomUUID()], userId: f.owner }]) {
       const response = await f.app.inject({ method: "POST", url: "/notifications/read", headers: await f.headers(), payload });
       assert.equal(response.statusCode, 400); privateResponse(response);
     }
@@ -147,7 +152,7 @@ test("notice HTTP: authentication, strict input and private errors; null mark-al
     }
     const getBody = await f.app.inject({ method: "GET", url: "/notifications", headers: await f.headers(), payload: {} });
     assert.equal(getBody.statusCode, 400); privateResponse(getBody);
-    const queryWrite = await f.app.inject({ method: "POST", url: "/notifications/read?all=true", headers: await f.headers(), payload: { notificationId: randomUUID() } });
+    const queryWrite = await f.app.inject({ method: "POST", url: "/notifications/read?all=true", headers: await f.headers(), payload: { notificationIds: [randomUUID()] } });
     assert.equal(queryWrite.statusCode, 400); privateResponse(queryWrite);
   });
 });
@@ -162,11 +167,13 @@ test("notice lifecycle: erasure and actor lock contention prevent list/read; ret
       for (const response of responses) { assert.equal(response.statusCode, 503); privateResponse(response); }
     } finally { await blocker.query("ROLLBACK"); blocker.release(); }
     assert.equal((await f.pool.query("SELECT read_at FROM notifications WHERE id=$1", [notice.id])).rows[0]!.read_at, null);
-    // Real erasure repository: active-state and recipient unlink are not simulated.
+    const recipients = (await f.pool.query("SELECT id,recipient_membership_id FROM notifications ORDER BY id")).rows;
+    // Real erasure ends tenures and clears read timing; recipient memberships are retained.
     const erased = await createAuthRepository(f.database.prisma).eraseAccount({ userId: f.owner, passwordHash: "synthetic-hash", eventId: randomUUID() });
     assert.notEqual(erased, "not-authorized");
+    assert.deepEqual((await f.pool.query("SELECT id,recipient_membership_id FROM notifications ORDER BY id")).rows, recipients);
     await assert.rejects(f.notices.list(f.owner), { statusCode: 401 });
-    await assert.rejects(f.notices.markRead(f.owner, notice.id), { statusCode: 401 });
+    await assert.rejects(f.notices.markRead(f.owner, [notice.id]), { statusCode: 401 });
     assert.equal((await f.pool.query("SELECT count(*)::integer count FROM notifications WHERE id=$1", [notice.id])).rows[0]!.count, 1);
     const response = await f.list(); assert.equal(response.statusCode, 401); privateResponse(response);
   });
@@ -197,3 +204,69 @@ for (const operation of ["list", "read"] as const) {
     });
   });
 }
+
+test("notice batch: a foreign, missing or legacy ID refuses the whole explicit set without changing owned rows", async () => {
+  await fixture(async f => {
+    const own = (await f.list()).json<{ items: PublicationNotice[] }>().items;
+    const foreign = (await f.list(f.coOwner)).json<{ items: PublicationNotice[] }>().items[0]!.id;
+    const before = (await f.pool.query("SELECT to_jsonb(n) row FROM notifications n ORDER BY id")).rows;
+    for (const unavailable of [foreign, randomUUID(), f.legacy]) {
+      const response = await f.app.inject({ method: "POST", url: "/notifications/read", headers: await f.headers(), payload: { notificationIds: [own[0]!.id, unavailable, own[1]!.id] } });
+      assert.equal(response.statusCode, 404); privateResponse(response);
+      assert.deepEqual(response.json(), { detail: "The notification was not found." });
+      assert.deepEqual((await f.pool.query("SELECT to_jsonb(n) row FROM notifications n ORDER BY id")).rows, before);
+    }
+  });
+});
+
+test("notice batch: reversed overlapping sets serialize, deduplicate IDs and preserve first read times", async () => {
+  await fixture(async f => {
+    const ids = (await f.list()).json<{ items: PublicationNotice[] }>().items.map(n => n.id);
+    const send = async (notificationIds: string[]) => f.app.inject({ method: "POST", url: "/notifications/read", headers: await f.headers(), payload: { notificationIds } });
+    for (const response of await Promise.all([send(ids), send([...ids].reverse())])) {
+      assert.equal(response.statusCode, 204); privateResponse(response);
+    }
+    const before = (await f.pool.query("SELECT id,read_at::text FROM notifications ORDER BY id")).rows;
+    assert.equal((await send([ids[0]!.toUpperCase(), ids[0]!, ids[1]!])).statusCode, 204);
+    assert.deepEqual((await f.pool.query("SELECT id,read_at::text FROM notifications ORDER BY id")).rows, before);
+    assert.ok((await f.list()).json<{ items: PublicationNotice[] }>().items.every(n => n.readAt !== null));
+    assert.equal((await f.list(f.coOwner)).json<{ items: PublicationNotice[] }>().items[0]!.readAt, null);
+  });
+});
+
+test("notice batch: 50 displayed IDs can be marked without reading unseen or newly published notices", async () => {
+  await fixture(async f => {
+    const loaded = (await f.list()).json<{ items: PublicationNotice[] }>().items.map(n => n.id);
+    assert.equal(loaded.length, 50);
+    const laterMotion = randomUUID();
+    await publishFixtureMotion(f.database, { motionId: laterMotion, organizationId: f.organizations[0]!, actorUserId: f.admin });
+    const response = await f.app.inject({ method: "POST", url: "/notifications/read", headers: await f.headers(), payload: { notificationIds: loaded } });
+    assert.equal(response.statusCode, 204); privateResponse(response);
+    const rows = (await f.pool.query<{ id: string; read: boolean }>(`SELECT n.id,n.read_at IS NOT NULL read FROM notifications n JOIN memberships m ON m.id=n.recipient_membership_id
+      WHERE m.user_id=$1 AND n.publication_transition_id IS NOT NULL`, [f.owner])).rows;
+    const expected = new Set(loaded);
+    for (const row of rows) assert.equal(row.read, expected.has(row.id));
+    assert.ok(rows.length > loaded.length);
+  }, 51);
+});
+
+
+test("notice title comes from each immutable published motion, including ended-tenure history", async () => {
+  await fixture(async f => {
+    const opensAt = new Date(Date.now() + 3_600_000);
+    const title = "Roof repairs — choose the resident's proposal";
+    const draft = await createMotionCatalogRepository(f.database.prisma).createDraft(f.admin, {
+      organizationId: f.organizations[0]!, title, description: "YES approves; NO keeps the current situation.",
+      voteType: "OWNER_VOTING", quorumThreshold: "0.5000", passingThreshold: "0.5000",
+      opensAt, closesAt: new Date(opensAt.getTime() + 1_800_000),
+    });
+    assert.ok(draft);
+    await createMotionPublicationRepository(f.database.prisma).publish(f.admin, draft.id);
+    await f.pool.query("UPDATE memberships SET valid_to=clock_timestamp()-interval '1 second' WHERE id=$1", [f.memberships[0]]);
+    const response = await f.list(); assert.equal(response.statusCode, 200);
+    const rows = response.json<{ items: PublicationNotice[] }>().items;
+    assert.equal(rows.find(n => n.motionId === draft.id)!.motionTitle, title);
+    assert.ok(rows.filter(n => n.motionId !== draft.id).every(n => n.motionTitle === "Compatibility fixture"));
+    await assert.rejects(f.pool.query("UPDATE motions SET title='Replacement' WHERE id=$1", [draft.id]));
+  });
+});

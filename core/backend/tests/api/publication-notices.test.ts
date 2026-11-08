@@ -25,7 +25,7 @@ test("normal Core app has no notification candidate registration or runtime impo
   const app = buildMotionCatalogTestApp({} as AuthService, {} as MotionCatalogRepository, { registered: false });
   try {
     assert.equal((await app.inject({ method: "GET", url: "/notifications" })).statusCode, 404);
-    assert.equal((await app.inject({ method: "POST", url: "/notifications/read", payload: { notificationId: position.id } })).statusCode, 404);
+    assert.equal((await app.inject({ method: "POST", url: "/notifications/read", payload: { notificationIds: [position.id] } })).statusCode, 404);
     for (const file of ["app.ts", "index.ts"]) {
       assert.doesNotMatch(readFileSync(resolve(__dirname, `../../src/${file}`), "utf8"), /modules\/notifications/u);
     }

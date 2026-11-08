@@ -4,9 +4,10 @@ import { ApplicationError } from "../../errors/application-error";
 const id = z.uuid();
 const timestamp = z.iso.datetime({ precision: 6 }).refine((value) => !value.startsWith("0000-"));
 export const publicationNoticeSchema = z.strictObject({
-  id, type: z.literal("MOTION_PUBLISHED"), motionId: id, membershipId: id,
+  id, type: z.literal("MOTION_PUBLISHED"), motionId: id, motionTitle: z.string().min(1).max(255), membershipId: id,
   organizationId: id, unitId: id, createdAt: timestamp, readAt: timestamp.nullable(),
 });
+export const noticeReadIdsSchema = z.array(z.uuid().transform((value) => value.toLowerCase())).min(1).max(50);
 export type PublicationNotice = z.infer<typeof publicationNoticeSchema>;
 const position = z.strictObject({ v: z.literal(1), actor: id, at: timestamp, id });
 export type NoticePosition = Pick<z.infer<typeof position>, "at" | "id">;

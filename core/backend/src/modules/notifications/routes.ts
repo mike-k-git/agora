@@ -5,7 +5,7 @@ import { createAuthenticate, setInvalidTokenChallenge } from "../auth/authentica
 import type { AuthService } from "../auth/service";
 import { InactiveUserError } from "../auth/user-lifecycle";
 import type { PublicationNotices } from "./publication-notices";
-import { publicationNoticeSchema, NOTICE_PAGE_SIZE } from "./schema";
+import { publicationNoticeSchema, noticeReadIdsSchema, NOTICE_PAGE_SIZE } from "./schema";
 
 const error = z.strictObject({ detail: z.string() });
 /** Explicit acceptance-test composition only; app/index do not import this plugin. */
@@ -38,10 +38,10 @@ async (app, { auth, notices }) => {
   app.post("/notifications/read", {
     preHandler: authenticate,
     schema: { ...common, operationId: "markPublicationNoticeReadCandidate", querystring: z.strictObject({}),
-      body: z.strictObject({ notificationId: z.uuid().transform((value) => value.toLowerCase()) }),
+      body: z.strictObject({ notificationIds: noticeReadIdsSchema }),
       response: { 204: z.null(), 400: error, 401: error, 404: error, 503: error } },
   }, async (request, reply) => {
-    await active(reply, () => notices.markRead(request.authentication!.userId, request.body.notificationId));
+    await active(reply, () => notices.markRead(request.authentication!.userId, request.body.notificationIds));
     return reply.code(204).send(null);
   });
 };
