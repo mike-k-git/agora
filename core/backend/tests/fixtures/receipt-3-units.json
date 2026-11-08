@@ -1,0 +1,32 @@
+{
+  "receipt": {
+    "motion_id": "0cc8e449-6eb7-49bc-89e7-98a8fa236441",
+    "unit_id": "bbf50778-a074-44e5-be5f-d87c94473e8a",
+    "choice": "yes",
+    "weight": "1.0000",
+    "salt": "38355906e5c938b84c3e72b058a88cd445ebe3e7204f62560b4f6d5d4d5b74cc",
+    "leaf_index": 2,
+    "leaf_count": 3,
+    "merkle_path": [
+      "ea5f1d8f448c6108ebe28d5957a22dc2c5d3ed49781d1633a56bc8a99edd5516"
+    ],
+    "signed_decision": {
+      "primitive": "3ee89b1957cb0de112850c8ddcbfdb083ff3dcc7080896f55319c24d6250bff3",
+      "signature": "f9d8c6bbe4c38f69690413de74f95d907515450c4ec4e7d2b46cac4c8a2857582e8d82e2e976de2c02bf51de583d2a94587f205010c2847b44d2a2f0acb672d01c",
+      "preimage_version": 1
+    },
+    "sealed_root": "73f751e711164add7b09ccbb2496ca20bd7d06a2a837bb5f1f49afd43a5ee2bc",
+    "roster_root": "ec2681c1510100addbdf67d1a515aee99059f9da678cc1a529bf1efe8db827bb",
+    "threshold": "0.5000",
+    "quorum_basis": "headcount",
+    "quorum_threshold": "0.5000",
+    "tally_yes": "3.5000",
+    "tally_no": "1.0000",
+    "quorum_met": true,
+    "outcome": "passed"
+  },
+  "anchored_tx": "1f2e4222dee681d19dab421e2e82c9a8ca299a8d785ceccebd5b5b9552887eb5",
+  "chain_id": 31337,
+  "contract": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+  "writer": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+}
