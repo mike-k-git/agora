@@ -315,10 +315,17 @@ methods() {
   code=$(probe_method "PROPFIND" "/api/waf-methods/PROPFIND${run_id}")
   [ "$code" = 403 ] || fail "methods PROPFIND${run_id}" "$code" "body"
 
+  code=$(probe_method "LETE" "/api/waf-methods/LETE${run_id}")
+  [ "$code" = 403 ] || fail "methods LETE${run_id}" "$code" "body"
+
   local since=$((run_id - 60))
   wait_for_records "PROPFIND${run_id}" "$since"
+  wait_for_records "LETE${run_id}" "$since"
 
-  if ! message_holds "PROPFIND${run_id}" 911100 "$since"; then fail "message_holds PROPFIND${run_id}" "no 911100"; fi
+  local marker
+  for marker in "PROPFIND${run_id}" "LETE${run_id}"; do
+    if ! message_holds "${marker}" '"ruleId":"1012"' "$since"; then fail "message_holds ${marker}" 'no "ruleId":"1012"'; fi
+  done
 }
 
 paranoia() {
