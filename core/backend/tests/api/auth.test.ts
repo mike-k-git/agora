@@ -478,7 +478,7 @@ async function withTestApp(
   }
 }
 
-test("registration canonicalizes email, returns no token, and rejects duplicates", async () => {
+test("1.2-A: registration canonicalizes email, returns no token, and rejects duplicates", async () => {
   await withTestApp(async ({ app, repository }) => {
     const firstResponse = await app.inject({
       method: "POST",
@@ -519,7 +519,7 @@ test("registration canonicalizes email, returns no token, and rejects duplicates
   });
 });
 
-test("registration validates email, password length, and unknown fields", async () => {
+test("1.3-A: registration validates email, password length, and unknown fields", async () => {
   await withTestApp(async ({ app }) => {
     const invalidPayloads = [
       { email: "not-an-email", password: "password" },
@@ -598,7 +598,7 @@ test("passwords are not trimmed or normalized", async () => {
   });
 });
 
-test("login creates a fixed refresh family and returns the exact no-store token bundle", async () => {
+test("1.6-A: login creates a fixed refresh family and returns the exact no-store token bundle", async () => {
   await withTestApp(async ({ app, currentDate, refreshCredentials, repository }) => {
     const registration = await app.inject({
       method: "POST",
@@ -680,7 +680,7 @@ test("login creates a fixed refresh family and returns the exact no-store token 
   });
 });
 
-test("refresh rotates once, preserves fixed expiry, and replay revokes the family", async () => {
+test("1.7-A: refresh rotates once, preserves fixed expiry, and replay revokes the family", async () => {
   await withTestApp(async ({ app, currentDate, repository, setCurrentDate }) => {
     await app.inject({
       method: "POST",
