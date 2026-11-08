@@ -30,11 +30,12 @@ const invalid = { message: "Invalid inactive governance configuration" };
 test("governance owner builds actual private components but cannot start or use the shared pool", async () => {
   const input = configuration(), owner = createInactiveGovernanceOwner(untouched, input, logger);
   assert.equal(Object.isFrozen(owner), true);
-  assert.deepEqual(Object.keys(owner).sort(), ["runOnce", "stop"]);
+  assert.deepEqual(Object.keys(owner).sort(), ["drain", "runOnce", "stop"]);
   input.vms.baseUrl = "http://changed.invalid/";
   input.capacity.openBatch = 0;
   for (const phase of Object.values(await owner.runOnce())) assert.equal(phase.kind, "not-run");
   assert.equal(await owner.stop(), "drained");
+  assert.equal(await owner.drain(), "settled");
   for (const phase of Object.values(await owner.runOnce())) assert.equal(phase.kind, "not-run");
   assert.equal(await owner.stop(), "drained");
 });
