@@ -321,6 +321,16 @@ methods() {
   if ! message_holds "PROPFIND${run_id}" 911100 "$since"; then fail "message_holds PROPFIND${run_id}" "no 911100"; fi
 }
 
+paranoia() {
+  local marker code
+  marker="CAN${run_id}"
+  code=$(curl --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' "$base_url/?probe=${marker}&q=0x41414141" || true)
+  [ "$code" = 403 ] || fail "paranoia ${marker}" "$code"
+  local since=$((run_id - 60))
+  wait_for_records "${marker}" "$since"
+  if ! message_holds "${marker}" 942450 "$since"; then fail "paranoia ${marker}" "no 942450"; fi
+}
+
 [ $# -ge 3 ] || usage
 
 base_url="$2"
@@ -348,5 +358,6 @@ case "$1" in
 passwords) passwords ;;
 leaks) leaks ;;
 methods) methods ;;
+paranoia) paranoia ;;
 *) usage ;;
 esac
