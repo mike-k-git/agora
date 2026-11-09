@@ -19,7 +19,9 @@ with background drains. Each owner supplies both its existing bounded `stop()`
 wait and `drain()` retaining actual in-flight work. Refresh cleanup admits no new
 page after stop. The pool disconnects once, only after all drains and HTTP close
 complete successfully. A failed drain/HTTP close reports incomplete and retains
-the pool. A stop timeout alone does not prove that work stopped.
+the pool. A failed erasure pass counts as settled once it has actually finished;
+its caller/timer still observes or logs the failure and durable retry state is
+unchanged. A stop timeout alone does not prove that work stopped.
 
 Core explicitly disables forced connection closure. Its HTTP drain tracks
 admitted requests and awaited route handlers, including handlers whose peers
