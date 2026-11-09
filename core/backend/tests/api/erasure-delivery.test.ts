@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createApplicationLifecycle } from "../../src/application-lifecycle";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 
 import { jwtVerify } from "jose";
@@ -346,3 +347,51 @@ test("erasure drain retains late provider/database completion after the bounded 
     await Promise.allSettled([pass, draining]);
   }
 });
+
+
+for (const failureStage of ["claimPending", "markDelivered", "getStatusCounts"] as const) {
+  test(`application drains a failed erasure ${failureStage} before closing the pool, retaining the pass failure`, async () => {
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const failure = new Error("synthetic-private-database-error");
+    const repository = fakeRepository([event]);
+    repository[failureStage] = async () => { entered.resolve(); await release.promise; throw failure; };
+    const logs: Array<{ fields: object; message: string }> = [];
+    let sends = 0, disconnects = 0;
+    const service = createErasureDeliveryService({
+      repository, client: { requestTimeoutMs: 15_000, async deliver() { sends++; return { kind: "delivered" }; } },
+      logger: { info() {}, error(fields, message) { logs.push({ fields, message }); } },
+      intervalSeconds: 3600, batchSize: 1, leaseSeconds: 120, maxBackoffSeconds: 3600,
+      enabled: true, stopTimeoutMs: 5,
+    });
+    const lifecycle = createApplicationLifecycle({
+      http: { async listen() {}, async close() {} }, owners: [service],
+      database: { async disconnect() { disconnects++; } },
+      logger: { error(fields, message) { logs.push({ fields, message }); } },
+    });
+    await lifecycle.start();
+    await entered.promise;
+    const pass = service.runOnce(); // The actual timer-owned in-flight pass.
+    const failureObserved = assert.rejects(pass, (error) => error === failure);
+    const stopping = lifecycle.shutdown();
+    try {
+      await service.stop();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(disconnects, 0, "a bounded stop wait must not release the pool");
+      release.resolve();
+      await failureObserved;
+      assert.equal(await stopping, "closed");
+      assert.equal(disconnects, 1);
+      assert.equal(sends, failureStage === "claimPending" ? 0 : 1);
+      assert.deepEqual(logs.filter((entry) => entry.message === "Account erasure delivery pass failed"),
+        [{ fields: { errorType: "Error" }, message: "Account erasure delivery pass failed" }]);
+      assert.equal(logs.some((entry) => entry.message === "Core application lifecycle failed"), false);
+      assert.equal(JSON.stringify(logs).includes(failure.message), false);
+      assert.equal((await service.runOnce()).claimed, 0);
+      assert.equal(await lifecycle.shutdown(), "closed");
+      assert.equal(disconnects, 1);
+    } finally {
+      release.resolve();
+      await Promise.allSettled([pass, failureObserved, stopping]);
+    }
+  });
+}

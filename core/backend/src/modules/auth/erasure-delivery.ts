@@ -229,7 +229,9 @@ export function createErasureDeliveryService({
       // Capture before a completion can clear running. The stop wait is not
       // evidence that an admitted transaction/remote request has completed.
       const pass = running;
-      await Promise.all([bounded, pass]);
+      // A rejected pass is settled work, not a failed drain. Its caller/tick
+      // still observes/logs the rejection; durable retry state remains intact.
+      await Promise.all([bounded, pass?.catch(() => undefined)]);
     },
     runOnce,
     requeueTerminal(eventId: string): Promise<boolean> {
