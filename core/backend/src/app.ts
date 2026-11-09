@@ -31,6 +31,7 @@ import { motionCatalogRoutes } from "./modules/motions/catalog-routes";
 import type { MotionCatalogService } from "./modules/motions/catalog-service";
 import { motionPublicationRoutes } from "./modules/motions/publication-routes";
 import type { MotionPublicationService } from "./modules/motions/publication-service";
+import { registerRequestDrain } from "./request-drain";
 import { registerOpenApi } from "./openapi";
 
 export interface BuildAppOptions {
@@ -72,10 +73,13 @@ function isInvalidJsonBody(error: unknown): boolean {
 
 export function buildApp(options: BuildAppOptions): FastifyInstance {
   const app = Fastify({
+    // Retain admitted HTTP work before the application releases the pool.
+    forceCloseConnections: false,
     genReqId: createRequestId,
     logger: safeRequestLogger(options.logger),
   });
 
+  registerRequestDrain(app);
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.decorateRequest("authentication", null);

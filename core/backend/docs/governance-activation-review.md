@@ -86,8 +86,10 @@ cursor/handles are not recovery authority.
 Candidate follow-up (8 November): the routine now retains actual owned-work
 completion separately as `drain()`, and supports an explicit candidate cadence.
 The inactive owner exposes `drain()` but still cannot schedule or enable work.
-Application ownership, all-owner signalling, startup failure cleanup, process
-termination/restart and deployed grace acceptance remain unimplemented gates.
+A subsequent Core application lifecycle slice is described in
+[application-lifecycle.md](application-lifecycle.md). It adds application ownership
+and drain ordering for existing runtime services; governance composition and
+deployed grace acceptance remain separate gates.
 
 Required future shutdown order:
 
@@ -104,8 +106,9 @@ Required future shutdown order:
    Forced termination requires durable recovery checks, not an assumption of no
    remote effect. Configure process/container grace to cover the chosen policy.
 
-Governance is absent from current startup; existing shutdown wiring does not
-implement this order. No governance-specific grace profile was found in the
+Governance remains absent from current startup. The application lifecycle slice
+implements this order for existing runtime services; it does not activate or
+construct governance. No governance-specific grace profile was found in the
 tracked Compose configuration inspected. Do not inherit an assumed platform
 stop/read default as an accepted governance budget.
 

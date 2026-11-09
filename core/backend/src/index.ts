@@ -1,3 +1,4 @@
+import { createApplicationLifecycle } from "./application-lifecycle";
 import { buildApp } from "./app";
 import { getEnvironment } from "./config/environment";
 import { getSafeErrorMetadata } from "./middleware/log-safety";
@@ -27,149 +28,135 @@ import { createVmsErasureClient } from "./modules/auth/vms-erasure-client";
 async function start(): Promise<void> {
   const environment = getEnvironment();
   const database = createDatabaseClient(environment.DATABASE_URL);
-  const passwords = await createPasswordService();
-  const accessTokens = createAccessTokenService(
-    environment.CORE_ACCESS_TOKEN_SECRET,
-  );
-  const lifecycleTimeouts = {
-    lockTimeoutMs: environment.CORE_LIFECYCLE_LOCK_TIMEOUT_MS,
-    statementTimeoutMs: environment.CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS,
-  };
-  const repository = createAuthRepository(database.prisma, undefined, {
-    ...lifecycleTimeouts,
-  });
-  const auth = createAuthService({
-    repository,
-    passwords,
-    accessTokens,
-    refreshCredentials: createRefreshCredentialService(),
-    // The delegate is invoked only by requests after mail/notices are initialized
-    // below and before app.listen; the app logger is shared with #273's service.
-    erasureNotices: { prepare: (recipient) => accountErasureNotices.prepare(recipient) },
-  });
-  const organizationsRepository = createOrganizationsRepository(
-    database.prisma,
-    undefined,
-    lifecycleTimeouts,
-  );
-  const organizations = createOrganizationsService({
-    repository: organizationsRepository,
-  });
-  const invitations = createInvitationsService({
-    repository: createInvitationsRepository(database.prisma, lifecycleTimeouts),
-    organizations: organizationsRepository,
-    tokens: createInvitationTokenService(),
-  });
-  const memberships = createMembershipsService({
-    repository: createMembershipsRepository(database.prisma, lifecycleTimeouts),
-    organizations: organizationsRepository,
-  });
-  const organizationRequests = createOrganizationRequestsService({
-    repository: createOrganizationRequestsRepository(
-      database.prisma,
-      lifecycleTimeouts,
-    ),
-    superUserIds: new Set(environment.SUPERUSER_USER_IDS),
-  });
-  const app = buildApp({
-    auth,
-    organizations,
-    invitations,
-    memberships,
-    organizationRequests,
-    ...createMotionServices(database.prisma, lifecycleTimeouts),
-    database,
-    documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
-  });
-  // The account-mail service (#183). Erasure sends only a post-commit notice;
-  // confirmation/reset/invite/export integrations remain separate work.
-  const mail = createMailServiceFromEnvironment(environment, app.log);
-  const accountErasureNotices = createAccountErasureNotices({ mail, logger: app.log });
-  app.log.info(
-    { smtpHost: environment.SMTP_HOST, smtpPort: environment.SMTP_PORT },
-    "Mail service configured",
-  );
-  const refreshCleanup = createRefreshCleanupService({
-    repository,
-    intervalSeconds: environment.REFRESH_CLEANUP_INTERVAL_SECONDS,
-    batchSize: environment.REFRESH_CLEANUP_BATCH_SIZE,
-    enabled: environment.REFRESH_CLEANUP_ENABLED,
-    logger: app.log,
-  });
-  const erasureDelivery =
-    environment.ERASURE_DELIVERY_ENABLED &&
-    environment.VMS_URL !== undefined &&
-    environment.VMS_ERASURE_PRIVATE_KEY_BASE64 !== undefined
-      ? createErasureDeliveryService({
-          repository: createAccountErasureDeliveryRepository(database.prisma),
-          client: createVmsErasureClient({
-            baseUrl: environment.VMS_URL,
-            privateKeyBase64: environment.VMS_ERASURE_PRIVATE_KEY_BASE64,
-            issuer: "core",
-            requestTimeoutMs: environment.ERASURE_DELIVERY_REQUEST_TIMEOUT_MS,
-          }),
-          logger: app.log,
-          intervalSeconds: environment.ERASURE_DELIVERY_INTERVAL_SECONDS,
-          batchSize: environment.ERASURE_DELIVERY_BATCH_SIZE,
-          leaseSeconds: environment.ERASURE_DELIVERY_LEASE_SECONDS,
-          maxBackoffSeconds: environment.ERASURE_DELIVERY_MAX_BACKOFF_SECONDS,
-          enabled: true,
-        })
-      : undefined;
-  let shutdownStarted = false;
-
-  async function shutdown(signal: NodeJS.Signals): Promise<void> {
-    if (shutdownStarted) {
-      return;
-    }
-
-    shutdownStarted = true;
-    app.log.info({ signal }, "Shutting down Core backend");
-
-    try {
-      await refreshCleanup.stop();
-    } catch (error) {
-      app.log.error(getSafeErrorMetadata(error), "Refresh cleanup shutdown failed");
-      process.exitCode = 1;
-    }
-
-    try {
-      await erasureDelivery?.stop();
-    } catch (error) {
-      app.log.error(getSafeErrorMetadata(error), "Account erasure delivery shutdown failed");
-      process.exitCode = 1;
-    }
-
-    try {
-      await app.close();
-    } catch (error) {
-      app.log.error(getSafeErrorMetadata(error), "HTTP server shutdown failed");
-      process.exitCode = 1;
-    }
-
-    try {
-      await database.disconnect();
-    } catch (error) {
-      app.log.error(getSafeErrorMetadata(error), "Database shutdown failed");
-      process.exitCode = 1;
-    }
-  }
-
-  process.once("SIGINT", () => {
-    void shutdown("SIGINT");
-  });
-  process.once("SIGTERM", () => {
-    void shutdown("SIGTERM");
-  });
-
+  let constructedApp: ReturnType<typeof buildApp> | undefined;
+  let lifecycle: ReturnType<typeof createApplicationLifecycle> | undefined;
   try {
-    await app.listen({ host: "0.0.0.0", port: environment.PORT });
-    refreshCleanup.start();
-    erasureDelivery?.start();
+    const passwords = await createPasswordService();
+    const accessTokens = createAccessTokenService(
+      environment.CORE_ACCESS_TOKEN_SECRET,
+    );
+    const lifecycleTimeouts = {
+      lockTimeoutMs: environment.CORE_LIFECYCLE_LOCK_TIMEOUT_MS,
+      statementTimeoutMs: environment.CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS,
+    };
+    const repository = createAuthRepository(database.prisma, undefined, {
+      ...lifecycleTimeouts,
+    });
+    const auth = createAuthService({
+      repository,
+      passwords,
+      accessTokens,
+      refreshCredentials: createRefreshCredentialService(),
+      // The delegate is invoked only by requests after mail/notices are initialized
+      // below and before app.listen; the app logger is shared with #273's service.
+      erasureNotices: { prepare: (recipient) => accountErasureNotices.prepare(recipient) },
+    });
+    const organizationsRepository = createOrganizationsRepository(
+      database.prisma,
+      undefined,
+      lifecycleTimeouts,
+    );
+    const organizations = createOrganizationsService({
+      repository: organizationsRepository,
+    });
+    const invitations = createInvitationsService({
+      repository: createInvitationsRepository(database.prisma, lifecycleTimeouts),
+      organizations: organizationsRepository,
+      tokens: createInvitationTokenService(),
+    });
+    const memberships = createMembershipsService({
+      repository: createMembershipsRepository(database.prisma, lifecycleTimeouts),
+      organizations: organizationsRepository,
+    });
+    const organizationRequests = createOrganizationRequestsService({
+      repository: createOrganizationRequestsRepository(
+        database.prisma,
+        lifecycleTimeouts,
+      ),
+      superUserIds: new Set(environment.SUPERUSER_USER_IDS),
+    });
+    const app = buildApp({
+      auth,
+      organizations,
+      invitations,
+      memberships,
+      organizationRequests,
+      ...createMotionServices(database.prisma, lifecycleTimeouts),
+      database,
+      documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
+    });
+    constructedApp = app;
+    // The account-mail service (#183). Erasure sends only a post-commit notice;
+    // confirmation/reset/invite/export integrations remain separate work.
+    const mail = createMailServiceFromEnvironment(environment, app.log);
+    const accountErasureNotices = createAccountErasureNotices({ mail, logger: app.log });
+    app.log.info(
+      { smtpHost: environment.SMTP_HOST, smtpPort: environment.SMTP_PORT },
+      "Mail service configured",
+    );
+    const refreshCleanup = createRefreshCleanupService({
+      repository,
+      intervalSeconds: environment.REFRESH_CLEANUP_INTERVAL_SECONDS,
+      batchSize: environment.REFRESH_CLEANUP_BATCH_SIZE,
+      enabled: environment.REFRESH_CLEANUP_ENABLED,
+      logger: app.log,
+    });
+    const erasureDelivery =
+      environment.ERASURE_DELIVERY_ENABLED &&
+      environment.VMS_URL !== undefined &&
+      environment.VMS_ERASURE_PRIVATE_KEY_BASE64 !== undefined
+        ? createErasureDeliveryService({
+            repository: createAccountErasureDeliveryRepository(database.prisma),
+            client: createVmsErasureClient({
+              baseUrl: environment.VMS_URL,
+              privateKeyBase64: environment.VMS_ERASURE_PRIVATE_KEY_BASE64,
+              issuer: "core",
+              requestTimeoutMs: environment.ERASURE_DELIVERY_REQUEST_TIMEOUT_MS,
+            }),
+            logger: app.log,
+            intervalSeconds: environment.ERASURE_DELIVERY_INTERVAL_SECONDS,
+            batchSize: environment.ERASURE_DELIVERY_BATCH_SIZE,
+            leaseSeconds: environment.ERASURE_DELIVERY_LEASE_SECONDS,
+            maxBackoffSeconds: environment.ERASURE_DELIVERY_MAX_BACKOFF_SECONDS,
+            enabled: true,
+          })
+        : undefined;
+    lifecycle = createApplicationLifecycle({
+      http: {
+        listen: () => app.listen({ host: "0.0.0.0", port: environment.PORT }),
+        close: () => app.close(),
+      },
+      database,
+      owners: [refreshCleanup, ...(erasureDelivery ? [erasureDelivery] : [])],
+      logger: app.log,
+    });
+    const application = lifecycle;
+    let shutdownReported = false;
+    async function shutdown(signal: NodeJS.Signals): Promise<void> {
+      if (!shutdownReported) {
+        shutdownReported = true;
+        app.log.info({ signal }, "Shutting down Core backend");
+      }
+      if (await application.shutdown() !== "closed") process.exitCode = 1;
+    }
+
+    process.on("SIGINT", () => {
+      void shutdown("SIGINT");
+    });
+    process.on("SIGTERM", () => {
+      void shutdown("SIGTERM");
+    });
+
+    await application.start();
   } catch (error) {
-    app.log.error(getSafeErrorMetadata(error), "Core backend startup failed");
-    await database.disconnect();
-    process.exitCode = 1;
+    // Before the lifecycle acquires the app, construction can still fail (keys,
+    // password/mail setup). No background owner has started at that point.
+    if (lifecycle) await lifecycle.shutdown();
+    else {
+      try { await constructedApp?.close(); }
+      finally { await database.disconnect(); }
+    }
+    throw error;
   }
 }
 
