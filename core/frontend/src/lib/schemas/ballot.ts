@@ -109,6 +109,7 @@ export type BallotFailure =
   | "noAccess"
   | "notOpen"
   | "locked"
+  | "passExpired"
   | "unavailable"
   | "notBuilt"
   | "unknown";
@@ -125,6 +126,7 @@ export const BALLOT_FAILURE_STATUS: Record<BallotFailure, number> = {
   noAccess: 403,
   notOpen: 409,
   locked: 423,
+  passExpired: 428,
   notBuilt: 501,
   unknown: 502,
   unavailable: 503,

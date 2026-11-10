@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { FileCheck2, ScrollText, Users } from "lucide-react";
 
@@ -5,6 +6,11 @@ import { Button } from "@/components/ui/button";
 import { routes } from "@/lib/routes";
 import type { Dictionary } from "@/lib/i18n";
 import { getT } from "@/lib/i18n/server";
+import { openGraph } from "@/lib/metadata";
+
+export async function generateMetadata(): Promise<Metadata> {
+  return { openGraph: await openGraph({ path: routes.home }) };
+}
 
 const promises = (t: Dictionary) => [
   { icon: ScrollText, ...t.marketing.promise.one },

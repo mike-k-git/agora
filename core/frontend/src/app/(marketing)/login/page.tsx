@@ -9,10 +9,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { routes } from "@/lib/routes";
 import { getT } from "@/lib/i18n/server";
+import { openGraph } from "@/lib/metadata";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
-  return { title: t.auth.loginTitle };
+  return { title: t.auth.loginTitle, openGraph: await openGraph({ path: routes.login, title: t.auth.loginTitle }) };
 }
 
 export default async function LoginPage({

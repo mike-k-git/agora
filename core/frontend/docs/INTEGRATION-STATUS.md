@@ -62,6 +62,7 @@ Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 de
 | `createMotionDraft` | `POST /api/motions` | `POST /motions` | ✅ strict body, no publish flag |
 | `saveMotionDraft` | `PATCH /api/motions/{id}` | `PATCH /motions/{id}` | ✅ only what changed |
 | `publishMotion` | `POST /api/motions/{id}/publish` | `POST /motions/{id}/publish` with `{}` | ✅ |
+| `openBallotPass` | `POST /api/motions/{id}/ballots/pass` | — | ✅ BFF only: a ten-minute pass for this ballot, checked by the two routes below (428 without it). Through nginx and the WAF on 2026-11-06 |
 | `castBallot` | `POST /api/motions/{id}/ballots` | `POST /motions/{id}/ballots` | 🟡 `salt` stops at the BFF; 501 until the route is registered |
 | `withdrawBallot` | `POST /api/motions/{id}/ballots/withdrawal` | `DELETE /motions/{id}/ballots/{unitId}` | 🟡 the unit stays out of nginx's log; 501 until the route is registered |
 | `getMotionShowroom`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 demo only; results wait for B07 |

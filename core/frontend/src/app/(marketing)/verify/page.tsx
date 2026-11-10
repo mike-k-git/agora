@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { ReceiptCheck } from "@/components/receipt/receipt-check";
 import { getT } from "@/lib/i18n/server";
+import { openGraph } from "@/lib/metadata";
+import { routes } from "@/lib/routes";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
-  return { title: t.receiptCheck.title };
+  return { title: t.receiptCheck.title, openGraph: await openGraph({ path: routes.verify, title: t.receiptCheck.title }) };
 }
 
 export default async function VerifyPage() {
