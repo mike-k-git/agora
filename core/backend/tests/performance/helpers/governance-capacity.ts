@@ -10,11 +10,19 @@ type Phase = typeof phases[number];
 const integer = (min: number, max: number) => z.number().int().min(min).max(max);
 export const workloadSchema = z.strictObject({
   name: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u),
-  itemsPerPhase: integer(1, 500), pageSize: integer(1, 100), resultPageSize: integer(1, 100), cadenceMs: integer(1, 1000),
-  providerDelayMs: integer(0, 250), proofDelayMs: integer(0, 250),
-  revisitTargetMs: integer(1, 60_000), queueWaitTargetMs: integer(1, 60_000),
+  chain: z.enum(["anvil", "fuji"]),
+  itemsPerPhase: integer(1, 500), pageSize: integer(1, 100),
+  openPageSize: integer(1, 100), sealPageSize: integer(1, 100), resultPageSize: integer(1, 100),
+  cadenceMs: integer(1, 86_400_000), timeScale: integer(1, 1000),
+  openDelayMs: integer(0, 120_000), sealDelayMs: integer(0, 120_000),
+  tallyDelayMs: integer(0, 120_000), proofDelayMs: integer(0, 120_000),
+  votingWindowMs: integer(1_800_000, 604_800_000), openWindowTargetBps: integer(1, 10_000),
+  revisitTargetMs: integer(1, 604_800_000), queueWaitTargetMs: integer(1, 604_800_000),
+  // Only this wait is wall time; workload delays, cadence and outputs are model time.
   maxRunMs: integer(50, 60_000),
-});
+}).refine((value) => value.cadenceMs % value.timeScale === 0, "Cadence must scale to whole wall milliseconds")
+  .refine((value) => Math.max(value.openDelayMs, value.sealDelayMs, value.tallyDelayMs + value.proofDelayMs)
+    / value.timeScale <= 1000, "Each synthetic operation must fit one wall second");
 export type Workload = z.infer<typeof workloadSchema>;
 const round = (value: number) => Math.round(value * 100) / 100;
 const logger = { error() {} };
@@ -29,19 +37,36 @@ function syntheticServices(work: (phase: Phase) => Promise<number>, stop: () => 
   };
 }
 
+/** Completion includes queue + request time. Exactly at close is too late. */
+export function observeOpenCompletion(completionMs: number, votingWindowMs: number, targetBps: number) {
+  assert.ok(Number.isFinite(completionMs) && completionMs >= 0);
+  assert.ok(Number.isFinite(votingWindowMs) && votingWindowMs > 0);
+  assert.ok(Number.isInteger(targetBps) && targetBps >= 1 && targetBps <= 10_000);
+  return { usedPercent: round(completionMs / votingWindowMs * 100),
+    beforeClose: completionMs < votingWindowMs,
+    withinTarget: completionMs * 10_000 <= votingWindowMs * targetBps };
+}
+
 /** Real scheduler; synthetic independent stage queues, NOT real child services,
  * persistence, provider I/O or proof CPU. No runtime configuration is consumed.
  */
-export async function measureGovernance(input: Workload) {
+export async function measureGovernance(input: unknown) {
   const config = workloadSchema.parse(input);
-  const started = performance.now();
+  const wallStarted = performance.now();
+  const now = () => performance.now() * config.timeScale;
+  const started = now();
   const metrics = Object.fromEntries(phases.map((phase) => [phase, {
     visits: 0, processed: 0, remaining: config.itemsPerPhase, maxItemsPerVisit: 0,
-    maxRevisitMs: 0, maxQueueWaitMs: 0, maxPhaseMs: 0,
+    maxRevisitMs: 0, maxQueueWaitMs: 0, maxPhaseMs: 0, configuredItemDelayMs: 0,
   }])) as Record<Phase, {
     visits: number; processed: number; remaining: number; maxItemsPerVisit: number;
-    maxRevisitMs: number; maxQueueWaitMs: number; maxPhaseMs: number;
+    maxRevisitMs: number; maxQueueWaitMs: number; maxPhaseMs: number; configuredItemDelayMs: number;
   }>;
+  const requests: Record<"deliverOpen" | "deliverSeal", Array<{
+    ordinal: number; configuredDelayMs: number; queueWaitMs: number;
+    durationMs: number; completionMs: number;
+  }>> = { deliverOpen: [], deliverSeal: [] };
+  const openCompletions: ReturnType<typeof observeOpenCompletion>[] = [];
   const lastVisit = new Map<Phase, number>();
   const sweepDurationsMs: number[] = [];
   let active = 0, maxActive = 0, expectedPhase = 0, sweepStart = started;
@@ -51,7 +76,7 @@ export async function measureGovernance(input: Workload) {
   // Attach immediately; a phase can fail before the main waiter is registered.
   void failure.promise.catch(() => {});
   async function work(phase: Phase): Promise<number> {
-    const began = performance.now(), metric = metrics[phase];
+    const began = now(), metric = metrics[phase];
     active++; maxActive = Math.max(maxActive, active);
     try {
       assert.equal(disconnected, false, "work touched a released pool boundary");
@@ -62,21 +87,33 @@ export async function measureGovernance(input: Workload) {
       const previous = lastVisit.get(phase);
       if (previous !== undefined) metric.maxRevisitMs = Math.max(metric.maxRevisitMs, began - previous);
       lastVisit.set(phase, began); metric.visits++;
-      const count = Math.min(phase === "finalizeResults" ? config.resultPageSize : config.pageSize, metric.remaining);
+      const quota = phase === "deliverOpen" ? config.openPageSize : phase === "deliverSeal" ? config.sealPageSize
+        : phase === "finalizeResults" ? config.resultPageSize : config.pageSize;
+      const count = Math.min(quota, metric.remaining);
       let completed = 0;
       for (; completed < count && !stopped; completed++) {
         // Every item was queued at the same synthetic arrival time. This is
         // backlog wait, distinct from the interval between phase visits.
-        metric.maxQueueWaitMs = Math.max(metric.maxQueueWaitMs, performance.now() - started);
-        const latency = phase === "finalizeResults" ? config.providerDelayMs + config.proofDelayMs
-          : phase === "deliverOpen" || phase === "deliverSeal" ? config.providerDelayMs : 0;
-        if (latency > 0) await delay(latency);
+        metric.maxQueueWaitMs = Math.max(metric.maxQueueWaitMs, now() - started);
+        const latency = phase === "deliverOpen" ? config.openDelayMs : phase === "deliverSeal" ? config.sealDelayMs
+          : phase === "finalizeResults" ? config.tallyDelayMs + config.proofDelayMs : 0;
+        metric.configuredItemDelayMs = latency;
+        const requestStarted = now();
+        if (latency > 0) await delay(latency / config.timeScale);
+        const completion = now();
+        if (phase === "deliverOpen" || phase === "deliverSeal") {
+          requests[phase].push({ ordinal: metric.processed + 1, configuredDelayMs: latency,
+            queueWaitMs: round(requestStarted - started), durationMs: round(completion - requestStarted),
+            completionMs: round(completion - started) });
+          if (phase === "deliverOpen") openCompletions.push(observeOpenCompletion(
+            completion - started, config.votingWindowMs, config.openWindowTargetBps));
+        }
         metric.processed++; metric.remaining--;
       }
       metric.maxItemsPerVisit = Math.max(metric.maxItemsPerVisit, completed);
-      metric.maxPhaseMs = Math.max(metric.maxPhaseMs, performance.now() - began);
+      metric.maxPhaseMs = Math.max(metric.maxPhaseMs, now() - began);
       if (phase === "finalizeResults") {
-        sweepDurationsMs.push(round(performance.now() - sweepStart));
+        sweepDurationsMs.push(round(now() - sweepStart));
         if (phases.every((name) => metrics[name].remaining === 0)) finished.resolve();
       }
       return completed;
@@ -91,7 +128,7 @@ export async function measureGovernance(input: Workload) {
   const application = createApplicationLifecycle({
     http: { async listen() {}, async close() {} }, logger,
     database: { async disconnect() { assert.equal(active, 0); disconnected = true; } },
-    owners: [{ start() { routine.start(config.cadenceMs); }, stop: routine.stop, drain: routine.drain }],
+    owners: [{ start() { routine.start(config.cadenceMs / config.timeScale); }, stop: routine.stop, drain: routine.drain }],
   });
   let watchdog: NodeJS.Timeout | undefined;
   try {
@@ -109,7 +146,14 @@ export async function measureGovernance(input: Workload) {
     const maxOpenCloseRevisitMs = Math.max(...openClose.map((phase) => metrics[phase].maxRevisitMs));
     const maxOpenCloseQueueWaitMs = Math.max(...openClose.map((phase) => metrics[phase].maxQueueWaitMs));
     return {
-      kind: "scheduler-model", config, elapsedMs: round(performance.now() - started),
+      kind: "scheduler-model", config, elapsedMs: round(now() - started),
+      wallElapsedMs: round(performance.now() - wallStarted), requests,
+      openWindow: { targetPercent: config.openWindowTargetBps / 100,
+        maxUsedPercent: Math.max(...openCompletions.map((item) => item.usedPercent)),
+        targetMet: openCompletions.every((item) => item.withinTarget),
+        lateCompletions: openCompletions.filter((item) => !item.beforeClose).length,
+        serialOpenLowerBoundMs: config.itemsPerPhase * config.openDelayMs,
+        serialOpenLowerBoundPercent: round(config.itemsPerPhase * config.openDelayMs / config.votingWindowMs * 100) },
       sweeps: sweepDurationsMs.length, sweepDurationsMs, maxConcurrentPhaseWork: maxActive,
       phases: Object.fromEntries(phases.map((phase) => [phase, Object.fromEntries(
         Object.entries(metrics[phase]).map(([key, value]) => [key, key.endsWith("Ms") ? round(value) : value]),

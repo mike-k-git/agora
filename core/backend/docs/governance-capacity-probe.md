@@ -1,12 +1,61 @@
 # Governance scheduler capacity rehearsal
 
-Supports G5 on #132. This opt-in probe runs the actual `createGovernanceRoutine`
-cadence/single-flight/phase order and `createApplicationLifecycle` stop/drain
-ordering against **synthetic child queues, latency and a pool boundary**.
-It is scheduler-model evidence, not production capacity or full G5 acceptance.
-No runtime imports, routes, environment defaults, migrations or activation change.
+Supports G5 on #132. The probe runs the actual governance routine and application
+lifecycle against synthetic independent stage queues, latency and a pool boundary.
+It does not run real children, SQL, HTTP/RPC, proof CPU or a chain. G5 and actual
+activation remain open. No runtime source, route, provider contract, schema,
+deployment setting or key handling changes.
 
-## Run
+## Provider and chain distinctions
+
+The initial #350 model assigned one provider cost to OPEN, SEAL and tally, then
+added proof cost to results. A result could therefore never cost less than OPEN;
+that restriction could not represent the Fuji case described in
+[Mikhail's review](https://github.com/mike-k-git/agora/pull/350).
+
+The current strict input separates `openDelayMs`, `sealDelayMs`, `tallyDelayMs`
+and `proofDelayMs`. OPEN and SEAL can dominate while tally/proof are cheaper.
+It also separates `openPageSize`, `sealPageSize` and `resultPageSize` from the
+preparation `pageSize`; comparisons vary OPEN and SEAL pages as well as results.
+
+`chain` is an explicit **model label**, either `anvil` or `fuji`; it is not a
+validated deployment profile. Anvil (31337) is a useful comparison, but its
+immediate mining, VMS finality-wait omission and Core `latest` proof reads do not
+establish Fuji performance. The real-child rehearsal must target **Fuji (43113)**,
+the same chain as G4/G8, under the reviewed contract/writer/RPC/finality profile.
+
+The default Fuji scenarios use successful 7 s or 16 s OPEN/SEAL hypotheses from
+the owner review. They are not new live observations or worst-case bounds.
+The 100 ms tally and 200 ms proof waits are exploratory inputs, not provider
+measurements. Tally does not wait for a new transaction/finality: VMS rebuilds
+the sealed root and verifies the signature. Proof RPC time is separate; proof
+CPU remains excluded. The all-success/no-retry model cannot predict 503s,
+failed sends, 15 s finality timeout rates or operational lease margins.
+
+## OPEN objective: share of the voting window
+
+The real-run objective should be an owner-agreed maximum fraction of the
+scheduled window lost before a timely Core OPEN, not just a queue-wait target:
+
+`windowUsedPercent = 100 * (Core timely-OPEN completion - opens_at) / (closes_at - opens_at)`
+
+The model treats each item as due at starting time and uses the end of its
+synthetic OPEN operation as the completion proxy. It includes queue + operation
+wait, and reports maximum share, an exploratory target flag and late completion
+count. Completion **at** the closing boundary is too late (`<`, not `<=`).
+Late synthetic work is still drained and reported; no real motion is opened.
+The input enforces a window of at least 30 minutes. `openWindowTargetBps=1000`
+means a 10% comparison target, not an accepted policy or activation threshold.
+Actual Core DB completion, authorization and native-clock timeliness checks are
+not simulated: real-run evidence must record their outcomes separately.
+
+An input-only serial lower bound is also reported: `itemsPerPhase * openDelayMs`.
+For 100 successful OPENs at assumed 7 s/16 s each, OPEN service alone is
+700 s/1600 s (11.67/26.67 minutes), or 38.89%/88.89% of a 30-minute window.
+Those arithmetic lower bounds omit SEAL/results, discovery, retries and overhead.
+Changing page size may improve revisits while leaving this total cost intact.
+
+## Run and time domains
 
 From `core/backend`, after `pnpm install --frozen-lockfile`:
 
@@ -14,63 +63,124 @@ From `core/backend`, after `pnpm install --frozen-lockfile`:
 pnpm --silent probe:governance > /private/tmp/governance-capacity.jsonl
 ```
 
-No database URL, VMS, wallet, service key or RPC is needed. The CLI emits JSONL:
-environment metadata, each workload/sample, one controlled drain check and a
-summary. The default is two samples for six workloads. Change samples with
-`CORE_GOVERNANCE_PROBE_SAMPLES=1` (accepted range 1–3).
+The default is two serial samples for six workloads: an Anvil comparison, Fuji
+7 s and 16 s hypotheses, smaller OPEN+SEAL pages, smaller SEAL pages alone and
+smaller result pages alone. The run takes a few wall minutes. No database URL,
+VMS, RPC, wallet or service key is required. Samples can be set to 1–3 with
+`CORE_GOVERNANCE_PROBE_SAMPLES`.
 
-`CORE_GOVERNANCE_PROBE_WORKLOADS` accepts a JSON array of 1–8 strict objects:
+`CORE_GOVERNANCE_PROBE_WORKLOADS` accepts 1–8 strict objects:
 
 ```json
-[{"name":"example","itemsPerPhase":20,"pageSize":5,"resultPageSize":2,"cadenceMs":10,"providerDelayMs":2,"proofDelayMs":20,"revisitTargetMs":250,"queueWaitTargetMs":5000,"maxRunMs":30000}]
+[{"name":"fuji-example","chain":"fuji","itemsPerPhase":100,"pageSize":10,"openPageSize":10,"sealPageSize":2,"resultPageSize":10,"cadenceMs":1000,"timeScale":100,"openDelayMs":7000,"sealDelayMs":7000,"tallyDelayMs":100,"proofDelayMs":200,"votingWindowMs":1800000,"openWindowTargetBps":1000,"revisitTargetMs":60000,"queueWaitTargetMs":180000,"maxRunMs":60000}]
 ```
 
-Bounds are enforced before timers start: items 1–500 per phase, page/result-page
-1–100, cadence 1–1000 ms, provider/proof waits 0–250 ms each, exploratory targets
-1–60000 ms, workload wait 50–60000 ms. The workload wait fails rather than
-reporting partial completion. Cleanup still awaits an admitted synthetic item;
-the wait bound is not preemption or a forced-termination policy.
+All workload delays, cadence, windows, measured phase/queue/request times and
+`elapsedMs` are in **model milliseconds**. Waits/cadence are divided by
+`timeScale`; measured wall durations are multiplied by it. `timeScale=100`
+compresses a 7 s operation to a 70 ms timer. `wallElapsedMs` and `maxRunMs` are
+wall milliseconds. The separate `synthetic-drain` record also uses wall time.
+Timer granularity, scheduling jitter and bookkeeping overhead are amplified by
+scaling; converted timings are model observations, not Fuji predictions.
 
-Exit 0 means the measurement and invariants completed, including when an
-exploratory target was missed. Exit 1 means invalid input, overlap, wrong phase
-order, lost work, early pool release or an exceeded workload wait. Read the
-explicit target flags and `deploymentBudgetsAccepted: false`; exit 0 is not
-activation approval. A single sweep reports a null revisit measurement/target,
-not a fabricated zero-wait success.
+Bounds: 1–500 items per phase; each page 1–100; request/proof inputs 0–120000 ms;
+window 1800000–604800000 ms; target share 1–10000 basis points; scale 1–1000;
+cadence 1–86400000 model ms scaling to an integer wall ms; exploratory time
+targets 1–604800000 ms; workload wait 50–60000 wall ms. Each combined model
+operation's configured timer wait must scale to at most one wall second. A wait bound fails rather than
+claiming partial completion; cleanup still awaits the admitted operation.
+The old common `providerDelayMs` input is rejected rather than silently reused.
 
-## Model and metric definitions
+Exit 0 means measurements and invariants completed, even if targets were missed
+or model OPENs were late. Exit 1 indicates invalid input, overlap, wrong order,
+lost work, early pool release or an exceeded workload wait. Read the explicit
+miss/late counters and `deploymentBudgetsAccepted: false`. A single sweep has
+no measured revisit interval and reports null, not zero-wait success.
 
-Each phase gets an independent finite queue of N items due at the same starting
-instant. These are not N motions progressing through a real lifecycle. The four
-first phases use `pageSize`; results use `resultPageSize`. Child counter shapes
-only satisfy the real scheduler interface; they do not prove delivered OPEN,
-acknowledged SEAL or stored results. Synthetic children signal stop immediately;
-the actual parent retains its in-flight pass through drain.
+## Evidence emitted
 
-- OPEN/SEAL model work waits `providerDelayMs` per item; results wait provider
-  plus `proofDelayMs`. Preparation has no database/CPU cost in this model.
-- A sweep is all five phases in their real order. Each item admits at most one
-  synthetic operation; stop prevents admission of another item or later phase.
-- Revisit is start-to-start time for a phase. The combined OPEN/close value is
-  the maximum over prepare OPEN, deliver OPEN and prepare close. Visits continue
-  after a queue empties: they represent opportunities to discover newly due work.
-- Queue wait is starting arrival to an individual item's service start, not its
-  finish. The combined value covers those same OPEN/close phases. Per-phase
-  queue waits, visits, maximum items per visit, remaining/processed counts and maximum duration are also
-  reported, along with all sweep durations.
-- The drain check holds an admitted operation until after the parent's bounded
-  stop returns timed-out. All five children must be signalled synchronously; the
-  synthetic pool must remain held; release permits actual parent completion and
-  pool release. Later phases, passes and restarts stay closed.
+Each phase has an independent finite queue due at the same initial instant;
+these are not the same motions flowing through five real lifecycle stages.
+Preparation has no SQL/CPU cost in this model. Real children, locks/discovery,
+roster/cryptographic CPU, ongoing arrivals, errors/retries and real chain work
+remain excluded. Synthetic child summary counters are not evidence of delivered
+OPEN, acknowledged SEAL or stored results.
 
-This excludes real child services, SQL/locks/migrations/discovery cost, roster
-CPU, signatures/Merkle/verification CPU, actual HTTP/RPC/finality, failures and
-retries, and ongoing arrivals. It cannot establish a production throughput ceiling
-or starvation freedom under arbitrary sustained load. The 10/100 ms cadences and
-small model waits compress the experiment; they are not proposed deployment
-cadences or provider/lease timeouts.
+Each sample reports sweeps, maximum active phase work, independent quotas and
+configured item costs; per-phase visits, maximum items per visit, processed and
+remaining counts, phase times, queue waits and revisit intervals; OPEN-window
+share/target/late counts; and **every synthetic OPEN/SEAL request** with ordinal,
+configured delay, queue wait, duration and completion time. Queue wait ends at
+service start; window share uses completion. Combined OPEN/close metrics cover
+prepare OPEN, deliver OPEN and prepare close. Empty-queue revisits represent
+opportunities to discover newly due work.
 
-## Local model observations
+The held-work check signals all five children synchronously, lets stop reach its
+bound, retains the synthetic pool until actual parent completion, then verifies
+that later work cannot start. This does not establish a process grace budget.
+
+## Current local observations
+
+Source: main `53141d2` plus this follow-up, Node 24.18.0 on arm64 Apple M1
+(eight logical CPUs), two serial samples per workload on a normally running host.
+Converted maxima below are observations from scaled timers, not Fuji predictions,
+worst-case bounds or statistical percentiles. All queues cleared with one active
+phase operation. Targets are exploratory; a completed run is not acceptance.
+
+| Model | Items/phase | OPEN/SEAL/result page | Scale | Max OPEN window % | Late OPENs, sample 1/2 | Max revisit, model s | Max total, model min | Max wall s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| anvil-model | 20 | 5/5/5 | 1 | 0.02 | 0/0 | 0.14 | 0.01 | 0.56 |
+| fuji-7s | 100 | 10/10/10 | 100 | 76.58 | 0/0 | 145.88 | 24.21 | 14.53 |
+| fuji-16s | 100 | 10/10/10 | 100 | 171.68 | 40/40 | 325.99 | 54.24 | 32.54 |
+| fuji-small-open-seal | 100 | 2/2/10 | 100 | 80.89 | 0/0 | 32.89 | 24.50 | 14.70 |
+| fuji-small-seal | 100 | 10/2/10 | 100 | 48.40 | 0/0 | 89.60 | 24.52 | 14.71 |
+| fuji-small-results | 100 | 10/10/2 | 100 | 75.26 | 0/0 | 143.34 | 24.47 | 14.68 |
+
+The 7 s model used up to 76.58% of the 30-minute window for its last OPEN. The
+16 s model produced 40 late OPEN completions in each sample, with the last at
+171.68% of the window. This illustrates a backlog risk under the stated success
+hypotheses, not observed production/Fuji failure rates.
+
+Keeping OPEN=10 and reducing only SEAL from 10 to 2 reduced maximum OPEN window
+use to 48.40%. With SEAL=2, reducing OPEN from 10 to 2 instead increased it to
+80.89%: more frequent interleaving does not necessarily clear a fixed OPEN backlog
+sooner. Reducing only result pages reached 75.26%, a much smaller change than in
+the old result-dominated model. The page/cadence decision therefore needs both
+revisit and voting-window evidence, including actual provider failures/retries.
+
+All ten Fuji-labelled samples missed the exploratory 10% OPEN-window target;
+eight samples missed the revisit target. There were 80 late synthetic OPENs
+across the two 16 s samples. Every individual synthetic OPEN/SEAL duration is
+in the raw JSONL retained locally and reproducible with the command above.
+The held-work drain check still retained the synthetic pool past the stop wait.
+
+
+## Real-child Fuji rehearsal proposal
+
+Core, VMS and infrastructure owners must agree workload mix, roster size,
+arrivals/retries, trusted Fuji profile and the maximum acceptable OPEN-window
+share before enablement. Vary OPEN, SEAL and result pages independently, together
+with cadence; result-page reduction alone cannot address chain-bound OPEN/SEAL
+cost. Anvil is a comparison, not a substitute for Fuji/G4/G8 evidence.
+
+Core should record the duration of **each actual OPEN and SEAL request**, including
+signing/transport reads, plus a separate durable-completion/timeliness outcome.
+Correlate synthetic case/motion IDs with VMS records without logging credentials,
+raw URLs, subject identifiers or private payloads. Record scheduled opens/closes,
+queue wait, request duration, Core timely-OPEN decision and window share; do not
+count HTTP 200 alone as a timely Core OPEN. Mikhail will count 15 s finality
+timeouts and failed sends in the VMS log. Preserve pending/retry/operator outcomes
+and correlate them with the Core request record, rather than excluding failures
+from latency totals. Agree lease/deadline/process-grace margins from that evidence.
+
+These changes prepare the rehearsal; no actual Fuji call, chain transaction,
+real DB/child-service load, browser or deployed recovery test is run here. G5,
+G4/G8 and production budget/activation acceptance remain separate gates.
+
+## Historical #350 observations
+
+These preserve the original unscaled, common-provider model. They are not
+the current Fuji-labelled comparisons above.
 
 Source: main `b2bd1bb` plus this probe. Node 24.18.0, arm64 Apple M1, eight logical
 CPUs, two serial samples per workload on a normally running host. Values below
@@ -101,25 +211,14 @@ The separate held-work run signalled all five children, reached the stop wait
 bound, retained the synthetic pool, then released it after the held work finished.
 The emitted times are observations, not an accepted process grace period.
 
-## Proposal for owner review
 
-Carry the independent result-page experiment into a **real-child** rehearsal
-before selecting deployment settings. Core, VMS and infrastructure owners still
-need to agree the representative due-work mix, roster sizes, arrivals/retries,
-provider/finality limits and objectives for oldest-work age/revisit delay. Run
-real SQL, proof CPU and HTTP/RPC work under that profile, compare result-page and
-cadence combinations, then select joint lease/deadline/process-grace margins.
-G5 remains open until that evidence and owner agreement exist. This probe adds
-no yielding/concurrency framework and does not enable the inactive owner.
+## Follow-up regression validation
 
-
-## Regression validation
-
-All 780 Core API tests (including 13 probe checks), source/test typecheck,
-migration parity and build pass. Three restored runtime negative controls
-are detected: overlapping admission/single-flight removal, premature drain
-completion, and wrong phase order. A fourth helper control detects coupling all
-phase quotas to the result quota. The CLI also runs with DATABASE_URL and
-CORE_DATABASE_URL unset; unknown fields fail with a fixed diagnostic and do not
-echo the supplied value. No DB suite, real provider/crypto load, browser,
-container/process-grace or deployment acceptance was run for this probe.
+All 796 Core API tests (including 29 probe checks), source/test typecheck,
+migration parity and build pass. Five restored negative controls detect an OPEN
+cost coupled to tally, a result cost coupled to OPEN, coupled OPEN/SEAL quotas,
+an inclusive close boundary and window share calculated from request start
+instead of completion. The Fuji-labelled CLI smoke runs without database
+configuration; legacy/unknown fields fail without echoing values. No DB suite,
+real provider/chain/crypto load, browser, deployed grace or recovery acceptance
+was run for this follow-up.
