@@ -220,13 +220,13 @@ test("real tally HTTP preserves zero body bytes and refuses redirect without rea
   } finally { server.closeAllConnections(); await new Promise<void>((r, reject) => server.close((e) => e ? reject(e) : r())); }
 });
 
-test("tally client and composed result flow remain absent from runtime wiring", () => {
+test("tally/result construction is restricted to explicit composition boundaries", () => {
   const source = resolve(__dirname, "../../src");
   function visit(path: string): string[] {
     return readdirSync(path, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() && entry.name !== "generated" ? visit(resolve(path, entry.name)) : entry.isFile() && entry.name.endsWith(".ts") ? [resolve(path, entry.name)] : []);
   }
   for (const file of visit(source)) {
-    if (file.endsWith("/vms-tally-client.ts") || file.endsWith("/decision-result-flow.ts") || file.endsWith("/scheduled-results.ts") || file.endsWith("/governance-routine.ts") || file.endsWith("/governance-owner.ts")) continue;
+    if (file.endsWith("/voting-application.ts") || file.endsWith("/vms-tally-client.ts") || file.endsWith("/decision-result-flow.ts") || file.endsWith("/scheduled-results.ts") || file.endsWith("/governance-routine.ts") || file.endsWith("/governance-owner.ts")) continue;
     assert.doesNotMatch(readFileSync(file, "utf8"), /vms-tally-client|createVmsTallyClient|decision-result-flow|createDecisionResultFlow|scheduled-results|createScheduledResultService|governance-routine|createGovernanceRoutine|governance-owner|createInactiveGovernanceOwner/u, file);
   }
 });

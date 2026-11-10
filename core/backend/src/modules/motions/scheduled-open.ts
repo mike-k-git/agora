@@ -20,7 +20,7 @@ interface ScheduledOpenDependencies {
 
 const empty = (): ScheduledOpenSummary => ({ scanned: 0, created: 0, existing: 0, skipped: 0, failed: 0 });
 
-// Candidate #189 preparation only. Neither index.ts nor buildApp constructs it.
+// Constructed by the opt-in voting application; its parent owns scheduling.
 // This service never sends HTTP or promotes a motion to OPEN.
 export function createScheduledOpenService({
   repository, logger, enabled = false, intervalSeconds = 10, batchSize = 10, stopTimeoutMs = 30_000,

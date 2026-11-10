@@ -11,7 +11,7 @@ async function reservePort() {
   assert.ok(address && typeof address !== "string");
   return { server, port: address.port };
 }
-function launch(port: number) {
+function launch(port: number, overrides: Record<string, string> = {}) {
   const child = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
     cwd: resolve(__dirname, "../.."),
     env: {
@@ -19,7 +19,7 @@ function launch(port: number) {
       DATABASE_URL: "postgresql://synthetic@127.0.0.1:1/unreachable",
       CORE_ACCESS_TOKEN_SECRET: "EzCXptP8M7Mw+Ae8pXXy4hpxsWsYmguKjhNOq6ELKkg=",
       REFRESH_CLEANUP_ENABLED: "false", ERASURE_DELIVERY_ENABLED: "false",
-      SMTP_HOST: "synthetic.invalid",
+      SMTP_HOST: "synthetic.invalid", ...overrides,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -73,4 +73,15 @@ test("actual Core entrypoint cleans up and exits unsuccessfully when its port is
     await process.exited;
     await new Promise<void>((done) => server.close(() => done()));
   }
+});
+
+
+test("invalid enabled voting configuration exits before listening without leaking profile values", { timeout: 10000 }, async () => {
+  const process = launch(0, { CORE_VOTING_ENABLED: "true", CORE_VOTING_PROFILE_JSON: "synthetic-private-profile",
+    CORE_VOTING_RPC_URL: "http://rpc.invalid/", VMS_URL: "http://vms.invalid/",
+    VMS_SERVICE_PRIVATE_KEY_BASE64: "synthetic-private-service", VMS_USER_PRIVATE_KEY_BASE64: "synthetic-private-user" });
+  try {
+    assert.equal(await process.exited, 1);
+    assert.doesNotMatch(process.output(), /Server listening at|synthetic-private-/u);
+  } finally { process.child.kill("SIGKILL"); }
 });

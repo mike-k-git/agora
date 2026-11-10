@@ -15,7 +15,7 @@ import { BallotActionRefusedError, type BallotActorTarget } from "./ballot-actio
 
 const targetSchema = z.strictObject({ userId: z.uuid(), motionId: z.uuid(), unitId: z.uuid() });
 
-/** Inactive preflight only. The future route must supply the authenticated user.
+/** Database preflight. The HTTP route supplies the authenticated user.
  * Never keeps a transaction/lock open across signing or VMS I/O. Frozen rights,
  * not administrator standing or a fresh membership query, authorize this unit.
  */

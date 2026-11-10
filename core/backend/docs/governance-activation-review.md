@@ -1,5 +1,7 @@
 # Trusted configuration, ownership and activation review
 
+Current application composition: see [Voting application activation](voting-application-activation.md). The earlier inactive checkpoints below describe their original revisions. Activation remains opt-in and deployment profile acceptance is separate.
+
 31 October 2026 — #295 / #132. Review outcome: keep inactive. No environment
 loader, deployment values, startup wiring or provider contract is introduced.
 Constructor validation is not acceptance of a complete deployment profile.

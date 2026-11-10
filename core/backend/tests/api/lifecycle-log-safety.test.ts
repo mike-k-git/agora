@@ -43,6 +43,7 @@ async function exercise(stages: readonly Stage[], failure: unknown) {
   const app = { log: logger.log, async listen() { step("listen"); }, async close() { step("http-close"); } };
   const modules: Record<string, object> = {
     "./application-lifecycle": { createApplicationLifecycle },
+    "./modules/motions/voting-application": { createVotingApplication: () => undefined },
     "./middleware/log-safety": { getSafeErrorMetadata },
     "./config/environment": { getEnvironment() { step("initialization"); return {
       CORE_LIFECYCLE_LOCK_TIMEOUT_MS: 250, CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS: 1_000,
