@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   ballotUnitsIn,
+  holdsUnitIn,
   castConfirmedBallot,
   describeBallotFailure,
   withdrawConfirmedBallot,
@@ -23,11 +24,15 @@ describe("the units on a ballot", () => {
     isAdmin: false,
     units,
   });
-  const held = (unitId: string | null, unit: string | null) => ({
+  const held = (
+    unitId: string | null,
+    unit: string | null,
+    unitRole: "OWNER" | "TENANT" = "OWNER",
+  ) => ({
     membershipId: `m-${unitId}`,
     unitId,
     unit,
-    unitRole: "OWNER" as const,
+    unitRole,
   });
 
   test("are the viewer's in that building, once each, without a tenure that has no unit", () => {
@@ -35,11 +40,25 @@ describe("the units on a ballot", () => {
       building("a", [held("u1", "1A"), held("u1", "1A"), held(null, null), held("u2", null)]),
       building("b", [held("u3", "3C")]),
     ];
-    assert.deepEqual(ballotUnitsIn(scope, "a", t), [
+    assert.deepEqual(ballotUnitsIn(scope, "a", "OWNER_VOTING", t), [
       { unitId: "u1", label: "1A" },
       { unitId: "u2", label: t.common.notAvailable },
     ]);
-    assert.deepEqual(ballotUnitsIn(scope, "nowhere", t), []);
+    assert.deepEqual(ballotUnitsIn(scope, "nowhere", "OWNER_VOTING", t), []);
+  });
+
+  test("an owner vote leaves a tenant's unit out; a tenant vote offers both, as an owner may stand in", () => {
+    const scope = [building("a", [held("u1", "1A", "TENANT"), held("u2", "2A", "OWNER")])];
+    assert.deepEqual(ballotUnitsIn(scope, "a", "OWNER_VOTING", t), [{ unitId: "u2", label: "2A" }]);
+    assert.deepEqual(ballotUnitsIn(scope, "a", "TENANT_VOTING", t), [
+      { unitId: "u1", label: "1A" },
+      { unitId: "u2", label: "2A" },
+    ]);
+
+    const tenantOnly = [building("a", [held("u1", "1A", "TENANT")])];
+    assert.deepEqual(ballotUnitsIn(tenantOnly, "a", "OWNER_VOTING", t), []);
+    assert.equal(holdsUnitIn(tenantOnly, "a"), true, "so the panel says owners vote, not that there is no unit");
+    assert.equal(holdsUnitIn(tenantOnly, "b"), false);
   });
 });
 

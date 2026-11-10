@@ -154,6 +154,7 @@ export const en = {
     unitOption: "Unit {unit}",
     chooseUnitFirst: "Choose a unit to vote or to withdraw.",
     noUnit: "You hold no unit in this building, so there is no ballot to cast here.",
+    ownersOnly: "Only owners vote on this motion, so there is no ballot for you here.",
     /* There is no way to read a ballot back, so this says so before anyone reloads. */
     deadlinePassed: "Voting has closed. A ballot can no longer be cast, changed or withdrawn.",
     passTitle: "Still voting?",

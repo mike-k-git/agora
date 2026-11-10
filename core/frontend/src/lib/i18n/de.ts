@@ -140,6 +140,7 @@ export const de: Dictionary = {
     unitOption: "Einheit {unit}",
     chooseUnitFirst: "Wählen Sie eine Einheit aus, um abzustimmen oder die Stimme zurückzuziehen.",
     noUnit: "Sie haben in diesem Gebäude keine Einheit, daher können Sie hier nicht abstimmen.",
+    ownersOnly: "Über diesen Antrag stimmen nur Eigentümer ab, daher gibt es hier keinen Stimmzettel für Sie.",
     deadlinePassed: "Die Abstimmung ist beendet. Eine Stimme kann nicht mehr abgegeben, geändert oder zurückgezogen werden.",
     passTitle: "Stimmen Sie noch ab?",
     passWarning: "Diese Stimmabgabe schließt sich für Sie in {seconds} s. Danach kehren Sie zur Übersicht zurück und bleiben angemeldet.",

@@ -10,6 +10,7 @@ import { FormError } from "@/components/ui/form-field";
 import { useAuth } from "@/context/auth-context";
 import {
   ballotUnitsIn,
+  holdsUnitIn,
   castConfirmedBallot,
   describeBallotFailure,
   withdrawConfirmedBallot,
@@ -64,7 +65,7 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
   const t = useT();
   const { scope } = useAuth();
   const queryClient = useQueryClient();
-  const units = ballotUnitsIn(scope, motion.orgId, t);
+  const units = ballotUnitsIn(scope, motion.orgId, motion.voteType, t);
   const closed = useHasPassed(motion.closesAt);
   // Ten minutes per opened ballot, renewed only by the voter; then the Dashboard.
   const ballot = useBallotPass(motion.id, motion.closesAt, units.length > 0);
@@ -142,7 +143,9 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
       ) : null}
 
       {units.length === 0 ? (
-        <p className="mt-3 text-sm text-muted-foreground text-pretty">{t.ballots.noUnit}</p>
+        <p className="mt-3 text-sm text-muted-foreground text-pretty">
+          {holdsUnitIn(scope, motion.orgId) ? t.ballots.ownersOnly : t.ballots.noUnit}
+        </p>
       ) : (
         <>
           <fieldset className="mt-3" disabled={busy || locked}>

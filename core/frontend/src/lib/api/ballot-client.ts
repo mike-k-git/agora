@@ -1,6 +1,7 @@
 import { api, ApiClientError } from "@/lib/api/client";
 import { motionOutcomeUnknown } from "@/lib/api/motion-cache";
 import type { OrgMembership } from "@/lib/api/types";
+import type { MotionView } from "@/lib/schemas/motion-draft";
 import type { Dictionary } from "@/lib/i18n";
 import { browserT } from "@/lib/i18n/browser";
 import {
@@ -14,16 +15,22 @@ import {
 export type BallotUnit = { unitId: string; label: string };
 
 /**
- * The units of one building the viewer holds. A tenure with no unit id has nothing to
- * sign a ballot with, so it is left out. Whether the rest may vote is Core's to say.
+ * The units of one building the viewer may name on this motion's ballot. A tenure with
+ * no unit id has nothing to sign a ballot with, so it is left out.
+ *
+ * An owner vote takes owners only, always (RFC D2), so a tenant's unit is not offered.
+ * A tenant vote takes the tenant, or the owner when the unit has no tenant: the screen
+ * cannot see that, so it offers both and Core decides.
  */
 export function ballotUnitsIn(
   scope: OrgMembership[],
   orgId: string,
+  voteType: MotionView["voteType"],
   t: Dictionary,
 ): BallotUnit[] {
   const units = new Map<string, BallotUnit>();
   for (const held of scope.find((building) => building.orgId === orgId)?.units ?? []) {
+    if (voteType === "OWNER_VOTING" && held.unitRole !== "OWNER") continue;
     if (held.unitId !== null && !units.has(held.unitId)) {
       units.set(held.unitId, {
         unitId: held.unitId,
@@ -32,6 +39,13 @@ export function ballotUnitsIn(
     }
   }
   return [...units.values()];
+}
+
+/** Whether the viewer holds any unit in the building, whatever the motion asks. */
+export function holdsUnitIn(scope: OrgMembership[], orgId: string): boolean {
+  return (scope.find((building) => building.orgId === orgId)?.units ?? []).some(
+    (held) => held.unitId !== null,
+  );
 }
 
 /**
