@@ -6,7 +6,9 @@ import {
   clearSessionCookie,
   getUpstreamCredential,
   issueSession,
+  reissueSession,
   SESSION_COOKIE,
+  touchSession,
 } from "@/lib/auth/session";
 
 const jar = new Map<string, string>();
@@ -25,16 +27,19 @@ const identity: AuthIdentity = {
 const realFetch = globalThis.fetch;
 const realNow = Date.now;
 let refreshes = 0;
+// Refresh credentials are unique in life, and sign-out is remembered per credential.
+let run = 0;
 
 beforeEach(() => {
   jar.clear();
   refreshes = 0;
+  run += 1;
   process.env.AGORA_API_URL = "http://core.test";
   globalThis.fetch = (async () => {
     refreshes += 1;
     return Response.json({
       accessToken: `next-access-${refreshes}`,
-      refreshToken: `next-refresh-${refreshes}`,
+      refreshToken: `next-refresh-${run}-${refreshes}`,
       tokenType: "Bearer",
       expiresIn: 900,
       refreshExpiresAt: new Date(realNow() + 86_400_000).toISOString(),
@@ -101,7 +106,7 @@ describe("after sign-out, a late request with an old cookie", () => {
 
     jar.set(SESSION_COOKIE, oldCookie);
     assert.equal(await getUpstreamCredential(), null, "the cached successor is gone");
-    assert.equal(refreshes, 2, "Core was asked, and refused");
+    assert.equal(refreshes, 1, "the signed-out credential is not sent to Core again");
     assert.equal(jar.get(SESSION_COOKIE), oldCookie, "no session was issued from the cache");
   });
 
@@ -112,7 +117,7 @@ describe("after sign-out, a late request with an old cookie", () => {
     await issueSession(identity, {
       accessToken: "next-access-1",
       expiresAt: Date.now() - 1_000,
-      refreshToken: "next-refresh-1",
+      refreshToken: `next-refresh-${run}-1`,
       refreshExpiresAt: Date.now() + 86_400_000,
     });
     const secondCookie = jar.get(SESSION_COOKIE)!;
@@ -129,7 +134,7 @@ describe("after sign-out, a late request with an old cookie", () => {
       jar.set(SESSION_COOKIE, cookie);
       assert.equal(await getUpstreamCredential(), null);
     }
-    assert.equal(refreshes, 4, "both old cookies went to Core, and Core refused them");
+    assert.equal(refreshes, 2, "neither old cookie was sent to Core again");
   });
 });
 
@@ -169,14 +174,10 @@ describe("a refresh still waiting for Core when the session signs out", () => {
     assert.equal(refreshes, 1);
     assert.equal(jar.has(SESSION_COOKIE), false, "no cookie was issued after sign-out");
 
-    // Nor was it remembered: the old cookie, sent again, goes to Core and is refused.
-    globalThis.fetch = (async () => {
-      refreshes += 1;
-      return Response.json({ detail: "Refresh credential is invalid." }, { status: 401 });
-    }) as typeof fetch;
+    // Nor was it remembered, and the old cookie, sent again, gets nothing.
     jar.set(SESSION_COOKIE, oldCookie);
     assert.equal(await getUpstreamCredential(), null);
-    assert.equal(refreshes, 2);
+    assert.equal(refreshes, 1);
   });
 
   test("leaves the next refresh of a live session alone", async () => {
@@ -192,5 +193,110 @@ describe("a refresh still waiting for Core when the session signs out", () => {
     await signInExpired("deferred-3");
     assert.equal((await getUpstreamCredential())?.accessToken, "next-access-2");
     assert.ok(jar.has(SESSION_COOKIE));
+  });
+});
+
+/**
+ * Holds one call to `cookies()`, after skipping `skip` calls. `asked` settles when
+ * the held call is made: the session cookie is signed, and about to be written.
+ */
+function holdCookieWrite(skip = 0) {
+  const g = globalThis as { testCookiesHold?: () => Promise<void> | undefined };
+  let release!: () => void;
+  let reached!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const asked = new Promise<void>((resolve) => (reached = resolve));
+  let calls = 0;
+  g.testCookiesHold = () => {
+    if (calls++ < skip) return undefined;
+    g.testCookiesHold = undefined;
+    reached();
+    return held;
+  };
+  return { asked, release };
+}
+
+describe("a sign-out while a session cookie is being written", () => {
+  test("a fresh refresh writes nothing, and hands out nothing", async () => {
+    const oldCookie = await signInExpired("window-1");
+    const answering = globalThis.fetch;
+    let hold!: ReturnType<typeof holdCookieWrite>;
+    globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
+      // Core has answered; the next cookie call is the one that writes the successor.
+      hold = holdCookieWrite();
+      return answering(...args);
+    }) as typeof fetch;
+
+    const refreshing = getUpstreamCredential();
+    while (!hold) await new Promise((resolve) => setImmediate(resolve));
+    await hold.asked;
+
+    await clearSessionCookie();
+    assert.equal(jar.has(SESSION_COOKIE), false);
+
+    hold.release();
+    assert.equal(await refreshing, null, "the successor is not handed out");
+    assert.equal(jar.has(SESSION_COOKIE), false, "no cookie after sign-out");
+
+    jar.set(SESSION_COOKIE, oldCookie);
+    assert.equal(await getUpstreamCredential(), null, "nor was it remembered");
+    assert.equal(refreshes, 1);
+  });
+
+  test("a successor from the grace path writes nothing, and hands out nothing", async () => {
+    const oldCookie = await signInExpired("window-2");
+    assert.equal((await getUpstreamCredential())?.accessToken, "next-access-1");
+    const newCookie = jar.get(SESSION_COOKIE)!;
+
+    // A late request with the old cookie: one cookie call to read it, the next to write.
+    jar.set(SESSION_COOKIE, oldCookie);
+    const hold = holdCookieWrite(1);
+    const late = getUpstreamCredential();
+    await hold.asked;
+
+    // The browser signs out with the cookie it holds now.
+    jar.set(SESSION_COOKIE, newCookie);
+    await clearSessionCookie();
+
+    hold.release();
+    assert.equal(await late, null, "the cached successor is not handed out");
+    assert.equal(jar.has(SESSION_COOKIE), false, "no cookie after sign-out");
+    assert.equal(refreshes, 1);
+  });
+
+  test("a renewal of the idle window writes nothing", async () => {
+    await issueSession(identity, {
+      accessToken: "live-access",
+      expiresAt: Date.now() + 900_000,
+      refreshToken: "window-3",
+      refreshExpiresAt: Date.now() + 86_400_000,
+    });
+    // Past half of the idle window, so the next request renews the cookie.
+    Date.now = () => realNow() + 40 * 60_000;
+
+    const hold = holdCookieWrite(1);
+    const renewing = touchSession();
+    await hold.asked;
+    await clearSessionCookie();
+    hold.release();
+    await renewing;
+
+    assert.equal(jar.has(SESSION_COOKIE), false);
+  });
+
+  test("an action that changes the identity writes nothing after sign-out", async () => {
+    await issueSession(identity, {
+      accessToken: "live-access",
+      expiresAt: Date.now() + 900_000,
+      refreshToken: "window-4",
+      refreshExpiresAt: Date.now() + 86_400_000,
+    });
+    const oldCookie = jar.get(SESSION_COOKIE)!;
+    await clearSessionCookie();
+
+    // The action read its session before the sign-out, and writes after it.
+    jar.set(SESSION_COOKIE, oldCookie);
+    assert.equal(await reissueSession({ ...identity, activeUnitId: "u-2" }), false);
+    assert.equal(jar.get(SESSION_COOKIE), oldCookie, "not rewritten");
   });
 });

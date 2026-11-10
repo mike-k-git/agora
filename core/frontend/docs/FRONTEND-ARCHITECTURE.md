@@ -259,9 +259,12 @@ Two things there are load-bearing:
   at once signs the viewer out. A request that left the browser with the old
   cookie and arrives after the refresh finished gets the successor too, for 60
   seconds (`recentSuccessors`), instead of spending the old credential again.
-  Sign-out drops that family's successors, and a refresh of the family still
-  waiting for Core is neither remembered nor written to a cookie when its answer
-  arrives (`signedOutInFlight`).
+  Sign-out drops that family's successors and marks its refresh credentials
+  signed out for 20 minutes (`signedOut`). `issueSession` checks the mark after its
+  last `await`, right before it writes the cookie, so nothing already under way
+  writes the session back: a refresh whose answer arrives late, a successor from
+  the grace path, a renewal, an action that changes the identity. An old cookie of
+  that session gets no credential here, even if Core missed the sign-out.
 - **Only Route Handlers and Server Actions may set cookies.** That is why the
   refresh lives on this path and not in a Server Component; a page render
   cannot re-issue the cookie and would throw. A render that reads Core takes
