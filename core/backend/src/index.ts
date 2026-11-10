@@ -22,6 +22,7 @@ import { createOrganizationRequestsRepository } from "./modules/organization-req
 import { createOrganizationRequestsService } from "./modules/organization-requests/service";
 import { createOrganizationsRepository } from "./modules/organizations/repository";
 import { createOrganizationsService } from "./modules/organizations/service";
+import { createVotingApplication } from "./modules/motions/voting-application";
 import { createMotionServices } from "./modules/motions/setup";
 import { createVmsErasureClient } from "./modules/auth/vms-erasure-client";
 
@@ -86,6 +87,12 @@ async function start(): Promise<void> {
       documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
     });
     constructedApp = app;
+    const voting = createVotingApplication(app, auth, database.prisma, {
+      enabled: environment.CORE_VOTING_ENABLED,
+      profileJson: environment.CORE_VOTING_PROFILE_JSON, rpcUrl: environment.CORE_VOTING_RPC_URL,
+      vmsUrl: environment.VMS_URL, serviceKeyBase64: environment.VMS_SERVICE_PRIVATE_KEY_BASE64,
+      userKeyBase64: environment.VMS_USER_PRIVATE_KEY_BASE64, lifecycleTimeouts,
+    });
     // The account-mail service (#183). Erasure sends only a post-commit notice;
     // confirmation/reset/invite/export integrations remain separate work.
     const mail = createMailServiceFromEnvironment(environment, app.log);
@@ -127,7 +134,7 @@ async function start(): Promise<void> {
         close: () => app.close(),
       },
       database,
-      owners: [refreshCleanup, ...(erasureDelivery ? [erasureDelivery] : [])],
+      owners: [refreshCleanup, ...(erasureDelivery ? [erasureDelivery] : []), ...(voting ? [voting] : [])],
       logger: app.log,
     });
     const application = lifecycle;

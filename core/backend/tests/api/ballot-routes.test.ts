@@ -105,7 +105,7 @@ test("candidate ballot response never returns another unit's receipt or a thrown
   }
 });
 
-test("normal runtime has no ballot routes or signer/adapter registration", async () => {
+test("default HTTP composition has no ballot routes or signer/adapter registration", async () => {
   await fixture(async ({ app, headers, calls }) => {
     assert.equal((await app.inject({ method: "POST", url: path, headers, payload: { unitId, choice: "yes" } })).statusCode, 404);
     assert.equal((await app.inject({ method: "DELETE", url: `${path}/${unitId}`, headers })).statusCode, 404);

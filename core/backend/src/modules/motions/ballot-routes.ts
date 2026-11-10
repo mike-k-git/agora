@@ -41,8 +41,8 @@ function respond(reply: FastifyReply, target: Target, result: BallotActionResult
   return reply.code(503).send({ outcome: "operator", errorCode: "ballot_unavailable" });
 }
 
-/** Candidate Core HTTP boundary only; DTO/error mappings await frontend review.
- * No runtime importer/registration. Trusted composition must supply the real
+/** Accepted Core HTTP boundary, registered only by the opt-in voting application.
+ * Trusted composition supplies the real
  * DB authorizer + signer + single-send client, never a browser-supplied actor.
  */
 export const motionBallotRoutes: FastifyPluginAsyncZod<{

@@ -29,7 +29,7 @@ const empty = (): GovernanceRoutineSummary => ({
 
 /** Disabled-by-default composition of existing bounded components.
  * Own these component instances exclusively: never also start their timers or
- * invoke their passes separately. No entrypoint/config/public route is wired.
+ * invoke their passes separately. The opt-in voting application owns runtime wiring.
  * Result finalization is a separate phase; SEAL acknowledgement is not a result.
  */
 export function createGovernanceRoutine({

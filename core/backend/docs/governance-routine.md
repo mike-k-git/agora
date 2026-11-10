@@ -1,5 +1,7 @@
 # Inactive five-phase governance routine
 
+Current application composition: see [Voting application activation](voting-application-activation.md). The earlier inactive checkpoints below describe their original revisions. Activation remains opt-in and deployment profile acceptance is separate.
+
 31 October 2026 — #295 / #132. Reuses local implementation `5e176a1`, reconciled
 with the current OPEN/close/SEAL/result components. No startup, public route,
 environment setting, migration or provider contract is changed.

@@ -33,8 +33,8 @@ export class VmsUserTokenDeadlineReachedError extends Error {
 
 const userIdSchema = z.uuid();
 
-// No runtime caller yet. A ballot bridge must authorize the active actor/frozen
-// unit and load immutable motion data before calling this signer per operation.
+// The opt-in voting application authorizes the active actor/frozen unit and
+// loads immutable motion data before calling this signer per operation.
 export function createVmsUserTokenSigner({
   privateKeyBase64,
   tokenLifetimeSeconds = VMS_USER_TOKEN_MAX_LIFETIME_SECONDS,

@@ -124,6 +124,10 @@ const environmentSchema = z
       .min(1)
       .max(10_000)
       .default(100),
+    CORE_VOTING_ENABLED: booleanEnvironmentVariableSchema.optional(),
+    CORE_VOTING_PROFILE_JSON: z.preprocess((value) => value === "" ? undefined : value, z.string().min(1).optional()),
+    CORE_VOTING_RPC_URL: z.preprocess((value) => value === "" ? undefined : value, z.string().min(1).optional()),
+    VMS_USER_PRIVATE_KEY_BASE64: z.preprocess((value) => value === "" ? undefined : value, z.string().min(1).optional()),
     VMS_URL: z.string().url().optional(),
     VMS_SERVICE_PRIVATE_KEY_BASE64: z.preprocess(
       (value) => (value === "" ? undefined : value),
@@ -226,6 +230,14 @@ const environmentSchema = z
       });
     }
 
+    if (environment.CORE_VOTING_ENABLED === true) {
+      for (const field of ["CORE_VOTING_PROFILE_JSON", "CORE_VOTING_RPC_URL", "VMS_URL",
+        "VMS_SERVICE_PRIVATE_KEY_BASE64", "VMS_USER_PRIVATE_KEY_BASE64"] as const) {
+        if (environment[field] === undefined) context.addIssue({ code: "custom", path: [field],
+          message: "is required when CORE_VOTING_ENABLED is true" });
+      }
+    }
+
     if (environment.ERASURE_DELIVERY_ENABLED === true) {
       if (environment.VMS_URL === undefined) {
         context.addIssue({
@@ -317,6 +329,7 @@ const environmentSchema = z
     ...value,
     API_DOCUMENTATION_ENABLED:
       value.API_DOCUMENTATION_ENABLED ?? value.NODE_ENV !== "production",
+    CORE_VOTING_ENABLED: value.CORE_VOTING_ENABLED ?? false,
     REFRESH_CLEANUP_ENABLED: value.REFRESH_CLEANUP_ENABLED ?? true,
     ERASURE_DELIVERY_ENABLED: value.ERASURE_DELIVERY_ENABLED ?? false,
     SMTP_SECURE: value.SMTP_SECURE ?? false,
