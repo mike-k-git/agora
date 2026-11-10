@@ -112,6 +112,10 @@ construct governance. No governance-specific grace profile was found in the
 tracked Compose configuration inspected. Do not inherit an assumed platform
 stop/read default as an accepted governance budget.
 
+An opt-in [scheduler capacity rehearsal](governance-capacity-probe.md) now
+measures synthetic page/cadence tradeoffs through the real routine and application
+lifecycle. It is not real-child/DB/provider capacity acceptance and does not close G5.
+
 ## Budget relationships — implementation facts, not deployment values
 
 Let `D = maxWait + transactionTimeout = 5,000 + 60,000 ms`, the configured Prisma
