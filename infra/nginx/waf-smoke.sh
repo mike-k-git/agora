@@ -385,13 +385,14 @@ denied_markers() {
 }
 
 next_marker() {
+  local prefix="$1"
   n=$((n + 1))
-  printf -v marker 'FLW%03d%s' "$n" "$run_id"
+  printf -v marker '%s%03d%s' "$prefix" "$n" "$run_id"
 }
 
 flow() {
   local method="$1" path="$2" content_type="${3:-}" body="${4:-}" extra_headers="${5:-}"
-  next_marker
+  next_marker FLW
   code=$(send "$marker" "$method" "$path" "$content_type" "$body" "$extra_headers")
   case "$path" in
   "/welcome"* | "/join"*) [ "$code" != 403 ] || fail "$marker $method $path" "$code" ;;
@@ -404,32 +405,62 @@ action() {
   flow POST "$page" "text/plain;charset=UTF-8" "$args_json" "Next-Action: $id"$'\n'"Accept: text/x-component"
 }
 
+path_probe() {
+  local method="$1" path="$2" field="$3"
+  next_marker PTH
+  send "$marker" "$method" "$path" "application/json" "$(jq -nc --arg k "$field" --arg f "$sample" '{($k): $f}')" >/dev/null
+}
+
+route_probes() {
+  local method="$1" route="$2" field="$3" slash="$4" form
+  for form in $(forms "$route"); do
+    path_probe "$method" "$form" "$field"
+  done
+  path_probe "$method" "$route/" "$field"
+  if [ "$slash" = control ]; then
+    controls="$controls $marker"
+  fi
+  path_probe "$method" "/x$route" "$field"
+  controls="$controls $marker"
+  path_probe "$method" "$route/x" "$field"
+  controls="$controls $marker"
+}
+
+paths() {
+  local n=0 marker controls="" denied expected
+  route_probes POST "/api/motions" description pass
+  route_probes PATCH "/api/motions/$uuid" description pass
+  route_probes PATCH "/api/core/organization-requests/$uuid" rejectionReason control
+  route_probes POST "/api/motions/$uuid/cancel" reason pass
+  denied=$(denied_markers PTH)
+  expected=$(printf '%s\n' "$controls" | tr ' ' '\n' | grep -v '^$' | sort -u)
+  [ "$denied" = "$expected" ] || fail "denied_markers PTH" "${denied:-none}"
+}
+
 flows() {
-  local code denied n=0 marker html="" page chunk uuid
+  local code denied n=0 marker html="" page chunk
 
   for page in / /privacy /terms /verify /login /register; do
-    next_marker
+    next_marker FLW
     send "$marker" GET "$page" >/dev/null
     html+=$(<"$tmp_body")
   done
 
   for page in "/welcome?invite=$qtoken" "/join?invite=$qtoken"; do
-    next_marker
+    next_marker FLW
     code=$(send "$marker" GET "$page")
     [ "$code" != 403 ] || fail "$marker GET $page" "$code"
   done
 
   for chunk in $(grep -o '/_next/[^"\\]*' <<<"$html" | sort -u); do
-    next_marker
+    next_marker FLW
     send "$marker" GET "$chunk" >/dev/null
     case "$chunk" in
     *.js) cat "$tmp_body" >>"$tmp_js" ;;
     esac
   done
 
-  local draft sample title de ru
-  uuid="00000000-0000-4000-8000-000000000001"
-  sample="It's time to select a new roof from the offers"
+  local draft title de ru
   title="Select the roofer from three offers"
   de="Dachsanierung Haus 3 – Größe 120 m², Angebote prüfen"
   ru="Выбрать кровельщика из трёх предложений"
@@ -482,6 +513,8 @@ flows() {
   flow PATCH "/api/core/organization-requests/$uuid" "application/json" "$(jq -nc --arg s "REJECTED" --arg r "$sample" '{status: $s, rejectionReason: $r}')"
 
   flow GET "/verify?_rsc=x" "" "" "RSC: 1"$'\n'"Next-Url: /join"$'\n'"Next-Router-State-Tree: %5B%22%22%2C%7B%22children%22%3A%5B%22join%22%2C%7B%22children%22%3A%5B%22__PAGE__%22%2C%7B%7D%2Cnull%2Cnull%2C0%5D%7D%2Cnull%2Cnull%2C0%5D%7D%2Cnull%2Cnull%2C16%5D"
+
+  paths
 }
 
 [ $# -ge 3 ] || usage
@@ -492,6 +525,8 @@ container=${4:-"agora-nginx-1"}
 ca_file=${CURL_CA:-infra/certs/cert.pem}
 sentinel="S${run_id}x"
 browser_ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:157.0) Gecko/20100101 Firefox/157.0"
+uuid="00000000-0000-4000-8000-000000000001"
+sample="It's time to select a new roof from the offers"
 deny_ids="949110 959100 1012 200002 200003 200004 200005 200007"
 cookies="session=${sentinel}; back=/a/../b"
 tmp_body=$(mktemp)
