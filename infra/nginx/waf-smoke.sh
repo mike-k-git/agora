@@ -2,20 +2,22 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <passwords|leaks|methods> <base-url> <run-id> [container]" >&2
+  echo "usage: $0 <passwords|leaks|methods|paranoia|flows> <base-url> <run-id> [container]" >&2
   exit 2
 }
 
 fail() {
-  local step_name="$1" status="$2" show="${3:-}"
-  printf '%s %s\n' "$step_name" "$status"
-  if [ "$show" = body ]; then
-    cat "$tmp_body"
-    echo
-  fi
-  local since=$((run_id - 60))
-  docker logs --since "$since" "$container" 2>&1 | grep -o '"ruleId":"[0-9]*"' | sort | uniq -c || true
-  exit 1
+  {
+    local step_name="$1" status="$2" show="${3:-}"
+    printf '%s %s\n' "$step_name" "$status"
+    if [ "$show" = body ]; then
+      cat "$tmp_body"
+      echo
+    fi
+    local since=$((run_id - 60))
+    docker logs --since "$since" "$container" 2>&1 | grep -o '"ruleId":"[0-9]*"' | sort | uniq -c || true
+    exit 1
+  } >&2
 }
 
 forms() {
@@ -46,6 +48,7 @@ cleanup() {
     post "/api/core/auth/account-erasure" "$(jq -nc --arg p "$password" '{password: $p}')" "$access_token" >/dev/null
   fi
   rm -f "$tmp_body"
+  rm -f "$tmp_js"
 }
 
 post_forms() {
@@ -338,6 +341,149 @@ paranoia() {
   if ! message_holds "${marker}" 942450 "$since"; then fail "paranoia ${marker}" "no 942450"; fi
 }
 
+send() {
+  local marker="$1" method="$2" path="$3" content_type="${4:-}" body="${5:-}" extra_headers="${6:-}" url
+
+  case "$path" in
+  *"?"*) url="$base_url$path&probe=$marker" ;;
+  *) url="$base_url$path?probe=$marker" ;;
+  esac
+
+  local -a args=(-X "$method" --path-as-is --cacert "$ca_file" -s -o "$tmp_body" -w '%{http_code}' -H "Origin: $base_url" -A "$browser_ua")
+
+  if [ -n "$content_type" ]; then args+=(-H "Content-Type: $content_type"); fi
+  if [ -n "$body" ]; then args+=(--data-raw "$body"); fi
+  if [ -n "$extra_headers" ]; then
+    local h
+    while IFS= read -r h; do
+      if [ -n "$h" ]; then args+=(-H "$h"); fi
+    done <<<"$extra_headers"
+  fi
+
+  curl "${args[@]}" "$url" || true
+}
+
+denied_markers() {
+  local prefix="$1"
+  local since=$((run_id - 60)) end code
+  end="${prefix}END${run_id}"
+  code=$(send "$end" GET "/?q=0x41414141")
+  [ "$code" = 403 ] || fail "canary ${end}" "$code"
+  wait_for_records "$end" "$since"
+
+  docker logs --since "$since" "$container" 2>&1 |
+    jq -rR --arg prefix "$prefix" --arg run_id "$run_id" --arg deny "$deny_ids" '
+      fromjson?
+      | .transaction? // empty
+      | (.request.uri | (capture("[?&]probe=(?<m>[^&]*)")? | .m)) as $marker
+      | ($deny | split(" ")) as $deny
+      | select($marker | test("^\($prefix)[0-9]{3}\($run_id)$"))
+      | select(any(.messages[]?.details.ruleId; IN($deny[])))
+      | $marker
+    ' |
+    sort -u
+}
+
+next_marker() {
+  n=$((n + 1))
+  printf -v marker 'FLW%03d%s' "$n" "$run_id"
+}
+
+flow() {
+  local method="$1" path="$2" content_type="${3:-}" body="${4:-}" extra_headers="${5:-}"
+  next_marker
+  code=$(send "$marker" "$method" "$path" "$content_type" "$body" "$extra_headers")
+  case "$path" in
+  "/welcome"* | "/join"*) [ "$code" != 403 ] || fail "$marker $method $path" "$code" ;;
+  esac
+}
+
+action() {
+  local page="$1" name="$2" args_json="$3" id
+  id=$(sh infra/nginx/action-id.sh "$name" "$tmp_js") || fail "action id" "$name"
+  flow POST "$page" "text/plain;charset=UTF-8" "$args_json" "Next-Action: $id"$'\n'"Accept: text/x-component"
+}
+
+flows() {
+  local code denied n=0 marker html="" page chunk uuid
+
+  for page in / /privacy /terms /verify /login /register; do
+    next_marker
+    send "$marker" GET "$page" >/dev/null
+    html+=$(<"$tmp_body")
+  done
+
+  for page in "/welcome?invite=$qtoken" "/join?invite=$qtoken"; do
+    next_marker
+    code=$(send "$marker" GET "$page")
+    [ "$code" != 403 ] || fail "$marker GET $page" "$code"
+  done
+
+  for chunk in $(grep -o '/_next/[^"\\]*' <<<"$html" | sort -u); do
+    next_marker
+    send "$marker" GET "$chunk" >/dev/null
+    case "$chunk" in
+    *.js) cat "$tmp_body" >>"$tmp_js" ;;
+    esac
+  done
+
+  local draft sample title de ru
+  uuid="00000000-0000-4000-8000-000000000001"
+  sample="It's time to select a new roof from the offers"
+  title="Select the roofer from three offers"
+  de="Dachsanierung Haus 3 – Größe 120 m², Angebote prüfen"
+  ru="Выбрать кровельщика из трёх предложений"
+
+  for page in /dashboard /motions /motions/new "/motions/$uuid" "/motions/$uuid/edit" /organization-settings /settings /units "/units/$uuid"; do
+    flow GET "$page"
+  done
+
+  for path in /api/session /api/dashboard /api/estate /api/settings /api/motions /api/units "/api/motions/$uuid" "/api/motions/$uuid/result" "/api/motions/$uuid/showroom" "/api/motions/$uuid/receipt-units" "/api/motions/$uuid/receipt/$uuid" "/api/units/$uuid"; do
+    flow GET "$path"
+  done
+
+  draft="$(jq -nc --arg o "$uuid" --arg t "$title" --arg d "$sample" --arg v "OWNER_VOTING" --arg q "0.5000" --arg p "0.6667" --arg op "2026-12-01T09:00:00.000Z" --arg c "2026-12-08T18:00:00.000Z" '{organizationId: $o, title: $t, description: $d, voteType: $v, quorumThreshold: $q, passingThreshold: $p, opensAt: $op, closesAt: $c}')"
+  flow POST "/api/motions" "application/json" "$draft"
+
+  flow PATCH "/api/motions/$uuid" "application/json" "$(jq -nc --arg t "$ru" --arg d "$sample" '{title: $t, description: $d}')"
+  flow POST "/api/motions/$uuid/publish" "application/json" "{}"
+  flow POST "/api/motions/$uuid/seal" "application/json" "{}"
+  flow POST "/api/motions/$uuid/cancel" "application/json" "$(jq -nc --arg r "$sample" '{reason: $r}')"
+  flow POST "/api/motions/$uuid/ballots" "application/json" "$(jq -nc --arg u "$uuid" --arg c "yes" '{unitId: $u, choice: $c}')"
+  flow POST "/api/motions/$uuid/ballots/withdrawal" "application/json" "$(jq -nc --arg u "$uuid" '{unitId: $u}')"
+  flow PATCH "/api/settings" "application/json" "$(jq -nc --arg f "Jörg" --arg l "Иванова-Шмидт" '{firstName: $f, lastName: $l}')"
+  flow PATCH "/api/estate" "application/json" "$(jq -nc --arg o "$uuid" --arg n "$de" --arg a "Hauptstraße 12, 10115 Berlin" '{orgId: $o, name: $n, address: $a}')"
+  flow POST "/api/units" "application/json" "$(jq -nc --arg o "$uuid" --arg n "3.2" --arg na "Dachgeschoss links" '{orgId: $o, number: $n, name: $na}')"
+  flow POST "/api/units/$uuid" "application/json" "$(jq -nc --arg e "owner-3.2@example.com" --arg r "owner" '{email: $e, role: $r}')"
+  flow DELETE "/api/units/$uuid"
+  flow DELETE "/api/units/$uuid/memberships/$uuid"
+  flow DELETE "/api/units/$uuid/invites/$uuid"
+  flow DELETE "/api/organizations/$uuid"
+
+  denied=$(denied_markers FLW)
+  [ -z "$denied" ] || fail "denied_markers" "${denied:-none}"
+
+  local pw
+  pw="Correct-Horse-Battery-9"
+  action /login setLanguage "$(jq -nc '["de"]')"
+  action /login login "$(jq -nc --arg e "owner-3.2@example.com" --arg p "$pw" '[{email: $e, password: $p}]')"
+  action /register register "$(jq -nc --arg e "owner-3.2@example.com" --arg p "$pw" --arg pc "$pw" '[{email: $e, password: $p, passwordConfirmation: $pc}]')"
+  action /join claimInvite "$(jq -nc --arg t "$qtoken" '[{token: $t}]')"
+  action /welcome requestOrganization "$(jq -nc --arg n "WEG Hauptstraße 12" --arg a "Hauptstraße 12, 10115 Berlin" '[{name: $n, address: $a}]')"
+  action /welcome listOrganizationRequests "$(jq -nc '[]')"
+  action /welcome withdrawOrganizationRequest "$(jq -nc --arg uuid "$uuid" '[$uuid]')"
+  action /welcome refreshAccess "$(jq -nc '[]')"
+  action /dashboard setActiveOrganization "$(jq -nc --arg uuid "$uuid" '[$uuid]')"
+  action /dashboard setActiveUnit "$(jq -nc --arg uuid "$uuid" '[$uuid]')"
+  action /dashboard setPanel "$(jq -nc '["admin"]')"
+  action /settings eraseAccount "$(jq -nc --arg p "$pw" '[{password: $p}]')"
+  action /dashboard logout "$(jq -nc '[]')"
+
+  flow PATCH "/api/core/organization-requests/$uuid" "application/json" "$(jq -nc --arg s "REJECTED" --arg r "$sample" '{status: $s, rejectionReason: $r}')"
+
+  flow GET "/verify?_rsc=x" "" "" "RSC: 1"$'\n'"Next-Url: /join"$'\n'"Next-Router-State-Tree: %5B%22%22%2C%7B%22children%22%3A%5B%22join%22%2C%7B%22children%22%3A%5B%22__PAGE__%22%2C%7B%7D%2Cnull%2Cnull%2C0%5D%7D%2Cnull%2Cnull%2C0%5D%7D%2Cnull%2Cnull%2C16%5D"
+}
+
 [ $# -ge 3 ] || usage
 
 base_url="$2"
@@ -345,8 +491,11 @@ run_id="$3"
 container=${4:-"agora-nginx-1"}
 ca_file=${CURL_CA:-infra/certs/cert.pem}
 sentinel="S${run_id}x"
+browser_ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:157.0) Gecko/20100101 Firefox/157.0"
+deny_ids="949110 959100 1012 200002 200003 200004 200005 200007"
 cookies="session=${sentinel}; back=/a/../b"
 tmp_body=$(mktemp)
+tmp_js=$(mktemp)
 email="smoke-${run_id}@example.com"
 password="${sentinel}x' OR 1=1 --"
 token=""
@@ -366,5 +515,6 @@ passwords) passwords ;;
 leaks) leaks ;;
 methods) methods ;;
 paranoia) paranoia ;;
+flows) flows ;;
 *) usage ;;
 esac
