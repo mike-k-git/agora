@@ -1,0 +1,23 @@
+# Append after the production stack and any school-PC override.
+x-fuji-rpc: &fuji-rpc https://api.avax-test.network/ext/bc/C/rpc
+x-fuji-contract: &fuji-contract "0x1E456a8B089Bd79966Ba03AFe3F8f50Eb9e1e056"
+
+services:
+  core-backend:
+    environment:
+      CORE_VOTING_ENABLED: "true"
+      CORE_VOTING_PROFILE_JSON: "${FUJI_REHEARSAL_PROFILE_JSON:?Export the compact rehearsal profile before running Compose}"
+      CORE_VOTING_RPC_URL: *fuji-rpc
+      VMS_URL: http://vms:8000
+
+  vms:
+    environment:
+      CHAIN_ID: "43113"
+      RPC_URL: *fuji-rpc
+      ANCHOR_CONTRACT_ADDRESS: *fuji-contract
+      ANCHOR_DEPLOY_BLOCK: "60853953"
+
+  vms-preflight:
+    environment:
+      RPC_URL: *fuji-rpc
+      ANCHOR_CONTRACT_ADDRESS: *fuji-contract
