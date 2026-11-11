@@ -11,11 +11,12 @@ EXEC_FLAGS      ?=
 NGINX_URL       = https://localhost:8443
 CURL_TLS        = curl --cacert infra/certs/cert.pem
 CERT_SAN        ?= DNS:localhost,IP:127.0.0.1
-PROD_URL        = https://localhost
+PROD_URL        = https://localhost$(addprefix :,$(filter-out 443,$(HTTPS_PORT)))
 SUPERUSER_PORT  = https://127.0.0.1:9443
 SUPERUSER_URL   ?= $(SUPERUSER_PORT)/api/core
 SMOKE_RUN       := $(shell date +%s)
 HTTP_PORT       = $$(docker port agora-nginx-1 80/tcp 2>/dev/null | sed -n '1s/.*://p')
+HTTPS_PORT      = $(shell docker port agora-nginx-1 443/tcp 2>/dev/null | sed -n '1s/.*://p')
 ############## DECLARATIONS ##############
 
 ############## HELPER FUNCTIONS ##############
@@ -581,9 +582,9 @@ test-smoke-prod:
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
 	@echo "\n\033[33m[2/12] Plaintext redirect...\033[0m"
-	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" = "301 $(PROD_URL)/" ] \
+	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(PROD_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
-		|| (echo "\033[31m  FAIL — port 80 does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
+		|| (echo "\033[31m  FAIL — port $(HTTP_PORT) does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
 
 	@echo "\n\033[33m[3/12] Closed API routes...\033[0m"
 	@core=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/core/health); \

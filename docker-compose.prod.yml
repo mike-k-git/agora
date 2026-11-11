@@ -3,13 +3,16 @@
 services:
   nginx:
     ports:
-      - "443:443"
-      - "80:80"
+      - "${NGINX_HTTPS_PORT:-443}:443"
+      - "${NGINX_HTTP_PORT:-80}:80"
       # the superuser's port: loopback only, never on a public address
       - "127.0.0.1:9443:9443"
     volumes:
       - ./infra/nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
       - ./infra/certs:/etc/nginx/certs:ro
+      - ./infra/nginx/prod-redirect.conf.template:/etc/nginx/templates/prod-redirect.conf.template:ro
+    environment:
+      - NGINX_HTTPS_SUFFIX=${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}
 
   core-backend:
     build:
