@@ -82,6 +82,9 @@ vault_recreate = \
 # Dev: start and unseal Vault, then vault_operator
 vault_dev_ready = \
 	$(DC_DEV) up -d vault vault-unseal; \
+	$(call wait_vault_status,$(DC_DEV)); \
+	$(DC_DEV) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null \
+		|| { echo "Vault is not initialized. Run make vault-init" >&2; exit 1; }; \
 	$(call wait_vault_unsealed,$(DC_DEV)); \
 	$(call vault_operator,$(DC_DEV),dev)
 
