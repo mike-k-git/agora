@@ -7,6 +7,10 @@ mode=${1:-}
 case "$mode" in config|live) shift ;; *) fail "Usage: sh fuji-rehearsal/preflight.sh config|live [Compose options]";; esac
 for cmd in docker jq git; do command -v "$cmd" >/dev/null || fail "$cmd is required"; done
 
+case "${COMPOSE_PROJECT_NAME:-}" in
+  ''|agora) fail "Export a dedicated COMPOSE_PROJECT_NAME for the rehearsal";;
+esac
+
 assets=fuji-rehearsal
 [ -f docker-compose.base.yml ] && [ -f .env.prod ] || fail "Run from the Agora repository root with rehearsal .env.prod"
 FUJI_REHEARSAL_PROFILE_JSON=$(jq -ce . "$assets/core-profile.json") || fail "Invalid rehearsal profile JSON"
@@ -15,10 +19,11 @@ set -- -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.pro
 compose() { docker compose "$@"; }
 
 # Pipe the rendered configuration directly to jq. It can contain secrets.
-compose "$@" config --format json | jq -e --argjson profile "$FUJI_REHEARSAL_PROFILE_JSON" '
+compose "$@" config --format json | jq -e --arg project "$COMPOSE_PROJECT_NAME" --argjson profile "$FUJI_REHEARSAL_PROFILE_JSON" '
   .services["core-backend"].environment as $c |
   .services.vms.environment as $v |
   .services["vms-preflight"].environment as $p |
+  .name == $project and any(.networks[]; .name == "agora-network") and
   ($c.CORE_VOTING_PROFILE_JSON | fromjson) == $profile and
   $c.CORE_VOTING_ENABLED == "true" and $c.VMS_URL == "http://vms:8000" and
   $c.CORE_VOTING_RPC_URL == "https://api.avax-test.network/ext/bc/C/rpc" and
@@ -27,8 +32,18 @@ compose "$@" config --format json | jq -e --argjson profile "$FUJI_REHEARSAL_PRO
   $profile.chain.contractAddress == $v.ANCHOR_CONTRACT_ADDRESS and
   $v.ANCHOR_CONTRACT_ADDRESS == $p.ANCHOR_CONTRACT_ADDRESS and
   $v.ANCHOR_DEPLOY_BLOCK == "60853953"
-' >/dev/null || fail "Rendered Core, VMS and preflight settings disagree"
-printf 'PASS: rendered Fuji Compose settings match the profile\n'
+' >/dev/null || fail "Rendered project, network or Fuji settings disagree"
+# Agora projects share a fixed Docker network and therefore service aliases.
+members=$(docker ps --filter network=agora-network \
+  --format '{{.Names}} {{.Label "com.docker.compose.project"}}') || fail "Cannot inspect running containers on agora-network"
+while read -r container project; do
+  [ -n "$container" ] || continue
+  [ "$project" = "$COMPOSE_PROJECT_NAME" ] ||
+    fail "Stop the other stack on agora-network before rehearsal ($container)"
+done <<MEMBERS
+$members
+MEMBERS
+printf 'PASS: rendered Fuji settings match and agora-network has no running containers from other projects\n'
 [ "$mode" = live ] || exit 0
 
 # Verify the project has one healthy Core and one healthy VMS, and identify the images.
@@ -43,6 +58,7 @@ for service in core-backend vms core-frontend; do
   printf '%s image: %s\n' "$service" "$(docker inspect --format '{{.Image}}' "$ids")"
 done
 printf 'Checkout: %s\n' "$(git rev-parse HEAD)"
+vms/scripts/revision.sh check || fail "Cannot verify the running VMS revision"
 
 # Compare public-key fingerprints only. Private material stays in Core.
 core_keys=$(compose "$@" exec -T core-backend sh /usr/local/bin/with-secrets.sh node -e '
