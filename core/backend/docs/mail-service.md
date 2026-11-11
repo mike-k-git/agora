@@ -1,6 +1,6 @@
 # Mail service (#183)
 
-Core's account mails go through one module, `src/modules/mail/`. It owns the address limit, the six templates, the links, the SMTP connection and the retries. A route that sends mail makes two calls, `reserve` and `send`, and acts on the result as the tables below say. Account erasure now uses it for a post-commit notice; #219 confirmation/reset/invites and #124 export integration remain separate work.
+Core's account mails go through one module, `src/modules/mail/`. It owns the address limit, the six templates, the links, the SMTP connection and the retries. A route that sends mail makes two calls, `reserve` and `send`, and acts on the result as the tables below say. Account erasure uses it for a post-commit notice. [Account export](account-export.md) uses it for a confirmation after preparing the download. #219 confirmation/reset/invites remain separate work.
 
 In the stack every mail goes to Mailpit, a catcher that delivers nothing and shows each mail on http://127.0.0.1:8025 (dev and prod, on the machine running the stack only). Real delivery needs a real SMTP server and comes with the public server (#204).
 
