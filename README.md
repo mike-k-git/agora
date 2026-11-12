@@ -123,9 +123,9 @@ these lines in `.env.dev`, and in `.env.prod` for `make prod`:
 | `DOCKER_CONTAINERS_DIR` | `/var/lib/docker/containers` | the data root that `docker info -f '{{.DockerRootDir}}'` prints, then `/containers` |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | `$XDG_RUNTIME_DIR/docker.sock`, written out in full |
 
-Leave `NGINX_HTTPS_PORT` unset for 443. With another value, prod serves
-`https://localhost:<port>`. The redirect also sends the browser there. The mail
-links hold the port. Dev stays on `https://localhost:8443`.
+With a port other than 443, prod serves `https://localhost:<port>`. The
+redirect also sends the browser there. The mail links hold the port. Dev stays
+on `https://localhost:8443`.
 
 ---
 
