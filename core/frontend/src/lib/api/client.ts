@@ -14,7 +14,7 @@ import type { CoreResult, ReceiptUnits } from "@/lib/schemas/motion-result";
 import type {
   EstateSummary,
   AccountSettings,
-  AppNotification,
+  NotificationPage,
   AuthIdentity,
   ChatAnswer,
   ClauseDetail,
@@ -162,7 +162,10 @@ export const queryKeys = {
   proposal: (proposalId: string) => ["proposals", "detail", proposalId] as const,
   units: ["units"] as const,
   unit: (unitId: string) => ["units", "detail", unitId] as const,
+  /** The prefix of both below, so one invalidation reaches the bell and the list. */
   notifications: ["notifications"] as const,
+  notificationPages: ["notifications", "pages"] as const,
+  notificationBell: ["notifications", "bell"] as const,
   search: (query: string) => ["search", query] as const,
   settings: ["settings"] as const,
 };
@@ -262,9 +265,13 @@ export const api = {
   /** The signed-in account's own data, as a JSON file (GDPR). */
   exportAccount: () => postForFile("/api/account/export"),
 
-  getNotifications: () => request<AppNotification[]>("/api/notifications"),
-  markNotificationsRead: (notificationId: string | null) =>
-    post<AppNotification[]>("/api/notifications", { notificationId }),
+  getNotifications: (cursor?: string) =>
+    request<NotificationPage>(
+      cursor ? `/api/notifications?cursor=${encodeURIComponent(cursor)}` : "/api/notifications",
+    ),
+  /** 1 to 50 ids, marked read together or not at all. */
+  markNotificationsRead: (notificationIds: readonly string[]) =>
+    post<null>("/api/notifications", { notificationIds }),
 
   search: (query: string) =>
     request<SearchResult[]>(`/api/search?q=${encodeURIComponent(query)}`),

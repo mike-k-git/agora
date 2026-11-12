@@ -662,6 +662,7 @@ export const de: Dictionary = {
     empty: "Noch keine Benachrichtigungen.",
     markAllRead: "Alle als gelesen markieren",
     unreadCount: "Ungelesen: {count}",
+    loadMore: "Mehr laden",
     unread: "Ungelesen",
     typeMotionPublished: "Antrag veröffentlicht",
     typeVotingOpened: "Abstimmung eröffnet",

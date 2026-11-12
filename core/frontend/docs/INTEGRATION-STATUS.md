@@ -28,10 +28,11 @@ Plus `/health` and `/ready`.
 |---|---|---|
 | `POST`/`GET /motions`, `GET`/`PATCH /motions/{id}`, `POST /motions/{id}/publish` | `motions/catalog-routes.ts`, `publication-routes.ts` | registered by #315; publication does not open a vote |
 | `POST /motions/{id}/ballots`, `DELETE /motions/{id}/ballots/{unitId}` | `motions/ballot-routes.ts`, merged in #300 | frontend agreement given; registration needs the #132 gates |
+| `GET /notifications?cursor=`, `POST /notifications/read` | `notifications/routes.ts`, merged in #345 | frontend adapter built; the screen stays hidden until Core registers them |
 
 Results and the receipt download have no Core route yet. Their contract is B07 on
-#276. Proposals, bylaws, notifications, search, settings, the dashboard and chat
-have no endpoints at all.
+#276. Proposals, bylaws, search, settings, the dashboard and chat have no
+endpoints at all.
 
 ---
 
@@ -66,8 +67,10 @@ Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 de
 | `castBallot` | `POST /api/motions/{id}/ballots` | `POST /motions/{id}/ballots` | 🟡 `salt` stops at the BFF; 501 until the route is registered |
 | `withdrawBallot` | `POST /api/motions/{id}/ballots/withdrawal` | `DELETE /motions/{id}/ballots/{unitId}` | 🟡 the unit stays out of nginx's log; 501 until the route is registered |
 | `getMotionShowroom`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 demo only; results wait for B07 |
+| `getNotifications` | `GET /api/notifications?cursor=` | `GET /notifications?cursor=` | 🟡 Core's page `{items, nextCursor}` becomes the app's notices; one outside the buildings in scope is left out. Hidden by `src/lib/demo-only.ts` until Core registers the route: remove its line there and the page and the bell come on |
+| `markNotificationsRead` | `POST /api/notifications` | `POST /notifications/read` | 🟡 `{notificationIds}`, 1 to 50, all or none. Opened notices queue in the browser and go out together: after 10 s, at 50, when the page is hidden (`keepalive`), and on the next load |
 | `exportAccount` | `POST /api/account/export` | `POST /auth/account-export` | 🟡 Core's file as a `private, no-store` attachment; 501 until #358 merges |
-| proposals, bylaws, notifications, search, dashboard, chat | `/api/…` | — | 🎭 no upstream |
+| proposals, bylaws, search, dashboard, chat | `/api/…` | — | 🎭 no upstream |
 
 🟡 needs no frontend change once the route exists. Until then the BFF answers
 `501` and the screen says "not available yet (HTTP 404)". Registering a

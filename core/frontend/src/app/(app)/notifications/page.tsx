@@ -1,35 +1,36 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { CheckCheck } from "lucide-react";
 
 import { NotificationItem } from "@/components/notifications/notification-item";
+import { useNotificationReads } from "@/components/notifications/use-notification-reads";
 import { PageContainer, PageHeader } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import { FormError } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import { fill } from "@/lib/i18n";
 import { useT } from "@/lib/i18n/provider";
 
 export default function NotificationsPage() {
   const t = useT();
-  const queryClient = useQueryClient();
+  const reads = useNotificationReads();
 
-  const { data, isPending, isError, error, refetch } = useQuery({
-    queryKey: queryKeys.notifications,
-    queryFn: api.getNotifications,
+  const pages = useInfiniteQuery({
+    queryKey: queryKeys.notificationPages,
+    queryFn: ({ pageParam }) => api.getNotifications(pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
 
+  const items = pages.data?.pages.flatMap((page) => page.items) ?? [];
+  const unread = items.filter((n) => !n.read && !reads.pending.has(n.id));
+
+  // Every unread notice on screen, sent at once in batches of 50, not queued.
   const markAllRead = useMutation({
-    // `null` means "every visible notification" on the server.
-    mutationFn: () => api.markNotificationsRead(null),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(queryKeys.notifications, updated);
-      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
-    },
+    mutationFn: () => reads.markAll(unread.map((n) => n.id)),
   });
-
-  const unreadCount = data?.filter((n) => !n.read).length ?? 0;
 
   return (
     <PageContainer className="max-w-3xl">
@@ -37,7 +38,7 @@ export default function NotificationsPage() {
         title={t.notifications.title}
         description={t.notifications.subtitle}
         actions={
-          unreadCount > 0 ? (
+          unread.length > 0 ? (
             <Button
               variant="outline"
               loading={markAllRead.isPending}
@@ -50,22 +51,39 @@ export default function NotificationsPage() {
         }
       />
 
-      {unreadCount > 0 ? (
+      {unread.length > 0 ? (
         <p aria-live="polite" className="mt-4 text-sm text-muted-foreground">
-          {fill(t.notifications.unreadCount, { count: unreadCount })}
+          {fill(t.notifications.unreadCount, { count: unread.length })}
         </p>
       ) : null}
+      {markAllRead.isError ? <FormError className="mt-2">{markAllRead.error.message}</FormError> : null}
 
       <div className="mt-4">
-        {isPending ? <LoadingState rows={4} /> : null}
-        {isError ? <ErrorState error={error} onRetry={() => refetch()} /> : null}
-        {data?.length === 0 ? <EmptyState title={t.notifications.empty} /> : null}
+        {pages.isPending ? <LoadingState rows={4} /> : null}
+        {/* Only a failed first page has nothing to show. A later one keeps what is here. */}
+        {!pages.data && pages.isError ? (
+          <ErrorState error={pages.error} onRetry={() => pages.refetch()} />
+        ) : null}
+        {pages.data && items.length === 0 ? <EmptyState title={t.notifications.empty} /> : null}
 
-        {data && data.length > 0 ? (
-          <div className="flex flex-col gap-3">
-            {data.map((notification) => (
-              <NotificationItem key={notification.id} notification={notification} />
-            ))}
+        {items.length > 0 ? (
+          <div className="flex flex-col items-start gap-3">
+            <div className="flex w-full flex-col gap-3">
+              {items.map((notification) => (
+                <NotificationItem key={notification.id} notification={notification} />
+              ))}
+            </div>
+            {pages.isFetchNextPageError ? <FormError>{pages.error?.message}</FormError> : null}
+            {pages.hasNextPage ? (
+              <Button
+                variant="outline"
+                size="sm"
+                loading={pages.isFetchingNextPage}
+                onClick={() => pages.fetchNextPage()}
+              >
+                {t.notifications.loadMore}
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>

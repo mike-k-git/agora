@@ -662,6 +662,7 @@ export const ru: Dictionary = {
     empty: "Уведомлений пока нет.",
     markAllRead: "Отметить все как прочитанные",
     unreadCount: "Непрочитанных: {count}",
+    loadMore: "Загрузить ещё",
     unread: "Не прочитано",
     typeMotionPublished: "Голосование опубликовано",
     typeVotingOpened: "Голосование открыто",

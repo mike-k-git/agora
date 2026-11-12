@@ -689,6 +689,7 @@ export const en = {
     empty: "No notifications yet.",
     markAllRead: "Mark all as read",
     unreadCount: "{count} unread",
+    loadMore: "Load more",
     unread: "Unread",
     typeMotionPublished: "Motion published",
     typeVotingOpened: "Voting opened",

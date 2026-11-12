@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto";
 import type {
   AccountSettings,
   AppNotification,
+  NotificationPage,
   AuthIdentity,
   ClauseDetail,
   ClauseSummary,
@@ -1794,27 +1795,28 @@ function toNotification(
   };
 }
 
-export function listNotifications(scoped: ScopedViewer): AppNotification[] {
-  return visibleNotifications(scoped).map((n) => toNotification(scoped, n));
+/**
+ * The demo's `GET /notifications`: the same page shape as Core, in one page, since
+ * the demo holds a handful.
+ */
+export function listNotifications(scoped: ScopedViewer): NotificationPage {
+  return {
+    items: visibleNotifications(scoped).map((n) => toNotification(scoped, n)),
+    nextCursor: null,
+  };
 }
 
-export function markNotificationRead(
-  scoped: ScopedViewer,
-  id: string,
-): AppNotification[] {
-  // Only something the reader can actually see may be marked read, or the id
-  // of a notice in someone else's building could be probed for existence.
-  if (visibleNotifications(scoped).some((n) => n.id === id)) {
-    db.readNotifications.add(`${scoped.userId}:${id}`);
+/**
+ * The demo's `POST /notifications/read`. As in Core, one id the reader cannot see
+ * refuses the whole batch with a 404 and marks nothing, so an id in someone else's
+ * building cannot be probed for existence.
+ */
+export function markNotificationsRead(scoped: ScopedViewer, ids: readonly string[]): void {
+  const visible = new Set(visibleNotifications(scoped).map((n) => n.id));
+  if (!ids.every((id) => visible.has(id))) {
+    throw new ApiError(404, "The notification was not found.");
   }
-  return listNotifications(scoped);
-}
-
-export function markAllNotificationsRead(scoped: ScopedViewer): AppNotification[] {
-  for (const n of visibleNotifications(scoped)) {
-    db.readNotifications.add(`${scoped.userId}:${n.id}`);
-  }
-  return listNotifications(scoped);
+  for (const id of ids) db.readNotifications.add(`${scoped.userId}:${id}`);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2604,7 +2606,7 @@ export function getDashboard(scoped: ScopedViewer): DashboardSummary {
       panel: "resident",
       activeMotions: listMotions(scoped, "active"),
       topProposals: listProposals(scoped, "open").slice(0, 3),
-      recentNotifications: listNotifications(scoped).slice(0, 4),
+      recentNotifications: listNotifications(scoped).items.slice(0, 4),
     };
   }
 

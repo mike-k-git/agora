@@ -50,7 +50,8 @@ test("API client sends every endpoint through same-origin fetch", async () => {
       api.revokeInvite("unit", "invite"),
       api.endMembership("unit", "membership"),
       api.getNotifications(),
-      api.markNotificationsRead(null),
+      api.markNotificationsRead(["n-1"]),
+      api.getNotifications("next/page"),
       api.search("two words"),
       api.getSettings(),
       api.updateProfile({ firstName: "Name" }),
@@ -61,7 +62,7 @@ test("API client sends every endpoint through same-origin fetch", async () => {
     globalThis.fetch = previousFetch;
   }
 
-  assert.equal(requests.length, 37);
+  assert.equal(requests.length, 38);
   assert.equal(requests[0].credentials, "include");
   assert.equal(
     requests.find((request) => request.url.includes("/api/search"))?.url,
