@@ -14,7 +14,7 @@ import type { CoreResult, ReceiptUnits } from "@/lib/schemas/motion-result";
 import type {
   EstateSummary,
   AccountSettings,
-  AppNotification,
+  NotificationPage,
   AuthIdentity,
   ChatAnswer,
   ClauseDetail,
@@ -89,6 +89,16 @@ function errorDetail(body: unknown, status: number): string {
   return fallback;
 }
 
+async function refusal(response: Response): Promise<ApiClientError> {
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    // Response had no JSON body — errorDetail falls back to the status line.
+  }
+  return new ApiClientError(response.status, errorDetail(body, response.status));
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -101,15 +111,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiClientError(0, browserT().errors.unreachable);
   }
 
-  if (!response.ok) {
-    let body: unknown = null;
-    try {
-      body = await response.json();
-    } catch {
-      // Response had no JSON body — errorDetail falls back to the status line.
-    }
-    throw new ApiClientError(response.status, errorDetail(body, response.status));
-  }
+  if (!response.ok) throw await refusal(response);
 
   if (response.status === 204) return undefined as T;
   try {
@@ -123,6 +125,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 function post<T>(path: string, body: unknown): Promise<T> {
   return request<T>(path, { method: "POST", body: JSON.stringify(body) });
+}
+
+/** A POST whose answer is a file to save. Refusals read as they do in `request`. */
+async function postForFile(path: string): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${BASE_URL}${path}`, { method: "POST", credentials: "include" });
+  } catch {
+    throw new ApiClientError(0, browserT().errors.unreachable);
+  }
+  if (!response.ok) throw await refusal(response);
+  try {
+    return await response.blob();
+  } catch {
+    throw new ApiClientError(response.status, browserT().errors.unreadableResponse);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -144,7 +162,10 @@ export const queryKeys = {
   proposal: (proposalId: string) => ["proposals", "detail", proposalId] as const,
   units: ["units"] as const,
   unit: (unitId: string) => ["units", "detail", unitId] as const,
+  /** The prefix of both below, so one invalidation reaches the bell and the list. */
   notifications: ["notifications"] as const,
+  notificationPages: ["notifications", "pages"] as const,
+  notificationBell: ["notifications", "bell"] as const,
   search: (query: string) => ["search", query] as const,
   settings: ["settings"] as const,
 };
@@ -241,9 +262,16 @@ export const api = {
       method: "DELETE",
     }),
 
-  getNotifications: () => request<AppNotification[]>("/api/notifications"),
-  markNotificationsRead: (notificationId: string | null) =>
-    post<AppNotification[]>("/api/notifications", { notificationId }),
+  /** The signed-in account's own data, as a JSON file (GDPR). */
+  exportAccount: () => postForFile("/api/account/export"),
+
+  getNotifications: (cursor?: string) =>
+    request<NotificationPage>(
+      cursor ? `/api/notifications?cursor=${encodeURIComponent(cursor)}` : "/api/notifications",
+    ),
+  /** 1 to 50 ids, marked read together or not at all. */
+  markNotificationsRead: (notificationIds: readonly string[]) =>
+    post<null>("/api/notifications", { notificationIds }),
 
   search: (query: string) =>
     request<SearchResult[]>(`/api/search?q=${encodeURIComponent(query)}`),

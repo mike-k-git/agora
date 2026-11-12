@@ -20,8 +20,7 @@ import {
   listMotions,
   listNotifications,
   listProposals,
-  markAllNotificationsRead,
-  markNotificationRead,
+  markNotificationsRead,
   reactToProposal,
   search,
   switchPanel,
@@ -286,17 +285,32 @@ describe("proposals", () => {
 });
 
 describe("notifications", () => {
-  test("marking one read leaves the others alone, and marking all clears them", () => {
+  test("one page in Core's shape; marking one read leaves the others alone", () => {
     const before = listNotifications(scope(resident));
-    const unread = before.find((n) => !n.read);
+    assert.equal(before.nextCursor, null);
+    const unread = before.items.filter((n) => !n.read);
+    assert.ok(unread.length >= 2, "the seed has unread notices to mark");
 
-    if (unread) {
-      const after = markNotificationRead(scope(resident), unread.id);
-      assert.equal(after.find((n) => n.id === unread.id)?.read, true);
-    }
+    markNotificationsRead(scope(resident), [unread[0].id]);
+    const after = listNotifications(scope(resident)).items;
+    assert.equal(after.find((n) => n.id === unread[0].id)?.read, true);
+    assert.equal(after.find((n) => n.id === unread[1].id)?.read, false);
 
-    const cleared = markAllNotificationsRead(scope(resident));
-    assert.equal(cleared.filter((n) => !n.read).length, 0);
+    markNotificationsRead(scope(resident), unread.map((n) => n.id));
+    assert.equal(listNotifications(scope(resident)).items.filter((n) => !n.read).length, 0);
+  });
+
+  test("one id the reader cannot see refuses the batch and marks nothing, as in Core", () => {
+    const unread = listNotifications(scope(admin)).items.filter((n) => !n.read);
+    if (unread.length === 0) return;
+    assert.throws(
+      () => markNotificationsRead(scope(admin), [unread[0].id, "n-not-theirs"]),
+      (error: unknown) => error instanceof ApiError && error.status === 404,
+    );
+    assert.equal(
+      listNotifications(scope(admin)).items.find((n) => n.id === unread[0].id)?.read,
+      false,
+    );
   });
 });
 

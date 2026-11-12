@@ -7,11 +7,13 @@ import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { OrganizationRequests } from "@/components/auth/organization-requests";
 import { PageContainer, PageHeader, Section } from "@/components/page-header";
 import { DeleteAccountDialog } from "@/components/settings/delete-account-dialog";
+import { ExportDataButton } from "@/components/settings/export-data-button";
 import { ProfileForm } from "@/components/settings/profile-form";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { useAuth } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import { buildingLabel } from "@/lib/format";
 import { fill } from "@/lib/i18n";
@@ -29,6 +31,7 @@ function BackendPendingNote() {
 
 export default function SettingsPage() {
   const t = useT();
+  const { demoData } = useAuth();
   const saved = useSavedLocale();
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: queryKeys.settings,
@@ -146,7 +149,15 @@ export default function SettingsPage() {
           </Section>
 
           <Section title={t.settings.dataTitle}>
-            <Card variant="destructive" padding="lg" className="flex flex-col gap-4">
+            <Card padding="lg" className="flex flex-col gap-3">
+              <h3 className="font-heading text-sm font-semibold">{t.settings.exportTitle}</h3>
+              <p className="text-sm text-muted-foreground text-pretty">
+                {t.settings.exportDescription}
+              </p>
+              <ExportDataButton mentionsEmail={!demoData} />
+            </Card>
+
+            <Card variant="destructive" padding="lg" className="mt-4 flex flex-col gap-4">
               <p className="text-sm text-pretty">{t.settings.deleteDescription}</p>
 
               <dl className="grid gap-4 sm:grid-cols-2">
