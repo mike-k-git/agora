@@ -79,7 +79,7 @@ docker run --rm -i --name "$ls_name" -e XPACK_MONITORING_ENABLED=false \
   -v "$work/pipeline.conf:/tmp/pipeline.conf:ro" \
   "$logstash_image" logstash -f /tmp/pipeline.conf -w 1 --log.level=error \
   < "$work/events.jsonl" > "$work/logstash.out" 2> "$work/logstash.err" \
-  || { tail -n 20 "$work/logstash.err" >&2; fail "Logstash stopped with an error; is the filter valid?"; }
+  || { tail -n 20 "$work/logstash.err" >&2; tail -n 20 "$work/logstash.out" >&2; fail "Logstash stopped with an error; is the filter valid?"; }
 grep '^{' "$work/logstash.out" > "$work/got.jsonl" || true
 [ -s "$work/got.jsonl" ] || { tail -n 20 "$work/logstash.err" >&2; fail "Logstash returned no event"; }
 
@@ -104,7 +104,11 @@ jq -rn --slurpfile exp "$cases" --slurpfile got "$work/got.jsonl" '
       (if $e.tag and ((($g.tags // []) | index($e.tag)) == null)
          then "\($e.name): tag \($e.tag) is missing, tags are \($g.tags // [] | tojson)" else empty end),
       (if $e.not_tag and ((($g.tags // []) | index($e.not_tag)) != null)
-         then "\($e.name): must not have the tag \($e.not_tag)" else empty end)
+         then "\($e.name): must not have the tag \($e.not_tag)" else empty end),
+      (if $e.rule_ids and $g["nginx.rule_ids"] != $e.rule_ids
+         then "\($e.name): rule_ids is \($g["nginx.rule_ids"] | tojson), expected \($e.rule_ids | tojson)" else empty end),
+      (if $e.path and $g["nginx.path"] != $e.path
+         then "\($e.name): path is \($g["nginx.path"] | tojson), expected \($e.path | tojson)" else empty end)
     end
 ' > "$work/failures.txt"
 
