@@ -20,6 +20,9 @@ Full design decisions and architecture: see `RFC.md`,
 
 ## First-time setup
 
+On a rootless Docker daemon, such as on the school PCs, follow
+[Rootless Docker](#rootless-docker) before these steps.
+
 ```bash
 git clone --recurse-submodules <repo-url> agora
 cd agora
@@ -76,6 +79,53 @@ make test-smoke
 ```
 
 All 13 checks should pass. If anything fails, see Troubleshooting below.
+
+---
+
+## Rootless Docker
+
+A rootless Docker daemon, as on the school PCs, needs two changes on the host,
+three lines in `.env.dev` and four in `.env.prod`. Docker Desktop and a rootful
+daemon do not need any of them.
+
+**Clone on a local disk.** Use a local disk such as `/goinfre/$USER`. Do not use
+a network share such as `sgoinfre`. The share rejects the uid of the Vault
+container. Vault then stops with
+`error loading configuration from config.hcl: permission denied`.
+
+**Move the data root of the daemon.** A rootless daemon keeps its images and
+volumes in `~/.local/share/docker`. They do not fit the home quota. Set
+`data-root` in `~/.config/docker/daemon.json`, then restart the daemon:
+
+```json
+{ "data-root": "/goinfre/<login>/docker" }
+```
+
+```bash
+systemctl --user restart docker
+```
+
+On a school PC, the login rewrites the file while the daemon starts. The daemon
+then keeps `~/.local/share/docker`. Restart the daemon after each login.
+`docker info -f '{{.DockerRootDir}}'` prints the path that the daemon uses.
+
+A new data root starts with empty volumes. Run `make vault-init` before the
+first start.
+
+**Set the ports and the Docker paths.** A rootless daemon cannot publish a port
+below 1024. It keeps its container logs and its socket in other places. Set
+these lines in `.env.dev`, and in `.env.prod` for `make prod`:
+
+| Variable | Default | Rootless value |
+| --- | --- | --- |
+| `NGINX_HTTP_PORT` | dev 81, prod 80 | a port above 1023, for example 8081 |
+| `NGINX_HTTPS_PORT` | prod 443 | prod only: a port above 1023, for example 8443 |
+| `DOCKER_CONTAINERS_DIR` | `/var/lib/docker/containers` | the data root that `docker info -f '{{.DockerRootDir}}'` prints, then `/containers` |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | `$XDG_RUNTIME_DIR/docker.sock`, written out in full |
+
+With a port other than 443, prod serves `https://localhost:<port>`. The
+redirect also sends the browser there. The mail links hold the port. Dev stays
+on `https://localhost:8443`.
 
 ---
 
@@ -498,7 +548,8 @@ make vault-reset
 make vault-init
 ```
 
-A key file from an old volume does not unseal a new volume.
+A key file from an old volume does not unseal a new volume, for example after
+a move of the data root. `make dev` then stops with "Vault is not initialized".
 Run `make vault-init`. The target finds the new volume uninitialized and
 initializes it.
 
@@ -517,7 +568,8 @@ sudo lsof -i :81
 sudo lsof -i :8443
 sudo lsof -i :5432
 ```
-Then update the conflicting port in `docker-compose.dev.yml`.
+For port 81, set `NGINX_HTTP_PORT` in `.env.dev`. For another port, update
+it in `docker-compose.dev.yml`.
 
 **Full reset**
 ```bash

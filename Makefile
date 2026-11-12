@@ -11,10 +11,12 @@ EXEC_FLAGS      ?=
 NGINX_URL       = https://localhost:8443
 CURL_TLS        = curl --cacert infra/certs/cert.pem
 CERT_SAN        ?= DNS:localhost,IP:127.0.0.1
-PROD_URL        = https://localhost
+PROD_URL        = https://localhost$(addprefix :,$(filter-out 443,$(HTTPS_PORT)))
 SUPERUSER_PORT  = https://127.0.0.1:9443
 SUPERUSER_URL   ?= $(SUPERUSER_PORT)/api/core
 SMOKE_RUN       := $(shell date +%s)
+HTTP_PORT       = $$(docker port agora-nginx-1 80/tcp 2>/dev/null | sed -n '1s/.*://p')
+HTTPS_PORT      = $(shell docker port agora-nginx-1 443/tcp 2>/dev/null | sed -n '1s/.*://p')
 ############## DECLARATIONS ##############
 
 ############## HELPER FUNCTIONS ##############
@@ -82,6 +84,9 @@ vault_recreate = \
 # Dev: start and unseal Vault, then vault_operator
 vault_dev_ready = \
 	$(DC_DEV) up -d vault vault-unseal; \
+	$(call wait_vault_status,$(DC_DEV)); \
+	$(DC_DEV) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null \
+		|| { echo "Vault is not initialized. Run make vault-init" >&2; exit 1; }; \
 	$(call wait_vault_unsealed,$(DC_DEV)); \
 	$(call vault_operator,$(DC_DEV),dev)
 
@@ -535,9 +540,9 @@ test-smoke:
 		|| (echo "\033[31m  FAIL — not every container reaches Elasticsearch\033[0m" && exit 1)
 
 	@echo "\n\033[33m[8/13] Plaintext redirect...\033[0m"
-	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:81/)" = "301 $(NGINX_URL)/" ] \
+	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(NGINX_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
-		|| (echo "\033[31m  FAIL — port 81 does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
+		|| (echo "\033[31m  FAIL — port $(HTTP_PORT) does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
 
 	@echo "\n\033[33m[9/13] Vault unsealed...\033[0m"
 	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
@@ -577,9 +582,9 @@ test-smoke-prod:
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
 	@echo "\n\033[33m[2/12] Plaintext redirect...\033[0m"
-	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" = "301 $(PROD_URL)/" ] \
+	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(PROD_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
-		|| (echo "\033[31m  FAIL — port 80 does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
+		|| (echo "\033[31m  FAIL — port $(HTTP_PORT) does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
 
 	@echo "\n\033[33m[3/12] Closed API routes...\033[0m"
 	@core=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/core/health); \
