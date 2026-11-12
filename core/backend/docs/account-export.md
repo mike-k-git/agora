@@ -17,15 +17,16 @@ Cache-Control: private, no-store
 | --- | --- |
 | `schema_version`, `exported_at` | Version 1 and an ISO 8601 UTC timestamp. |
 | `profile` | Account ID, email, name parts, optional OAuth identity fields, and creation and update timestamps. |
-| `memberships` | Current and ended memberships with organisation and unit IDs, role, and dates. |
+| `memberships` | Current and ended memberships with organisation and unit IDs, role, and dates. Includes notifications addressed to each membership, with their read timestamps (null when unread). |
 | `organization_history` | The account's current admin assignments and its own organisation requests. |
 | `claimed_invitations` | Invitations linked to this account by a successful claim. |
 | `authored_motions` | Motions the account created, with content, status, and lifecycle dates. |
+| `motion_status_transitions` | Transitions attributed to the account, including on motions authored by another account. Transition IDs are decimal strings to preserve precision. |
 | `unit_ballots`, `unit_ballots_note` | The existing VMS rows and a note explaining that a co-owner may have cast the unit's latest ballot. A unit that cast nothing has null choice and cast time. A withdrawal has choice `withdrawn`. |
 | `unit_ballot_motion_statuses` | One entry per returned motion ID. `core_status` is taken from Core's retained roster association, or null when Core has no matching status. |
 
 The nested Core records use camelCase field names. Explicit projections exclude
-credentials, hashes, token data, internal review notes, and unrelated account
+credentials, hashes, token data, internal review notes, opaque notification payloads, publication fences, and unrelated account
 records. Core reads its records in one database snapshot. VMS reads ballots at
 request time. The two reads have no common snapshot. A VMS row establishes
 neither anchoring nor finality.

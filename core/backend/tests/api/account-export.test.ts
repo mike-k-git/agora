@@ -15,10 +15,19 @@ const first = "4d003f60-972c-4e8d-ab06-d4a701354634";
 const second = "d9740a95-9d26-46ca-9276-ed446543273b";
 const email = "first@example.test";
 const date = new Date("2026-11-11T00:00:00Z");
+const notification = {
+  id: first, type: "motion_published", title: "Motion published", message: null,
+  readAt: date, createdAt: date, publicationMotionId: second,
+};
+const transition = {
+  id: 9_007_199_254_740_993n, motionId: second,
+  previousStatus: "DRAFT", newStatus: "PUBLISHED", changedAt: date,
+};
 const ballot = { motion_id: second, unit_id: first, weight: "1.0000", choice: "yes" as const, cast_at: date.toISOString() };
 
 async function fixture(t: TestContext, options: {
   providerFails?: boolean;
+  providerMissing?: boolean;
   mailFails?: boolean;
   eraseDuringRead?: boolean;
 } = {}) {
@@ -45,6 +54,7 @@ async function fixture(t: TestContext, options: {
   const authReads: string[] = [];
   const providerReads: string[] = [];
   const mailed: string[] = [];
+  const reserved: string[] = [];
   const prisma = {
     async $transaction(callback: (tx: unknown) => unknown) {
       return callback({
@@ -55,10 +65,15 @@ async function fixture(t: TestContext, options: {
             assert.equal(query.select.passwordHash, undefined);
             assert.equal(query.select.totpSecret, undefined);
             assert.equal(query.select.refreshTokens, undefined);
+            const memberships = query.select.memberships as { select: { notifications: { select: Record<string, unknown> } } };
+            assert.deepEqual(Object.keys(memberships.select.notifications.select).sort(), Object.keys(notification).sort());
+            const transitions = query.select.motionStatusTransitions as { select: Record<string, unknown> };
+            assert.deepEqual(Object.keys(transitions.select).sort(), Object.keys(transition).sort());
             return {
               id: query.where.id, email, firstName: "First", lastName: null,
               createdAt: date, updatedAt: date, oauthProvider: null, oauthSubject: null,
-              memberships: [{ id: first, validTo: date }],
+              memberships: [{ id: first, validTo: date, notifications: [notification] }],
+              motionStatusTransitions: [transition],
               organizationAdmins: [], organizationRequests: [], claimedInvites: [], createdMotions: [],
               rosterAuthorizations: [{ rosterUnit: { motionId: second, snapshot: { motion: { status: "CANCELLED_BY_ADMIN" } } } }],
             };
@@ -77,6 +92,7 @@ async function fixture(t: TestContext, options: {
   const mail: MailService = {
     reserve(recipient, purpose) {
       assert.equal(recipient, email);
+      reserved.push(purpose);
       return { kind: "reserved", reservation: { deliveryId: "notice", purpose } };
     },
     async send(reservation, content) {
@@ -89,7 +105,7 @@ async function fixture(t: TestContext, options: {
   };
   await app.register(accountExportRoutes, {
     auth, prisma, mail, lifecycleTimeouts: DEFAULT_USER_LIFECYCLE_TIMEOUTS,
-    async readUnitBallots({ userId }) {
+    readUnitBallots: options.providerMissing ? undefined : async ({ userId }) => {
       providerReads.push(userId);
       if (options.eraseDuringRead) erased = true;
       return options.providerFails
@@ -100,7 +116,7 @@ async function fixture(t: TestContext, options: {
   const exportAccount = () => app.inject({
     method: "POST", url: "/auth/account-export", headers: { authorization: "Bearer first" },
   });
-  return { app, exportAccount, authReads, providerReads, mailed };
+  return { app, exportAccount, authReads, providerReads, mailed, reserved };
 }
 
 test("exports only the authenticated account with a readable private JSON attachment and a notice", async (t) => {
@@ -114,6 +130,13 @@ test("exports only the authenticated account with a readable private JSON attach
   const file = response.json();
   assert.equal(file.profile.id, first);
   assert.equal(file.memberships[0].validTo, date.toISOString());
+  assert.deepEqual(file.memberships[0].notifications, [{
+    ...notification, readAt: date.toISOString(), createdAt: date.toISOString(),
+  }]);
+  assert.deepEqual(file.authored_motions, []);
+  assert.deepEqual(file.motion_status_transitions, [{
+    ...transition, id: "9007199254740993", changedAt: date.toISOString(),
+  }]);
   assert.deepEqual(file.unit_ballots, [ballot]);
   assert.deepEqual(file.unit_ballot_motion_statuses, [{ motion_id: second, core_status: "CANCELLED_BY_ADMIN" }]);
   assert.match(file.unit_ballots_note, /co-owner/u);
@@ -142,15 +165,19 @@ test("refuses anonymous requests and rejects caller-supplied account selectors",
   assert.deepEqual(f.mailed, []);
 });
 
-test("returns no attachment or confirmation when VMS fails", async (t) => {
-  const f = await fixture(t, { providerFails: true });
-  const response = await f.exportAccount();
-  assert.equal(response.statusCode, 503);
-  assert.equal(response.headers["cache-control"], "private, no-store");
-  assert.equal(response.headers["content-disposition"], undefined);
-  assert.deepEqual(response.json(), { detail: "The account export is temporarily unavailable. Please retry." });
-  assert.deepEqual(f.mailed, []);
-});
+for (const failure of ["fails", "is not configured"] as const) {
+  test(`returns no attachment or confirmation when VMS ${failure}`, async (t) => {
+    const f = await fixture(t, failure === "fails" ? { providerFails: true } : { providerMissing: true });
+    const response = await f.exportAccount();
+    assert.equal(response.statusCode, 503);
+    assert.equal(response.headers["cache-control"], "private, no-store");
+    assert.equal(response.headers["content-disposition"], undefined);
+    assert.deepEqual(response.json(), { detail: "The account export is temporarily unavailable. Please retry." });
+    assert.deepEqual(f.providerReads, failure === "fails" ? [first] : []);
+    assert.deepEqual(f.reserved, []);
+    assert.deepEqual(f.mailed, []);
+  });
+}
 
 test("refuses to release an export when erasure commits during the VMS read", async (t) => {
   const f = await fixture(t, { eraseDuringRead: true });

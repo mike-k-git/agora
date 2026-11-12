@@ -31,6 +31,13 @@ const accountExportSelect = {
     select: {
       id: true, organizationId: true, unitId: true, type: true,
       validFrom: true, validTo: true, createdAt: true, updatedAt: true,
+      notifications: {
+        orderBy: { id: "asc" },
+        select: {
+          id: true, type: true, title: true, message: true, readAt: true,
+          createdAt: true, publicationMotionId: true,
+        },
+      },
     },
   },
   organizationAdmins: {
@@ -57,6 +64,12 @@ const accountExportSelect = {
       id: true, organizationId: true, title: true, description: true, status: true,
       voteType: true, opensAt: true, closesAt: true, createdAt: true, updatedAt: true,
       clauseId: true, cancelledAt: true,
+    },
+  },
+  motionStatusTransitions: {
+    orderBy: { id: "asc" },
+    select: {
+      id: true, motionId: true, previousStatus: true, newStatus: true, changedAt: true,
     },
   },
   rosterAuthorizations: {
@@ -134,7 +147,7 @@ export const accountExportRoutes: FastifyPluginAsyncZod<AccountExportOptions> = 
       const exportedAt = new Date();
       const {
         memberships, organizationAdmins, organizationRequests, claimedInvites,
-        createdMotions, rosterAuthorizations, ...profile
+        createdMotions, motionStatusTransitions, rosterAuthorizations, ...profile
       } = snapshot;
       const coreMotionStatuses = new Map(rosterAuthorizations.map(({ rosterUnit }) =>
         [rosterUnit.motionId, rosterUnit.snapshot.motion.status] as const));
@@ -147,6 +160,10 @@ export const accountExportRoutes: FastifyPluginAsyncZod<AccountExportOptions> = 
         organization_history: { admin_assignments: organizationAdmins, requests: organizationRequests },
         claimed_invitations: claimedInvites,
         authored_motions: createdMotions,
+        motion_status_transitions: motionStatusTransitions.map(({ id, ...transition }) => ({
+          id: id.toString(),
+          ...transition,
+        })),
         unit_ballots_note: "These are your units' latest ballots on motions where you were eligible to vote. A co-owner may have cast them.",
         unit_ballots: ballots.data.unit_ballots,
         unit_ballot_motion_statuses: [...ballotMotionIds].sort().map((motionId) => ({
