@@ -1,10 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import type { AuthService } from "../../src/modules/auth/service";
-import type { MotionCatalogRepository } from "../../src/modules/motions/catalog-repository";
-import { buildMotionCatalogTestApp } from "../helpers/motion-catalog-app";
 import { decodeNoticeCursor, encodeNoticeCursor } from "../../src/modules/notifications/schema";
 
 const actor = "11111111-1111-4111-8111-111111111111";
@@ -20,14 +15,4 @@ test("notice cursor rejects other actors, malformed, oversized and unknown-versi
     encode({ v: 1, actor, at: "0000-01-01T00:00:00.000000Z", id: position.id }),
     encode({ v: 1, actor: position.id, ...position }),
   ]) assert.throws(() => decodeNoticeCursor(token, actor), { statusCode: 400, message: "The request contains invalid input." });
-});
-test("normal Core app has no notification candidate registration or runtime importer", async () => {
-  const app = buildMotionCatalogTestApp({} as AuthService, {} as MotionCatalogRepository, { registered: false });
-  try {
-    assert.equal((await app.inject({ method: "GET", url: "/notifications" })).statusCode, 404);
-    assert.equal((await app.inject({ method: "POST", url: "/notifications/read", payload: { notificationIds: [position.id] } })).statusCode, 404);
-    for (const file of ["app.ts", "index.ts"]) {
-      assert.doesNotMatch(readFileSync(resolve(__dirname, `../../src/${file}`), "utf8"), /modules\/notifications/u);
-    }
-  } finally { await app.close(); }
 });

@@ -40,9 +40,11 @@ async function exercise(stages: readonly Stage[], failure: unknown) {
   const step = (stage: Stage) => { calls.push(stage); if (stages.includes(stage)) throw failure; };
   const database = { prisma: {}, async disconnect() { step("disconnect"); } };
   const mail = {}, motionCatalog = {}, motionPublication = {};
-  const app = { log: logger.log, async listen() { step("listen"); }, async close() { step("http-close"); } };
+  const app = { log: logger.log, register() {}, async listen() { step("listen"); }, async close() { step("http-close"); } };
   const modules: Record<string, object> = {
     "./application-lifecycle": { createApplicationLifecycle },
+    "./modules/notifications/publication-notices": { createPublicationNotices: () => ({}) },
+    "./modules/notifications/routes": { publicationNoticeRoutes() {} },
     "./modules/motions/voting-application": { createVotingApplication: () => undefined },
     "./middleware/log-safety": { getSafeErrorMetadata },
     "./config/environment": { getEnvironment() { step("initialization"); return {

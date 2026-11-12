@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { createPasswordService } from "../../src/modules/auth/password";
 import { createPublicationTestDatabase, publicationDatabaseUrl } from "../helpers/publication-database";
 
-test("Core entry point serves draft/publication routes without starting voting", { timeout: 30_000 }, async () => {
+test("Core entry point serves draft, publication and notification routes without starting voting", { timeout: 30_000 }, async () => {
   const database = await createPublicationTestDatabase();
   const reservation = createServer();
   let child: ReturnType<typeof spawn> | undefined;
@@ -25,6 +25,11 @@ test("Core entry point serves draft/publication routes without starting voting",
     await database.prisma.organization.create({ data: { id: organization, name: "Startup fixture" } });
     await database.prisma.organizationAdmin.create({ data: {
       id: randomUUID(), organizationId: organization, userId: admin,
+    } });
+    const unitId = randomUUID(), membershipId = randomUUID();
+    await database.prisma.unit.create({ data: { id: unitId, organizationId: organization, number: "1" } });
+    await database.prisma.membership.create({ data: {
+      id: membershipId, userId: admin, organizationId: organization, unitId, type: "OWNER",
     } });
     reservation.listen(0, "127.0.0.1");
     await once(reservation, "listening");
@@ -41,6 +46,7 @@ test("Core entry point serves draft/publication routes without starting voting",
         DATABASE_URL: publicationDatabaseUrl(database),
         CORE_ACCESS_TOKEN_SECRET: randomBytes(32).toString("base64"),
         REFRESH_CLEANUP_ENABLED: "false", ERASURE_DELIVERY_ENABLED: "false",
+        CORE_VOTING_ENABLED: "false",
         API_DOCUMENTATION_ENABLED: "true", SUPERUSER_USER_IDS: "",
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -96,6 +102,28 @@ test("Core entry point serves draft/publication routes without starting voting",
     const page = await request("GET", `/motions?organizationId=${organization}&scope=active`);
     assert.equal(page.status, 200);
     assert.deepEqual((await page.json() as { items: unknown[] }).items, [metadata]);
+    const anonymous = await fetch(`${base}/notifications`);
+    assert.equal(anonymous.status, 401);
+    const notices = await request("GET", "/notifications");
+    assert.equal(notices.status, 200);
+    assert.equal(notices.headers.get("cache-control"), "private, no-store");
+    const { items, nextCursor } = await notices.json() as {
+      items: Array<{ id: string; motionId: string; motionTitle: string; membershipId: string; readAt: string | null }>;
+      nextCursor: string | null;
+    };
+    assert.equal(nextCursor, null);
+    assert.equal(items.length, 1);
+    const [notice] = items;
+    assert.equal(notice.motionId, motion.id);
+    assert.equal(notice.motionTitle, "Startup edit");
+    assert.equal(notice.membershipId, membershipId);
+    assert.equal(notice.readAt, null);
+    const marked = await request("POST", "/notifications/read", { notificationIds: [notice.id] });
+    assert.equal(marked.status, 204);
+    assert.equal(await marked.text(), "");
+    const reread = await request("GET", "/notifications");
+    assert.equal(reread.status, 200);
+    assert.match((await reread.json() as { items: Array<{ readAt: string }> }).items[0].readAt, /Z$/u);
     for (const suffix of ["ballots", "seal", "cancel"]) {
       assert.equal((await request("POST", `${path}/${suffix}`, {})).status, 404);
     }
