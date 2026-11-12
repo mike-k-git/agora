@@ -4,9 +4,8 @@
 # infra/elk/README.md, section "Access".
 #
 #   1. Elasticsearch refuses a request without a login, and a wrong password
-#   2. an app container (core-backend) cannot reach Elasticsearch, Logstash
-#      or Kibana: they are on the elk network only; the same request from
-#      Kibana, on that network, does reach Elasticsearch (the guard)
+#   2. the elk network: Elasticsearch, Logstash and Kibana are on it only,
+#      and no app container (core-backend, vms, core-frontend, nginx) is on it
 #   3. Kibana answers HTTPS with the certificate of infra/certs, and not
 #      plain HTTP
 #   4. the Kibana login agora_admin works with KIBANA_ADMIN_PASSWORD and
@@ -28,7 +27,7 @@ die() { printf 'ERROR %s\n' "$1" >&2; exit 1; }
 # check <wanted> <got> <pass text> <fail text>
 check() { if [ "$2" = "$1" ]; then pass "$3"; else bad "$4"; fi; }
 
-for c in core-backend kibana elasticsearch; do
+for c in core-backend kibana elasticsearch logstash vms core-frontend nginx; do
   docker inspect "$PROJECT-$c-1" >/dev/null 2>&1 || die "$PROJECT-$c-1 does not exist: run 'make dev-detach' first."
 done
 [ -r "$ENV_FILE" ] || die "$ENV_FILE cannot be read"
@@ -48,29 +47,29 @@ got=$(code -u elastic:wrong-password http://localhost:9200/_cluster/health)
 check 401 "$got" "Elasticsearch refuses a wrong password (401)" \
   "Elasticsearch answered $got to a wrong password, expected 401"
 
-# 2. the elk network. node's fetch, because the Core image has no curl.
-# reach <container> <url>: prints "reached <status>" or "unreachable <error>"
-reach() {
-  docker exec "$PROJECT-$1-1" node -e "
-    fetch('$2', { signal: AbortSignal.timeout(5000) })
-      .then(r => console.log('reached ' + r.status))
-      .catch(e => console.log('unreachable ' + (e.cause && e.cause.code || e.name)))" 2>&1
+# 2. the elk network
+# networks <service>: the networks of its container, one name per line
+networks() {
+  docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{println}}{{end}}' "$PROJECT-$1-1"
 }
-for url in http://elasticsearch:9200/ http://logstash:5044/ https://kibana:5601/; do
-  got=$(reach core-backend "$url")
-  # Only a name that does not resolve means "not on this network": any
-  # other error (Logstash speaks no HTTP, Kibana's certificate is for
-  # localhost) would come from a service that was reached.
-  case $got in
-    "unreachable ENOTFOUND" | "unreachable EAI_AGAIN") pass "core-backend cannot reach $url ($got)" ;;
-    *) bad "core-backend reached $url (got: $got)" ;;
-  esac
+
+for svc in elasticsearch logstash kibana; do
+  got=$(networks "$svc")
+  if [ "$got" = "agora-elk-network" ]; then pass "$svc is on agora-elk-network only"
+  else bad "${svc} is on $(echo $got), expected agora-elk-network only"; fi
 done
-# Guard: the same request from a container on the elk network gets an HTTP
-# answer, so "unreachable" above is the network, not a broken probe.
-got=$(docker exec "$PROJECT-kibana-1" curl -s --connect-timeout 5 --max-time 30 -o /dev/null -w '%{http_code}' http://elasticsearch:9200/ || :)
-if [ "$got" != 000 ]; then pass "the same request from kibana, on the elk network, reaches Elasticsearch ($got)"
-else bad "kibana could not reach Elasticsearch either: the check above proves nothing"; fi
+
+for app in core-backend vms core-frontend nginx; do
+  list=$(networks "$app")
+  # An empty list does not hold agora-elk-network, so the check would pass
+  if [ -z "$list" ]; then
+    die "no network read for $app"
+  elif printf '%s\n' "$list" | grep -qxF "agora-elk-network"; then
+    bad "$app is on agora-elk-network"
+  else
+    pass "$app is not on agora-elk-network"
+  fi
+done
 
 # 3. Kibana over HTTPS, checked against the certificate
 got=$(code --cacert "$CERT" https://localhost:5601/login)
