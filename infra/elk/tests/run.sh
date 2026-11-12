@@ -337,3 +337,4 @@ check_search() {
 
 check_search "Error Logs" '.level == "ERROR" or .level == "FATAL"'
 check_search "Malformed lines" '.tag == "_malformed"'
+check_search "WAF blocks" '.tag == "waf_denied"'
