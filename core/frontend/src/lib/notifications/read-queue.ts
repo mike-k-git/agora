@@ -33,7 +33,8 @@ export type ReadQueue = ReturnType<typeof createReadQueue>;
  * last one, at once when 50 are waiting, when the page is hidden (with
  * `keepalive`, so leaving does not lose them), and on the next load if some were
  * left. A refused batch is dropped and the list read again: Core changed
- * nothing, so its list is the truth.
+ * nothing for those ids, so its list is the truth. Ids that were not in that
+ * batch stay queued.
  */
 export function createReadQueue(deps: ReadQueueDeps) {
   const delayMs = deps.delayMs ?? READ_QUEUE_DELAY_MS;
@@ -84,21 +85,27 @@ export function createReadQueue(deps: ReadQueueDeps) {
       timer = null;
     }
     sending = true;
-    let outcome: SendOutcome = "ok";
+    let rejected = false;
+    let failed = false;
     try {
-      while (ids.length > 0 && outcome === "ok") {
+      while (ids.length > 0 && !failed) {
         const batch = ids.slice(0, NOTIFICATION_READ_BATCH);
-        outcome = await deps.send(batch, keepalive).catch((): SendOutcome => "failed");
-        if (outcome === "ok") ids = ids.filter((id) => !batch.includes(id));
-        if (outcome === "rejected") ids = [];
-        if (outcome !== "failed") changed();
+        const result = await deps.send(batch, keepalive).catch((): SendOutcome => "failed");
+        if (result === "failed") {
+          failed = true;
+        } else {
+          // Core's 404 refuses only the ids in that request. Ids queued while it
+          // was out were never sent, so they stay and go out next.
+          ids = ids.filter((id) => !batch.includes(id));
+          if (result === "rejected") rejected = true;
+          changed();
+        }
       }
     } finally {
       sending = false;
     }
+    const outcome: SendOutcome = failed ? "failed" : rejected ? "rejected" : "ok";
     for (const listener of outcomeListeners) listener(outcome);
-    // Some arrived while a batch was out.
-    if (outcome === "ok" && ids.length > 0) schedule();
   }
 
   return {

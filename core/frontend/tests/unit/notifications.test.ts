@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { markRead, readNotificationPage, toAppNotification } from "@/lib/api/notifications";
 import type { ScopedViewer } from "@/lib/auth/viewer";
 import { ApiError } from "@/lib/mock/store";
+import { notificationListView } from "@/lib/notifications/list-view";
 import {
   createReadQueue,
   inBatches,
@@ -226,6 +227,52 @@ describe("the queue of opened notices", () => {
     assert.deepEqual(outcomes, ["rejected"]);
   });
 
+  test("a refused batch drops only its own ids; one opened while it was out stays", async () => {
+    // Review on #360: Core's 404 covers the ids of that request and no others.
+    const store = new Map<string, string>();
+    const sent: string[][] = [];
+    let answer!: (outcome: SendOutcome) => void;
+    const queue = createReadQueue({
+      storage: {
+        getItem: (k) => store.get(k) ?? null,
+        setItem: (k, v) => void store.set(k, v),
+        removeItem: (k) => void store.delete(k),
+      },
+      key: "reads:u-1",
+      send: (ids) => {
+        sent.push(ids);
+        return sent.length === 1
+          ? new Promise<SendOutcome>((resolve) => (answer = resolve))
+          : Promise.resolve("ok");
+      },
+      setTimer: () => null,
+      clearTimer: () => {},
+    });
+    const outcomes: SendOutcome[] = [];
+    queue.onOutcome((outcome) => outcomes.push(outcome));
+
+    queue.add("n-gone");
+    const flushing = queue.flush();
+    queue.add("n-new");
+    assert.deepEqual([...queue.pending()], ["n-gone", "n-new"]);
+
+    answer("rejected");
+    await flushing;
+    assert.deepEqual(sent, [["n-gone"], ["n-new"]], "the unsent one still goes out");
+    assert.equal(queue.pending().size, 0);
+    assert.deepEqual(outcomes, ["rejected"], "the list is read again");
+  });
+
+  test("a refused batch with nothing else queued keeps nothing", async () => {
+    const h = harness(["rejected"]);
+    const queue = h.make();
+    queue.add("n-gone");
+    queue.add("n-also");
+    await queue.flush();
+    assert.equal(queue.pending().size, 0);
+    assert.equal(h.store.size, 0);
+  });
+
   test("a batch that did not settle stays for the next try", async () => {
     const h = harness(["failed"]);
     const queue = h.make();
@@ -273,4 +320,36 @@ test("what a status means to the queue", () => {
   assert.equal(outcomeOf(400), "rejected");
   assert.equal(outcomeOf(401), "failed");
   assert.equal(outcomeOf(503), "failed");
+});
+
+describe("the list on the notifications page", () => {
+  test("an empty first page with a cursor still offers Load more, and is not 'no notifications'", async () => {
+    // Review on #360: Core's first page can hold only other buildings' notices.
+    const first = await againstCore(
+      () => json(200, { items: [notice("n-x", OTHER_ORG)], nextCursor: "more" }),
+      () => readNotificationPage(viewer, null),
+    );
+    assert.ok(first.value);
+    let view = notificationListView([first.value]);
+    assert.deepEqual(view, { items: [], empty: false, canLoadMore: true });
+
+    const second = await againstCore(
+      () => json(200, { items: [notice("n-1")], nextCursor: null }),
+      () => readNotificationPage(viewer, "more"),
+    );
+    assert.ok(second.value);
+    view = notificationListView([first.value, second.value]);
+    assert.deepEqual(view.items.map((n) => n.id), ["n-1"]);
+    assert.equal(view.empty, false);
+    assert.equal(view.canLoadMore, false);
+  });
+
+  test("no notices and no next page is the empty state; nothing read yet is not", () => {
+    assert.deepEqual(notificationListView([{ items: [], nextCursor: null }]), {
+      items: [],
+      empty: true,
+      canLoadMore: false,
+    });
+    assert.equal(notificationListView(undefined).empty, false);
+  });
 });

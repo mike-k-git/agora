@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { FormError } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import { fill } from "@/lib/i18n";
+import { notificationListView } from "@/lib/notifications/list-view";
 import { useT } from "@/lib/i18n/provider";
 
 export default function NotificationsPage() {
@@ -24,7 +25,7 @@ export default function NotificationsPage() {
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
 
-  const items = pages.data?.pages.flatMap((page) => page.items) ?? [];
+  const { items, empty, canLoadMore } = notificationListView(pages.data?.pages);
   const unread = items.filter((n) => !n.read && !reads.pending.has(n.id));
 
   // Every unread notice on screen, sent at once in batches of 50, not queued.
@@ -64,17 +65,21 @@ export default function NotificationsPage() {
         {!pages.data && pages.isError ? (
           <ErrorState error={pages.error} onRetry={() => pages.refetch()} />
         ) : null}
-        {pages.data && items.length === 0 ? <EmptyState title={t.notifications.empty} /> : null}
+        {empty ? <EmptyState title={t.notifications.empty} /> : null}
 
-        {items.length > 0 ? (
+        {/* A page can hold nothing in scope and still lead on, so "Load more"
+            follows the cursor even while the list is empty. */}
+        {pages.data && !empty ? (
           <div className="flex flex-col items-start gap-3">
-            <div className="flex w-full flex-col gap-3">
-              {items.map((notification) => (
-                <NotificationItem key={notification.id} notification={notification} />
-              ))}
-            </div>
+            {items.length > 0 ? (
+              <div className="flex w-full flex-col gap-3">
+                {items.map((notification) => (
+                  <NotificationItem key={notification.id} notification={notification} />
+                ))}
+              </div>
+            ) : null}
             {pages.isFetchNextPageError ? <FormError>{pages.error?.message}</FormError> : null}
-            {pages.hasNextPage ? (
+            {canLoadMore ? (
               <Button
                 variant="outline"
                 size="sm"
