@@ -161,11 +161,33 @@ test("transport/body failures and oversized successful replies stay unknown with
   assert.equal((await client(async () => new Response("x".repeat(16_385), { status: 201 })).cast(input)).kind, "unknown");
 });
 
-test("deadline bounds uncooperative header and body transports and cancels late responses", async () => {
-  assert.deepEqual(await client(async () => new Promise<Response>(() => {}), 20).cast(input), { kind: "unknown", errorCode: "ballot_transport_failure" });
-  let cancelled = false;
-  const result = await client(async () => new Response(new ReadableStream({ cancel() { cancelled = true; } }), { status: 201 }), 20).cast(input);
-  assert.equal(result.kind, "unknown"); assert.ok(cancelled);
+for (const operation of ["cast", "withdraw"] as const) {
+  test(`${operation} times out once on stalled headers or body`, async () => {
+    const act = (sender: ReturnType<typeof client>) => operation === "cast"
+      ? sender.cast(input)
+      : sender.withdraw({ motionId, unitId: input.unitId, token: input.token });
+
+    let headerSends = 0;
+    const stalledHeaders = client(async () => {
+      headerSends += 1;
+      return new Promise<Response>(() => {});
+    }, 20);
+    assert.deepEqual(await act(stalledHeaders), { kind: "unknown", errorCode: "ballot_transport_failure" });
+    assert.equal(headerSends, 1);
+
+    let bodySends = 0;
+    let cancelled = false;
+    const stalledBody = client(async () => {
+      bodySends += 1;
+      return new Response(new ReadableStream({ cancel() { cancelled = true; } }), { status: 201 });
+    }, 20);
+    assert.deepEqual(await act(stalledBody), { kind: "unknown", errorCode: "ballot_response_transport_failure" });
+    assert.equal(bodySends, 1);
+    assert.ok(cancelled);
+  });
+}
+
+test("deadline cancels a response that arrives after the request expires", async () => {
   let release!: (response: Response) => void;
   const late = client(async () => new Promise<Response>((resolve) => { release = resolve; }), 20).cast(input);
   assert.equal((await late).kind, "unknown");
@@ -183,16 +205,17 @@ async function withServer(handler: RequestListener, callback: (url: string) => P
   finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 }
 
-test("real HTTP header/body timeouts, disconnects and redirects do not replay cast or withdrawal", async () => {
-  for (const mode of ["headers", "body", "disconnect", "redirect"] as const) {
+test("real HTTP disconnects and redirects do not replay cast or withdrawal", async () => {
+  for (const mode of ["disconnect", "redirect"] as const) {
     let requests = 0;
     await withServer((_request, response) => {
       requests += 1;
-      if (mode === "body") { response.writeHead(201); response.write('{"motion_id":'); }
       if (mode === "disconnect") response.destroy();
       if (mode === "redirect") { response.writeHead(307, { location: "/must-not-follow" }); response.end(); }
     }, async (baseUrl) => {
-      const sender = createVmsBallotClient({ baseUrl, requestTimeoutMs: 60 });
+      // Deadline behavior is covered above with controlled transports. Give
+      // this loopback test time to reach the server on a busy runner.
+      const sender = createVmsBallotClient({ baseUrl, requestTimeoutMs: 5_000 });
       assert.equal((await sender.cast(input)).kind, "unknown");
       assert.equal((await sender.withdraw({ motionId, unitId: input.unitId, token: input.token })).kind, "unknown");
     });
