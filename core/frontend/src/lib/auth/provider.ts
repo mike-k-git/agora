@@ -7,6 +7,7 @@ import {
   coreClaimInvite,
   coreCreateOrganizationRequest,
   coreEraseAccount,
+  coreExportAccount,
   coreListOwnOrganizationRequests,
   coreLogin,
   coreMe,
@@ -21,6 +22,7 @@ import {
   claimInvite,
   createOrganizationRequest,
   eraseAccount,
+  exportAccount,
   listOwnOrganizationRequests,
   refreshAccess,
   switchOrganization,
@@ -89,6 +91,9 @@ export type AuthProvider = {
 
   /** Erases the account after checking its current password. */
   eraseAccount(identity: AuthIdentity, password: string): Promise<void>;
+
+  /** The account's data as a readable JSON file, for the account itself only. */
+  exportAccount(identity: AuthIdentity): Promise<string>;
 
   /**
    * Re-resolves the identity against a different building. Must reject
@@ -181,6 +186,10 @@ const mockAuthProvider: AuthProvider = {
 
   async eraseAccount(identity, password) {
     eraseAccount(identity, password);
+  },
+
+  async exportAccount(identity) {
+    return `${JSON.stringify(exportAccount(identity), null, 2)}\n`;
   },
 
   async setActiveOrganization(identity, orgId) {
@@ -328,6 +337,10 @@ const coreAuthProvider: AuthProvider = {
 
   async eraseAccount(_identity, password) {
     await coreEraseAccount(await accessToken(), password);
+  },
+
+  async exportAccount() {
+    return coreExportAccount(await accessToken());
   },
 
   async claimInvite(identity, token) {

@@ -66,6 +66,7 @@ Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 de
 | `castBallot` | `POST /api/motions/{id}/ballots` | `POST /motions/{id}/ballots` | 🟡 `salt` stops at the BFF; 501 until the route is registered |
 | `withdrawBallot` | `POST /api/motions/{id}/ballots/withdrawal` | `DELETE /motions/{id}/ballots/{unitId}` | 🟡 the unit stays out of nginx's log; 501 until the route is registered |
 | `getMotionShowroom`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 demo only; results wait for B07 |
+| `exportAccount` | `POST /api/account/export` | `POST /auth/account-export` | 🟡 Core's file as a `private, no-store` attachment; 501 until #358 merges |
 | proposals, bylaws, notifications, search, dashboard, chat | `/api/…` | — | 🎭 no upstream |
 
 🟡 needs no frontend change once the route exists. Until then the BFF answers
@@ -120,7 +121,7 @@ bundle; the dev gallery is a 404 in production; login is rate-limited in nginx.
 | 2 | Register the ballot routes, once the #132 gates are met |
 | 3 | Scoped result and receipt routes, after B07 (#276) |
 | 4 | Check the invited address on claim (#219) |
-| 5 | A data export route (#124) |
+| 5 | Merge the data export route `POST /auth/account-export` (#358, #124) |
 | 6 | A saved language on the account: `locale` on `GET` and `PATCH /auth/me` |
 
 ### Frontend
@@ -128,7 +129,7 @@ bundle; the dev gallery is a 404 in production; login is rate-limited in nginx.
 | | |
 |---|---|
 | 1 | A live run of ballots, once Core registers the routes |
-| 2 | Export screen, once its route exists |
+| 2 | A live run of the export screen once #358 merges: the file, and the confirmation mail in Mailpit. Built against `core/backend/docs/account-export.md`: `POST /api/account/export` passes Core's file through as `private, no-store` |
 | 3 | Security headers, before live voting |
 | 4 | Clean console and validation table (#198) |
 | 5 | Browser flow tests on the runner from #270 (#197) |

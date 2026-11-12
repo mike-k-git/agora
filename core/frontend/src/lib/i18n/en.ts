@@ -778,6 +778,13 @@ export const en = {
     twoFactorEnable: "Set up two-factor authentication",
     twoFactorDisable: "Disable two-factor authentication",
     dataTitle: "Your data",
+    exportTitle: "Download your data",
+    exportDescription:
+      "A JSON file with what Agora holds about you: your profile, your memberships and their history, your building requests, the invitations you claimed, the motions you wrote and their status changes. It also lists your units' latest ballots, which a co-owner may have cast. It opens in any text editor.",
+    exportButton: "Download my data",
+    exportDone: "Your file is downloading.",
+    exportEmail: "Agora also emails you that an export was made; the email holds none of your data.",
+    exportFailed: "Your data could not be prepared. Try again in a moment.",
     deleteAccount: "Delete account",
     deleteDescription:
       "Deletion is irreversible. It removes your Core sign-in data and pseudonymizes the retained account record. Registering the same email later creates an unrelated account. This is not complete erasure of every related data store.",
