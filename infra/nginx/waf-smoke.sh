@@ -493,6 +493,9 @@ flows() {
   flow DELETE "/api/units/$uuid/invites/$uuid"
   flow DELETE "/api/organizations/$uuid"
 
+  flow POST "/login" "application/x-www-form-urlencoded" "$(form email "$email" password "$password")"
+  flow POST "/register" "application/x-www-form-urlencoded" "$(form email "$email" password "$java_password" passwordConfirmation "$java_password" inviteCode "$token")"
+
   denied=$(denied_markers FLW)
   [ -z "$denied" ] || fail "denied_markers" "${denied:-none}"
 
