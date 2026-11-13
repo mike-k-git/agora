@@ -496,9 +496,6 @@ flows() {
   flow POST "/login" "application/x-www-form-urlencoded" "$(form email "$email" password "$password")"
   flow POST "/register" "application/x-www-form-urlencoded" "$(form email "$email" password "$java_password" passwordConfirmation "$java_password" inviteCode "$token")"
 
-  denied=$(denied_markers FLW)
-  [ -z "$denied" ] || fail "denied_markers" "${denied:-none}"
-
   local pw
   pw="Correct-Horse-Battery-9"
   action /login setLanguage "$(jq -nc '["de"]')"
@@ -518,6 +515,9 @@ flows() {
   flow PATCH "/api/core/organization-requests/$uuid" "application/json" "$(jq -nc --arg s "REJECTED" --arg r "$sample" '{status: $s, rejectionReason: $r}')"
 
   flow GET "/verify?_rsc=x" "" "" "RSC: 1"$'\n'"Next-Url: /join"$'\n'"Next-Router-State-Tree: %5B%22%22%2C%7B%22children%22%3A%5B%22join%22%2C%7B%22children%22%3A%5B%22__PAGE__%22%2C%7B%7D%2Cnull%2Cnull%2C0%5D%7D%2Cnull%2Cnull%2C0%5D%7D%2Cnull%2Cnull%2C16%5D"
+
+  denied=$(denied_markers FLW)
+  [ -z "$denied" ] || fail "denied_markers" "${denied:-none}"
 
   paths
 }
