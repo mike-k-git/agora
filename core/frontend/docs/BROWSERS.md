@@ -2,6 +2,8 @@
 
 Chrome is required by the subject. Firefox and Safari are the two additional
 browsers we support, for the minor module "Support for additional browsers".
+Brave is checked as well. It is built on Chromium, so it shares Chrome's engine
+and is not counted as one of the two.
 
 ## Versions
 
@@ -10,6 +12,7 @@ browsers we support, for the minor module "Support for additional browsers".
 | Chrome | Chromium 158 | Playwright, headless |
 | Firefox | Firefox 159 | Playwright, headless |
 | Safari | WebKit 27.2 | Playwright, headless, the engine of Safari 26 |
+| Brave | Brave 157 | Playwright driving the installed browser, headless |
 
 The stack sets the floor. Tailwind CSS v4 needs Chrome 111, Firefox 128 and
 Safari 16.4 or newer. Older versions are not supported.
@@ -44,6 +47,27 @@ receipt, an uploaded file and a file that is not a receipt, and the pages at
 768 and 360 px with the navigation menu.
 
 Both engines give the same answer at every step. Nothing needed a fix.
+
+## What was checked in Brave
+
+Against Chromium, in demo mode, on 2026-11-13:
+
+- Every page in English and German at 1280, 768 and 360 px, in the resident
+  and the administrator panel, with every dialog the pages open. Both browsers
+  report the same layout findings.
+- The language switcher from English to German to Russian, the sign-up form's
+  field errors, and signing in with the keyboard only.
+- The motion list and a motion's page, opening a notification so it reads as
+  read, and the account data download from settings.
+- `/verify` with text that is not a receipt.
+- A dialog that takes focus, closes on Escape and returns focus to its button.
+- No sideways scroll at 360 px, and a clean console.
+
+Both browsers give the same answer at every step. Nothing needed a fix.
+
+Not checked: Brave with its Shields against the dev stack through nginx. The
+headless run uses a fresh profile on plain HTTP, where Shields has nothing to
+block.
 
 ## Known differences
 
