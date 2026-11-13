@@ -628,6 +628,18 @@ export type AppNotification = {
   org: OrgRef;
 };
 
+/**
+ * One page of the bell, newest first. Core pages by 50 and hands a cursor for the
+ * next page, or null on the last one (#345).
+ */
+export type NotificationPage = {
+  items: AppNotification[];
+  nextCursor: string | null;
+};
+
+/** Core marks at most this many notices read in one request (#345). */
+export const NOTIFICATION_READ_BATCH = 50;
+
 /* ------------------------------------------------------------------ */
 /* Dashboard                                                           */
 /* ------------------------------------------------------------------ */

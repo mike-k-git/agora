@@ -662,6 +662,7 @@ export const de: Dictionary = {
     empty: "Noch keine Benachrichtigungen.",
     markAllRead: "Alle als gelesen markieren",
     unreadCount: "Ungelesen: {count}",
+    loadMore: "Mehr laden",
     unread: "Ungelesen",
     typeMotionPublished: "Antrag veröffentlicht",
     typeVotingOpened: "Abstimmung eröffnet",
@@ -751,6 +752,14 @@ export const de: Dictionary = {
     twoFactorEnable: "Zwei-Faktor-Anmeldung einrichten",
     twoFactorDisable: "Zwei-Faktor-Anmeldung deaktivieren",
     dataTitle: "Ihre Daten",
+    exportTitle: "Ihre Daten herunterladen",
+    exportDescription:
+      "Eine JSON-Datei mit dem, was Agora über Sie speichert: Ihr Profil, Ihre Mitgliedschaften und deren Verlauf, Ihre Gebäudeanträge, die Einladungen, die Sie angenommen haben, und die Anträge, die Sie verfasst haben, mit ihren Statuswechseln. Sie enthält auch die letzten Stimmen Ihrer Einheiten, die ein Miteigentümer abgegeben haben kann. Sie lässt sich in jedem Texteditor öffnen.",
+    exportButton: "Meine Daten herunterladen",
+    exportDone: "Ihre Datei wird heruntergeladen.",
+    exportEmail:
+      "Agora schickt Ihnen außerdem eine E-Mail, dass ein Export erstellt wurde; die E-Mail enthält keine Ihrer Daten.",
+    exportFailed: "Ihre Daten konnten nicht vorbereitet werden. Versuchen Sie es gleich noch einmal.",
     deleteAccount: "Konto löschen",
     deleteDescription:
       "Die Löschung ist unwiderruflich. Sie entfernt Ihre Anmeldedaten in Core und pseudonymisiert den verbleibenden Kontodatensatz. Wer sich später mit derselben E-Mail registriert, erhält ein davon unabhängiges Konto. Dies ist keine vollständige Löschung aus allen zugehörigen Datenspeichern.",

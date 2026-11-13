@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto";
 import type {
   AccountSettings,
   AppNotification,
+  NotificationPage,
   AuthIdentity,
   ClauseDetail,
   ClauseSummary,
@@ -1794,27 +1795,28 @@ function toNotification(
   };
 }
 
-export function listNotifications(scoped: ScopedViewer): AppNotification[] {
-  return visibleNotifications(scoped).map((n) => toNotification(scoped, n));
+/**
+ * The demo's `GET /notifications`: the same page shape as Core, in one page, since
+ * the demo holds a handful.
+ */
+export function listNotifications(scoped: ScopedViewer): NotificationPage {
+  return {
+    items: visibleNotifications(scoped).map((n) => toNotification(scoped, n)),
+    nextCursor: null,
+  };
 }
 
-export function markNotificationRead(
-  scoped: ScopedViewer,
-  id: string,
-): AppNotification[] {
-  // Only something the reader can actually see may be marked read, or the id
-  // of a notice in someone else's building could be probed for existence.
-  if (visibleNotifications(scoped).some((n) => n.id === id)) {
-    db.readNotifications.add(`${scoped.userId}:${id}`);
+/**
+ * The demo's `POST /notifications/read`. As in Core, one id the reader cannot see
+ * refuses the whole batch with a 404 and marks nothing, so an id in someone else's
+ * building cannot be probed for existence.
+ */
+export function markNotificationsRead(scoped: ScopedViewer, ids: readonly string[]): void {
+  const visible = new Set(visibleNotifications(scoped).map((n) => n.id));
+  if (!ids.every((id) => visible.has(id))) {
+    throw new ApiError(404, "The notification was not found.");
   }
-  return listNotifications(scoped);
-}
-
-export function markAllNotificationsRead(scoped: ScopedViewer): AppNotification[] {
-  for (const n of visibleNotifications(scoped)) {
-    db.readNotifications.add(`${scoped.userId}:${n.id}`);
-  }
-  return listNotifications(scoped);
+  for (const id of ids) db.readNotifications.add(`${scoped.userId}:${id}`);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2331,6 +2333,42 @@ export function eraseAccount(identity: AuthIdentity, password: string): void {
   }
 }
 
+/**
+ * The demo's stand-in for `POST /auth/account-export`: the same top-level keys as
+ * Core's file, filled from the store. Never the password, as in Core.
+ */
+export function exportAccount(identity: AuthIdentity): Record<string, unknown> {
+  const account = db.accounts.find((a) => a.id === identity.userId);
+  if (!account) throw new ApiError(401, "Your session has expired. Sign in again.");
+
+  return {
+    schema_version: 1,
+    exported_at: new Date().toISOString(),
+    demo: "This file comes from the demo store, not from Core.",
+    profile: {
+      id: account.id,
+      email: account.email,
+      name: account.name,
+      firstName: account.firstName ?? null,
+      lastName: account.lastName ?? null,
+    },
+    memberships: identity.memberships,
+    organization_history: {
+      admin_assignments: db.memberships
+        .filter((m) => m.accountId === account.id && m.isAdmin)
+        .map((m) => ({ organizationId: m.organizationId })),
+      requests: db.organizationRequests.filter((r) => r.requesterUserId === account.id),
+    },
+    claimed_invitations: [],
+    authored_motions: [],
+    motion_status_transitions: [],
+    unit_ballots_note:
+      "These are your units' latest ballots on motions where you were eligible to vote. A co-owner may have cast them.",
+    unit_ballots: [],
+    unit_ballot_motion_statuses: [],
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Organization requests                                               */
 /* ------------------------------------------------------------------ */
@@ -2568,7 +2606,7 @@ export function getDashboard(scoped: ScopedViewer): DashboardSummary {
       panel: "resident",
       activeMotions: listMotions(scoped, "active"),
       topProposals: listProposals(scoped, "open").slice(0, 3),
-      recentNotifications: listNotifications(scoped).slice(0, 4),
+      recentNotifications: listNotifications(scoped).items.slice(0, 4),
     };
   }
 

@@ -282,7 +282,10 @@ const environmentSchema = z
 
     if (environment.PUBLIC_APP_ORIGIN !== undefined) {
       const url = new URL(environment.PUBLIC_APP_ORIGIN);
-      if (url.origin !== environment.PUBLIC_APP_ORIGIN.replace(/\/$/u, "")) {
+      const value = environment.PUBLIC_APP_ORIGIN.replace(/\/$/u, "");
+      // The URL parser drops the default port from url.origin.
+      const explicitDefault = url.protocol === "https:" && value === url.origin + ":443";
+      if (value !== url.origin && !explicitDefault) {
         context.addIssue({
           code: "custom",
           path: ["PUBLIC_APP_ORIGIN"],
