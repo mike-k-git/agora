@@ -322,6 +322,37 @@ export async function coreEraseAccount(
 }
 
 /**
+ * Only the keys this app relies on. The rest of Core's file passes through
+ * untouched: it is the resident's data, and checking it field by field here
+ * would drop whatever Core adds later.
+ */
+const accountExportSchema = z.looseObject({
+  schema_version: z.literal(1),
+  exported_at: z.string(),
+  profile: z.looseObject({ email: z.string() }),
+});
+
+/**
+ * The signed-in account's data, as Core exports it (`POST /auth/account-export`,
+ * `core/backend/docs/account-export.md`). The subject is the token's: the request
+ * has no body, and Core refuses a selector anyway.
+ *
+ * Returned as the file's text. Core writes it with two-space indentation and a
+ * final newline, and this writes it the same way, so the resident gets the file
+ * Core prepared. Nothing from it reaches a log.
+ */
+export async function coreExportAccount(accessToken: string | undefined): Promise<string> {
+  const body = await proxyJson<unknown>("/auth/account-export", {
+    accessToken,
+    method: "POST",
+  });
+  // Checked, then written from Core's own object: the parsed copy lists the
+  // checked keys first, and the file would no longer read as Core ordered it.
+  parse(accountExportSchema, body, "POST /auth/account-export");
+  return `${JSON.stringify(body, null, 2)}\n`;
+}
+
+/**
  * Creates an account. It has no memberships and no session afterwards, so the
  * viewer still cannot enter any building — see `docs/BACKEND-CONTRACT.md`.
  */

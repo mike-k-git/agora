@@ -9,6 +9,7 @@ import { runInNewContext } from "node:vm";
 import Fastify from "fastify";
 import ts from "typescript";
 
+import { createApplicationLifecycle } from "../../src/application-lifecycle";
 import { getSafeErrorMetadata } from "../../src/middleware/log-safety";
 
 // Execute the actual entrypoint, not a duplicate lifecycle implementation.
@@ -35,12 +36,14 @@ async function exercise(stages: readonly Stage[], failure: unknown) {
   const stream = new Writable({ write(chunk, _encoding, done) { chunks.push(String(chunk)); done(); } });
   const logger = Fastify({ logger: { level: "info", stream } });
   const listeners = new Map<string, () => void>();
-  const processStub = { exitCode: 0, once(signal: string, handler: () => void) { listeners.set(signal, handler); } };
+  const processStub = { exitCode: 0, on(signal: string, handler: () => void) { listeners.set(signal, handler); } };
   const step = (stage: Stage) => { calls.push(stage); if (stages.includes(stage)) throw failure; };
   const database = { prisma: {}, async disconnect() { step("disconnect"); } };
   const mail = {}, motionCatalog = {}, motionPublication = {};
   const app = { log: logger.log, async listen() { step("listen"); }, async close() { step("http-close"); } };
   const modules: Record<string, object> = {
+    "./application-lifecycle": { createApplicationLifecycle },
+    "./modules/motions/voting-application": { createVotingApplication: () => undefined },
     "./middleware/log-safety": { getSafeErrorMetadata },
     "./config/environment": { getEnvironment() { step("initialization"); return {
       CORE_LIFECYCLE_LOCK_TIMEOUT_MS: 250, CORE_LIFECYCLE_STATEMENT_TIMEOUT_MS: 1_000,
@@ -73,8 +76,8 @@ async function exercise(stages: readonly Stage[], failure: unknown) {
       assert.equal(options.logger, logger.log);
       return { prepare() { throw new Error("Lifecycle harness sends no account requests"); } };
     } },
-    "./modules/auth/cleanup": { createRefreshCleanupService: () => ({ start() { step("refresh-start"); }, async stop() { step("refresh-stop"); } }) },
-    "./modules/auth/erasure-delivery": { createErasureDeliveryService: () => ({ start() { step("erasure-start"); }, async stop() { step("erasure-stop"); } }) },
+    "./modules/auth/cleanup": { createRefreshCleanupService: () => ({ start() { step("refresh-start"); }, async stop() { step("refresh-stop"); }, async drain() {} }) },
+    "./modules/auth/erasure-delivery": { createErasureDeliveryService: () => ({ start() { step("erasure-start"); }, async stop() { step("erasure-stop"); }, async drain() {} }) },
   };
   try {
     runInNewContext(entrypoint, {
@@ -128,13 +131,18 @@ for (const stage of [...initializationStages, "listen", "refresh-start", "erasur
         const errors = result.records.filter((record) => record.level === 50);
         assert.equal(errors.length, 1);
         const { level, time, pid, hostname, msg, ...metadata } = errors[0]!;
-        assert.deepEqual(metadata, expected);
+        const { stage: lifecycleStage, ...safeMetadata } = metadata;
+        assert.equal(typeof lifecycleStage, "string");
+        assert.deepEqual(safeMetadata, expected);
         assert.equal(typeof msg, "string");
-        assert.equal(result.consoleLines.length, 0);
+        assert.equal(result.consoleLines.length, ["listen", "refresh-start", "erasure-start"].includes(stage) ? 1 : 0);
       }
       if (stage.endsWith("-stop") || stage === "http-close" || stage === "disconnect") {
-        assert.deepEqual(result.calls.slice(-4), ["refresh-stop", "erasure-stop", "http-close", "disconnect"]);
-        assert.equal(result.calls.filter((call) => call === "disconnect").length, 1, "second signal must not repeat shutdown");
+        const disconnects = result.calls.filter((call) => call === "disconnect").length;
+        assert.equal(disconnects, stage === "disconnect" ? 1 : 0, "failed drain/HTTP close must retain the pool");
+        assert.equal(result.calls.filter((call) => call === "refresh-stop").length, 1);
+        assert.equal(result.calls.filter((call) => call === "erasure-stop").length, 1);
+        assert.equal(result.calls.filter((call) => call === "http-close").length, 1);
       }
     });
   }
@@ -143,14 +151,15 @@ for (const stage of [...initializationStages, "listen", "refresh-start", "erasur
 test("startup and failed cleanup both retain only safe diagnostics", async () => {
   const result = await exercise(["listen", "disconnect"], new Error(sentinel));
   assert.equal(result.exitCode, 1);
-  assert.equal(result.records.filter((record) => record.level === 50).length, 1);
+  assert.equal(result.records.filter((record) => record.level === 50).length, 2);
   assert.deepEqual(result.consoleLines, [format("Core backend initialization failed", { errorType: "Error" })]);
   assert.equal(result.output.includes(sentinel), false);
 });
 
 test("all shutdown failures remain independent and healthy lifecycle keeps normal messages/exit behavior", async () => {
   const failures = await exercise(["refresh-stop", "erasure-stop", "http-close", "disconnect"], new TypeError(sentinel));
-  assert.equal(failures.records.filter((record) => record.level === 50).length, 4);
+  assert.equal(failures.records.filter((record) => record.level === 50).length, 3);
+  assert.equal(failures.calls.includes("disconnect"), false);
   assert.equal(failures.output.includes(sentinel), false);
   assert.equal(failures.exitCode, 1);
   const healthy = await exercise([], undefined);

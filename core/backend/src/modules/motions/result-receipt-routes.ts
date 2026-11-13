@@ -46,7 +46,7 @@ async function respond<T>(
   }
 }
 
-/** Explicit candidate composition. Normal application startup has no importer. */
+/** Registered by the opt-in voting application; absent when voting is disabled. */
 export const motionResultReceiptRoutes: FastifyPluginAsyncZod<{
   auth: AuthService;
   reads: ReturnType<typeof createResultReceiptService>;

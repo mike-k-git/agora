@@ -11,10 +11,12 @@ EXEC_FLAGS      ?=
 NGINX_URL       = https://localhost:8443
 CURL_TLS        = curl --cacert infra/certs/cert.pem
 CERT_SAN        ?= DNS:localhost,IP:127.0.0.1
-PROD_URL        = https://localhost
+PROD_URL        = https://localhost$(addprefix :,$(filter-out 443,$(HTTPS_PORT)))
 SUPERUSER_PORT  = https://127.0.0.1:9443
 SUPERUSER_URL   ?= $(SUPERUSER_PORT)/api/core
 SMOKE_RUN       := $(shell date +%s)
+HTTP_PORT       = $$(docker port agora-nginx-1 80/tcp 2>/dev/null | sed -n '1s/.*://p')
+HTTPS_PORT      = $(shell docker port agora-nginx-1 443/tcp 2>/dev/null | sed -n '1s/.*://p')
 ############## DECLARATIONS ##############
 
 ############## HELPER FUNCTIONS ##############
@@ -82,6 +84,9 @@ vault_recreate = \
 # Dev: start and unseal Vault, then vault_operator
 vault_dev_ready = \
 	$(DC_DEV) up -d vault vault-unseal; \
+	$(call wait_vault_status,$(DC_DEV)); \
+	$(DC_DEV) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null \
+		|| { echo "Vault is not initialized. Run make vault-init" >&2; exit 1; }; \
 	$(call wait_vault_unsealed,$(DC_DEV)); \
 	$(call vault_operator,$(DC_DEV),dev)
 
@@ -535,9 +540,9 @@ test-smoke:
 		|| (echo "\033[31m  FAIL — not every container reaches Elasticsearch\033[0m" && exit 1)
 
 	@echo "\n\033[33m[8/13] Plaintext redirect...\033[0m"
-	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:81/)" = "301 $(NGINX_URL)/" ] \
+	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(NGINX_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
-		|| (echo "\033[31m  FAIL — port 81 does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
+		|| (echo "\033[31m  FAIL — port $(HTTP_PORT) does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
 
 	@echo "\n\033[33m[9/13] Vault unsealed...\033[0m"
 	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
@@ -577,9 +582,9 @@ test-smoke-prod:
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
 	@echo "\n\033[33m[2/12] Plaintext redirect...\033[0m"
-	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost/)" = "301 $(PROD_URL)/" ] \
+	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(PROD_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
-		|| (echo "\033[31m  FAIL — port 80 does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
+		|| (echo "\033[31m  FAIL — port $(HTTP_PORT) does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
 
 	@echo "\n\033[33m[3/12] Closed API routes...\033[0m"
 	@core=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/api/core/health); \
@@ -775,6 +780,7 @@ test-ci:
 	@$(MAKE) --no-print-directory test-core
 	@$(MAKE) --no-print-directory test-contracts
 	@$(MAKE) --no-print-directory abi-check
+	@$(MAKE) --no-print-directory receipt-fixture-check
 	@$(MAKE) --no-print-directory test-vms
 	@$(MAKE) --no-print-directory test-logs
 	@$(MAKE) --no-print-directory test-init
@@ -784,7 +790,7 @@ test-ci:
 	@$(MAKE) --no-print-directory test-vault
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault test-elk-access
+test: test-smoke test-core test-contracts abi-check receipt-fixture-check test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault test-elk-access
 
 ############## TEST TARGETS ##############
 
@@ -911,6 +917,11 @@ abi-check:
 	&& echo "\033[32mPASS\033[0m" \
   || (echo "\033[31mFAIL\033[0m"; exit 1)
 
+receipt-fixture-check:
+	@echo "Checking Core/frontend receipt fixture consistency"
+	@cmp core/frontend/tests/unit/fixtures/receipt-3-units.json core/backend/tests/fixtures/receipt-3-units.json \
+		|| { echo "Receipt fixtures differ or are missing. Refresh both copies together; see core/frontend/docs/RUNNING.md." >&2; exit 1; }
+
 test-contracts:
 	@echo "\033[33m\n-- RUNNING CONTRACT TESTS --\033[0m"
 	@$(DC_DEV) --profile test run --build --rm -T anvil-test -vv
@@ -938,5 +949,5 @@ hooks:
 				status health help \
 				test test-ci test-core test-core-db test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault lint-vms typecheck-vms \
 				test-smoke test-smoke-verbose test-smoke-prod schemas-vms constraints-vms \
-				abi abi-check test-contracts \
+				abi abi-check receipt-fixture-check test-contracts \
 				require-vms hooks vault-init vault-init-prod vault-unseal-prod vault-reset superuser

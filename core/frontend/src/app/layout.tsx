@@ -5,6 +5,7 @@ import { ThemeProvider } from "next-themes";
 
 import { I18nProvider } from "@/lib/i18n/provider";
 import { getLocale, getSavedLocale, getT } from "@/lib/i18n/server";
+import { openGraph, siteOrigin } from "@/lib/metadata";
 
 const jakartaSans = Plus_Jakarta_Sans({
   variable: "--font-sans",
@@ -36,11 +37,13 @@ const geistMono = Geist_Mono({
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
   return {
+    metadataBase: new URL(await siteOrigin()),
     title: {
       default: t.common.appName,
       template: `%s · ${t.common.appName}`,
     },
     description: t.meta.description,
+    openGraph: await openGraph(),
   };
 }
 

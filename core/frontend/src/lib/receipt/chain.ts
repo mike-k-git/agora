@@ -23,6 +23,13 @@ const DEPLOYMENTS: readonly Deployment[] = [
     blockTag: "finalized",
     txUrl: (hash) => "https://testnet.snowtrace.io/tx/" + hash,
   },
+  {
+    chainId: 43113,
+    contract: "0x1e456a8b089bd79966ba03afe3f8f50eb9e1e056",
+    rpcUrl: "https://api.avax-test.network/ext/bc/C/rpc",
+    blockTag: "finalized",
+    txUrl: (hash) => "https://testnet.snowtrace.io/tx/" + hash,
+  },
 ];
 
 export function findDeployment(chainId: number, contract: string): Deployment | null {

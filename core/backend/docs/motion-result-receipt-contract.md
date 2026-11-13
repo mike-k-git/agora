@@ -28,6 +28,8 @@ The current motion metadata visibility rule applies. The response comes from the
 
 The other pairs are `failed/CLOSED_NO` and `no_quorum/CANCELLED_NO_QUORUM`. Weights and thresholds are exact four-decimal strings. Counts are safe integers. Ballot count is retained live ballot leaves, an unsigned observation. Public hash and explorer link require separate canonical transaction binding.
 
+Portable consumer JSON examples live in [`tests/fixtures/motion-result/`](../tests/fixtures/motion-result/): `passed.json`, `failed.json`, `no-quorum.json` and `receipt-units.json`. Core parses them with the route response schemas in `result-contract-fixtures.test.ts`. Frontend consumers can read these files without extracting Markdown.
+
 ## GET /motions/:motionId/receipt/:unitId
 
 The active account must have frozen authorization for the requested unit. Co-owners with frozen authorization may read the same receipt. Current tenure and administrator standing alone grant no receipt access.

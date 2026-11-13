@@ -154,7 +154,13 @@ export const en = {
     unitOption: "Unit {unit}",
     chooseUnitFirst: "Choose a unit to vote or to withdraw.",
     noUnit: "You hold no unit in this building, so there is no ballot to cast here.",
+    ownersOnly: "Only owners vote on this motion, so there is no ballot for you here.",
     /* There is no way to read a ballot back, so this says so before anyone reloads. */
+    deadlinePassed: "Voting has closed. A ballot can no longer be cast, changed or withdrawn.",
+    passTitle: "Still voting?",
+    passWarning: "This ballot closes for you in {seconds} s. You then go back to the Dashboard, still signed in.",
+    passContinue: "Continue voting",
+    passFailed: "This ballot could not be opened, so it cannot send a vote yet.",
     stateNotShown:
       "Each unit has one ballot, and casting again replaces it until voting closes. Agora does not show how a unit voted once you leave this page.",
     withdraw: "Withdraw this unit's ballot",
@@ -168,6 +174,7 @@ export const en = {
       forbidden: "This request did not come from an Agora page, so it was refused.",
       noAccess: "This account has no ballot for that unit on this motion.",
       notOpen: "Voting is not open for this motion.",
+      passExpired: "Your time on this ballot ran out, and nothing was sent. Open the motion again to vote.",
       locked: "Another ballot for this unit is being processed, and yours was not sent. You can send it again.",
       notBuilt: "Voting is not available for this motion yet.",
       unavailable: "Voting is temporarily unavailable. Try again later.",
@@ -176,6 +183,39 @@ export const en = {
         "Your ballot may have been recorded, but we could not confirm it. To be sure, you can cast it again.",
       unknownWithdraw:
         "Your withdrawal may have gone through, but we could not confirm it. To be sure, you can withdraw again.",
+    },
+  },
+
+  results: {
+    failure: {
+      invalid: "This request is not valid. Reload the page and try again.",
+      signIn: "Your session has expired. Sign in again.",
+      accessRefused: "This account cannot see the result of this motion.",
+      resultPending: "The result is not sealed yet. Try again later.",
+      noResult: "This motion was cancelled, so it has no result.",
+      noReceipt: "This unit has no ballot in the sealed result, so it has no receipt.",
+      notBuilt: "Results are not available for this motion yet.",
+      resultUnavailable: "The result is temporarily unavailable. Try again later.",
+      receiptUnavailable: "The receipt is temporarily unavailable. Try again later.",
+    },
+    outcome: {
+      passed: "Passed",
+      failed: "Rejected",
+      no_quorum: "No quorum",
+    },
+    rows: {
+      tallyYes: "Yes (weight)",
+      tallyNo: "No (weight)",
+      passingThreshold: "Passing threshold",
+      quorumThreshold: "Quorum threshold (units)",
+      eligibleWeight: "Eligible weight",
+      eligibleUnitCount: "Eligible units",
+      ballotUnitCount: "Live ballots",
+    },
+    receipt: {
+      title: "Your receipts",
+      download: "Download receipt",
+      verify: "Verify vote",
     },
   },
 
@@ -357,7 +397,6 @@ export const en = {
     loadMore: "Load more",
     opens: "Opens",
     closes: "Closes",
-    closesIn: "Closes in {duration}",
     closed: "Closed",
     youVoted: "You voted {choice}",
     notVoted: "You have not voted",
@@ -650,6 +689,7 @@ export const en = {
     empty: "No notifications yet.",
     markAllRead: "Mark all as read",
     unreadCount: "{count} unread",
+    loadMore: "Load more",
     unread: "Unread",
     typeMotionPublished: "Motion published",
     typeVotingOpened: "Voting opened",
@@ -739,6 +779,13 @@ export const en = {
     twoFactorEnable: "Set up two-factor authentication",
     twoFactorDisable: "Disable two-factor authentication",
     dataTitle: "Your data",
+    exportTitle: "Download your data",
+    exportDescription:
+      "A JSON file with what Agora holds about you: your profile, your memberships and their history, your building requests, the invitations you claimed, the motions you wrote and their status changes. It also lists your units' latest ballots, which a co-owner may have cast. It opens in any text editor.",
+    exportButton: "Download my data",
+    exportDone: "Your file is downloading.",
+    exportEmail: "Agora also emails you that an export was made; the email holds none of your data.",
+    exportFailed: "Your data could not be prepared. Try again in a moment.",
     deleteAccount: "Delete account",
     deleteDescription:
       "Deletion is irreversible. It removes your Core sign-in data and pseudonymizes the retained account record. Registering the same email later creates an unrelated account. This is not complete erasure of every related data store.",

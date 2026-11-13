@@ -11,6 +11,7 @@ import {
   type Viewer,
 } from "@/lib/auth/viewer";
 import { translatedForRequest } from "@/lib/i18n/server";
+import type { AuthIdentity } from "@/lib/api/types";
 import { ApiError } from "@/lib/mock/store";
 
 async function toErrorResponse(error: unknown): Promise<NextResponse> {
@@ -112,6 +113,42 @@ export async function withScope<T>(
     return NextResponse.json(await fn(toScopedViewer(identity)));
   } catch (error) {
     return toErrorResponse(error);
+  }
+}
+
+/**
+ * For an answer that is a file to save rather than data for a screen. It needs a
+ * session and no building: an account that belongs to nowhere yet still has data
+ * of its own. The file and every refusal are marked private and never stored.
+ */
+export async function withSessionFile(
+  fileName: string,
+  fn: (identity: AuthIdentity) => Promise<string>,
+): Promise<Response> {
+  const identity = await getSession();
+  if (!identity) {
+    return noStore(
+      NextResponse.json(
+        { detail: await translatedForRequest("Not authenticated.") },
+        { status: 401 },
+      ),
+    );
+  }
+
+  await touchSession();
+
+  try {
+    return new Response(await fn(identity), {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${fileName}"`,
+        "Cache-Control": "private, no-store",
+      },
+    });
+  } catch (error) {
+    const refused = await toErrorResponse(error);
+    refused.headers.set("Cache-Control", "private, no-store");
+    return refused;
   }
 }
 

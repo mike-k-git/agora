@@ -51,6 +51,7 @@ src/
 ├── app/                    Next.js App Router
 │   ├── (marketing)/        Public pages. Server components — 'use client' is banned here
 │   ├── (app)/              The signed-in product. Client components, data via TanStack Query
+│   │                       (a motion's page fills that cache on the server first: SSR.md)
 │   ├── (dev)/              Component gallery. 404s in production
 │   ├── welcome/            Signed in, but part of no building yet
 │   └── api/                THE BFF. One Route Handler per endpoint
@@ -255,10 +256,20 @@ Two things there are load-bearing:
 - **Refresh credentials rotate, and Core revokes the whole family on a replay.**
   Concurrent refreshes are therefore collapsed into one in-flight call keyed by
   the credential being spent. Remove that guard and a page firing four queries
-  at once signs the viewer out.
+  at once signs the viewer out. A request that left the browser with the old
+  cookie and arrives after the refresh finished gets the successor too, for 60
+  seconds (`recentSuccessors`), instead of spending the old credential again.
+  Sign-out drops that family's successors and marks its refresh credentials
+  signed out for 20 minutes (`signedOut`). `issueSession` checks the mark after its
+  last `await`, right before it writes the cookie, so nothing already under way
+  writes the session back: a refresh whose answer arrives late, a successor from
+  the grace path, a renewal, an action that changes the identity. An old cookie of
+  that session gets no credential here, even if Core missed the sign-out.
 - **Only Route Handlers and Server Actions may set cookies.** That is why the
   refresh lives on this path and not in a Server Component; a page render
-  cannot re-issue the cookie and would throw.
+  cannot re-issue the cookie and would throw. A render that reads Core takes
+  `peekLiveAccessToken`, which never refreshes, and leaves the read to the
+  browser when the token has less than a minute left (`SSR.md`).
 
 Signing out revokes the family upstream before clearing the cookie — best
 effort, because the cookie must be cleared even when Core is unreachable.
@@ -287,6 +298,23 @@ through TanStack Query, so anyone doing anything produces several a minute,
 while a tab left open on a rendered page produces none. `issueSession` caps
 every deadline at the ceiling, so activity can postpone a sign-in but never
 abolish one.
+
+### A ballot lasts ten minutes, the session does not change
+
+A ballot panel is narrower than the session. A panel opened and left on a
+shared machine must stop being able to vote, without signing anyone out.
+
+| Step | What happens |
+|---|---|
+| The panel appears | `POST /api/motions/{id}/ballots/pass` issues a pass: an httpOnly, `SameSite=Strict` cookie, signed, for this user and this motion, on the path `/api/motions/{id}/ballots` only. The answer is a duration (`expiresIn: 600`), counted on the browser's clock |
+| A vote or a withdrawal | `guarded` in `src/lib/api/ballots.ts` checks origin, session, then the pass. No live pass: `428 passExpired`, nothing goes to Core |
+| One minute left | A dialog counts down. "Continue voting" asks for a new pass. Nothing renews it on its own: a tab left alone must run out |
+| Time is up, or the server answered 428 | The page goes to the Dashboard. The session stays: the Dashboard's requests refresh it as usual |
+
+The pass only refuses. Core still checks the token, the frozen roster and the
+deadline. In production Core is not reachable from outside (nginx serves only
+the frontend, and the superuser port only `/auth` and building requests), so
+the pass cannot be bypassed by calling Core directly.
 
 ---
 

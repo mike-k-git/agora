@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { jwtVerify } from "jose";
 import { verifyReceiptProof } from "../../src/modules/motions/receipt-evidence";
 import { createVmsReceiptClient } from "../../src/modules/motions/vms-receipt-client";
@@ -12,6 +14,55 @@ const vector = receiptVector();
 const target = { motionId: vector.receipt.motion_id, unitId: vector.receipt.unit_id };
 const client = (fetch: typeof globalThis.fetch, requestTimeoutMs = 500) =>
   createVmsReceiptClient({ baseUrl: "http://vms.invalid/api/", privateKeyBase64, requestTimeoutMs, fetch });
+
+// Expectations belong to the consumer: provider `core: rejected` also includes not-sealed.
+const receiptCases = {
+  "200-live-ballot": "receipt",
+  "401-invalid-token": "unavailable",
+  "401-no-header": "unavailable",
+  "404-no-ballot": "missing",
+  "404-unknown-motion": "unavailable",
+  "404-withdrawn": "missing",
+  "409-not-sealed": "unavailable",
+  "500-no-decision": "unavailable",
+  "500-no-roster-root": "unavailable",
+  "500-root-mismatch": "unavailable",
+  "500-signature": "unavailable",
+} as const;
+const receiptDirectory = resolve(__dirname, "../../../../contracts/vms/0.5.0/motions-receipt");
+assert.deepEqual(readdirSync(receiptDirectory).filter((name) => name.endsWith(".json")).sort(),
+  Object.keys(receiptCases).map((name) => `${name}.json`).sort());
+function materialize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(materialize);
+  if (value !== null && typeof value === "object") {
+    const object = value as Record<string, unknown>;
+    if (typeof object.$match === "string") {
+      const result = "ab".repeat(object.$match.includes("130") ? 65 : 32);
+      assert.match(result, new RegExp(object.$match));
+      return result;
+    }
+    return Object.fromEntries(Object.entries(object).map(([key, child]) => [key, materialize(child)]));
+  }
+  return value;
+}
+for (const [name, expected] of Object.entries(receiptCases)) {
+  test(`receipt transport consumes shared VMS case ${name}`, async () => {
+    const fixture = JSON.parse(readFileSync(resolve(receiptDirectory, `${name}.json`), "utf8"));
+    assert.equal(fixture.case, name);
+    assert.equal(fixture.response.status, Number(name.slice(0, 3)));
+    assert.equal(fixture.request.method, "GET");
+    const [, motionId, , unitId] = fixture.request.path.split("/").slice(1);
+    const body = materialize(fixture.response.body);
+    let calls = 0;
+    const result = await client(async (url) => {
+      calls++;
+      assert.equal(new URL(String(url)).pathname, `/api${fixture.request.path}`);
+      return Response.json(body, { status: fixture.response.status });
+    }).read({ motionId, unitId });
+    assert.equal(calls, 1);
+    assert.deepEqual(result, expected === "receipt" ? { kind: "receipt", receipt: body } : { kind: expected });
+  });
+}
 
 test("receipt proof accepts browser consumer vector and rejects changed leaf, path, signature and decision", () => {
   const r = vector.receipt;
@@ -52,8 +103,6 @@ test("receipt transport sends one service-authenticated GET with redirect refusa
 
 test("receipt transport distinguishes only the exact missing-ballot 404 and bounds malformed responses", async () => {
   const cases = [
-    [404, { detail: "unit never voted or withdrew" }, "missing"],
-    [404, { detail: "unknown motion" }, "unavailable"],
     [404, { detail: "unit never voted or withdrew", secret: "PRIVATE" }, "unavailable"],
     [200, { ...vector.receipt, extra: "PRIVATE" }, "unavailable"],
     [200, { ...vector.receipt, salt: "bad" }, "unavailable"],

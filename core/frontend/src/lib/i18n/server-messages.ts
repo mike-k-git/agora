@@ -123,6 +123,14 @@ const SENTENCES = new Map<string, Record<Translated, string>>(
       de: "Dafür sind Superuser-Rechte erforderlich.",
       ru: "Для этого нужны права суперпользователя.",
     },
+    "The notification was not found.": {
+      de: "Die Benachrichtigung wurde nicht gefunden.",
+      ru: "Уведомление не найдено.",
+    },
+    "The account export is temporarily unavailable. Please retry.": {
+      de: "Der Datenexport ist gerade nicht verfügbar. Bitte versuchen Sie es erneut.",
+      ru: "Экспорт данных сейчас недоступен. Попробуйте ещё раз.",
+    },
     "Account erasure could not be authorized.": {
       de: "Die Löschung des Kontos konnte nicht autorisiert werden.",
       ru: "Не удалось подтвердить удаление аккаунта.",

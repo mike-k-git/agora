@@ -21,9 +21,9 @@ import {
 import {
   clearSessionCookie,
   getSession,
-  getUpstreamCredential,
   issueSession,
   peekRefreshToken,
+  reissueSession,
 } from "@/lib/auth/session";
 import {
   accountErasureFormSchema,
@@ -196,7 +196,7 @@ export async function claimInvite(input: ClaimInviteInput): Promise<ActionResult
 
   try {
     const next = await authProvider.claimInvite(session, parsed.data.token);
-    await issueSession(next, await getUpstreamCredential());
+    await reissueSession(next);
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return refuse(error.message);
@@ -293,7 +293,7 @@ export async function setActiveOrganization(orgId: string): Promise<ActionResult
   try {
     const next = await authProvider.setActiveOrganization(session, orgId);
     // Re-issuing the cookie must not drop the backend credential with it.
-    await issueSession(next, await getUpstreamCredential());
+    await reissueSession(next);
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return refuse(error.message);
@@ -346,7 +346,7 @@ export async function refreshAccess(): Promise<{
   try {
     const next = await authProvider.refreshAccess(session);
     const changed = accessFingerprint(next) !== accessFingerprint(session);
-    if (changed) await issueSession(next, await getUpstreamCredential());
+    if (changed) await reissueSession(next);
     return { ok: true, changed };
   } catch (error) {
     return {
@@ -392,7 +392,7 @@ export async function setActiveUnit(unitId: string): Promise<ActionResult> {
 
   try {
     const next = await authProvider.setActiveUnit(session, unitId);
-    await issueSession(next, await getUpstreamCredential());
+    await reissueSession(next);
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return refuse(error.message);
@@ -418,7 +418,7 @@ export async function setPanel(panel: Panel): Promise<ActionResult> {
 
   try {
     const next = await authProvider.setPanel(session, panel);
-    await issueSession(next, await getUpstreamCredential());
+    await reissueSession(next);
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) return refuse(error.message);

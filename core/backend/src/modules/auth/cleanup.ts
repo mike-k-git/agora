@@ -7,6 +7,8 @@ import {
 export interface RefreshCleanupService {
   start(): void;
   stop(): Promise<void>;
+  /** Stop admission and retain actual work after the bounded stop wait. */
+  drain(): Promise<void>;
 }
 
 export interface CleanupLogger {
@@ -53,7 +55,7 @@ export function createRefreshCleanupService({
     // within the same pass. A new pass restarts from the beginning.
     let after: string | undefined;
 
-    for (;;) {
+    while (!stopped) {
       const result = await repository.deleteExpiredRefreshFamilies({
         batchSize,
         now: now(),
@@ -114,6 +116,47 @@ export function createRefreshCleanupService({
       });
   }
 
+  async function stopOnce(): Promise<void> {
+    stopped = true;
+
+    if (timer !== undefined) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+
+    if (running === undefined) {
+      return;
+    }
+
+    // Bound this stop wait when a database lock delays the pass. The
+    // application must still await drain() before releasing the pool.
+    const pass = running;
+    const timeout = new Promise<"timeout">((resolve) => {
+      stopTimer = setTimeout(() => resolve("timeout"), stopTimeoutMs);
+    });
+
+    const outcome = await Promise.race([
+      pass.then(() => "completed" as const),
+      timeout,
+    ]);
+
+    if (stopTimer !== undefined) {
+      clearTimeout(stopTimer);
+      stopTimer = undefined;
+    }
+
+    if (outcome === "timeout") {
+      logger.error(
+        { timeoutMs: stopTimeoutMs },
+        "Refresh-family cleanup pass did not finish in time; actual drain still required",
+      );
+    }
+  }
+  let stopping: Promise<void> | undefined;
+  function stop(): Promise<void> {
+    return stopping ??= stopOnce();
+  }
+
   return {
     start() {
       if (stopped || !enabled || timer !== undefined) {
@@ -126,42 +169,13 @@ export function createRefreshCleanupService({
         tick();
       }, intervalSeconds * 1_000);
     },
-    async stop() {
-      stopped = true;
-
-      if (timer !== undefined) {
-        clearInterval(timer);
-        timer = undefined;
-      }
-
-      if (running === undefined) {
-        return;
-      }
-
-      // The in-flight pass may be blocked waiting for a database advisory
-      // lock held by another connection. Do not let shutdown hang on it
-      // forever.
+    stop,
+    async drain(): Promise<void> {
+      const bounded = stop();
+      // Capture before a completion can clear running. The stop wait is not
+      // evidence that an admitted transaction/remote request has completed.
       const pass = running;
-      const timeout = new Promise<"timeout">((resolve) => {
-        stopTimer = setTimeout(() => resolve("timeout"), stopTimeoutMs);
-      });
-
-      const outcome = await Promise.race([
-        pass.then(() => "completed" as const),
-        timeout,
-      ]);
-
-      if (stopTimer !== undefined) {
-        clearTimeout(stopTimer);
-        stopTimer = undefined;
-      }
-
-      if (outcome === "timeout") {
-        logger.error(
-          { timeoutMs: stopTimeoutMs },
-          "Refresh-family cleanup pass did not finish in time; continuing shutdown",
-        );
-      }
+      await Promise.all([bounded, pass]);
     },
   };
 }

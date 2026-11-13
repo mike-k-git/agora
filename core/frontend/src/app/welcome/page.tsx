@@ -8,8 +8,10 @@ import { OrganizationRequests } from "@/components/auth/organization-requests";
 import { WelcomeAccessRefresh } from "@/components/auth/welcome-access-refresh";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { DeleteAccountDialog } from "@/components/settings/delete-account-dialog";
+import { ExportDataButton } from "@/components/settings/export-data-button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { mockDataEnabled } from "@/lib/api/data-mode";
 import { hasBuilding } from "@/lib/api/types";
 import { getSession } from "@/lib/auth/session";
 import { routes } from "@/lib/routes";
@@ -82,7 +84,14 @@ export default async function WelcomePage() {
       <WelcomeAccessRefresh />
 
       {/* Settings needs a building, and the proxy sends an account with none here.
-          Deleting your own account cannot depend on belonging to something. */}
+          Your own data cannot depend on belonging to something: neither getting a
+          copy of it nor deleting the account. */}
+      <Card className="flex flex-col items-start gap-2">
+        <h2 className="font-heading text-sm font-semibold">{t.settings.exportTitle}</h2>
+        <p className="text-sm text-muted-foreground text-pretty">{t.settings.exportDescription}</p>
+        <ExportDataButton mentionsEmail={!mockDataEnabled()} />
+      </Card>
+
       <Card variant="destructive" className="flex flex-col items-start gap-2">
         <h2 className="font-heading text-sm font-semibold">{t.settings.deleteAccount}</h2>
         <p className="text-sm text-pretty">{t.settings.deleteDescription}</p>

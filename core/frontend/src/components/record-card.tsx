@@ -29,11 +29,14 @@ type Tone = "default" | "muted" | "accent";
  */
 export function RecordCard({
   href,
+  onOpen,
   tone = "default",
   className,
   children,
 }: {
   href?: string;
+  /** Runs when the card's link is followed. Only with `href`. */
+  onOpen?: () => void;
   tone?: Tone;
   className?: string;
   children: ReactNode;
@@ -53,7 +56,7 @@ export function RecordCard({
 
   return (
     <Card
-      render={<Link href={href} />}
+      render={<Link href={href} onClick={onOpen} />}
       variant={tone}
       padding="lg"
       interactive

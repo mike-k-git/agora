@@ -24,6 +24,7 @@
     "test:db": "prisma generate && tsx --test --test-concurrency=1 tests/database/*.test.ts",
     "test:db:publication": "prisma generate && tsx tests/publication-compatibility.ts",
     "probe:publication": "prisma generate && tsx tests/performance/publication.ts",
+    "probe:governance": "tsx tests/performance/governance.ts",
     "test:erasure-integration": "prisma generate && tsx --test --test-concurrency=1 tests/integration/erasure.test.ts",
     "typecheck": "prisma generate && tsx prisma/publication-migration.ts --check && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit"
   },

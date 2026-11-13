@@ -140,6 +140,12 @@ export const de: Dictionary = {
     unitOption: "Einheit {unit}",
     chooseUnitFirst: "Wählen Sie eine Einheit aus, um abzustimmen oder die Stimme zurückzuziehen.",
     noUnit: "Sie haben in diesem Gebäude keine Einheit, daher können Sie hier nicht abstimmen.",
+    ownersOnly: "Über diesen Antrag stimmen nur Eigentümer ab, daher gibt es hier keinen Stimmzettel für Sie.",
+    deadlinePassed: "Die Abstimmung ist beendet. Eine Stimme kann nicht mehr abgegeben, geändert oder zurückgezogen werden.",
+    passTitle: "Stimmen Sie noch ab?",
+    passWarning: "Diese Stimmabgabe schließt sich für Sie in {seconds} s. Danach kehren Sie zur Übersicht zurück und bleiben angemeldet.",
+    passContinue: "Weiter abstimmen",
+    passFailed: "Diese Stimmabgabe konnte nicht geöffnet werden, deshalb kann sie noch keine Stimme senden.",
     stateNotShown:
       "Jede Einheit hat eine Stimme, und eine neue Stimmabgabe ersetzt die alte, bis die Abstimmung endet. Agora zeigt nicht mehr an, wie eine Einheit abgestimmt hat, sobald Sie diese Seite verlassen.",
     withdraw: "Stimme dieser Einheit zurückziehen",
@@ -153,6 +159,7 @@ export const de: Dictionary = {
       forbidden: "Diese Anfrage kam nicht von einer Agora-Seite und wurde deshalb abgelehnt.",
       noAccess: "Dieses Konto hat für diese Einheit bei diesem Antrag keine Stimme.",
       notOpen: "Für diesen Antrag läuft keine Abstimmung.",
+      passExpired: "Ihre Zeit für diese Stimmabgabe ist abgelaufen, und nichts wurde gesendet. Öffnen Sie den Antrag erneut, um abzustimmen.",
       locked: "Eine andere Stimme für diese Einheit wird gerade verarbeitet, Ihre wurde nicht gesendet. Sie können sie erneut senden.",
       notBuilt: "Die Abstimmung ist für diesen Antrag noch nicht verfügbar.",
       unavailable: "Die Abstimmung ist vorübergehend nicht verfügbar. Versuchen Sie es später erneut.",
@@ -160,6 +167,39 @@ export const de: Dictionary = {
         "Ihre Stimme wurde möglicherweise erfasst, aber wir konnten es nicht bestätigen. Um sicherzugehen, können Sie sie erneut abgeben.",
       unknownWithdraw:
         "Ihre Stimme wurde möglicherweise zurückgezogen, aber wir konnten es nicht bestätigen. Um sicherzugehen, können Sie sie erneut zurückziehen.",
+    },
+  },
+
+  results: {
+    failure: {
+      invalid: "Diese Anfrage ist ungültig. Laden Sie die Seite neu und versuchen Sie es erneut.",
+      signIn: "Ihre Sitzung ist abgelaufen. Melden Sie sich erneut an.",
+      accessRefused: "Dieses Konto kann das Ergebnis dieses Antrags nicht sehen.",
+      resultPending: "Das Ergebnis ist noch nicht versiegelt. Versuchen Sie es später erneut.",
+      noResult: "Dieser Antrag wurde abgebrochen und hat deshalb kein Ergebnis.",
+      noReceipt: "Diese Einheit hat keine Stimme im versiegelten Ergebnis und deshalb keinen Beleg.",
+      notBuilt: "Ergebnisse sind für diesen Antrag noch nicht verfügbar.",
+      resultUnavailable: "Das Ergebnis ist vorübergehend nicht verfügbar. Versuchen Sie es später erneut.",
+      receiptUnavailable: "Der Beleg ist vorübergehend nicht verfügbar. Versuchen Sie es später erneut.",
+    },
+    outcome: {
+      passed: "Angenommen",
+      failed: "Abgelehnt",
+      no_quorum: "Kein Quorum",
+    },
+    rows: {
+      tallyYes: "Ja (Gewicht)",
+      tallyNo: "Nein (Gewicht)",
+      passingThreshold: "Annahmeschwelle",
+      quorumThreshold: "Quorum (Einheiten)",
+      eligibleWeight: "Stimmberechtigtes Gewicht",
+      eligibleUnitCount: "Stimmberechtigte Einheiten",
+      ballotUnitCount: "Gültige Stimmzettel",
+    },
+    receipt: {
+      title: "Ihre Belege",
+      download: "Beleg herunterladen",
+      verify: "Stimme prüfen",
     },
   },
 
@@ -337,7 +377,6 @@ export const de: Dictionary = {
     loadMore: "Mehr laden",
     opens: "Beginnt",
     closes: "Endet",
-    closesIn: "Endet in {duration}",
     closed: "Beendet",
     youVoted: "Ihre Stimme: {choice}",
     notVoted: "Sie haben nicht abgestimmt",
@@ -623,6 +662,7 @@ export const de: Dictionary = {
     empty: "Noch keine Benachrichtigungen.",
     markAllRead: "Alle als gelesen markieren",
     unreadCount: "Ungelesen: {count}",
+    loadMore: "Mehr laden",
     unread: "Ungelesen",
     typeMotionPublished: "Antrag veröffentlicht",
     typeVotingOpened: "Abstimmung eröffnet",
@@ -712,6 +752,14 @@ export const de: Dictionary = {
     twoFactorEnable: "Zwei-Faktor-Anmeldung einrichten",
     twoFactorDisable: "Zwei-Faktor-Anmeldung deaktivieren",
     dataTitle: "Ihre Daten",
+    exportTitle: "Ihre Daten herunterladen",
+    exportDescription:
+      "Eine JSON-Datei mit dem, was Agora über Sie speichert: Ihr Profil, Ihre Mitgliedschaften und deren Verlauf, Ihre Gebäudeanträge, die Einladungen, die Sie angenommen haben, und die Anträge, die Sie verfasst haben, mit ihren Statuswechseln. Sie enthält auch die letzten Stimmen Ihrer Einheiten, die ein Miteigentümer abgegeben haben kann. Sie lässt sich in jedem Texteditor öffnen.",
+    exportButton: "Meine Daten herunterladen",
+    exportDone: "Ihre Datei wird heruntergeladen.",
+    exportEmail:
+      "Agora schickt Ihnen außerdem eine E-Mail, dass ein Export erstellt wurde; die E-Mail enthält keine Ihrer Daten.",
+    exportFailed: "Ihre Daten konnten nicht vorbereitet werden. Versuchen Sie es gleich noch einmal.",
     deleteAccount: "Konto löschen",
     deleteDescription:
       "Die Löschung ist unwiderruflich. Sie entfernt Ihre Anmeldedaten in Core und pseudonymisiert den verbleibenden Kontodatensatz. Wer sich später mit derselben E-Mail registriert, erhält ein davon unabhängiges Konto. Dies ist keine vollständige Löschung aus allen zugehörigen Datenspeichern.",

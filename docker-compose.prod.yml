@@ -3,13 +3,16 @@
 services:
   nginx:
     ports:
-      - "443:443"
-      - "80:80"
+      - "${NGINX_HTTPS_PORT:-443}:443"
+      - "${NGINX_HTTP_PORT:-80}:80"
       # the superuser's port: loopback only, never on a public address
       - "127.0.0.1:9443:9443"
     volumes:
       - ./infra/nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
       - ./infra/certs:/etc/nginx/certs:ro
+      - ./infra/nginx/prod-redirect.conf.template:/etc/nginx/templates/prod-redirect.conf.template:ro
+    environment:
+      - NGINX_HTTPS_SUFFIX=${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}
 
   core-backend:
     build:
@@ -19,7 +22,8 @@ services:
       - API_DOCUMENTATION_ENABLED=false
       # The evaluation runs on one machine, served at https://localhost; set
       # PUBLIC_APP_ORIGIN in .env.prod for any other host (mail links use it).
-      - PUBLIC_APP_ORIGIN=${PUBLIC_APP_ORIGIN:-https://localhost}
+      # The default adds :NGINX_HTTPS_PORT when that is set.
+      - PUBLIC_APP_ORIGIN=${PUBLIC_APP_ORIGIN:-https://localhost${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}}
     restart: unless-stopped
     deploy:
       resources:

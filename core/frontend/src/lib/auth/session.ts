@@ -75,11 +75,15 @@ function sessionDeadline(upstream?: UpstreamCredential | null): number {
  * One function rather than two because the two values have to agree: a cookie
  * that outlives its token leaves the browser sending something the server will
  * refuse, and a token that outlives its cookie is simply never seen again.
+ *
+ * Writes nothing, and answers false, when the credential belongs to a session
+ * that signed out while this was signing. The check sits after the last `await`,
+ * right before the write, so no sign-out can land between the two.
  */
 export async function issueSession(
   identity: AuthIdentity,
   upstream?: UpstreamCredential | null,
-): Promise<void> {
+): Promise<boolean> {
   const deadline = sessionDeadline(upstream);
   const payload: SessionPayload = upstream
     ? { ...identity, upstream }
@@ -91,15 +95,19 @@ export async function issueSession(
     .setExpirationTime(Math.floor(deadline / 1000))
     .sign(getSessionSecret());
 
-  const maxAge = Math.max(0, Math.floor((deadline - Date.now()) / 1000));
+  const store = await cookies();
+  // No `await` from here to the write.
+  if (upstream && isSignedOut(upstream.refreshToken)) return false;
 
-  (await cookies()).set(SESSION_COOKIE, token, {
+  const maxAge = Math.max(0, Math.floor((deadline - Date.now()) / 1000));
+  store.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge,
   });
+  return true;
 }
 
 /**
@@ -157,6 +165,21 @@ export async function getSession(): Promise<AuthIdentity | null> {
 }
 
 /**
+ * One copy of a piece of state for the whole Node process.
+ *
+ * Next can load this module more than once in one process: a Server Action and a
+ * Route Handler are bundled apart. State each copy kept for itself would guard
+ * nothing, since sign-out (an action) would mark one copy and the next request (a
+ * route) would read another.
+ */
+function processWide<T>(name: string, create: () => T): T {
+  const store = globalThis as Record<symbol, unknown>;
+  const key = Symbol.for(`agora.session.${name}`);
+  if (!(key in store)) store[key] = create();
+  return store[key] as T;
+}
+
+/**
  * How long before expiry an access token is treated as already dead.
  *
  * A token with four seconds left will very likely be refused by the time the
@@ -178,7 +201,111 @@ const ACCESS_TOKEN_SKEW_MS = 30_000;
  * consequence is a forced sign-in rather than a wrong answer. If the deployment
  * ever runs several instances, this belongs in a shared store.
  */
-const refreshesInFlight = new Map<string, Promise<UpstreamCredential | null>>();
+const refreshesInFlight = processWide(
+  "refreshesInFlight",
+  () => new Map<string, Promise<UpstreamCredential | null>>(),
+);
+
+/**
+ * Re-signs the current session with a new identity, keeping its credential.
+ *
+ * For actions that change who the session is: a claimed invitation, another unit.
+ * Writes nothing when there is no session any more (it signed out), or when it had
+ * a credential and has none it can use now (Core ended it): an identity without its
+ * credential would look signed in and be able to do nothing.
+ */
+export async function reissueSession(identity: AuthIdentity): Promise<boolean> {
+  const current = await readPayload();
+  if (!current) return false;
+  // Null after sign-out too: the credential of a signed-out session is not handed out.
+  const upstream = await getUpstreamCredential();
+  if (current.upstream && !upstream) return false;
+  return issueSession(identity, upstream);
+}
+
+/**
+ * How long a spent refresh credential still maps to its successor.
+ *
+ * `refreshesInFlight` covers requests that arrive while a refresh runs. It does not
+ * cover one that the browser sent with the old cookie a moment before the new cookie
+ * reached it, and that arrives after the refresh finished: a second vote, a second tab.
+ * That request would spend the old credential again, and Core would revoke the whole
+ * family. So for a minute it gets the successor instead, with the cookie re-issued.
+ *
+ * Only a holder of the signed old cookie can ask, and that cookie already carried an
+ * access token good for minutes, so this hands out nothing a thief did not have.
+ */
+const SUCCESSOR_GRACE_MS = 60_000;
+
+const recentSuccessors = processWide(
+  "recentSuccessors",
+  () => new Map<string, { next: UpstreamCredential; until: number }>(),
+);
+
+function rememberSuccessor(spent: string, next: UpstreamCredential): void {
+  const now = Date.now();
+  for (const [token, entry] of recentSuccessors) {
+    if (entry.until <= now) recentSuccessors.delete(token);
+  }
+  recentSuccessors.set(spent, { next, until: now + SUCCESSOR_GRACE_MS });
+}
+
+/**
+ * Drops every remembered successor in the family of `refreshToken`, in both
+ * directions along the chain, and returns the family's refresh credentials. After a
+ * sign-out the grace path must not hand back a credential: Core has revoked the
+ * family, but an access token stays valid until it expires, so a cached successor
+ * would quietly undo the sign-out.
+ */
+function forgetSuccessors(refreshToken: string): Set<string> {
+  const family = new Set([refreshToken]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [spent, { next }] of recentSuccessors) {
+      if (family.has(spent) || family.has(next.refreshToken)) {
+        recentSuccessors.delete(spent);
+        family.add(spent).add(next.refreshToken);
+        grew = true;
+      }
+    }
+  }
+  return family;
+}
+
+/**
+ * How long a signed-out session's refresh credentials are remembered here.
+ *
+ * Longer than an access token lives (15 minutes), so an old cookie of that session
+ * gets nothing here for as long as its token could still work upstream. A refresh
+ * of the family still waiting for Core keeps its mark until it ends.
+ */
+const SIGNED_OUT_MEMORY_MS = 20 * 60_000;
+
+/**
+ * Refresh credentials of sessions that signed out here, and until when.
+ *
+ * Core revokes the family at sign-out, but work already under way here does not
+ * ask Core again: a refresh whose answer is still on its way, a successor being
+ * re-issued from the grace path, a session being renewed. Each checks this right
+ * before it writes the cookie (`issueSession`), so none of them signs the viewer
+ * back in. It also covers a sign-out whose call to Core failed.
+ */
+const signedOut = processWide("signedOut", () => new Map<string, number>());
+
+function markSignedOut(tokens: Iterable<string>): void {
+  const now = Date.now();
+  for (const [token, until] of signedOut) {
+    if (until <= now && !refreshesInFlight.has(token)) signedOut.delete(token);
+  }
+  for (const token of tokens) signedOut.set(token, now + SIGNED_OUT_MEMORY_MS);
+}
+
+function isSignedOut(refreshToken: string): boolean {
+  const until = signedOut.get(refreshToken);
+  if (until === undefined) return false;
+  return until > Date.now() || refreshesInFlight.has(refreshToken);
+}
 
 /**
  * The backend credential for the current session, refreshed if it is due.
@@ -191,6 +318,9 @@ export async function getUpstreamCredential(): Promise<UpstreamCredential | null
   const payload = await readPayload();
   const credential = payload?.upstream;
   if (!payload || !credential) return null;
+  // An old cookie of a session that signed out here: nothing to act with. The
+  // identity stays readable, as `src/proxy.ts` reads it too: two answers would loop.
+  if (isSignedOut(credential.refreshToken)) return null;
 
   if (credential.expiresAt - ACCESS_TOKEN_SKEW_MS > Date.now()) return credential;
 
@@ -200,6 +330,27 @@ export async function getUpstreamCredential(): Promise<UpstreamCredential | null
 
   const { upstream: _upstream, ...identity } = payload;
   return refreshUpstreamCredential(identity, credential);
+}
+
+/**
+ * How long a token must stay good for a page render to use it. A render can take a
+ * few seconds against a slow Core, and a token refused halfway is a page with a hole.
+ */
+const RENDER_TOKEN_MARGIN_MS = 60_000;
+
+/**
+ * The access token as stored, if it stays good for another minute. Never refreshes.
+ *
+ * For page renders. A render cannot write cookies, so a refresh there would spend the
+ * refresh credential and lose its successor. The browser's next request would then
+ * send the spent one, and Core, seeing a replay, revokes the whole family: the viewer
+ * is signed out. Null means "let the browser ask": its Route Handlers can refresh.
+ */
+export async function peekLiveAccessToken(): Promise<string | null> {
+  const credential = (await readPayload())?.upstream;
+  if (!credential || isSignedOut(credential.refreshToken)) return null;
+  if (credential.expiresAt - RENDER_TOKEN_MARGIN_MS <= Date.now()) return null;
+  return credential.accessToken;
 }
 
 /**
@@ -218,6 +369,12 @@ async function refreshUpstreamCredential(
   const pending = refreshesInFlight.get(credential.refreshToken);
   if (pending) return pending;
 
+  const recent = recentSuccessors.get(credential.refreshToken);
+  if (recent && recent.until > Date.now()) {
+    // False when the session signed out while the cookie was being signed.
+    return (await issueSession(identity, recent.next)) ? recent.next : null;
+  }
+
   const attempt = (async (): Promise<UpstreamCredential | null> => {
     let bundle;
     try {
@@ -235,8 +392,12 @@ async function refreshUpstreamCredential(
       refreshExpiresAt: Date.parse(bundle.refreshExpiresAt),
     };
 
-    await issueSession(identity, next);
-    return next;
+    // Signed out while Core was answering: the successor belongs to a revoked family.
+    if (isSignedOut(credential.refreshToken)) return null;
+
+    rememberSuccessor(credential.refreshToken, next);
+    // A sign-out while the cookie is signed reaches `next` through the chain above.
+    return (await issueSession(identity, next)) ? next : null;
   })();
 
   refreshesInFlight.set(credential.refreshToken, attempt);
@@ -307,6 +468,13 @@ export async function peekRefreshToken(): Promise<string | null> {
   return payload?.upstream?.refreshToken ?? null;
 }
 
+/**
+ * Ends the session here. Sign-out and account erasure both come through this, so
+ * it is also where the session's family leaves the successor grace path and is
+ * marked signed out (`signedOut`), so nothing under way can write its cookie again.
+ */
 export async function clearSessionCookie(): Promise<void> {
+  const refreshToken = (await readPayload())?.upstream?.refreshToken;
+  if (refreshToken) markSignedOut(forgetSuccessors(refreshToken));
   (await cookies()).delete(SESSION_COOKIE);
 }

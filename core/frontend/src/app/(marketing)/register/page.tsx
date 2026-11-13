@@ -5,10 +5,11 @@ import { RegisterForm } from "@/components/auth/register-form";
 import { Button } from "@/components/ui/button";
 import { routes } from "@/lib/routes";
 import { getT } from "@/lib/i18n/server";
+import { openGraph } from "@/lib/metadata";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
-  return { title: t.auth.registerTitle };
+  return { title: t.auth.registerTitle, openGraph: await openGraph({ path: routes.register, title: t.auth.registerTitle }) };
 }
 
 export default async function RegisterPage() {

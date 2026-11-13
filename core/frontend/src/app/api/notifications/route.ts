@@ -1,47 +1,32 @@
-import { z } from "zod";
-
-import { mockDataEnabled } from "@/lib/api/data-mode";
 import { parseBody, withScope } from "@/lib/api/handler";
-import type { AppNotification } from "@/lib/api/types";
-import { proxyJson, upstreamAuth } from "@/lib/api/upstream";
 import {
-  listNotifications,
-  markAllNotificationsRead,
-  markNotificationRead,
-} from "@/lib/mock/store";
-
-const markReadSchema = z.object({
-  /** Omit to mark every visible notification as read. */
-  notificationId: z.string().nullable(),
-});
+  markReadBodySchema,
+  markRead,
+  notificationCursorSchema,
+  readNotificationPage,
+} from "@/lib/api/notifications";
+import { ApiError } from "@/lib/mock/store";
 
 /**
  * The second endpoint that spans buildings. A bell that only rang for the
  * building you happened to be looking at would not be a bell.
+ *
+ * `GET ?cursor=` reads one page, as Core pages it (#345).
  */
-export async function GET() {
+export async function GET(request: Request) {
   return withScope(async (viewer) => {
-    if (mockDataEnabled()) return listNotifications(viewer);
-
-    return proxyJson<AppNotification[]>("/notifications", await upstreamAuth(viewer));
+    const raw = new URL(request.url).searchParams.get("cursor");
+    if (raw !== null && !notificationCursorSchema.safeParse(raw).success) {
+      throw new ApiError(400, "The request contains invalid input.");
+    }
+    return readNotificationPage(viewer, raw);
   });
 }
 
+/** `POST {notificationIds}`: 1 to 50 ids, marked read together or not at all. */
 export async function POST(request: Request) {
   return withScope(async (viewer) => {
-    const { notificationId } = await parseBody(request, markReadSchema);
-    if (mockDataEnabled()) {
-      return notificationId
-        ? markNotificationRead(viewer, notificationId)
-        : markAllNotificationsRead(viewer);
-    }
-
-    // One endpoint for both, with `null` meaning "all". Marking every notice
-    // read is the common action and deserves one request, not one per notice.
-    return proxyJson<AppNotification[]>("/notifications/read", {
-      ...(await upstreamAuth(viewer)),
-      method: "POST",
-      body: JSON.stringify({ notificationId }),
-    });
+    const { notificationIds } = await parseBody(request, markReadBodySchema);
+    return markRead(viewer, notificationIds);
   });
 }

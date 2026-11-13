@@ -32,8 +32,9 @@ in. Building administration works end to end.
 and publication work, but nothing opens a motion yet. The ballot routes are written
 (#300) and not registered.
 Results and receipts wait on B07 (#276).
-Proposals, bylaws and notifications have no endpoints, so they exist only in the
-demo store.
+Proposals and bylaws have no endpoints, so they exist only in the demo store.
+Notifications are written in Core (#345) and not registered; the frontend speaks
+their contract and keeps the screen hidden until they are.
 
 An earlier version filled the identity gap from the demo store, matched by email.
 It is gone: `POST /auth/register` is public and unverified, so guessing a seeded
@@ -278,7 +279,7 @@ Two consequences to close:
 |---|---|---|
 | Drafts, editing, list, publication | `core/backend/docs/motion-frontend-handoff.md` | `src/lib/schemas/motion-draft.ts`, `src/lib/api/motions.ts` |
 | Cast, change, withdraw | `core/backend/docs/resident-ballot-route-candidate.md`, routes not registered | `src/lib/schemas/ballot.ts`, `src/lib/api/ballots.ts` |
-| Results, receipt download | B07 on #276, not agreed yet | not started |
+| Results, receipt download | `core/backend/docs/motion-result-receipt-contract.md`, routes not registered | `src/lib/schemas/motion-result.ts`, `src/lib/api/motion-result.ts` |
 
 Rules from those contracts that the screens rely on:
 
@@ -329,8 +330,8 @@ has no clause picker. It returns with a bylaws contract.
 | Endpoint | Serves | Notes |
 |---|---|---|
 | `GET /dashboard` | `getDashboard` | shape differs by panel — resident and admin dashboards are different types |
-| `GET /notifications` | `getNotifications` | |
-| `POST /notifications/read` | `markNotificationsRead(id \| null)` | `null` = mark all |
+| `GET /notifications?cursor=` | `getNotifications` | Core's contract from #345: `{items, nextCursor}`, 50 to a page, `MOTION_PUBLISHED` only |
+| `POST /notifications/read` | `markNotificationsRead(ids)` | `{notificationIds}`, 1 to 50; 204, or 404 for the whole batch with nothing changed |
 | `GET /search?q=` | `search` | spans bylaws, motions and residents; minimum query length is 2 |
 
 **Correction to an earlier draft.** This document used to say that the
