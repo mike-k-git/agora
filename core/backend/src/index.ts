@@ -11,6 +11,8 @@ import { createPasswordService } from "./modules/auth/password";
 import { createRefreshCredentialService } from "./modules/auth/refresh-credential";
 import { createAuthRepository } from "./modules/auth/repository";
 import { createAuthService } from "./modules/auth/service";
+import { accountExportRoutes } from "./modules/auth/account-export";
+import { createExportUnitBallotsClient } from "./modules/auth/export-unit-ballots";
 import { createAccountErasureNotices } from "./modules/auth/account-erasure-notice";
 import { createMailServiceFromEnvironment } from "./modules/mail/setup";
 import { createInvitationTokenService } from "./modules/invitations/invitation-token";
@@ -99,10 +101,23 @@ async function start(): Promise<void> {
       vmsUrl: environment.VMS_URL, serviceKeyBase64: environment.VMS_SERVICE_PRIVATE_KEY_BASE64,
       userKeyBase64: environment.VMS_USER_PRIVATE_KEY_BASE64, lifecycleTimeouts,
     });
-    // The account-mail service (#183). Erasure sends only a post-commit notice;
-    // confirmation/reset/invite/export integrations remain separate work.
     const mail = createMailServiceFromEnvironment(environment, app.log);
     const accountErasureNotices = createAccountErasureNotices({ mail, logger: app.log });
+    let readUnitBallots: ReturnType<typeof createExportUnitBallotsClient> | undefined;
+    if (environment.VMS_URL && environment.VMS_SERVICE_PRIVATE_KEY_BASE64) {
+      try {
+        readUnitBallots = createExportUnitBallotsClient({
+          baseUrl: environment.VMS_URL,
+          privateKeyBase64: environment.VMS_SERVICE_PRIVATE_KEY_BASE64,
+          requestTimeoutMs: 10_000,
+        });
+      } catch {
+        app.log.error("Account export VMS configuration is invalid");
+      }
+    }
+    app.register(accountExportRoutes, {
+      auth, prisma: database.prisma, readUnitBallots, mail, lifecycleTimeouts,
+    });
     app.log.info(
       { smtpHost: environment.SMTP_HOST, smtpPort: environment.SMTP_PORT },
       "Mail service configured",
