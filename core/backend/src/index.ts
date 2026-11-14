@@ -26,6 +26,8 @@ import { createOrganizationsRepository } from "./modules/organizations/repositor
 import { createOrganizationsService } from "./modules/organizations/service";
 import { createVotingApplication } from "./modules/motions/voting-application";
 import { createMotionServices } from "./modules/motions/setup";
+import { createPublicationNotices } from "./modules/notifications/publication-notices";
+import { publicationNoticeRoutes } from "./modules/notifications/routes";
 import { createVmsErasureClient } from "./modules/auth/vms-erasure-client";
 
 async function start(): Promise<void> {
@@ -89,6 +91,10 @@ async function start(): Promise<void> {
       documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
     });
     constructedApp = app;
+    app.register(publicationNoticeRoutes, {
+      auth,
+      notices: createPublicationNotices(database.prisma, lifecycleTimeouts),
+    });
     const voting = createVotingApplication(app, auth, database.prisma, {
       enabled: environment.CORE_VOTING_ENABLED,
       profileJson: environment.CORE_VOTING_PROFILE_JSON, rpcUrl: environment.CORE_VOTING_RPC_URL,

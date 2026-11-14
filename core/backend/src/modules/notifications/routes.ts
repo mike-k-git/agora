@@ -8,7 +8,6 @@ import type { PublicationNotices } from "./publication-notices";
 import { publicationNoticeSchema, noticeReadIdsSchema, NOTICE_PAGE_SIZE } from "./schema";
 
 const error = z.strictObject({ detail: z.string() });
-/** Explicit acceptance-test composition only; app/index do not import this plugin. */
 export const publicationNoticeRoutes: FastifyPluginAsyncZod<{ auth: AuthService; notices: PublicationNotices }> =
 async (app, { auth, notices }) => {
   app.addHook("onRequest", async (_request, reply) => {
@@ -25,7 +24,7 @@ async (app, { auth, notices }) => {
   }
   app.get("/notifications", {
     exposeHeadRoute: false, preHandler: authenticate,
-    schema: { ...common, operationId: "listPublicationNoticesCandidate",
+    schema: { ...common, operationId: "listPublicationNotices",
       querystring: z.strictObject({ cursor: z.string().min(1).max(512).optional() }),
       response: { 200: z.strictObject({ items: z.array(publicationNoticeSchema).max(NOTICE_PAGE_SIZE), nextCursor: z.string().nullable() }),
         400: error, 401: error, 503: error } },
@@ -37,7 +36,7 @@ async (app, { auth, notices }) => {
   }, async (request, reply) => active(reply, () => notices.list(request.authentication!.userId, request.query.cursor)));
   app.post("/notifications/read", {
     preHandler: authenticate,
-    schema: { ...common, operationId: "markPublicationNoticeReadCandidate", querystring: z.strictObject({}),
+    schema: { ...common, operationId: "markPublicationNoticesRead", querystring: z.strictObject({}),
       body: z.strictObject({ notificationIds: noticeReadIdsSchema }),
       response: { 204: z.null(), 400: error, 401: error, 404: error, 503: error } },
   }, async (request, reply) => {

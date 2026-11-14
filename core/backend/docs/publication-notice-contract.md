@@ -1,8 +1,8 @@
-# Publication notice candidate — #194 / #168
+# Publication notices — #194 / #168
 
-Contract reconciliation, 8 November 2026. Core-only candidate, not a registered
-application API or browser acceptance. References: #169 frontend review
-(pullrequestreview-5616370630), #168 and #194.
+Core registers the agreed #345 routes during normal startup. The frontend
+adapter landed in #360. Enabling the frontend page and live browser acceptance
+are tracked in #168.
 
 ## Existing agreement and current consumer
 
@@ -11,14 +11,7 @@ item per stored row with unit context, and independent per-row read state.
 Administrator standing alone grants no notice access. Publication fanout is not
 the opening roster. Existing erasure retention and publication evidence stay intact.
 
-The current BFF GET proxies a bare array from `/notifications`. Its POST proxies
-`{notificationId}` to `/notifications/read`, with null meaning mark all; the page
-expects a replacement array. The mock DTO supplies presentation fields and an
-organization reference, but no membership or unit identity. The same review calls
-these provisional and explicitly requires final DTO/paging/read agreement before
-public activation. They are not a settled Core contract.
-
-## Candidate interface
+## API
 
 `GET /notifications?cursor=<opaque-value>`: Core bearer auth, no body or other
 query fields. Returns `{items, nextCursor}`, at most 50 items, newest publication
@@ -51,7 +44,7 @@ null/empty list, unread/reset or arbitrary filter. Atomicity is per request, not
 across multiple requests. The BFF reloads the list after a read 404; list failures
 use the existing error/retry state, per Oleksandr's response on #345.
 
-Both candidate routes return `Cache-Control: private, no-store` and
+Both routes return `Cache-Control: private, no-store` and
 `Vary: Authorization`, including validation/auth failures. Authentication derives
 the actor. The bounded user lifecycle transaction rechecks active account status
 and serializes with erasure; lock/statement timeouts use existing Core bounds.
@@ -59,7 +52,7 @@ Read state is the only persisted field changed. No schema migration is needed.
 
 ## Recipient policy
 
-The candidate serves only publication-linked notices whose recipient membership
+Core serves only publication-linked notices whose recipient membership
 still names the active authenticated account, across all organizations. It keeps
 notices for ended tenures while that identity link remains; a newly assigned
 member gains no former recipient's notices. Oleksandr accepted ended-tenure history
@@ -103,7 +96,7 @@ large-history query performance and runtime activation are separate checks.
 
 Implements Oleksandr's two requested changes on #345 and corrects Mikhail's
 retention wording. The recipient link is retained; erasure does not unlink it.
-No startup/route registration or BFF implementation is added.
+This section records the original #345 revision, before runtime registration.
 
 Core typecheck and the full 730-test API suite pass. All 22 focused PostgreSQL
 checks pass (11 notice cases and 11 existing account-erasure cases), including

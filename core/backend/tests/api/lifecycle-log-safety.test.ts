@@ -42,12 +42,18 @@ async function exercise(stages: readonly Stage[], failure: unknown) {
   const database = { prisma: {}, async disconnect() { step("disconnect"); } };
   const mail = {}, motionCatalog = {}, motionPublication = {};
   const accountExportRoutes = () => {};
+  const publicationNoticeRoutes = () => {};
+  const notices = {};
   const app = {
     log: logger.log,
-    register(plugin: unknown, options: { prisma: unknown; mail: unknown }) {
-      assert.equal(plugin, accountExportRoutes);
-      assert.equal(options.prisma, database.prisma);
-      assert.equal(options.mail, mail);
+    register(plugin: unknown, options: { prisma?: unknown; mail?: unknown; notices?: unknown }) {
+      if (plugin === publicationNoticeRoutes) {
+        assert.equal(options.notices, notices);
+      } else {
+        assert.equal(plugin, accountExportRoutes);
+        assert.equal(options.prisma, database.prisma);
+        assert.equal(options.mail, mail);
+      }
     },
     async listen() { step("listen"); },
     async close() { step("http-close"); },
@@ -55,6 +61,8 @@ async function exercise(stages: readonly Stage[], failure: unknown) {
   const modules: Record<string, object> = {
     "./application-lifecycle": { createApplicationLifecycle },
     "./modules/auth/account-export": { accountExportRoutes },
+    "./modules/notifications/publication-notices": { createPublicationNotices: () => notices },
+    "./modules/notifications/routes": { publicationNoticeRoutes },
     "./modules/motions/voting-application": { createVotingApplication: () => undefined },
     "./middleware/log-safety": { getSafeErrorMetadata },
     "./config/environment": { getEnvironment() { step("initialization"); return {
