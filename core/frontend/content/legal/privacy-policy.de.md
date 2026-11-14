@@ -53,7 +53,7 @@ Sie können Ihr Konto jederzeit in Ihren Einstellungen löschen, nachdem Sie Ihr
 
 Was bleibt: eine interne Kontonummer, die Daten Ihrer Mitgliedschaften und die Stimmen Ihrer Einheit, weil sie zur Einheit und zur Aufzeichnung des Gebäudes gehören. Diese nennen Sie nicht mehr, können Sie aber zusammen mit Ihrem Gebäude und Ihrer Einheit noch identifizieren, sodass sie personenbezogene Daten bleiben. Außerdem wird ein Vermerk aufbewahrt, dass Ihr Konto gelöscht wurde, damit eine verspätete oder wiederhergestellte Kopie der Daten Ihre Identität nicht zurückbringen kann. Die Löschung Ihres Kontos entfernt nicht, was bereits in technische Protokolle geschrieben wurde.
 
-Sie können auch eine Kopie Ihrer Daten aus Ihren Einstellungen herunterladen (noch nicht aktiv).
+Sie können auch eine Kopie Ihrer Daten aus Ihren Einstellungen herunterladen.
 
 ## Ihre Rechte
 
