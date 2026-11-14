@@ -33,8 +33,8 @@ and publication work, but nothing opens a motion yet. The ballot routes are writ
 (#300) and not registered.
 Results and receipts wait on B07 (#276).
 Proposals and bylaws have no endpoints, so they exist only in the demo store.
-Notifications are written in Core (#345) and not registered; the frontend speaks
-their contract and keeps the screen hidden until they are.
+Notifications run on Core's routes (#345, registered by #362): a notice for each
+published motion, read in pages and marked read in batches.
 
 An earlier version filled the identity gap from the demo store, matched by email.
 It is gone: `POST /auth/register` is public and unverified, so guessing a seeded
