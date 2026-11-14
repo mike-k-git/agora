@@ -158,7 +158,7 @@ A service may add more keys. One event is one line: a traceback goes inside `err
 | `nginx.method` | The method of the request. |
 | `nginx.path` | The path of the request, without the query. |
 
-`log.message` holds `WAF`, the status, the method, the path and the rule ids, such as `WAF 403 GET / 942450,949110`. A record of a request that the WAF rejected gets the tag `waf_denied`. The WAF rejected a request when the status is 400 or 403 and one of its rule ids belongs to a rule that rejects (`@deny` in `logstash.conf`). A 403 without rule ids on `/welcome` or `/join` also gets the tag, because rule 1007 drops the rule ids there. A 401 or a 403 of the app does not get it. The "WAF blocks" search lists these records.
+`log.message` holds `WAF`, the status, the method, the path and the rule ids, such as `WAF 403 GET / 942450,949110`. A record of a request that the WAF rejected gets the tag `waf_denied`. The WAF rejected a request when the status is 400 or 403 and one of its rule ids belongs to a rule that rejects (`@deny` in `logstash.conf`). A 401 or a 403 of the app does not get it. The "WAF blocks" search lists these records.
 
 The frontend is both: the app's own lines are ours to write as JSON, but Next.js prints its request lines and its start-up text itself. Logstash reads those as text.
 
