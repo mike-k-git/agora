@@ -5,7 +5,7 @@ import { isDemoOnlyPath } from "@/lib/demo-only";
 import { routes } from "@/lib/routes";
 
 test("sections with no Core behind them are demo-only, with their sub-pages", () => {
-  for (const path of [routes.bylaws, routes.proposals, routes.chat, routes.notifications, routes.search]) {
+  for (const path of [routes.bylaws, routes.proposals, routes.chat, routes.search]) {
     assert.equal(isDemoOnlyPath(path), true, path);
   }
   assert.equal(isDemoOnlyPath(`${routes.proposals}/p-1`), true);
@@ -17,6 +17,8 @@ test("everything Core serves, or is about to, stays reachable", () => {
     routes.dashboard,
     routes.motions,
     routes.motionsNew,
+    // Core registers the notice routes since #362.
+    routes.notifications,
     routes.units,
     routes.settings,
     routes.organizationSettings,
