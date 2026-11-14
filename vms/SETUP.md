@@ -47,11 +47,12 @@ installs the shell tools that `verifier.sh` needs, which are `bash`, `jq`, `xxd`
 No test is therefore skipped, and nothing is installed on the host. `TEST_DATABASE_URL` reaches
 the container from `.env.dev` through the dev overlay.
 
-`db-init/test-db.sql` creates the `agora_vms_test` database when the stack first comes up. `conftest.py`
-reads `TEST_DATABASE_URL` directly, and not through the settings of the application. At the start
-of each pytest session, it runs `alembic downgrade base` and `alembic upgrade head` on that database
-as the owner. The test schema therefore gets the same grants as the development database.
-`tests/test_grants.py` checks these grants.
+On a new `vms-db` volume, `db-init/00-owner.sh` runs `db-init/test-db.sql`, which creates the
+`agora_vms_test` database as the owner. `conftest.py` reads `TEST_DATABASE_URL` directly, and not
+through the settings of the application. At the start of each pytest session, it runs
+`alembic downgrade base` and `alembic upgrade head` on that database as the owner. The test schema
+therefore gets the same grants as the development database. `tests/test_grants.py` checks these
+grants.
 
 The test client sends its queries as the runtime role. It takes the user and the password from
 `DATABASE_URL`, and the database name from `TEST_DATABASE_URL`. The other fixtures connect as the
@@ -96,7 +97,7 @@ These commands help while you develop. They are not checks.
 
 ```bash
 make shell-vms      # bash inside the vms container
-make psql-vms       # psql on vms-db, inside the container
+make psql-vms       # psql on vms-db as the owner, inside the container
 make logs-vms       # follow the vms logs
 make logs-vms-db    # follow the vms-db logs
 make migrate-vms    # alembic upgrade head, against the development database

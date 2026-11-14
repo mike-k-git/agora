@@ -186,8 +186,8 @@ want() {
   case $1 in
     vms-db) jq -cn '{owner_password: env.OWNER, app_password: env.APP}' ;;
     vms-migrate) jq -cn '{owner_password: env.OWNER}' ;;
-    # Dev also runs the tests and the migration check from the vms container,
-    # on the _test and _check databases, as the owner.
+    # In dev, the vms container also runs the tests on the _test database,
+    # as the owner. In prod, vms gets only the app password.
     vms)
       if [ "$MODE" = dev ]; then
         jq -cn '{app_password: env.APP, owner_password: env.OWNER}'

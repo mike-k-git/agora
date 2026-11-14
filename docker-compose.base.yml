@@ -384,7 +384,10 @@ services:
     command: ["postgres"]
     environment:
       - POSTGRES_DB=${VMS_DB_NAME}
-      - POSTGRES_USER=${VMS_DB_USER}
+      # The image makes this role the superuser. vms/db-init/00-owner.sh
+      # removes its password and creates VMS_DB_USER as the owner.
+      - POSTGRES_USER=postgres
+      - POSTGRES_OWNER_DB_USER=${VMS_DB_USER}
       - POSTGRES_APP_DB_USER=${VMS_APP_DB_USER}
     volumes:
       - vms-db-data:/var/lib/postgresql

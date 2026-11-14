@@ -12,8 +12,10 @@ if [ -z "${POSTGRES_APP_DB_PASSWORD:-}" ]; then
   exit 1
 fi
 
+# The owner runs this file and then holds the ADMIN option on the runtime
+# role, which tests/test_grants.py needs.
 psql -v ON_ERROR_STOP=1 \
-  -U "$POSTGRES_USER" \
+  -U "$POSTGRES_OWNER_DB_USER" \
   -d "$POSTGRES_DB" \
   -v app_user="$POSTGRES_APP_DB_USER" \
   -v app_pass="$POSTGRES_APP_DB_PASSWORD" \
