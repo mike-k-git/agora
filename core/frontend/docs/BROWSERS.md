@@ -9,7 +9,7 @@ browsers" asks for full compatibility with at least two more.
 | Firefox | Gecko | Supported and checked |
 | Brave | Blink, as Chrome | Supported and checked |
 | Safari | WebKit | The engine is checked through Playwright's WebKit build. Safari itself on macOS is not checked yet |
-| Edge | Blink, as Chrome | Not checked: nobody on the team runs Windows |
+| Edge | Blink, as Chrome | Not checked yet. To confirm who on the team has a Windows device with Edge |
 
 Firefox and Brave are the two browsers we name for the module. The subject
 counts browsers and lists "Firefox, Safari, Edge, etc.", and Edge shares
