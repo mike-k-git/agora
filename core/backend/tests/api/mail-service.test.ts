@@ -187,8 +187,8 @@ test("every purpose renders a subject, a text and an HTML part with no outside r
 
   assert.ok(renderMail("verify-email", content("verify-email"), links).text.includes(`${origin}/verify-email#token=${token}`));
   assert.ok(renderMail("reset-password", content("reset-password"), links).text.includes(`${origin}/reset-password#token=${token}`));
-  assert.ok(renderMail("invite-existing-account", content("invite-existing-account"), links).text.includes(`${origin}/join?invite=${token}`));
-  assert.ok(renderMail("invite-new-address", content("invite-new-address"), links).text.includes(`${origin}/register?invite=${token}`));
+  assert.ok(renderMail("invite-existing-account", content("invite-existing-account"), links).text.includes(`${origin}/join#invite=${token}`));
+  assert.ok(renderMail("invite-new-address", content("invite-new-address"), links).text.includes(`${origin}/register#invite=${token}`));
   assert.ok(renderMail("invite-new-address", content("invite-new-address"), links).html.includes("Tower &lt;b&gt;&amp;&lt;/b&gt; Co"));
   assert.doesNotMatch(renderMail("account-erased", content("account-erased"), links).text, /https?:/u);
 });

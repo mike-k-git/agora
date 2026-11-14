@@ -25,8 +25,8 @@ Content per purpose (`contract.ts`): tokens are the plaintext tokens Core just i
 | --- | --- | --- |
 | `verify-email` | `token`, `expiresAt` | `<origin>/verify-email#token=…` |
 | `reset-password` | `token`, `expiresAt` | `<origin>/reset-password#token=…` |
-| `invite-existing-account` | `token`, `expiresAt`, `organizationName` | `<origin>/join?invite=…` |
-| `invite-new-address` | `token`, `expiresAt`, `organizationName` | `<origin>/register?invite=…` |
+| `invite-existing-account` | `token`, `expiresAt`, `organizationName` | `<origin>/join#invite=…` |
+| `invite-new-address` | `token`, `expiresAt`, `organizationName` | `<origin>/register#invite=…` |
 | `export-done` | `exportedAt` | `<origin>/` |
 | `account-erased` | `erasedAt` | none |
 
@@ -89,12 +89,12 @@ integration does not activate the separate VMS erasure-delivery worker.
 
 ## Links and the frontend
 
-Links are built only from `PUBLIC_APP_ORIGIN`, never from a request's Host or Origin header. The verification and reset tokens go after the `#` of the link, which browsers never send to a server, and the page uses them only after the person presses a button, so mail scanners that open links consume nothing (#218).
+Links are built only from `PUBLIC_APP_ORIGIN`, never from a request's Host or Origin header. The verification, reset and invite tokens go after the `#` of the link, which browsers never send to a server, and the page uses them only after the person presses a button, so mail scanners that open links consume nothing (#218).
 
 | Page | State |
 | --- | --- |
-| `/join?invite=` | Built: fills the invitation code and waits for the button (`claim-invite-form.tsx`) |
-| `/register?invite=` | The form has an invite code field but does not read it from the link yet |
+| `/join#invite=` | Built: fills the invitation code, removes the fragment and waits for the button (`claim-invite-form.tsx`) |
+| `/register#invite=` | The register form does not have an invite field yet |
 | `/verify-email#token=` | Not built |
 | `/reset-password#token=` | Not built |
 

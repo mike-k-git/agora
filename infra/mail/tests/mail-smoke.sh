@@ -73,8 +73,8 @@ for purpose in $purposes; do
   case $purpose in
     verify-email) link="$origin/verify-email#token=$token" ;;
     reset-password) link="$origin/reset-password#token=$token" ;;
-    invite-existing-account) link="$origin/join?invite=$token" ;;
-    invite-new-address) link="$origin/register?invite=$token" ;;
+    invite-existing-account) link="$origin/join#invite=$token" ;;
+    invite-new-address) link="$origin/register#invite=$token" ;;
     export-done) link="$origin/\$" ;;
     account-erased) link="" ;;
   esac
