@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { test, type TestContext } from "node:test";
 
 import Fastify from "fastify";
@@ -7,6 +8,7 @@ import { serializerCompiler, validatorCompiler } from "@fastify/type-provider-zo
 import { ApplicationError } from "../../src/errors/application-error";
 import type { PrismaClient } from "../../src/generated/prisma/client";
 import { accountExportRoutes } from "../../src/modules/auth/account-export";
+import { createExportUnitBallotsClient } from "../../src/modules/auth/export-unit-ballots";
 import type { AuthService } from "../../src/modules/auth/service";
 import { DEFAULT_USER_LIFECYCLE_TIMEOUTS } from "../../src/modules/auth/user-lifecycle";
 import type { MailService } from "../../src/modules/mail/contract";
@@ -26,7 +28,7 @@ const transition = {
 const ballot = { motion_id: second, unit_id: first, weight: "1.0000", choice: "yes" as const, cast_at: date.toISOString() };
 
 async function fixture(t: TestContext, options: {
-  providerFails?: boolean;
+  providerFetch?: typeof fetch;
   providerMissing?: boolean;
   mailFails?: boolean;
   eraseDuringRead?: boolean;
@@ -103,13 +105,22 @@ async function fixture(t: TestContext, options: {
       return { kind: "accepted" };
     },
   };
+  const providerKey = options.providerFetch
+    ? generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "pem", type: "pkcs8" })
+    : undefined;
+  const providerClient = providerKey && createExportUnitBallotsClient({
+    baseUrl: "http://vms:8000",
+    privateKeyBase64: Buffer.from(providerKey).toString("base64"),
+    requestTimeoutMs: 2_000,
+    fetch: options.providerFetch,
+  });
   await app.register(accountExportRoutes, {
     auth, prisma, mail, lifecycleTimeouts: DEFAULT_USER_LIFECYCLE_TIMEOUTS,
     readUnitBallots: options.providerMissing ? undefined : async ({ userId }) => {
       providerReads.push(userId);
       if (options.eraseDuringRead) erased = true;
-      return options.providerFails
-        ? { kind: "operator" }
+      return providerClient
+        ? providerClient({ userId })
         : { kind: "success", data: { unit_ballots: [ballot] } };
     },
   });
@@ -165,15 +176,24 @@ test("refuses anonymous requests and rejects caller-supplied account selectors",
   assert.deepEqual(f.mailed, []);
 });
 
-for (const failure of ["fails", "is not configured"] as const) {
+for (const failure of ["returns HTTP 500", "is not configured"] as const) {
   test(`returns no attachment or confirmation when VMS ${failure}`, async (t) => {
-    const f = await fixture(t, failure === "fails" ? { providerFails: true } : { providerMissing: true });
+    const upstreamRequests: string[] = [];
+    const f = await fixture(t, failure === "returns HTTP 500" ? {
+      providerFetch: async (input) => {
+        upstreamRequests.push(String(input));
+        return Response.json({ detail: "Synthetic private provider error" }, { status: 500 });
+      },
+    } : { providerMissing: true });
     const response = await f.exportAccount();
     assert.equal(response.statusCode, 503);
     assert.equal(response.headers["cache-control"], "private, no-store");
     assert.equal(response.headers["content-disposition"], undefined);
     assert.deepEqual(response.json(), { detail: "The account export is temporarily unavailable. Please retry." });
-    assert.deepEqual(f.providerReads, failure === "fails" ? [first] : []);
+    assert.deepEqual(f.providerReads, failure === "returns HTTP 500" ? [first] : []);
+    assert.deepEqual(upstreamRequests, failure === "returns HTTP 500"
+      ? [`http://vms:8000/internal/v1/subjects/${first}/ballots`]
+      : []);
     assert.deepEqual(f.reserved, []);
     assert.deepEqual(f.mailed, []);
   });
