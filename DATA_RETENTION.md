@@ -59,6 +59,19 @@ current development stack is suitable for real personal data.
   synthetic development data only. They have no approved production retention
   period and must not be reused for production data.
 
+## Mail and Mailpit
+
+- The bundled Mailpit inbox is for synthetic messages only, including account
+  export and erasure confirmations. SMTP is internal to the stack and the
+  inbox UI is published on loopback.
+- Compose configures Mailpit to retain at most 200 messages by count, pruning
+  older messages as new ones arrive. No age limit or persistent mailbox volume
+  is configured. Treat the inbox as disposable and clear it at the end of a
+  test run, or remove the disposable Mailpit container.
+- Account erasure removes data from Core according to the policy above. It
+  does not purge messages already accepted by Mailpit or another SMTP service.
+  Export confirmation includes neither the export file nor a download link.
+
 ## Backups and PostgreSQL WAL
 
 - Database backups, host or cloud volume snapshots, Elasticsearch snapshots,
@@ -75,6 +88,8 @@ The replacement policy must define and enforce:
 
 - maximum retention periods for application, proxy, container, database, and
   Elasticsearch logs;
+- retention, access, and deletion controls for SMTP and stored mail, including
+  any external provider;
 - redaction rules, access control, deletion monitoring, and Elasticsearch
   lifecycle management;
 - encrypted backup cadence, access control, expiry, and restore testing;
