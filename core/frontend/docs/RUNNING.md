@@ -174,7 +174,7 @@ you paste it on `/welcome`.
   an invitation, end a tenure
 - motion screens are written to Core's contract and say "not available yet"
   until Core registers those routes
-- bylaws, proposals, notifications, search and the dashboard answer `501`,
+- bylaws, proposals, search and the dashboard answer `501`,
   because Core has no endpoints for them. They run only in the demo store
 
 ---
@@ -194,7 +194,8 @@ you paste it on `/welcome`.
 | Accept an invitation | ✅ from `/welcome`, by link or pasted code |
 | Motion drafts, editing, list, publishing | 🟡 written to the contract; routes not registered yet |
 | Voting, results, receipts | 🟡 "not available yet"; contracts on #300 and #276 |
-| Bylaws, proposals, notifications, search, dashboard | ❌ no endpoints exist |
+| Notifications | ✅ a notice for each published motion |
+| Bylaws, proposals, search, dashboard | ❌ no endpoints exist |
 
 Two things to know before you use invitations: **nothing sends the link** —
 invitations do not use Core's mail service yet, so the administrator copies it —
