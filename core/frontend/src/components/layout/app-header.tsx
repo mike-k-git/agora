@@ -34,29 +34,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import { logout } from "@/lib/auth/client-actions";
-import { isDemoOnlyPath } from "@/lib/demo-only";
 import { routes } from "@/lib/routes";
 import { MIN_QUERY_LENGTH } from "@/lib/search";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/provider";
 
-/**
- * Whether the bell rings here. Against Core it follows the demo-only list, so
- * removing `routes.notifications` there turns on the page and the bell together.
- */
-function useBell(): boolean {
-  const { demoData } = useAuth();
-  return demoData || !isDemoOnlyPath(routes.notifications);
-}
-
 /** Unread on the first page, less what this browser opened and has not sent yet. */
-function useUnreadCount(enabled: boolean): number {
+function useUnreadCount(): number {
   const reads = useNotificationReads();
   const { data } = useQuery({
     queryKey: queryKeys.notificationBell,
     queryFn: () => api.getNotifications(),
-    // This runs on every page, so only where there is a bell to ring.
-    enabled,
   });
   return data?.items.filter((n) => !n.read && !reads.pending.has(n.id)).length ?? 0;
 }
@@ -146,8 +134,7 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
   const panelSwitch = usePanelSwitch();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const bell = useBell();
-  const unreadCount = useUnreadCount(bell);
+  const unreadCount = useUnreadCount();
 
   async function onSignOut() {
     const result = await logout();
@@ -185,29 +172,27 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
 
       <div className="flex shrink-0 items-center gap-1">
         <LanguageSwitcher compact />
-        {bell ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            render={<Link href={routes.notifications} />}
-            aria-label={
-              unreadCount > 0
-                ? `${t.nav.openNotifications} (${unreadCount})`
-                : t.nav.openNotifications
-            }
-            className="relative"
-          >
-            <Bell className="size-4" aria-hidden />
-            {unreadCount > 0 ? (
-              <span
-                aria-hidden
-                className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-primary text-[10px] leading-none font-semibold text-primary-foreground"
-              >
-                {unreadCount > 9 ? "9+" : unreadCount}
-              </span>
-            ) : null}
-          </Button>
-        ) : null}
+        <Button
+          variant="ghost"
+          size="icon"
+          render={<Link href={routes.notifications} />}
+          aria-label={
+            unreadCount > 0
+              ? `${t.nav.openNotifications} (${unreadCount})`
+              : t.nav.openNotifications
+          }
+          className="relative"
+        >
+          <Bell className="size-4" aria-hidden />
+          {unreadCount > 0 ? (
+            <span
+              aria-hidden
+              className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-primary text-[10px] leading-none font-semibold text-primary-foreground"
+            >
+              {unreadCount > 9 ? "9+" : unreadCount}
+            </span>
+          ) : null}
+        </Button>
 
         <DropdownMenu>
           <DropdownMenuTrigger

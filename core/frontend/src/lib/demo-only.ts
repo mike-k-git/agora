@@ -11,7 +11,6 @@ const DEMO_ONLY_PATHS: readonly string[] = [
   routes.bylaws,
   routes.proposals,
   routes.chat,
-  routes.notifications,
   routes.search,
 ];
 
