@@ -11,6 +11,8 @@ import { createPasswordService } from "./modules/auth/password";
 import { createRefreshCredentialService } from "./modules/auth/refresh-credential";
 import { createAuthRepository } from "./modules/auth/repository";
 import { createAuthService } from "./modules/auth/service";
+import { accountExportRoutes } from "./modules/auth/account-export";
+import { createExportUnitBallotsClient } from "./modules/auth/export-unit-ballots";
 import { createAccountErasureNotices } from "./modules/auth/account-erasure-notice";
 import { createMailServiceFromEnvironment } from "./modules/mail/setup";
 import { createInvitationTokenService } from "./modules/invitations/invitation-token";
@@ -24,6 +26,8 @@ import { createOrganizationsRepository } from "./modules/organizations/repositor
 import { createOrganizationsService } from "./modules/organizations/service";
 import { createVotingApplication } from "./modules/motions/voting-application";
 import { createMotionServices } from "./modules/motions/setup";
+import { createPublicationNotices } from "./modules/notifications/publication-notices";
+import { publicationNoticeRoutes } from "./modules/notifications/routes";
 import { createVmsErasureClient } from "./modules/auth/vms-erasure-client";
 
 async function start(): Promise<void> {
@@ -87,16 +91,33 @@ async function start(): Promise<void> {
       documentationEnabled: environment.API_DOCUMENTATION_ENABLED,
     });
     constructedApp = app;
+    app.register(publicationNoticeRoutes, {
+      auth,
+      notices: createPublicationNotices(database.prisma, lifecycleTimeouts),
+    });
     const voting = createVotingApplication(app, auth, database.prisma, {
       enabled: environment.CORE_VOTING_ENABLED,
       profileJson: environment.CORE_VOTING_PROFILE_JSON, rpcUrl: environment.CORE_VOTING_RPC_URL,
       vmsUrl: environment.VMS_URL, serviceKeyBase64: environment.VMS_SERVICE_PRIVATE_KEY_BASE64,
       userKeyBase64: environment.VMS_USER_PRIVATE_KEY_BASE64, lifecycleTimeouts,
     });
-    // The account-mail service (#183). Erasure sends only a post-commit notice;
-    // confirmation/reset/invite/export integrations remain separate work.
     const mail = createMailServiceFromEnvironment(environment, app.log);
     const accountErasureNotices = createAccountErasureNotices({ mail, logger: app.log });
+    let readUnitBallots: ReturnType<typeof createExportUnitBallotsClient> | undefined;
+    if (environment.VMS_URL && environment.VMS_SERVICE_PRIVATE_KEY_BASE64) {
+      try {
+        readUnitBallots = createExportUnitBallotsClient({
+          baseUrl: environment.VMS_URL,
+          privateKeyBase64: environment.VMS_SERVICE_PRIVATE_KEY_BASE64,
+          requestTimeoutMs: 10_000,
+        });
+      } catch {
+        app.log.error("Account export VMS configuration is invalid");
+      }
+    }
+    app.register(accountExportRoutes, {
+      auth, prisma: database.prisma, readUnitBallots, mail, lifecycleTimeouts,
+    });
     app.log.info(
       { smtpHost: environment.SMTP_HOST, smtpPort: environment.SMTP_PORT },
       "Mail service configured",

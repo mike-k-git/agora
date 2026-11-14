@@ -78,7 +78,7 @@ When all containers are up, verify the stack:
 make test-smoke
 ```
 
-All 13 checks should pass. If anything fails, see Troubleshooting below.
+All 16 checks should pass. If anything fails, see Troubleshooting below.
 
 ---
 
@@ -472,6 +472,19 @@ docker logs agora-nginx-1 | grep ruleId
 ```
 
 `make logs-nginx` follows the log and does not exit, so do not pipe it into `grep`.
+
+The "WAF blocks" search of Kibana (https://localhost:5601) lists the
+requests that the WAF rejected, with the status, the path and the rule ids in
+`log.message`. In Discover, choose Open, then "WAF blocks". To see one, send
+a request that level 2 rejects:
+
+```bash
+curl --cacert infra/certs/cert.pem 'https://localhost:8443/?q=0x41414141'
+```
+
+The view then shows `WAF 403 GET / 942450,949110`. A block on `/welcome` or
+`/join` shows no rule ids, because rule 1007 drops them (below).
+
 Add a narrow exclusion for a legitimate request to
 `infra/nginx/modsec/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`.
 The Server Action rule in that file is the example.
@@ -499,18 +512,51 @@ Rules 1000 to 1003 and 1005 to 1007 normalize the path as nginx does, so they
 match the path that Core receives. Rules 1001 to 1003 also accept a space or a
 tab before the `;` of `application/json`, as Core does.
 
+The WAF blocks at paranoia level 2 of CRS (`infra/nginx/modsec/main.conf`).
+Level 2 adds rules that match more attacks. Some of them also match ordinary
+text. Rules 1010 to 1012 and 1020 to 1022 in the exclusion file fit level 2
+to the app:
+
+- Rule 1010 removes 950100 on every route. With it, each 5xx page of nginx
+  arrived without a body.
+- Rule 1011 removes four response rules for PHP, IIS and Ruby on every route.
+  The stack runs only Node. Rule 953101 also matches English, such as "The
+  function".
+- Rule 1012 rejects a method outside the list of CRS with 403. Rule 911100
+  of CRS compares only a substring and lets `OST` pass.
+- Rules 1020 to 1022 remove the SQL rules 942200 and 942260 from fields of
+  free text: the title and the description of a motion draft (1020), the
+  reason of a rejected organization request (1021) and the reason of a
+  cancelled motion (1022). Every other CRS rule still inspects these fields.
+
+A new field of free text that gets 403 needs a rule like 1020, with the rule
+ids of its audit record.
+
+Both nginx confs send `Referrer-Policy: strict-origin`. The browser then
+sends only the origin in `Referer`, not the invite token in the query of
+`/welcome` or `/join`.
+
 A new credential field in Core, in a Server Action or in a form post needs an
 exclusion there before it merges. `infra/nginx/waf-smoke.sh` proves the
-exclusions. `make test-smoke` runs it as checks 11 and 12. `make test-smoke-prod`
-runs its leak check as check 8.
+exclusions. `make test-smoke` runs it as checks 13 and 14. `make test-smoke-prod`
+runs its leak check as check 10.
 
 The `methods` mode of the script sends PATCH, PUT and DELETE through the WAF
 and checks that the WAF rejects PROPFIND. `make test-smoke` runs it as
-check 13, and `make test-smoke-prod` runs it as check 9.
+check 15, and `make test-smoke-prod` runs it as check 11.
+
+The `paranoia` mode sends `?q=0x41414141` and checks that level 2 rejects it
+with 942450: check 11, and check 8 in prod. Check 12, and check 9 in prod,
+compare `Referrer-Policy` with `strict-origin`. The `flows` mode sends each
+request of the browser flows without a session: the public pages and their
+chunks, the app pages, the BFF, the 13 Server Actions, the superuser PATCH
+and one RSC request. The WAF must not reject them. The mode also sends the
+path forms of rules 1020 to 1022, such as `//` or a final slash.
+`make test-smoke` runs it as check 16.
 
 **A `429 Too Many Requests` on login or register**
 
-nginx limits Server Action calls (POSTs with a `Next-Action` header, such as login and register) per client IP, twice. First, all actions of one IP share one budget (the `actions` zone): 31 calls at once pass, then one more every second. Second, each action has its own budget per IP (the `auth` zone): 10 calls at once pass, then one more every 6 seconds. The shared budget is checked first, so a flood of made-up action ids is refused before it can push the login count out of the `auth` zone. A refused call shows "The request didn't go through…". The limit follows the action, not the path, because Next runs an action on whatever path it is posted to. Pages, assets and POSTs without that header are never limited, and the dev-only `/api/core/` routes are not limited either. Locally every client shares one IP (Docker's gateway), so a test that logs in more than 10 times in a row, or makes more than 31 action calls in a burst across all browsers, hits the limit: reuse one session or wait a minute. Refusals appear as `429` lines in `make logs-nginx`. The rules are the `actions` and `auth` zones in `infra/nginx/nginx.conf` and `nginx.prod.conf`. `infra/nginx/rate-limit-smoke.sh` proves it: `make test-rate-limit` runs it on dev (also the last step of `make test`), and `make test-smoke-prod` runs it as its last check (10). It uses up the limit for a minute, so it is not part of `make test-smoke`, which CI runs more than once.
+nginx limits Server Action calls (POSTs with a `Next-Action` header, such as login and register) per client IP, twice. First, all actions of one IP share one budget (the `actions` zone): 31 calls at once pass, then one more every second. Second, each action has its own budget per IP (the `auth` zone): 10 calls at once pass, then one more every 6 seconds. The shared budget is checked first, so a flood of made-up action ids is refused before it can push the login count out of the `auth` zone. A refused call shows "The request didn't go through…". The limit follows the action, not the path, because Next runs an action on whatever path it is posted to. Pages, assets and POSTs without that header are never limited, and the dev-only `/api/core/` routes are not limited either. Locally every client shares one IP (Docker's gateway), so a test that logs in more than 10 times in a row, or makes more than 31 action calls in a burst across all browsers, hits the limit: reuse one session or wait a minute. Refusals appear as `429` lines in `make logs-nginx`. The rules are the `actions` and `auth` zones in `infra/nginx/nginx.conf` and `nginx.prod.conf`. `infra/nginx/rate-limit-smoke.sh` proves it: `make test-rate-limit` runs it on dev (also the last step of `make test`), and `make test-smoke-prod` runs it as its last check (14). It uses up the limit for a minute, so it is not part of `make test-smoke`, which CI runs more than once.
 
 **Core migration reports that the database is not empty (`P3005`)**
 
