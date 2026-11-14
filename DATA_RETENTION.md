@@ -64,8 +64,8 @@ current development stack is suitable for real personal data.
 - The bundled Mailpit inbox is for synthetic messages only, including account
   export and erasure confirmations. SMTP is internal to the stack and the
   inbox UI is published on loopback.
-- Compose configures Mailpit to retain at most 200 messages by count, pruning
-  older messages as new ones arrive. No age limit or persistent mailbox volume
+- Mailpit prunes the oldest messages above 200 once a minute, so the inbox can
+  temporarily exceed 200 messages. No age limit or persistent mailbox volume
   is configured. Treat the inbox as disposable and clear it at the end of a
   test run, or remove the disposable Mailpit container.
 - Account erasure removes data from Core according to the policy above. It
