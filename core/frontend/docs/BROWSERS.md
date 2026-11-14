@@ -1,9 +1,25 @@
 # Browser support
 
-Chrome is required by the subject. Firefox and Safari are the two additional
-browsers we support, for the minor module "Support for additional browsers".
-Brave is checked as well. It is built on Chromium, so it shares Chrome's engine
-and is not counted as one of the two.
+Chrome is required by the subject. The minor module "Support for additional
+browsers" asks for full compatibility with at least two more.
+
+| Browser | Engine | State |
+|---|---|---|
+| Chrome | Blink | Required. The reference for every check |
+| Firefox | Gecko | Supported and checked |
+| Brave | Blink, as Chrome | Supported and checked |
+| Safari | WebKit | The engine is checked through Playwright's WebKit build. Safari itself on macOS is not checked yet |
+| Edge | Blink, as Chrome | Not checked: nobody on the team runs Windows |
+
+Firefox and Brave are the two browsers we name for the module. The subject
+counts browsers and lists "Firefox, Safari, Edge, etc.", and Edge shares
+Chrome's engine as Brave does. Counted by engine instead, Brave adds nothing to
+Chrome, and the second browser would have to be Safari. That is why the WebKit
+run below stays in this document, and why a run in Safari on a Mac is the next
+check to add.
+
+Anyone can add a browser with [MANUAL-BROWSER-TEST.md](MANUAL-BROWSER-TEST.md):
+the same steps, the same accounts and the same way to record the result.
 
 ## Versions
 
@@ -11,8 +27,8 @@ and is not counted as one of the two.
 |---|---|---|
 | Chrome | Chromium 158 | Playwright, headless |
 | Firefox | Firefox 159 | Playwright, headless |
+| Brave | Brave 157 (Chromium 157) | Playwright driving the installed browser, headless |
 | Safari | WebKit 27.2 | Playwright, headless, the engine of Safari 26 |
-| Brave | Brave 157 | Playwright driving the installed browser, headless |
 
 The stack sets the floor. Tailwind CSS v4 needs Chrome 111, Firefox 128 and
 Safari 16.4 or newer. Older versions are not supported.
@@ -36,7 +52,7 @@ Against Chromium, on the dev stack through nginx and in demo mode, on 2026-11-06
 
 Nothing needed a fix.
 
-## What was checked in Safari
+## What was checked in WebKit, the engine of Safari
 
 Against Chromium, in demo mode, on 2026-11-07, with the same checklist: the
 public pages, both registration forms in English and German, sign-in by
@@ -65,9 +81,21 @@ Against Chromium, in demo mode, on 2026-11-13:
 
 Both browsers give the same answer at every step. Nothing needed a fix.
 
-Not checked: Brave with its Shields against the dev stack through nginx. The
-headless run uses a fresh profile on plain HTTP, where Shields has nothing to
-block.
+On the dev stack through nginx and the WAF, on 2026-11-14, with a fresh profile
+and the default Shields:
+
+- Sign-in sets the session cookie. The session holds after a reload and in a
+  second tab.
+- The account data download from settings saves the file.
+- `/verify` answers text that is not a receipt.
+- The notifications page lists the notices.
+- The language choice holds after a reload.
+- The console stays clean, and Shields blocks no request of the app.
+
+Both browsers give the same answer at every step.
+
+Not checked: Brave with a profile in daily use, where Shields may be set
+stricter than the default.
 
 ## Known differences
 
@@ -83,23 +111,3 @@ These follow the browser and are not bugs:
 - When `/verify` cannot reach the blockchain node, Safari also logs the failed
   request in the console as an access control error. The page gives the same
   answer: "Unable to verify".
-
-## Checklist for a browser
-
-Run it on the dev stack, or in demo mode for the parts that need no Core.
-
-1. `/`, `/privacy`, `/terms`, `/verify`: content, footer, the language switcher.
-2. `/register`: submit empty, then with mismatched passwords. The errors appear
-   under their fields. Switch the language: the errors follow.
-3. `/login`: a wrong password gives Core's refusal. Then sign in.
-4. Resident panel: dashboard, motions, a motion, proposals, bylaws, notifications,
-   search, settings.
-5. Administrator panel: units, add a unit, open it, invite an owner, close the
-   dialog with Escape. Organization settings.
-6. Motions: create a draft with both dates, edit it, open the publication dialog.
-7. Settings: change the name and save. Open the account deletion dialog and
-   cancel it.
-8. `/verify`: paste a receipt, then upload the same file.
-9. At 360 px wide: no sideways scroll, the menu opens and closes.
-10. Keyboard only: tab through sign-in and one dialog. Focus is always visible.
-11. The console has no errors.
