@@ -218,53 +218,29 @@ leaks() {
   [ "$code" = 403 ] || fail "probe P2${run_id}" "$code" "body"
   markers="${markers} P2${run_id}"
 
-  code=$(get "/join?invite=${qtoken}&probe=W1${run_id}&q=..%2F..%2Fetc%2Fpasswd")
-  [ "$code" = 403 ] || fail "get W1${run_id}" "$code" "body"
-  markers="${markers} W1${run_id}"
-
-  code=$(get "/welcome?invite=${qtoken}&probe=W2${run_id}&q=_CONF%5Bpath%5D%3Dhttp%3A%2F%2Fevil.test")
-  [ "$code" = 403 ] || fail "get W2${run_id}" "$code" "body"
-  markers="${markers} W2${run_id}"
-
-  code=$(get "/join/?invite=${qtoken}&probe=W3${run_id}&q=..%2F..%2Fetc%2Fpasswd")
-  [ "$code" = 403 ] || fail "get W3${run_id}" "$code" "body"
-  markers="${markers} W3${run_id}"
-
-  code=$(get "/welcome/?invite=${qtoken}&probe=W4${run_id}&q=_CONF%5Bpath%5D%3Dhttp%3A%2F%2Fevil.test")
-  [ "$code" = 403 ] || fail "get W4${run_id}" "$code" "body"
-  markers="${markers} W4${run_id}"
-
-  code=$(get "/join/x?invite=${qtoken}&probe=G6${run_id}&q=${sqli}")
-  [ "$code" = 403 ] || fail "get G6${run_id}" "$code" "body"
-  markers="${markers} G6${run_id}"
-
-  code=$(get "/welcome?invite=${qtoken}&probe=V1${run_id}&q=${sqli}")
+  code=$(get "/welcome?probe=V1${run_id}&q=${sqli}")
   [ "$code" = 403 ] || fail "get V1${run_id}" "$code" "body"
   markers="${markers} V1${run_id}"
 
-  code=$(get "/join?invite=${qtoken}&probe=V2${run_id}&q=${sqli}")
+  code=$(get "/join?probe=V2${run_id}&q=${sqli}")
   [ "$code" = 403 ] || fail "get V2${run_id}" "$code" "body"
   markers="${markers} V2${run_id}"
+
+  code=$(get "/welcome?invite=${qtoken}&probe=S1${run_id}")
+  [ "$code" = 403 ] || fail "get S1${run_id}" "$code" "body"
+  markers="${markers} S1${run_id}"
 
   local since=$((run_id - 60))
   wait_for_records "$markers" "$since"
 
-  if message_holds "V1${run_id}" "$qtoken" "$since"; then fail "message_holds V1${run_id}" "leak"; fi
-  if message_holds "V2${run_id}" "$qtoken" "$since"; then fail "message_holds V2${run_id}" "leak"; fi
-  if message_holds "W1${run_id}" "$qtoken" "$since"; then fail "message_holds W1${run_id}" "leak"; fi
-  if message_holds "W2${run_id}" "$qtoken" "$since"; then fail "message_holds W2${run_id}" "leak"; fi
-  if message_holds "W3${run_id}" "$qtoken" "$since"; then fail "message_holds W3${run_id}" "leak"; fi
-  if message_holds "W4${run_id}" "$qtoken" "$since"; then fail "message_holds W4${run_id}" "leak"; fi
-  if message_holds "G6${run_id}" "$qtoken" "$since"; then fail "message_holds G6${run_id}" "leak"; fi
-  if ! message_holds "G6${run_id}" 942100 "$since"; then fail "message_holds G6${run_id}" "no 942100"; fi
+  if ! message_holds "V1${run_id}" 942100 "$since"; then fail "message_holds V1${run_id}" "no 942100"; fi
+  if ! message_holds "V2${run_id}" 942100 "$since"; then fail "message_holds V2${run_id}" "no 942100"; fi
+  if ! message_holds "S1${run_id}" "ARGS:invite" "$since"; then fail "message_holds S1${run_id}" "no ARGS:invite"; fi
 
   if lines=$(docker logs --since "$since" "$container" 2>&1 | grep -iF "$sentinel"); then
     echo "$lines"
     fail "sentinel in logs" "leak"
   fi
-
-  code=$(get "/welcome?invite=${qtoken}&probe=S1${run_id}")
-  [ "$code" != 403 ] && [ "$code" != 400 ] || fail "get S1${run_id}" "$code" "body"
 
   code=$(probe "/join?probe=S2${run_id}" "text/plain;charset=UTF-8" "$(jq -nc --arg t "$token" '[{token: $t}]')" "abc123")
   [ "$code" != 403 ] && [ "$code" != 400 ] || fail "probe S2${run_id}" "$code" "body"
@@ -279,12 +255,6 @@ leaks() {
 
   code=$(probe "//api/waf-probe?probe=G3${run_id}" "application/x-www-form-urlencoded" "$form_body")
   [ "$code" = 403 ] || fail "probe G3${run_id}" "$code" "body"
-
-  code=$(get "/api/waf-probe?invite=${qtoken}&probe=G4${run_id}")
-  [ "$code" = 403 ] || fail "get G4${run_id}" "$code" "body"
-
-  code=$(get "//api/waf-probe?invite=${qtoken}&probe=G5${run_id}")
-  [ "$code" = 403 ] || fail "get G5${run_id}" "$code" "body"
 
   code=$(probe "/?probe=C${run_id}" "text/plain;charset=UTF-8" "$array_body" "abc123")
   [ "$code" = 400 ] && [ "$(<"${tmp_body}")" = "Invalid Server Action request." ] || fail "probe C" "$code" "body"
@@ -446,7 +416,7 @@ flows() {
     html+=$(<"$tmp_body")
   done
 
-  for page in "/welcome?invite=$qtoken" "/join?invite=$qtoken"; do
+  for page in "/welcome" "/join"; do
     next_marker FLW
     code=$(send "$marker" GET "$page")
     [ "$code" != 403 ] || fail "$marker GET $page" "$code"

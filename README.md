@@ -482,8 +482,7 @@ a request that level 2 rejects:
 curl --cacert infra/certs/cert.pem 'https://localhost:8443/?q=0x41414141'
 ```
 
-The view then shows `WAF 403 GET / 942450,949110`. A block on `/welcome` or
-`/join` shows no rule ids, because rule 1007 drops them (below).
+The view then shows `WAF 403 GET / 942450,949110`.
 
 Add a narrow exclusion for a legitimate request to
 `infra/nginx/modsec/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`.
@@ -496,21 +495,13 @@ credential fields and the raw body from the CRS rules on their routes. Rule
 1004 removes the `session` cookie and the whole `Cookie` header on every
 route.
 
-Rules 1005 and 1006 apply on every path outside `/api/`. Rule 1005 removes the
-`invite` argument in the query of a claim link. Rule 1006 removes `password`,
+Rule 1006 applies on every path outside `/api/`. It removes `password`,
 `passwordConfirmation`, `inviteCode`, `token` and the raw body of a
 form-urlencoded post that holds one of them.
 
-Rule 1007 applies only on `/welcome` and `/join`, the two pages that read
-`invite`. It also matches either path with a final slash. When another
-argument matches a CRS rule that reads the whole query, URI or request line,
-the message of that rule holds the token. Rule 1007 therefore drops the
-messages from the audit records of these pages. It does not change what CRS
-inspects or blocks. A new claim page needs the list.
-
-Rules 1000 to 1003 and 1005 to 1007 normalize the path as nginx does, so they
-match the path that Core receives. Rules 1001 to 1003 also accept a space or a
-tab before the `;` of `application/json`, as Core does.
+Rules 1000 to 1003 and 1006 normalize the path as nginx does, so they match the
+path that Core receives. Rules 1001 to 1003 also accept a space or a tab before
+the `;` of `application/json`, as Core does.
 
 The WAF blocks at paranoia level 2 of CRS (`infra/nginx/modsec/main.conf`).
 Level 2 adds rules that match more attacks. Some of them also match ordinary
@@ -533,8 +524,7 @@ A new field of free text that gets 403 needs a rule like 1020, with the rule
 ids of its audit record.
 
 Both nginx confs send `Referrer-Policy: strict-origin`. The browser then
-sends only the origin in `Referer`, not the invite token in the query of
-`/welcome` or `/join`.
+sends only the origin in `Referer`, not the path or the query of the page.
 
 A new credential field in Core, in a Server Action or in a form post needs an
 exclusion there before it merges. `infra/nginx/waf-smoke.sh` proves the
