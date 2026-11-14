@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { login } from "@/lib/auth/client-actions";
-import { safeLoginRedirect } from "@/lib/auth/redirect";
+import { safeLoginRedirect, withFragment } from "@/lib/auth/redirect";
 import { loginSchema, type LoginInput } from "@/lib/auth/schemas";
 import type { Dictionary } from "@/lib/i18n";
 import { useT } from "@/lib/i18n/provider";
@@ -56,7 +56,7 @@ export function LoginForm({ demoAccounts = false }: { demoAccounts?: boolean }) 
       return;
     }
 
-    const next = searchParams.get("next");
+    const next = withFragment(searchParams.get("next"), window.location.hash);
     router.replace(safeLoginRedirect(next, window.location.origin));
     router.refresh();
   }

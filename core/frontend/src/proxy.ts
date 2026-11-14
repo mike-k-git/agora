@@ -114,16 +114,6 @@ export async function proxy(request: NextRequest) {
   // for them. Anyone with a building has an app to be in, and anyone without a
   // session has nothing to be welcomed to.
   if (pathname === routes.welcome) {
-    if (request.nextUrl.searchParams.has("invite")) {
-      const joinPath = `${routes.join}${request.nextUrl.search}`;
-      if (!session) {
-        const loginUrl = new URL(routes.login, request.url);
-        loginUrl.searchParams.set("next", joinPath);
-        return NextResponse.redirect(loginUrl);
-      }
-      return NextResponse.redirect(new URL(joinPath, request.url));
-    }
-
     if (!session) return NextResponse.redirect(new URL(routes.login, request.url));
     return hasBuilding(session)
       ? NextResponse.redirect(new URL(routes.dashboard, request.url))
