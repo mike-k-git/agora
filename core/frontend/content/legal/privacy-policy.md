@@ -53,7 +53,7 @@ You can delete your account at any time from your settings, after confirming you
 
 What stays: an internal account number, the dates of your memberships, and your unit's votes, because they belong to the unit and to the building's record. These no longer name you, but together with your building and unit they may still identify you, so they remain personal data. A record that your account was deleted is also kept, so that a delayed or restored copy of the data can't bring your identity back. Deleting your account doesn't remove what was already written to technical logs.
 
-You can also download a copy of your data from your settings (not active yet).
+You can also download a copy of your data from your settings.
 
 ## Your rights
 

@@ -14,7 +14,7 @@ on `feat/191-ballot-cast-withdraw`.
 
 | Module | Endpoints |
 |---|---|
-| `auth` | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/account-erasure`, `GET`/`PATCH /auth/me` |
+| `auth` | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/account-erasure`, `/auth/account-export`, `GET`/`PATCH /auth/me` |
 | `organizations` | `GET /organizations`, `GET`/`PATCH /organizations/{id}`, `POST /organizations/{id}/units`, `PATCH`/`DELETE /units/{id}` |
 | `memberships` | `POST /organizations/{id}/memberships`, `PATCH /memberships/{id}` |
 | `notifications` | `GET /notifications?cursor=`, `POST /notifications/read` (#362) |
@@ -69,7 +69,7 @@ Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 de
 | `getMotionShowroom`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 demo only; results wait for B07 |
 | `getNotifications` | `GET /api/notifications?cursor=` | `GET /notifications?cursor=` | ✅ Core's page `{items, nextCursor}` becomes the app's notices; one outside the buildings in scope is left out. Through nginx and the WAF on 2026-11-14: 55 notices in two pages, "Load more" reads the second |
 | `markNotificationsRead` | `POST /api/notifications` | `POST /notifications/read` | ✅ `{notificationIds}`, 1 to 50, all or none. Opened notices queue in the browser and go out together: after 10 s, at 50, when the page is hidden (`keepalive`), and on the next load. Through nginx and the WAF on 2026-11-14: one opened notice stays read after a reload, and "mark all" sends 53 ids as batches of 50 and 3 |
-| `exportAccount` | `POST /api/account/export` | `POST /auth/account-export` | 🟡 Core's file as a `private, no-store` attachment; 501 until #358 merges |
+| `exportAccount` | `POST /api/account/export` | `POST /auth/account-export` | ✅ Core's file as a `private, no-store` attachment. Through nginx and the WAF on 2026-11-14: an owner's file with the unit's ballot, an account without a building, and both confirmation mails in Mailpit |
 | proposals, bylaws, search, dashboard, chat | `/api/…` | — | 🎭 no upstream |
 
 🟡 needs no frontend change once the route exists. Until then the BFF answers
@@ -124,18 +124,16 @@ bundle; the dev gallery is a 404 in production; login is rate-limited in nginx.
 | 2 | Register the ballot routes, once the #132 gates are met |
 | 3 | Scoped result and receipt routes, after B07 (#276) |
 | 4 | Check the invited address on claim (#219) |
-| 5 | Merge the data export route `POST /auth/account-export` (#358, #124) |
-| 6 | A saved language on the account: `locale` on `GET` and `PATCH /auth/me` |
+| 5 | A saved language on the account: `locale` on `GET` and `PATCH /auth/me` |
 
 ### Frontend
 
 | | |
 |---|---|
 | 1 | A live run of ballots, once Core registers the routes |
-| 2 | A live run of the export screen once #358 merges: the file, and the confirmation mail in Mailpit. Built against `core/backend/docs/account-export.md`: `POST /api/account/export` passes Core's file through as `private, no-store` |
-| 3 | Security headers, before live voting |
-| 4 | Clean console and validation table (#198) |
-| 5 | Browser flow tests on the runner from #270 (#197) |
+| 2 | Security headers, before live voting |
+| 3 | Clean console and validation table (#198) |
+| 4 | Browser flow tests on the runner from #270 (#197) |
 
 ### Both
 
