@@ -33,6 +33,25 @@ the same steps, the same accounts and the same way to record the result.
 The stack sets the floor. Tailwind CSS v4 needs Chrome 111, Firefox 128 and
 Safari 16.4 or newer. Older versions are not supported.
 
+## Result
+
+The two marks are those of [MANUAL-BROWSER-TEST.md](MANUAL-BROWSER-TEST.md):
+"Works" is what the page does, "Looks" is how it is laid out. Each is checked
+against the step's expected result and against Chrome.
+
+| Browser | Works | Looks | Basis |
+|---|---|---|---|
+| Firefox 159 | [x] | [x] | Automated, dev stack and demo mode |
+| Brave 157 | [x] | [x] | Automated, dev stack and demo mode |
+| WebKit 27.2 | [x] | [x] | Automated, demo mode only |
+| Safari | not run | not run | |
+| Edge | not run | not run | |
+
+In the automated runs "Looks" comes from a layout audit of every page and
+dialog at 1280, 768 and 360 px: sideways overflow, overlapping elements and cut
+text, compared with Chromium. No person compared the screens side by side. A
+manual pass adds that.
+
 ## What was checked in Firefox
 
 Against Chromium, on the dev stack through nginx and in demo mode, on 2026-11-06:
