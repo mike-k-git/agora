@@ -1,7 +1,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
-import { safeLoginRedirect } from "@/lib/auth/redirect";
+import { safeLoginRedirect, withFragment } from "@/lib/auth/redirect";
 
 const ORIGIN = "https://agora.example";
 
@@ -63,5 +63,26 @@ describe("safeLoginRedirect", () => {
       safeLoginRedirect(loginUrl.searchParams.get("next"), ORIGIN),
       "/join?invite=one-time-token",
     );
+  });
+});
+
+describe("the fragment of an invitation link through sign-in (#364)", () => {
+  test("is put back on next, which the server could not see it in", () => {
+    assert.equal(withFragment("/join", "#invite=one-time-token"), "/join#invite=one-time-token");
+    assert.equal(
+      safeLoginRedirect(withFragment("/join", "#invite=a%2Fb"), ORIGIN),
+      "/join#invite=a%2Fb",
+    );
+  });
+
+  test("leaves next alone without a fragment, or when next has one", () => {
+    assert.equal(withFragment("/join", ""), "/join");
+    assert.equal(withFragment("/join", "#"), "/join");
+    assert.equal(withFragment("/join#invite=a", "#invite=b"), "/join#invite=a");
+    assert.equal(withFragment(null, "#invite=a"), null);
+  });
+
+  test("cannot lead off the origin", () => {
+    assert.equal(safeLoginRedirect(withFragment("//evil.example", "#invite=a"), ORIGIN), "/dashboard");
   });
 });

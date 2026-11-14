@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
@@ -10,7 +9,6 @@ import { SiteFooter } from "@/components/layout/site-footer";
 import { DeleteAccountDialog } from "@/components/settings/delete-account-dialog";
 import { ExportDataButton } from "@/components/settings/export-data-button";
 import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { hasBuilding } from "@/lib/api/types";
 import { getSession } from "@/lib/auth/session";
@@ -73,11 +71,7 @@ export default async function WelcomePage() {
           </p>
         </div>
 
-        {/* Reads `?invite=` from the link, so it needs the client boundary and
-            a fallback while it resolves. */}
-        <Suspense fallback={<Skeleton className="h-24 w-full rounded-lg" />}>
-          <ClaimInviteForm />
-        </Suspense>
+        <ClaimInviteForm />
       </Card>
 
       <OrganizationRequests />

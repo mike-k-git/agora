@@ -1,10 +1,8 @@
-import { Suspense } from "react";
 import type { Metadata } from "next";
 
 import { ClaimInviteForm } from "@/components/auth/claim-invite-form";
 import { SignOutButton } from "@/components/auth/sign-out-button";
 import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 
 import { SiteFooter } from "@/components/layout/site-footer";
 import { getT } from "@/lib/i18n/server";
@@ -28,9 +26,7 @@ export default async function JoinPage() {
           <p className="text-sm text-muted-foreground text-pretty">
             {t.auth.welcomeInvitedBody}
           </p>
-          <Suspense fallback={<Skeleton className="h-24 w-full rounded-lg" />}>
-            <ClaimInviteForm />
-          </Suspense>
+          <ClaimInviteForm />
         </Card>
         <SignOutButton />
       </div>
