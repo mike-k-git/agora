@@ -1,4 +1,5 @@
 {{ with secret "secret/data/vms-db/db" -}}
 POSTGRES_PASSWORD={{ .Data.data.owner_password }}
+POSTGRES_OWNER_DB_PASSWORD={{ .Data.data.owner_password }}
 POSTGRES_APP_DB_PASSWORD={{ .Data.data.app_password }}
 {{ end -}}

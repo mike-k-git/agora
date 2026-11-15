@@ -216,3 +216,25 @@ async def test_login_role_as_part_of_runtime_role_holds_the_same_grants(
                 )
             )
         ).scalar_one()
+
+
+async def test_owner_role_has_only_create_db_and_create_role(
+    db_engine: AsyncEngine,
+) -> None:
+    async with db_engine.connect() as owner:
+        assert (
+            await owner.execute(
+                text(
+                    "SELECT rolsuper, rolreplication, rolbypassrls, rolcreatedb, "
+                    + "rolcreaterole FROM pg_roles WHERE rolname = current_user"
+                )
+            )
+        ).one() == (False, False, False, True, True), (
+            "The owner role does not have the expected attributes. Reset the VMS dev "
+            + "database: 'docker rm -f agora-vms-db-1 && docker volume rm "
+            + "agora_vms-db-data && make dev-detach'"
+        )
+
+
+async def test_owner_role_cannot_run_a_program(db_engine: AsyncEngine) -> None:
+    await forbidden(db_engine, "COPY (SELECT 1) TO PROGRAM 'true'")

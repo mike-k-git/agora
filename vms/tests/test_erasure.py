@@ -44,7 +44,7 @@ _ERASURE_TEMPLATE = load_token("erasure")
 _ACTIVITY = table(
     "pg_stat_activity",
     column("datname"),
-    column("wait_event_type"),
+    column("pid"),
 )
 
 
@@ -55,7 +55,7 @@ async def lock_waits(sessionmaker_factory: async_sessionmaker[AsyncSession]) -> 
             .select_from(_ACTIVITY)
             .where(
                 _ACTIVITY.c.datname == func.current_database(),
-                _ACTIVITY.c.wait_event_type == "Lock",
+                func.cardinality(func.pg_blocking_pids(_ACTIVITY.c.pid)) > 0,
             )
         )
         return locks or 0

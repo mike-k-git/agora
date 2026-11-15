@@ -474,7 +474,7 @@ psql-core:
 
 psql-vms:
 	@echo "\033[33m\n-- OPENING PSQL ON VMS DB --\033[0m"
-	@$(DC_DEV) exec vms-db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+	@$(DC_DEV) exec vms-db sh -c 'psql -U "$$POSTGRES_OWNER_DB_USER" -d "$$POSTGRES_DB"'
 ############## SHELL TARGETS ##############
 
 ############## STATUS TARGETS ##############
