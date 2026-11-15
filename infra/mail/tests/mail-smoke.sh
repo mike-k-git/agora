@@ -5,11 +5,14 @@
 # line on the way holds the address.
 #
 # The mails are samples (core/backend/src/commands/send-sample-mails.ts): their
-# tokens match no account, so the links are checked for shape, not followed.
+# tokens match no account, so the links are checked for shape. The script also
+# opens each invite link through nginx and fails when the nginx log holds its
+# token.
 #
 # Usage: mail-smoke.sh <compose command> <origin of the links>
 #   e.g. mail-smoke.sh "docker compose -f ... --env-file ..." https://localhost:8443
-# Needs curl and python3, and Mailpit's page on http://127.0.0.1:8025.
+# Needs curl and python3, Mailpit's page on http://127.0.0.1:8025, and nginx
+# and the frontend on <origin of the links>.
 set -eu
 
 [ $# -eq 2 ] || { echo "usage: $0 <compose command> <origin of the links>" >&2; exit 2; }
@@ -18,7 +21,7 @@ origin=$2
 mailpit=http://127.0.0.1:8025
 
 fail() { printf 'FAIL %s\n' "$1" >&2; exit 1; }
-# Every call to Mailpit has a deadline: a server that accepts and never
+# Every call to Mailpit or nginx has a deadline: a server that accepts and never
 # answers fails the test instead of hanging it.
 get() { curl -fsS --connect-timeout 5 --max-time 20 "$@"; }
 pass() { printf '  ok  %s\n' "$1"; checks=$((checks + 1)); }
@@ -73,8 +76,8 @@ for purpose in $purposes; do
   case $purpose in
     verify-email) link="$origin/verify-email#token=$token" ;;
     reset-password) link="$origin/reset-password#token=$token" ;;
-    invite-existing-account) link="$origin/join?invite=$token" ;;
-    invite-new-address) link="$origin/register?invite=$token" ;;
+    invite-existing-account) link="$origin/join#invite=$token" ;;
+    invite-new-address) link="$origin/register#invite=$token" ;;
     export-done) link="$origin/\$" ;;
     account-erased) link="" ;;
   esac
@@ -84,8 +87,28 @@ for purpose in $purposes; do
     rc=0; grep -q 'https\{0,1\}://' "$tmp/$purpose.txt" || rc=$?
     [ "$rc" -eq 1 ] || fail "$purpose: the text part holds a link, expected none (grep status $rc)"
   fi
+  case $purpose in
+    invite-*)
+      line=$(grep -F "invite=" "$tmp/$purpose.txt") || fail "$purpose: no invite line"
+      invite_token=$(echo "$line" | sed -nE 's/.*[?#]invite=([A-Za-z0-9_-]{43})$/\1/p')
+      [ -n "$invite_token" ] || fail "$purpose: no invite token in the text part"
+      invite_link=${line##*: }
+      get -L --cacert infra/certs/cert.pem -o /dev/null "$invite_link" || fail "$purpose: nginx did not answer the link"
+      echo "$purpose $invite_token" >> "$tmp/invite-tokens" ;;
+  esac
   pass "$purpose: accepted, in Mailpit once, Message-ID = delivery id, link $( [ -n "$link" ] && echo ok || echo none)"
 done
+
+# shellcheck disable=SC2086
+$dc logs --no-color --since "$started" nginx > "$tmp/nginx-log" 2>&1 || fail "could not read the nginx log"
+for request in '"GET /join[ ?]' '"GET /register[ ?]' '"GET /login?next=%2Fjoin[ %]'; do
+  grep -q "$request" "$tmp/nginx-log" || fail "the nginx log does not hold $request"
+done
+
+while read -r purpose invite_token; do
+  if grep -F -- "$invite_token" "$tmp/nginx-log"; then fail "$purpose: the nginx log holds the token of the invite link"; fi
+done < "$tmp/invite-tokens"
+pass "the nginx log does not hold the token of an invite link"
 
 # No address in the logs. Control first: the same grep finds the address in
 # a Mailpit message, so a pattern that cannot match does not pass the check.
