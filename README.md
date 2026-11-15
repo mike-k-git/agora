@@ -522,8 +522,9 @@ to the app:
   rules that match ordinary text. Other level 1 rules still inspect these
   fields.
 
-A new field of free text that gets 403 needs a rule like 1020. A new level 1
-match on ordinary text needs its id in rules 1020 to 1022.
+A new field of free text that gets 403 needs a rule like 1020, with the text and
+the rule id of its audit record. A new level 1 match on ordinary text needs its
+id in rules 1020 to 1022.
 
 Both nginx confs send `Referrer-Policy: strict-origin`. The browser then
 sends only the origin in `Referer`, not the path or the query of the page.
