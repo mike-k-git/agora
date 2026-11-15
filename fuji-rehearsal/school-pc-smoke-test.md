@@ -25,9 +25,13 @@ export FUJI_REHEARSAL_PROFILE_JSON="$(jq -ce . fuji-rehearsal/core-profile.json)
 sh fuji-rehearsal/preflight.sh config
 ```
 
-After preflight, use the repository's production Make target so it runs Vault provisioning and starts VMS in the expected order. Pass the same Compose files to any later `prod-vms` recovery command.
+After the config preflight, initialize Vault once for a fresh rehearsal project.
+Run this in an interactive terminal and store the unseal key and operator password
+securely outside the checkout. Then start the stack with the same Compose files.
+Use that same override for any later `prod-vms` recovery command.
 
 ```sh
+make vault-init-prod COMPOSE_PROD='docker-compose.prod.yml -f fuji-rehearsal/compose.fuji-rehearsal.yml'
 make prod COMPOSE_PROD='docker-compose.prod.yml -f fuji-rehearsal/compose.fuji-rehearsal.yml'
 ```
 
