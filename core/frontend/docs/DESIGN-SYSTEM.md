@@ -9,8 +9,12 @@ A screen never sets a colour, a font or a radius of its own. It uses a token or
 a component from this document. That keeps every screen consistent in two themes
 and three languages, and a change made here changes every screen.
 
-Every component on this page can be seen in the running app at
-`/components` (development only: the route answers 404 in a production build).
+The gallery at `/components` shows a selection of them: buttons, badges,
+cards, the form fields, three of the four states and a dialog. It runs in
+development only, and the route answers 404 in a production build. The shared
+app components, such as `RecordCard` and `OrgBadge`, and the `NotBuiltState`
+are not in it: they are seen on the app's own pages, the notifications page and
+the dashboard among them.
 
 ## Colour
 
