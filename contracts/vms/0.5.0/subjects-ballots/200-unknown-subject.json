@@ -1,0 +1,17 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "200-unknown-subject",
+  "state": "opened",
+  "request": {
+    "method": "GET",
+    "path": "/internal/v1/subjects/4f649d2a-6a6c-400c-b9f9-bc8153c59634/ballots",
+    "auth": "service"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "unit_ballots": []
+    }
+  },
+  "core": "success"
+}

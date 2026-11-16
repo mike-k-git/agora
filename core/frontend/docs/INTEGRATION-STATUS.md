@@ -3,8 +3,8 @@
 What is wired today, endpoint by endpoint. A point-in-time reading: the rules are
 in `docs/BACKEND-CONTRACT.md`.
 
-Read from source on 2026-11-03 against `origin/main` (`eff5392`) plus the motion
-work on `feat/188-motion-drafts-publish`.
+Read from source on 2026-11-04 against `origin/main` (`cc417bb`) plus the ballot work
+on `feat/191-ballot-cast-withdraw`.
 
 ---
 
@@ -14,9 +14,10 @@ work on `feat/188-motion-drafts-publish`.
 
 | Module | Endpoints |
 |---|---|
-| `auth` | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/account-erasure`, `GET /auth/me` |
+| `auth` | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/account-erasure`, `/auth/account-export`, `GET`/`PATCH /auth/me` |
 | `organizations` | `GET /organizations`, `GET`/`PATCH /organizations/{id}`, `POST /organizations/{id}/units`, `PATCH`/`DELETE /units/{id}` |
 | `memberships` | `POST /organizations/{id}/memberships`, `PATCH /memberships/{id}` |
+| `notifications` | `GET /notifications?cursor=`, `POST /notifications/read` (#362) |
 | `invitations` | `POST`/`GET /organizations/{id}/invites`, `DELETE /invites/{id}`, `POST /invites/claim`, `GET /organizations/{id}/memberships` |
 | `organization-requests` | `POST /organizations/requests`, `GET /organization-requests`, `PATCH /organization-requests/{id}` |
 
@@ -26,12 +27,12 @@ Plus `/health` and `/ready`.
 
 | Routes | Where | State |
 |---|---|---|
-| `POST`/`GET /motions`, `GET`/`PATCH /motions/{id}`, `POST /motions/{id}/publish` | `motions/catalog-routes.ts`, `publication-routes.ts` | contract accepted; registration is tracked in #132 |
+| `POST`/`GET /motions`, `GET`/`PATCH /motions/{id}`, `POST /motions/{id}/publish` | `motions/catalog-routes.ts`, `publication-routes.ts` | registered by #315; publication does not open a vote |
 | `POST /motions/{id}/ballots`, `DELETE /motions/{id}/ballots/{unitId}` | `motions/ballot-routes.ts`, merged in #300 | frontend agreement given; registration needs the #132 gates |
 
 Results and the receipt download have no Core route yet. Their contract is B07 on
-#276. Proposals, bylaws, notifications, search, settings, the dashboard and chat
-have no endpoints at all.
+#276. Proposals, bylaws, search, settings, the dashboard and chat have no
+endpoints at all.
 
 ---
 
@@ -55,13 +56,21 @@ Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 de
 | `revokeInvite`, `endMembership` | `/api/units/{unitId}/…` | `DELETE /invites/{id}`, `PATCH /memberships/{id}` | ✅ |
 | `getEstate`, `updateBuilding` | `/api/estate` | `GET`/`PATCH /organizations/{id}` + reads | ✅ organization settings and the dashboard |
 | `deleteOrganization` | `DELETE /api/organizations/{orgId}` | `DELETE /organizations/{id}` | 🟡 proposed, not accepted |
-| `getMotionPage` | `GET /api/motions` | `GET /motions` | 🟡 one building, by cursor |
-| `getMotion` | `GET /api/motions/{id}` | `GET /motions/{id}` | 🟡 |
-| `createMotionDraft` | `POST /api/motions` | `POST /motions` | 🟡 strict body, no publish flag |
-| `saveMotionDraft` | `PATCH /api/motions/{id}` | `PATCH /motions/{id}` | 🟡 only what changed |
-| `publishMotion` | `POST /api/motions/{id}/publish` | `POST /motions/{id}/publish` with `{}` | 🟡 |
-| `getMotionShowroom`, `vote`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 voting moves to #300's routes on its own branch |
-| proposals, bylaws, notifications, search, settings, dashboard, chat | `/api/…` | — | 🎭 no upstream |
+| `getSettings` | `GET /api/settings` | `GET /auth/me` | ✅ the stored name parts. If they cannot be read, the page still renders with the form off |
+| `updateProfile` | `PATCH /api/settings` | `PATCH /auth/me` | ✅ only the parts that changed |
+| `getMotionPage` | `GET /api/motions` | `GET /motions` | ✅ one building, by cursor |
+| `getMotion` | `GET /api/motions/{id}` | `GET /motions/{id}` | ✅ |
+| `createMotionDraft` | `POST /api/motions` | `POST /motions` | ✅ strict body, no publish flag |
+| `saveMotionDraft` | `PATCH /api/motions/{id}` | `PATCH /motions/{id}` | ✅ only what changed |
+| `publishMotion` | `POST /api/motions/{id}/publish` | `POST /motions/{id}/publish` with `{}` | ✅ |
+| `openBallotPass` | `POST /api/motions/{id}/ballots/pass` | — | ✅ BFF only: a ten-minute pass for this ballot, checked by the two routes below (428 without it). Through nginx and the WAF on 2026-11-06 |
+| `castBallot` | `POST /api/motions/{id}/ballots` | `POST /motions/{id}/ballots` | 🟡 `salt` stops at the BFF; 501 until the route is registered |
+| `withdrawBallot` | `POST /api/motions/{id}/ballots/withdrawal` | `DELETE /motions/{id}/ballots/{unitId}` | 🟡 the unit stays out of nginx's log; 501 until the route is registered |
+| `getMotionShowroom`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 demo only; results wait for B07 |
+| `getNotifications` | `GET /api/notifications?cursor=` | `GET /notifications?cursor=` | ✅ Core's page `{items, nextCursor}` becomes the app's notices; one outside the buildings in scope is left out. Through nginx and the WAF on 2026-11-14: 55 notices in two pages, "Load more" reads the second |
+| `markNotificationsRead` | `POST /api/notifications` | `POST /notifications/read` | ✅ `{notificationIds}`, 1 to 50, all or none. Opened notices queue in the browser and go out together: after 10 s, at 50, when the page is hidden (`keepalive`), and on the next load. Through nginx and the WAF on 2026-11-14: one opened notice stays read after a reload, and "mark all" sends 53 ids as batches of 50 and 3 |
+| `exportAccount` | `POST /api/account/export` | `POST /auth/account-export` | ✅ Core's file as a `private, no-store` attachment. Through nginx and the WAF on 2026-11-14: an owner's file with the unit's ballot, an account without a building, and both confirmation mails in Mailpit |
+| proposals, bylaws, search, dashboard, chat | `/api/…` | — | 🎭 no upstream |
 
 🟡 needs no frontend change once the route exists. Until then the BFF answers
 `501` and the screen says "not available yet (HTTP 404)". Registering a
@@ -86,11 +95,14 @@ so the link is a bearer credential. The UI says so.
 
 | Limit | Consequence | Where it gets fixed |
 |---|---|---|
-| Motion screens have not run against real Core routes | Contract tests use a fake Core; the live run waits for registration | #132, then `tests/live` |
-| Results, receipts and ballots show "not available" on a live motion | Honest, but no vote can finish in the browser yet | ballot registration (#132), #276 |
-| No CSP, no `frame-ancestors`, no `Origin` check on mutating `/api/*` | `SameSite=Lax` is the only cross-site guard | security headers work, before live voting |
-| No timeout on BFF → Core calls | A hung Core means a long wait, and a timed-out write has to count as unknown | with the ballot "outcome unknown" work |
-| WAF refuses HTML tags, `onload=`, and `../` paths in free text | Motion text with those gets a 403. Apostrophes, `select`, `union`, `&`, `<` and long text pass (checked on the dev stack, 2026-11-03) | infra's decision; the screen explains the refusal |
+| The language choice is a cookie, not an account field | It stays on one device | `locale` on `/auth/me` in Core |
+| Core answers in English, and its emails are English | Known sentences are translated at the BFF. A new one stays English until it is added to `lib/i18n/server-messages.ts` | That table, and Core for the emails |
+| Motions stop at `PUBLISHED` | Drafts, edits and publication ran through nginx and the WAF on 2026-11-04, but nothing opens a motion yet, so no ballot appears on the live stack | OPEN and governance (#132) |
+| A ballot on a live motion says "not available yet", and results and receipts show nothing | Honest, but no vote can finish in the browser yet | ballot registration (#132), #276 |
+| Ballots have not run against a registered Core route | The contract was checked by running the real `ballot-routes.ts` in the Core container, against a synthetic ballot service | #132, then a live run |
+| No CSP or `frame-ancestors` | Another site can frame the app. Writes are safe: every mutating `/api/*` needs our `Origin` (`src/proxy.ts`), Server Actions get Next's own check | security headers work, before live voting |
+| No timeout on BFF → Core calls | A hung Core means a long wait. A ballot that loses its connection already counts as unknown | once #132 G2 has measured what a ballot may take |
+| WAF refuses `<script>`, `onload=` and `../` in free text | Motion text with those gets a 403, and the form explains it. Other tags such as `<b>`, apostrophes, `select`, `union`, `&`, `<` and long text pass (checked on the dev stack, 2026-11-04) | infra's decision; the screen explains the refusal |
 | Refresh collapse is per Node process | Several instances can race; the worst case is a forced sign-in | if the deployment scales out |
 | API types are hand-written | Two services can drift until a schema parse fails | Core publishes OpenAPI; generating types is open |
 | Dashboard reads the rich demo shape | No live dashboard | its own Core endpoints |
@@ -108,23 +120,20 @@ bundle; the dev gallery is a 404 in production; login is rate-limited in nginx.
 
 | | |
 |---|---|
-| 1 | Register the motion catalog and publication routes (#132) |
+| 1 | Open motions: roster, OPEN and governance (#132) |
 | 2 | Register the ballot routes, once the #132 gates are met |
 | 3 | Scoped result and receipt routes, after B07 (#276) |
-| 4 | `PATCH /auth/me` with `firstName` and `lastName` (#261) |
-| 5 | Check the invited address on claim (#219) |
-| 6 | A data export route (#124) |
+| 4 | Check the invited address on claim (#219) |
+| 5 | A saved language on the account: `locale` on `GET` and `PATCH /auth/me` |
 
 ### Frontend
 
 | | |
 |---|---|
-| 1 | Ballots on #300's contract |
-| 2 | Account erasure screen: `POST /auth/account-erasure` exists |
-| 3 | Export and profile screens, once their routes exist |
-| 4 | Security headers and `Origin` checks, before live voting |
-| 5 | Clean console and validation table; hide demo-only sections on live (#198) |
-| 6 | Browser flow tests on the runner from #270 (#197) |
+| 1 | A live run of ballots, once Core registers the routes |
+| 2 | Security headers, before live voting |
+| 3 | Clean console and validation table (#198) |
+| 4 | Browser flow tests on the runner from #270 (#197) |
 
 ### Both
 

@@ -35,6 +35,9 @@ Prerequisites, setup, daily commands, Vault and services follow; Troubleshooting
 
 ## First-time setup
 
+On a rootless Docker daemon, such as on the school PCs, follow
+[Rootless Docker](#rootless-docker) before these steps.
+
 ```bash
 git clone --recurse-submodules <repo-url> agora
 cd agora
@@ -90,7 +93,54 @@ When all containers are up, verify the stack:
 make test-smoke
 ```
 
-All 13 checks should pass. If anything fails, see Troubleshooting below.
+All 16 checks should pass. If anything fails, see Troubleshooting below.
+
+---
+
+## Rootless Docker
+
+A rootless Docker daemon, as on the school PCs, needs two changes on the host,
+three lines in `.env.dev` and four in `.env.prod`. Docker Desktop and a rootful
+daemon do not need any of them.
+
+**Clone on a local disk.** Use a local disk such as `/goinfre/$USER`. Do not use
+a network share such as `sgoinfre`. The share rejects the uid of the Vault
+container. Vault then stops with
+`error loading configuration from config.hcl: permission denied`.
+
+**Move the data root of the daemon.** A rootless daemon keeps its images and
+volumes in `~/.local/share/docker`. They do not fit the home quota. Set
+`data-root` in `~/.config/docker/daemon.json`, then restart the daemon:
+
+```json
+{ "data-root": "/goinfre/<login>/docker" }
+```
+
+```bash
+systemctl --user restart docker
+```
+
+On a school PC, the login rewrites the file while the daemon starts. The daemon
+then keeps `~/.local/share/docker`. Restart the daemon after each login.
+`docker info -f '{{.DockerRootDir}}'` prints the path that the daemon uses.
+
+A new data root starts with empty volumes. Run `make vault-init` before the
+first start.
+
+**Set the ports and the Docker paths.** A rootless daemon cannot publish a port
+below 1024. It keeps its container logs and its socket in other places. Set
+these lines in `.env.dev`, and in `.env.prod` for `make prod`:
+
+| Variable | Default | Rootless value |
+| --- | --- | --- |
+| `NGINX_HTTP_PORT` | dev 81, prod 80 | a port above 1023, for example 8081 |
+| `NGINX_HTTPS_PORT` | prod 443 | prod only: a port above 1023, for example 8443 |
+| `DOCKER_CONTAINERS_DIR` | `/var/lib/docker/containers` | the data root that `docker info -f '{{.DockerRootDir}}'` prints, then `/containers` |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | `$XDG_RUNTIME_DIR/docker.sock`, written out in full |
+
+With a port other than 443, prod serves `https://localhost:<port>`. The
+redirect also sends the browser there. The mail links hold the port. Dev stays
+on `https://localhost:8443`.
 
 ---
 
@@ -182,14 +232,17 @@ services' secrets inside Vault: they are never in `.env.prod`. `make prod`
 asks for the key, then for the operator password, on every start.
 `make vault-unseal-prod` asks for the key again after a Vault restart.
 
-Two values cannot be generated: the anchor wallet key, and `SMTP_PASSWORD`
-when `SMTP_USER` is set in `.env.prod`. While Vault has no value for them,
-`make vault-init-prod` and `make prod` ask for both at once: paste
+Three values cannot be generated: the anchor wallet key, `SMTP_PASSWORD`
+when `SMTP_USER` is set in `.env.prod`, and `KIBANA_ADMIN_PASSWORD`, the
+operator's own Kibana login (user `agora_admin`, at least 12 characters;
+[infra/elk/README.md](infra/elk/README.md#access)). While Vault has no value
+for them, `make vault-init-prod` and `make prod` ask for them at once: paste
 `NAME=value` lines (hidden), then an empty line, for example
 
 ```text
 ANCHOR_WALLET_PRIVATE_KEY=0x<64 hex digits>
 SMTP_PASSWORD=<the SMTP server's password>
+KIBANA_ADMIN_PASSWORD=<the Kibana password you choose>
 ```
 
 A name that is not asked stops it, and nothing is stored. Without a terminal
@@ -218,6 +271,7 @@ recreates the containers that read it:
 | `CORE_ACCESS_TOKEN_SECRET` | generated; every access token ends | core-backend |
 | `SMTP_PASSWORD` | asked, as above | core-backend |
 | `VMS_USER_PRIVATE_KEY_BASE64`, `VMS_SERVICE_PRIVATE_KEY_BASE64`, `VMS_ERASURE_PRIVATE_KEY_BASE64` | a new pair; the public file is replaced | core-backend, vms |
+| `KIBANA_ADMIN_PASSWORD` | asked, as above; also the way back from a lost one | elasticsearch-setup, which sets it in Elasticsearch: log in to Kibana with the new password to confirm |
 
 It refuses two kinds of value. `ANCHOR_WALLET_PRIVATE_KEY`: the anchor
 contract accepts writes only from the wallet that deployed it
@@ -228,12 +282,14 @@ the same time (`ALTER USER ... PASSWORD`), or every login fails. Neither is
 automated.
 
 Prod keeps its data in volumes of its own: `vault-prod-data`,
-`core-db-prod-data`, `vms-db-prod-data` and `es-prod-data`. Nothing written
+`core-db-prod-data`, `vms-db-prod-data`, `es-prod-data` and
+`es-prod-snapshots`. Nothing written
 while the dev stack runs reaches prod, on the same machine too, and prod's
 generated passwords always meet a database created with them.
 
-A prod Vault set up before the Core database logins existed stops `make prod`
-with "Could not read the role_id of core-seed-dev". Its generated passwords
+A prod Vault set up before the Core database logins or the ELK logins existed
+stops `make prod` with "Could not read the role_id of core-seed-dev" (or of
+`elasticsearch`). Its generated passwords
 belong to the prod databases, so the Vault and those databases go together.
 This deletes the prod data:
 
@@ -335,12 +391,12 @@ In Kibana the same audit lines are under the container `agora-vault-1`.
 | VMS (direct) | http://localhost:8001 | Same engine, bypasses NGINX for curl (dev only) |
 | Frontend | http://localhost:3000 | Next.js (React, TypeScript) |
 | NGINX | https://localhost:8443 | Entry point, WAF (ModSecurity, OWASP CRS), routes to services. Port 81 redirects to 8443 |
-| Kibana | http://localhost:5601 | Log search and dashboards ([log standard](infra/elk/README.md)) |
-| Elasticsearch | http://localhost:9200 | Log storage (also used by Kibana) |
+| Kibana | https://localhost:5601 | Log search and dashboards; login `agora_admin`, password `KIBANA_ADMIN_PASSWORD` of `.env.dev` ([access](infra/elk/README.md#access)). Prod publishes it too, on `127.0.0.1` |
+| Elasticsearch | http://localhost:9200 | Log storage (also used by Kibana); login required (dev only) |
 | Core DB | localhost:5434 | PostgreSQL (Core) |
 | VMS DB | localhost:5433 | PostgreSQL (VMS) |
 | Blockchain | localhost:8545 | Local Anvil node (dev only) |
-| Vault | not published | Secret store, with one AppRole for each service; delivers every secret (database passwords, token and signing keys, SMTP password, wallet key) |
+| Vault | not published | Secret store, with one AppRole for each service; delivers every secret (database passwords, token and signing keys, SMTP password, wallet key, ELK passwords) |
 
 Every dev port binds to `127.0.0.1`.
 
@@ -496,6 +552,18 @@ docker logs agora-nginx-1 | grep ruleId
 ```
 
 `make logs-nginx` follows the log and does not exit, so do not pipe it into `grep`.
+
+The "WAF blocks" search of Kibana (https://localhost:5601) lists the
+requests that the WAF rejected, with the status, the path and the rule ids in
+`log.message`. In Discover, choose Open, then "WAF blocks". To see one, send
+a request that level 2 rejects:
+
+```bash
+curl --cacert infra/certs/cert.pem 'https://localhost:8443/?q=0x41414141'
+```
+
+The view then shows `WAF 403 GET / 942450,949110`.
+
 Add a narrow exclusion for a legitimate request to
 `infra/nginx/modsec/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`.
 The Server Action rule in that file is the example.
@@ -507,34 +575,58 @@ credential fields and the raw body from the CRS rules on their routes. Rule
 1004 removes the `session` cookie and the whole `Cookie` header on every
 route.
 
-Rules 1005 and 1006 apply on every path outside `/api/`. Rule 1005 removes the
-`invite` argument in the query of a claim link. Rule 1006 removes `password`,
+Rule 1006 applies on every path outside `/api/`. It removes `password`,
 `passwordConfirmation`, `inviteCode`, `token` and the raw body of a
 form-urlencoded post that holds one of them.
 
-Rule 1007 applies only on `/welcome` and `/join`, the two pages that read
-`invite`. It also matches either path with a final slash. When another
-argument matches a CRS rule that reads the whole query, URI or request line,
-the message of that rule holds the token. Rule 1007 therefore drops the
-messages from the audit records of these pages. It does not change what CRS
-inspects or blocks. A new claim page needs the list.
+Rules 1000 to 1003 and 1006 normalize the path as nginx does, so they match the
+path that Core receives. Rules 1001 to 1003 also accept a space or a tab before
+the `;` of `application/json`, as Core does.
 
-Rules 1000 to 1003 and 1005 to 1007 normalize the path as nginx does, so they
-match the path that Core receives. Rules 1001 to 1003 also accept a space or a
-tab before the `;` of `application/json`, as Core does.
+The WAF blocks at paranoia level 2 of CRS (`infra/nginx/modsec/main.conf`).
+Level 2 adds rules that match more attacks. Some of them also match ordinary
+text. Rules 1010 to 1012 and 1020 to 1022 in the exclusion file fit level 2
+to the app:
+
+- Rule 1010 removes 950100 on every route. With it, each 5xx page of nginx
+  arrived without a body.
+- Rule 1011 removes four response rules for PHP, IIS and Ruby on every route.
+  The stack runs only Node. Rule 953101 also matches English, such as "The
+  function".
+- Rule 1012 rejects a method outside the list of CRS with 403. Rule 911100
+  of CRS compares only a substring and lets `OST` pass.
+- Rules 1020 to 1022 remove the SQL rules 942200 and 942260 from fields of
+  free text: the title and the description of a motion draft (1020), the
+  reason of a rejected organization request (1021) and the reason of a
+  cancelled motion (1022). Every other CRS rule still inspects these fields.
+
+A new field of free text that gets 403 needs a rule like 1020, with the rule
+ids of its audit record.
+
+Both nginx confs send `Referrer-Policy: strict-origin`. The browser then
+sends only the origin in `Referer`, not the path or the query of the page.
 
 A new credential field in Core, in a Server Action or in a form post needs an
 exclusion there before it merges. `infra/nginx/waf-smoke.sh` proves the
-exclusions. `make test-smoke` runs it as checks 11 and 12. `make test-smoke-prod`
-runs its leak check as check 8.
+exclusions. `make test-smoke` runs it as checks 13 and 14. `make test-smoke-prod`
+runs its leak check as check 10.
 
 The `methods` mode of the script sends PATCH, PUT and DELETE through the WAF
 and checks that the WAF rejects PROPFIND. `make test-smoke` runs it as
-check 13, and `make test-smoke-prod` runs it as check 9.
+check 15, and `make test-smoke-prod` runs it as check 11.
+
+The `paranoia` mode sends `?q=0x41414141` and checks that level 2 rejects it
+with 942450: check 11, and check 8 in prod. Check 12, and check 9 in prod,
+compare `Referrer-Policy` with `strict-origin`. The `flows` mode sends each
+request of the browser flows without a session: the public pages and their
+chunks, the app pages, the BFF, the 13 Server Actions, the superuser PATCH
+and one RSC request. The WAF must not reject them. The mode also sends the
+path forms of rules 1020 to 1022, such as `//` or a final slash.
+`make test-smoke` runs it as check 16.
 
 **A `429 Too Many Requests` on login or register**
 
-nginx limits Server Action calls (POSTs with a `Next-Action` header, such as login and register) per client IP, twice. First, all actions of one IP share one budget (the `actions` zone): 31 calls at once pass, then one more every second. Second, each action has its own budget per IP (the `auth` zone): 10 calls at once pass, then one more every 6 seconds. The shared budget is checked first, so a flood of made-up action ids is refused before it can push the login count out of the `auth` zone. A refused call shows "The request didn't go through…". The limit follows the action, not the path, because Next runs an action on whatever path it is posted to. Pages, assets and POSTs without that header are never limited, and the dev-only `/api/core/` routes are not limited either. Locally every client shares one IP (Docker's gateway), so a test that logs in more than 10 times in a row, or makes more than 31 action calls in a burst across all browsers, hits the limit: reuse one session or wait a minute. Refusals appear as `429` lines in `make logs-nginx`. The rules are the `actions` and `auth` zones in `infra/nginx/nginx.conf` and `nginx.prod.conf`. `infra/nginx/rate-limit-smoke.sh` proves it: `make test-rate-limit` runs it on dev (also the last step of `make test`), and `make test-smoke-prod` runs it as its last check (10). It uses up the limit for a minute, so it is not part of `make test-smoke`, which CI runs more than once.
+nginx limits Server Action calls (POSTs with a `Next-Action` header, such as login and register) per client IP, twice. First, all actions of one IP share one budget (the `actions` zone): 31 calls at once pass, then one more every second. Second, each action has its own budget per IP (the `auth` zone): 10 calls at once pass, then one more every 6 seconds. The shared budget is checked first, so a flood of made-up action ids is refused before it can push the login count out of the `auth` zone. A refused call shows "The request didn't go through…". The limit follows the action, not the path, because Next runs an action on whatever path it is posted to. Pages, assets and POSTs without that header are never limited, and the dev-only `/api/core/` routes are not limited either. Locally every client shares one IP (Docker's gateway), so a test that logs in more than 10 times in a row, or makes more than 31 action calls in a burst across all browsers, hits the limit: reuse one session or wait a minute. Refusals appear as `429` lines in `make logs-nginx`. The rules are the `actions` and `auth` zones in `infra/nginx/nginx.conf` and `nginx.prod.conf`. `infra/nginx/rate-limit-smoke.sh` proves it: `make test-rate-limit` runs it on dev (also the last step of `make test`), and `make test-smoke-prod` runs it as its last check (14). It uses up the limit for a minute, so it is not part of `make test-smoke`, which CI runs more than once.
 
 **Core migration reports that the database is not empty (`P3005`)**
 
@@ -572,7 +664,8 @@ make vault-reset
 make vault-init
 ```
 
-A key file from an old volume does not unseal a new volume.
+A key file from an old volume does not unseal a new volume, for example after
+a move of the data root. `make dev` then stops with "Vault is not initialized".
 Run `make vault-init`. The target finds the new volume uninitialized and
 initializes it.
 
@@ -591,7 +684,8 @@ sudo lsof -i :81
 sudo lsof -i :8443
 sudo lsof -i :5432
 ```
-Then update the conflicting port in `docker-compose.dev.yml`.
+For port 81, set `NGINX_HTTP_PORT` in `.env.dev`. For another port, update
+it in `docker-compose.dev.yml`.
 
 **Full reset**
 ```bash

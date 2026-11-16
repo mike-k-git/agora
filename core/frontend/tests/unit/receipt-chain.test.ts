@@ -9,6 +9,7 @@ import type { Verdict } from "@/lib/receipt/verify";
 import { utf8ToBytes, concatBytes, hexToBytes, bytesToHex } from "@noble/hashes/utils.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
+import { receiptText } from "@/lib/receipt/buttons";
 
 describe("findDeployment", () => {
   test("anvil row", () => {
@@ -26,6 +27,16 @@ describe("findDeployment", () => {
     if (d === null) assert.fail("no Fuji row");
     assert.equal(d.chainId, 43113);
     assert.equal(d.contract, "0x44b93c194eea884bf963f19298f5e7f939dcc1b9");
+    assert.equal(d.rpcUrl, "https://api.avax-test.network/ext/bc/C/rpc");
+    assert.equal(d.blockTag, "finalized");
+    assert.equal(d.txUrl?.("0xab"), "https://testnet.snowtrace.io/tx/0xab");
+  });
+
+  test("test profile row", () => {
+    const d = findDeployment(43113, "0x1E456a8B089Bd79966Ba03AFe3F8f50Eb9e1e056");
+    if (d === null) assert.fail("no test profile row");
+    assert.equal(d.chainId, 43113);
+    assert.equal(d.contract, "0x1e456a8b089bd79966ba03afe3f8f50eb9e1e056");
     assert.equal(d.rpcUrl, "https://api.avax-test.network/ext/bc/C/rpc");
     assert.equal(d.blockTag, "finalized");
     assert.equal(d.txUrl?.("0xab"), "https://testnet.snowtrace.io/tx/0xab");
@@ -552,4 +563,11 @@ describe("checkReceipt, the link", () => {
       { kind: "not_counted", failed: "chain" },
     );
   });
+});
+
+test("the download and the file give one verdict", async () => {
+  const expected = await checkReceipt(FIXTURE, fakeFetch(answers()));
+  assert.equal(expected.kind, "counted");
+  const actual = await checkReceipt(receiptText(JSON.parse(FIXTURE)), fakeFetch(answers()));
+  assert.deepEqual(actual, expected);
 });

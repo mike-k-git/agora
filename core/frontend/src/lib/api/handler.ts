@@ -10,9 +10,11 @@ import {
   type ScopedViewer,
   type Viewer,
 } from "@/lib/auth/viewer";
+import { translatedForRequest } from "@/lib/i18n/server";
+import type { AuthIdentity } from "@/lib/api/types";
 import { ApiError } from "@/lib/mock/store";
 
-function toErrorResponse(error: unknown): NextResponse {
+async function toErrorResponse(error: unknown): Promise<NextResponse> {
   if (error instanceof ApiError) {
     // A 4xx is the caller's problem and the response already says so. A 5xx is
     // this deployment's problem — an unreachable backend, a missing endpoint, a
@@ -22,7 +24,10 @@ function toErrorResponse(error: unknown): NextResponse {
     if (error.status >= 500) {
       console.error(`[api] ${error.status} — ${error.message}`);
     }
-    return NextResponse.json({ detail: error.message }, { status: error.status });
+    return NextResponse.json(
+      { detail: await translatedForRequest(error.message) },
+      { status: error.status },
+    );
   }
 
   // Anything that is not an ApiError escaped without being described, so its
@@ -31,8 +36,9 @@ function toErrorResponse(error: unknown): NextResponse {
   console.error("[api] unhandled route handler error:", error);
   return NextResponse.json(
     {
-      detail:
+      detail: await translatedForRequest(
         "Something went wrong on our side. Nothing you did caused it — try again in a moment.",
+      ),
     },
     { status: 500 },
   );
@@ -53,7 +59,10 @@ export async function withSession<T>(
 ): Promise<NextResponse> {
   const identity = await getSession();
   if (!identity) {
-    return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
+    return NextResponse.json(
+      { detail: await translatedForRequest("Not authenticated.") },
+      { status: 401 },
+    );
   }
 
   // An authenticated API call is the app's definition of "still working", and
@@ -92,7 +101,10 @@ export async function withScope<T>(
 ): Promise<NextResponse> {
   const identity = await getSession();
   if (!identity) {
-    return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
+    return NextResponse.json(
+      { detail: await translatedForRequest("Not authenticated.") },
+      { status: 401 },
+    );
   }
 
   await touchSession();
@@ -101,6 +113,42 @@ export async function withScope<T>(
     return NextResponse.json(await fn(toScopedViewer(identity)));
   } catch (error) {
     return toErrorResponse(error);
+  }
+}
+
+/**
+ * For an answer that is a file to save rather than data for a screen. It needs a
+ * session and no building: an account that belongs to nowhere yet still has data
+ * of its own. The file and every refusal are marked private and never stored.
+ */
+export async function withSessionFile(
+  fileName: string,
+  fn: (identity: AuthIdentity) => Promise<string>,
+): Promise<Response> {
+  const identity = await getSession();
+  if (!identity) {
+    return noStore(
+      NextResponse.json(
+        { detail: await translatedForRequest("Not authenticated.") },
+        { status: 401 },
+      ),
+    );
+  }
+
+  await touchSession();
+
+  try {
+    return new Response(await fn(identity), {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${fileName}"`,
+        "Cache-Control": "private, no-store",
+      },
+    });
+  } catch (error) {
+    const refused = await toErrorResponse(error);
+    refused.headers.set("Cache-Control", "private, no-store");
+    return refused;
   }
 }
 

@@ -1,0 +1,405 @@
+import { dictionaryFor } from "@/lib/i18n/dictionaries";
+import { DEFAULT_LOCALE, type Locale } from "@/lib/i18n/locales";
+
+type Translated = Exclude<Locale, "en">;
+
+/**
+ * Sentences that reach a person from outside the dictionary: Core answers in English,
+ * and so do the BFF's own refusals. Keyed by the English, because that is all Core
+ * sends. One Core has not been matched to stays English, which beats saying nothing.
+ */
+const SENTENCES = new Map<string, Record<Translated, string>>(
+  Object.entries({
+    // Core
+    "Email or password is incorrect.": {
+      de: "E-Mail oder Passwort ist falsch.",
+      ru: "Неверная эл. почта или пароль.",
+    },
+    "An account with this email already exists.": {
+      de: "Mit dieser E-Mail besteht bereits ein Konto.",
+      ru: "Аккаунт с этой эл. почтой уже существует.",
+    },
+    "You already have a pending organization request.": {
+      de: "Sie haben bereits einen offenen Antrag auf ein Gebäude.",
+      ru: "У вас уже есть запрос на здание, ожидающий решения.",
+    },
+    "A unit with this number already exists in the organization.": {
+      de: "In diesem Gebäude gibt es bereits eine Einheit mit dieser Nummer.",
+      ru: "В этом здании уже есть помещение с таким номером.",
+    },
+    "A pending invite already exists for this email in the organization.": {
+      de: "Für diese E-Mail gibt es in diesem Gebäude bereits eine offene Einladung.",
+      ru: "Для этой эл. почты в этом здании уже есть ожидающее приглашение.",
+    },
+    "You already hold an active membership for this unit.": {
+      de: "Sie haben für diese Einheit bereits eine aktive Mitgliedschaft.",
+      ru: "У вас уже есть действующее членство в этом помещении.",
+    },
+    "The claim token is invalid.": {
+      de: "Dieser Einladungscode ist ungültig.",
+      ru: "Этот код приглашения недействителен.",
+    },
+    "The invite is no longer claimable.": {
+      de: "Diese Einladung kann nicht mehr angenommen werden.",
+      ru: "Это приглашение больше нельзя принять.",
+    },
+    "The invite was not found.": {
+      de: "Die Einladung wurde nicht gefunden.",
+      ru: "Приглашение не найдено.",
+    },
+    "A claimed invite cannot be revoked.": {
+      de: "Eine angenommene Einladung kann nicht zurückgezogen werden.",
+      ru: "Принятое приглашение нельзя отозвать.",
+    },
+    "The membership was not found.": {
+      de: "Die Mitgliedschaft wurde nicht gefunden.",
+      ru: "Членство не найдено.",
+    },
+    "The unit was not found.": {
+      de: "Die Einheit wurde nicht gefunden.",
+      ru: "Помещение не найдено.",
+    },
+    "The unit cannot be deleted because it is referenced by memberships or invites.": {
+      de: "Die Einheit kann nicht gelöscht werden, weil noch Mitgliedschaften oder Einladungen auf sie verweisen.",
+      ru: "Помещение нельзя удалить: на него ссылаются членства или приглашения.",
+    },
+    "The user was not found.": {
+      de: "Das Konto wurde nicht gefunden.",
+      ru: "Аккаунт не найден.",
+    },
+    "The organization was not found.": {
+      de: "Das Gebäude wurde nicht gefunden.",
+      ru: "Здание не найдено.",
+    },
+    "The organization request has already been reviewed.": {
+      de: "Dieser Antrag wurde bereits geprüft.",
+      ru: "Этот запрос уже рассмотрен.",
+    },
+    "The organization request was not found.": {
+      de: "Der Antrag wurde nicht gefunden.",
+      ru: "Запрос не найден.",
+    },
+    "The organization requester is no longer active.": {
+      de: "Das Konto, das den Antrag gestellt hat, ist nicht mehr aktiv.",
+      ru: "Аккаунт, отправивший запрос, больше не активен.",
+    },
+    "The motion cannot be edited as an ordinary draft.": {
+      de: "Dieser Antrag kann nicht als normaler Entwurf bearbeitet werden.",
+      ru: "Это голосование нельзя редактировать как обычный черновик.",
+    },
+    "The motion cannot be published in its current state.": {
+      de: "Dieser Antrag kann in seinem aktuellen Zustand nicht veröffentlicht werden.",
+      ru: "Это голосование нельзя опубликовать в текущем состоянии.",
+    },
+    "The motion was not found.": {
+      de: "Der Antrag wurde nicht gefunden.",
+      ru: "Голосование не найдено.",
+    },
+    "The request contains invalid input.": {
+      de: "Die Anfrage enthält ungültige Angaben.",
+      ru: "В запросе есть недопустимые данные.",
+    },
+    "The request could not be completed. Please retry.": {
+      de: "Die Anfrage konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.",
+      ru: "Не удалось выполнить запрос. Попробуйте ещё раз.",
+    },
+    "The request could not be processed.": {
+      de: "Die Anfrage konnte nicht verarbeitet werden.",
+      ru: "Не удалось обработать запрос.",
+    },
+    "The requested route does not exist.": {
+      de: "Diese Adresse gibt es nicht.",
+      ru: "Такого адреса не существует.",
+    },
+    "An unexpected error occurred.": {
+      de: "Ein unerwarteter Fehler ist aufgetreten.",
+      ru: "Произошла непредвиденная ошибка.",
+    },
+    "Not authenticated.": {
+      de: "Nicht angemeldet.",
+      ru: "Вы не вошли в систему.",
+    },
+    "Superuser permissions are required.": {
+      de: "Dafür sind Superuser-Rechte erforderlich.",
+      ru: "Для этого нужны права суперпользователя.",
+    },
+    "The notification was not found.": {
+      de: "Die Benachrichtigung wurde nicht gefunden.",
+      ru: "Уведомление не найдено.",
+    },
+    "The account export is temporarily unavailable. Please retry.": {
+      de: "Der Datenexport ist gerade nicht verfügbar. Bitte versuchen Sie es erneut.",
+      ru: "Экспорт данных сейчас недоступен. Попробуйте ещё раз.",
+    },
+    "Account erasure could not be authorized.": {
+      de: "Die Löschung des Kontos konnte nicht autorisiert werden.",
+      ru: "Не удалось подтвердить удаление аккаунта.",
+    },
+    "Refresh credential is invalid.": {
+      de: "Ihre Sitzung ist nicht mehr gültig. Melden Sie sich erneut an.",
+      ru: "Ваш сеанс больше не действителен. Войдите снова.",
+    },
+    "The database is unavailable.": {
+      de: "Die Datenbank ist nicht verfügbar.",
+      ru: "База данных недоступна.",
+    },
+
+    // The BFF
+    "Your session has expired. Sign in again.": {
+      de: "Ihre Sitzung ist abgelaufen. Melden Sie sich erneut an.",
+      ru: "Ваш сеанс истёк. Войдите снова.",
+    },
+    "Your session has expired.": {
+      de: "Ihre Sitzung ist abgelaufen.",
+      ru: "Ваш сеанс истёк.",
+    },
+    "Enter a valid email address and password.": {
+      de: "Geben Sie eine gültige E-Mail-Adresse und Ihr Passwort ein.",
+      ru: "Введите действительный адрес эл. почты и пароль.",
+    },
+    "Check the form and try again.": {
+      de: "Prüfen Sie das Formular und versuchen Sie es erneut.",
+      ru: "Проверьте форму и попробуйте ещё раз.",
+    },
+    "Enter your current password.": {
+      de: "Geben Sie Ihr aktuelles Passwort ein.",
+      ru: "Введите текущий пароль.",
+    },
+    "That does not look like an invitation code.": {
+      de: "Das sieht nicht wie ein Einladungscode aus.",
+      ru: "Это не похоже на код приглашения.",
+    },
+    "A cancellation reason of at least 10 characters is required.": {
+      de: "Es ist eine Begründung von mindestens 10 Zeichen erforderlich.",
+      ru: "Нужна причина длиной не менее 10 символов.",
+    },
+    "Check the building's name and address.": {
+      de: "Prüfen Sie den Namen und die Adresse des Gebäudes.",
+      ru: "Проверьте название и адрес здания.",
+    },
+    "Could not re-read your access.": {
+      de: "Ihr Zugang konnte nicht neu geladen werden.",
+      ru: "Не удалось заново прочитать ваш доступ.",
+    },
+    "Something went wrong on our side. Nothing you did caused it — try again in a moment.": {
+      de: "Bei uns ist etwas schiefgelaufen. Es liegt nicht an Ihnen. Versuchen Sie es gleich noch einmal.",
+      ru: "У нас что-то пошло не так. Вы тут ни при чём, попробуйте ещё раз чуть позже.",
+    },
+    "Request body must be valid JSON.": {
+      de: "Die Anfrage muss gültiges JSON enthalten.",
+      ru: "Запрос должен содержать корректный JSON.",
+    },
+    "Invalid request body.": {
+      de: "Die Anfrage ist ungültig.",
+      ru: "Недопустимый запрос.",
+    },
+    "You are not allowed to do that.": {
+      de: "Das dürfen Sie nicht.",
+      ru: "У вас нет на это прав.",
+    },
+    "That conflicts with something that already exists.": {
+      de: "Das steht im Widerspruch zu etwas, das bereits existiert.",
+      ru: "Это конфликтует с тем, что уже существует.",
+    },
+    "Too many requests. Wait a moment and try again.": {
+      de: "Zu viele Anfragen. Warten Sie einen Moment und versuchen Sie es erneut.",
+      ru: "Слишком много запросов. Подождите немного и попробуйте ещё раз.",
+    },
+    "The backend failed while handling that request. Try again in a moment.": {
+      de: "Das Backend ist bei dieser Anfrage ausgefallen. Versuchen Sie es gleich noch einmal.",
+      ru: "Сервер не справился с этим запросом. Попробуйте ещё раз чуть позже.",
+    },
+    "That request could not be completed.": {
+      de: "Diese Anfrage konnte nicht abgeschlossen werden.",
+      ru: "Не удалось выполнить этот запрос.",
+    },
+    "Agora is not set up to reach its backend. Nothing you did caused this — it needs an administrator.": {
+      de: "Agora ist nicht für die Verbindung zum Backend eingerichtet. Es liegt nicht an Ihnen, das muss ein Administrator beheben.",
+      ru: "Agora не настроена для связи со своим сервером. Вы тут ни при чём, это должен исправить администратор.",
+    },
+    "Agora cannot reach its backend right now. This is usually temporary — try again in a moment.": {
+      de: "Agora erreicht das Backend gerade nicht. Das ist meist vorübergehend. Versuchen Sie es gleich noch einmal.",
+      ru: "Agora сейчас не может связаться со своим сервером. Обычно это ненадолго, попробуйте ещё раз чуть позже.",
+    },
+    "This part of Agora is not available yet. The service is running, but this feature has not been built on it.": {
+      de: "Dieser Teil von Agora ist noch nicht verfügbar. Der Dienst läuft, aber diese Funktion ist dort noch nicht gebaut.",
+      ru: "Эта часть Agora пока недоступна. Сервис работает, но эта функция в нём ещё не реализована.",
+    },
+    "Accounts cannot be created in the demo. Sign in with one of the accounts listed on the sign-in page.": {
+      de: "In der Demo können keine Konten erstellt werden. Melden Sie sich mit einem der Konten auf der Anmeldeseite an.",
+      ru: "В демо нельзя создавать аккаунты. Войдите с одним из аккаунтов, указанных на странице входа.",
+    },
+    "Core did not confirm the erasure.": {
+      de: "Core hat die Löschung nicht bestätigt.",
+      ru: "Core не подтвердил удаление.",
+    },
+    "This account does not belong to any building yet.": {
+      de: "Dieses Konto gehört noch zu keinem Gebäude.",
+      ru: "Этот аккаунт пока не состоит ни в одном здании.",
+    },
+    "That building is not available in this panel.": {
+      de: "Dieses Gebäude ist in dieser Ansicht nicht verfügbar.",
+      ru: "Это здание недоступно в этом режиме.",
+    },
+    "You do not administer any building.": {
+      de: "Sie verwalten kein Gebäude.",
+      ru: "Вы не управляете ни одним зданием.",
+    },
+    "You are not assigned to a unit in any building.": {
+      de: "Ihnen ist in keinem Gebäude eine Einheit zugewiesen.",
+      ru: "Вам не назначено помещение ни в одном здании.",
+    },
+    "That unit is not one you hold here.": {
+      de: "Diese Einheit gehört hier nicht zu Ihren.",
+      ru: "Это помещение здесь вам не принадлежит.",
+    },
+    "Select a building before opening this page.": {
+      de: "Wählen Sie ein Gebäude aus, bevor Sie diese Seite öffnen.",
+      ru: "Выберите здание, прежде чем открывать эту страницу.",
+    },
+    "Unit not found.": {
+      de: "Einheit nicht gefunden.",
+      ru: "Помещение не найдено.",
+    },
+    "Membership not found.": {
+      de: "Mitgliedschaft nicht gefunden.",
+      ru: "Членство не найдено.",
+    },
+    "Invitation not found.": {
+      de: "Einladung nicht gefunden.",
+      ru: "Приглашение не найдено.",
+    },
+
+    // What a role may do (`lib/auth/permissions.ts`)
+    "You cannot view motions in this building.": {
+      de: "Sie können die Anträge dieses Gebäudes nicht ansehen.",
+      ru: "Вы не можете просматривать голосования этого здания.",
+    },
+    "Only an administrator can create a motion.": {
+      de: "Nur die Verwaltung kann einen Antrag erstellen.",
+      ru: "Создать голосование может только администратор.",
+    },
+    "Only an administrator can cancel a motion.": {
+      de: "Nur die Verwaltung kann einen Antrag abbrechen.",
+      ru: "Отменить голосование может только администратор.",
+    },
+    "Only an administrator can seal a motion.": {
+      de: "Nur die Verwaltung kann einen Antrag versiegeln.",
+      ru: "Зафиксировать голосование может только администратор.",
+    },
+    "Ballots are cast from the resident panel. Switch panels to vote with your unit.": {
+      de: "Stimmen werden in der Bewohneransicht abgegeben. Wechseln Sie die Ansicht, um mit Ihrer Einheit abzustimmen.",
+      ru: "Голоса подаются в режиме жильца. Переключите режим, чтобы проголосовать за своё помещение.",
+    },
+    "You cannot view proposals in this building.": {
+      de: "Sie können die Vorschläge dieses Gebäudes nicht ansehen.",
+      ru: "Вы не можете просматривать предложения этого здания.",
+    },
+    "Proposals come from residents. Switch to the resident panel to submit one.": {
+      de: "Vorschläge kommen von den Bewohnern. Wechseln Sie zur Bewohneransicht, um einen einzureichen.",
+      ru: "Предложения исходят от жильцов. Перейдите в режим жильца, чтобы отправить предложение.",
+    },
+    "Reactions come from residents. Switch to the resident panel to react.": {
+      de: "Reaktionen kommen von den Bewohnern. Wechseln Sie zur Bewohneransicht, um zu reagieren.",
+      ru: "Реакции исходят от жильцов. Перейдите в режим жильца, чтобы отреагировать.",
+    },
+    "Only an administrator can archive a proposal.": {
+      de: "Nur die Verwaltung kann einen Vorschlag archivieren.",
+      ru: "Архивировать предложение может только администратор.",
+    },
+    "You cannot view the bylaws of this building.": {
+      de: "Sie können die Satzung dieses Gebäudes nicht ansehen.",
+      ru: "Вы не можете просматривать устав этого здания.",
+    },
+    "Only an administrator can propose a change to the bylaws.": {
+      de: "Nur die Verwaltung kann eine Änderung der Satzung vorschlagen.",
+      ru: "Предложить изменение устава может только администратор.",
+    },
+    "Only an administrator can add a unit to a building.": {
+      de: "Nur die Verwaltung kann einem Gebäude eine Einheit hinzufügen.",
+      ru: "Добавить помещение в здание может только администратор.",
+    },
+    "Only an administrator can remove a unit from a building.": {
+      de: "Nur die Verwaltung kann eine Einheit aus einem Gebäude entfernen.",
+      ru: "Удалить помещение из здания может только администратор.",
+    },
+    "Only an administrator can view the resident directory.": {
+      de: "Nur die Verwaltung kann das Bewohnerverzeichnis ansehen.",
+      ru: "Просматривать список жильцов может только администратор.",
+    },
+    "Only an administrator can assign a resident to a unit.": {
+      de: "Nur die Verwaltung kann einer Einheit einen Bewohner zuweisen.",
+      ru: "Назначить жильца в помещение может только администратор.",
+    },
+    "Only an administrator can remove a resident from a unit.": {
+      de: "Nur die Verwaltung kann einen Bewohner aus einer Einheit entfernen.",
+      ru: "Удалить жильца из помещения может только администратор.",
+    },
+    "Administrator access required.": {
+      de: "Dafür ist Verwaltungszugriff erforderlich.",
+      ru: "Нужен доступ администратора.",
+    },
+    "Only an administrator of this building can change its details.": {
+      de: "Nur die Verwaltung dieses Gebäudes kann seine Angaben ändern.",
+      ru: "Изменить сведения о здании может только его администратор.",
+    },
+    "Only an administrator of this building can ask to delete it.": {
+      de: "Nur die Verwaltung dieses Gebäudes kann seine Löschung beantragen.",
+      ru: "Запросить удаление здания может только его администратор.",
+    },
+  } satisfies Record<string, Record<Translated, string>>),
+);
+
+/** Every sentence of a dictionary by its path, for finding the same key in another. */
+function sentencesOf(node: unknown, path: string, into: Map<string, string>): void {
+  if (typeof node === "string") {
+    into.set(path, node);
+  } else if (typeof node === "object" && node !== null) {
+    for (const [key, value] of Object.entries(node)) {
+      sentencesOf(value, `${path}.${key}`, into);
+    }
+  }
+}
+
+function flatten(locale: Locale): Map<string, string> {
+  const sentences = new Map<string, string>();
+  sentencesOf(dictionaryFor(locale), "", sentences);
+  return sentences;
+}
+
+const PATH_OF_ENGLISH = new Map<string, string>();
+for (const [path, sentence] of flatten(DEFAULT_LOCALE)) {
+  // The first key wins: two keys with the same English are the same sentence here.
+  if (!PATH_OF_ENGLISH.has(sentence)) PATH_OF_ENGLISH.set(sentence, path);
+}
+
+const FLAT: Record<Translated, Map<string, string>> = { de: flatten("de"), ru: flatten("ru") };
+
+/**
+ * ` (HTTP 409)` and the route appended in development come after the sentence. Only the
+ * sentence is looked up, and what followed it stays, in whichever language it was.
+ */
+const AFTER_THE_SENTENCE = /^([\s\S]+?)( \([\s\S]*\))$/;
+
+function lookUp(sentence: string, locale: Translated): string | undefined {
+  const path = PATH_OF_ENGLISH.get(sentence);
+  return (
+    SENTENCES.get(sentence)?.[locale] ??
+    (path === undefined ? undefined : FLAT[locale].get(path))
+  );
+}
+
+/** The sentence in `locale`, or unchanged when nothing is known about it. */
+export function translateServerMessage(message: string, locale: Locale): string {
+  if (locale === "en") return message;
+
+  const whole = lookUp(message, locale);
+  if (whole !== undefined) return whole;
+
+  const parts = AFTER_THE_SENTENCE.exec(message);
+  const sentence = parts ? lookUp(parts[1], locale) : undefined;
+  return parts && sentence !== undefined ? `${sentence}${parts[2]}` : message;
+}
+
+/** The sentences this table holds, for the test that keeps it honest. */
+export const KNOWN_SENTENCES: ReadonlyMap<string, Record<Translated, string>> = SENTENCES;

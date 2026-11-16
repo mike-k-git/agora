@@ -4,14 +4,26 @@ import Link from "next/link";
 
 import { LoginForm } from "@/components/auth/login-form";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import { getT } from "@/lib/i18n/server";
+import { openGraph } from "@/lib/metadata";
 
-export const metadata: Metadata = { title: t.auth.loginTitle };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t.auth.loginTitle, openGraph: await openGraph({ path: routes.login, title: t.auth.loginTitle }) };
+}
 
-export default function LoginPage() {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ accountDeleted?: string }>;
+}) {
+  const t = await getT();
+  const { accountDeleted } = await searchParams;
+
   return (
     <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center gap-6 px-4 py-12">
       <div>
@@ -20,6 +32,12 @@ export default function LoginPage() {
         </h1>
         <p className="mt-1.5 text-sm text-muted-foreground">{t.auth.loginSubtitle}</p>
       </div>
+
+      {accountDeleted ? (
+        <Card render={<p />} role="status" variant="subtle" className="text-sm">
+          {t.auth.accountDeleted}
+        </Card>
+      ) : null}
 
       {/* The demo credentials are offered only where they work. Against a real
           Core they name four accounts that do not exist, on a form that does

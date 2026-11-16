@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { t } from "@/lib/i18n";
+import { emailSchema } from "@/lib/auth/schemas";
+import type { Dictionary } from "@/lib/i18n";
 
 /**
  * An invitation is addressed by email, and the same schema validates the form
@@ -9,11 +10,12 @@ import { t } from "@/lib/i18n";
  * The role is not here: it comes from the seat the button was under, not from
  * something the person typed.
  */
-export const inviteResidentSchema = z.object({
-  email: z.email("Enter a valid email address."),
-});
+export const inviteResidentSchema = (t: Dictionary) =>
+  z.object({
+    email: emailSchema(t),
+  });
 
-export type InviteResidentValues = z.infer<typeof inviteResidentSchema>;
+export type InviteResidentValues = z.infer<ReturnType<typeof inviteResidentSchema>>;
 
 /**
  * A new unit, as the form holds it and as the handler validates it — one
@@ -23,21 +25,18 @@ export type InviteResidentValues = z.infer<typeof inviteResidentSchema>;
  * on both fields. An empty name is dropped instead of sent, because Core
  * refuses an empty string but accepts the field being absent.
  */
-export const createUnitSchema = z.object({
-  orgId: z.string().min(1, t.organization.errorRequired),
-  number: z
-    .string()
-    .trim()
-    .min(1, "Give the unit a number.")
-    .max(255, "Unit numbers are at most 255 characters."),
-  name: z
-    .string()
-    .trim()
-    .max(255, "Unit names are at most 255 characters.")
-    .optional(),
-});
+export const createUnitSchema = (t: Dictionary) =>
+  z.object({
+    orgId: z.string().min(1, t.organization.errorRequired),
+    number: z
+      .string()
+      .trim()
+      .min(1, t.units.errorNumberRequired)
+      .max(255, t.units.errorNumberTooLong),
+    name: z.string().trim().max(255, t.units.errorNameTooLong).optional(),
+  });
 
-export type CreateUnitValues = z.infer<typeof createUnitSchema>;
+export type CreateUnitValues = z.infer<ReturnType<typeof createUnitSchema>>;
 
 /**
  * Renaming a building, or correcting where it is.
@@ -50,17 +49,23 @@ export type CreateUnitValues = z.infer<typeof createUnitSchema>;
  * both, but a building with no name is one the switcher cannot sort or label,
  * and nothing in the app can produce that state today.
  */
-export const updateBuildingSchema = z
-  .object({
-    // A plain string: `membershipFor` decides whether it names a building of
-    // the viewer's own, and Core validates it again.
-    orgId: z.string().min(1),
-    name: z.string().trim().min(1).max(255).optional(),
-    address: z.string().trim().max(255).nullable().optional(),
-  })
-  .refine((values) => values.name !== undefined || values.address !== undefined, {
-    message: "Change a name or an address.",
-    path: ["name"],
-  });
+export const updateBuildingSchema = (t: Dictionary) =>
+  z
+    .object({
+      // A plain string: `membershipFor` decides whether it names a building of
+      // the viewer's own, and Core validates it again.
+      orgId: z.string().min(1),
+      name: z
+        .string()
+        .trim()
+        .min(1, t.auth.requestOrgNameRequired)
+        .max(255, t.auth.requestOrgNameTooLong)
+        .optional(),
+      address: z.string().trim().max(255, t.auth.requestOrgAddressTooLong).nullable().optional(),
+    })
+    .refine((values) => values.name !== undefined || values.address !== undefined, {
+      message: t.organization.errorNothingToChange,
+      path: ["name"],
+    });
 
-export type UpdateBuildingValues = z.infer<typeof updateBuildingSchema>;
+export type UpdateBuildingValues = z.infer<ReturnType<typeof updateBuildingSchema>>;

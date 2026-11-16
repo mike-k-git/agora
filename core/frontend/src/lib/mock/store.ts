@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto";
 import type {
   AccountSettings,
   AppNotification,
+  NotificationPage,
   AuthIdentity,
   ClauseDetail,
   ClauseSummary,
@@ -53,8 +54,11 @@ import { selectScope } from "@/lib/auth/identity";
 import { byBuildingThen, compareRecordNumber } from "@/lib/api/ordering";
 import { can, denialMessage, roleOf, type Capability } from "@/lib/auth/permissions";
 import type { ScopedViewer, Viewer } from "@/lib/auth/viewer";
+import type { BallotCastBody, CoreBallotAnswer } from "@/lib/schemas/ballot";
+import type { ProfilePatch } from "@/lib/schemas/settings";
 import * as seed from "@/lib/mock/seed";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
+import { en as t } from "@/lib/i18n/en";
 import { routes } from "@/lib/routes";
 import {
   hasMinimumVotingWindow,
@@ -78,6 +82,18 @@ export class ApiError extends Error {
     super(message);
     this.status = status;
     this.name = "ApiError";
+  }
+}
+
+/**
+ * Core refused the erasure itself, on a route that confirms a password. Also a 401,
+ * but not a dead session. It does not say why: a wrong password and losing to another
+ * erasure look the same.
+ */
+export class ErasureRefusedError extends ApiError {
+  constructor(message: string) {
+    super(401, message);
+    this.name = "ErasureRefusedError";
   }
 }
 
@@ -696,6 +712,23 @@ function recomputeTally(motion: seed.MotionRecord): seed.DecisionRecord {
   };
 }
 
+function requireBallotUnit(viewer: Viewer, motionId: string, unitId: string): void {
+  requireCan(viewer, "motion:vote");
+  const motion = findMotion(motionId);
+  if (!motion || motion.organizationId !== viewer.orgId) {
+    throw new ApiError(404, "Motion not found.");
+  }
+  if (motion.status !== "OPEN") throw new ApiError(409, "Voting is not open for this motion.");
+
+  const eligible = ballotUnitsFor(viewer, motion);
+  if (eligible.length === 0) {
+    throw new ApiError(403, "Your unit is not eligible to vote on this motion.");
+  }
+  if (!eligible.some((unit) => unit.id === unitId)) {
+    throw new ApiError(403, "That unit does not hold a ballot in this motion.");
+  }
+}
+
 /**
  * Casts one ballot, for one unit.
  *
@@ -715,20 +748,7 @@ function castVoteIn(
   choice: VoteChoice,
   unitId: string,
 ): MotionDetail {
-  requireCan(viewer, "motion:vote");
-  const motion = findMotion(motionId);
-  if (!motion || motion.organizationId !== viewer.orgId) {
-    throw new ApiError(404, "Motion not found.");
-  }
-  if (motion.status !== "OPEN") throw new ApiError(409, "Voting is not open for this motion.");
-
-  const eligible = ballotUnitsFor(viewer, motion);
-  if (eligible.length === 0) {
-    throw new ApiError(403, "Your unit is not eligible to vote on this motion.");
-  }
-  if (!eligible.some((unit) => unit.id === unitId)) {
-    throw new ApiError(403, "That unit does not hold a ballot in this motion.");
-  }
+  requireBallotUnit(viewer, motionId, unitId);
 
   // Append-only: changing a vote inserts a new row rather than updating.
   db.ballots.push({
@@ -1775,27 +1795,28 @@ function toNotification(
   };
 }
 
-export function listNotifications(scoped: ScopedViewer): AppNotification[] {
-  return visibleNotifications(scoped).map((n) => toNotification(scoped, n));
+/**
+ * The demo's `GET /notifications`: the same page shape as Core, in one page, since
+ * the demo holds a handful.
+ */
+export function listNotifications(scoped: ScopedViewer): NotificationPage {
+  return {
+    items: visibleNotifications(scoped).map((n) => toNotification(scoped, n)),
+    nextCursor: null,
+  };
 }
 
-export function markNotificationRead(
-  scoped: ScopedViewer,
-  id: string,
-): AppNotification[] {
-  // Only something the reader can actually see may be marked read, or the id
-  // of a notice in someone else's building could be probed for existence.
-  if (visibleNotifications(scoped).some((n) => n.id === id)) {
-    db.readNotifications.add(`${scoped.userId}:${id}`);
+/**
+ * The demo's `POST /notifications/read`. As in Core, one id the reader cannot see
+ * refuses the whole batch with a 404 and marks nothing, so an id in someone else's
+ * building cannot be probed for existence.
+ */
+export function markNotificationsRead(scoped: ScopedViewer, ids: readonly string[]): void {
+  const visible = new Set(visibleNotifications(scoped).map((n) => n.id));
+  if (!ids.every((id) => visible.has(id))) {
+    throw new ApiError(404, "The notification was not found.");
   }
-  return listNotifications(scoped);
-}
-
-export function markAllNotificationsRead(scoped: ScopedViewer): AppNotification[] {
-  for (const n of visibleNotifications(scoped)) {
-    db.readNotifications.add(`${scoped.userId}:${n.id}`);
-  }
-  return listNotifications(scoped);
+  for (const id of ids) db.readNotifications.add(`${scoped.userId}:${id}`);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1884,6 +1905,57 @@ export function castVote(
     choice,
     unitId,
   );
+}
+
+/**
+ * The demo's ballot routes, answering with Core's statuses and bodies so the BFF reads
+ * them through the same checks. The receipt's values are random: the demo has no chain.
+ */
+function coreBallotAnswer(run: () => CoreBallotAnswer): CoreBallotAnswer {
+  try {
+    return run();
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    if (error.status === 409) {
+      return { status: 409, body: { outcome: "rejected", errorCode: "motion_not_open" } };
+    }
+    return { status: 403, body: { outcome: "refused", errorCode: "access_refused" } };
+  }
+}
+
+export function castCoreBallot(
+  scoped: ScopedViewer,
+  motionId: string,
+  { unitId, choice }: BallotCastBody,
+): CoreBallotAnswer {
+  return coreBallotAnswer(() => {
+    castVote(scoped, motionId, choice === "yes" ? "YES" : "NO", unitId);
+    const random = () => crypto.randomUUID().replaceAll("-", "");
+    return {
+      status: 201,
+      body: {
+        motion_id: motionId,
+        unit_id: unitId,
+        choice,
+        salt: random(),
+        leaf_hash: `${random()}${random()}`,
+      },
+    };
+  });
+}
+
+export function withdrawCoreBallot(
+  scoped: ScopedViewer,
+  motionId: string,
+  unitId: string,
+): CoreBallotAnswer {
+  return coreBallotAnswer(() => {
+    requireBallotUnit(viewerIn(scoped, motionOrg(motionId), MOTION_NOT_FOUND), motionId, unitId);
+    db.ballots = db.ballots.filter(
+      (ballot) => ballot.motionId !== motionId || ballot.unitId !== unitId,
+    );
+    return { status: 204, body: null };
+  });
 }
 
 export function cancelMotion(
@@ -2242,6 +2314,61 @@ export function claimInvite(identity: AuthIdentity, token: string): AuthIdentity
   return claimInviteIn(identity, token);
 }
 
+/**
+ * Erases the account: it can no longer sign in, and its tenures end. Retained
+ * records stay. The refusal is Core's, and the same for a wrong password and a
+ * missing account, so it tells nobody which one it was.
+ */
+export function eraseAccount(identity: AuthIdentity, password: string): void {
+  const index = db.accounts.findIndex((a) => a.id === identity.userId);
+  if (index === -1 || db.accounts[index].password !== password) {
+    throw new ErasureRefusedError("Account erasure could not be authorized.");
+  }
+
+  db.accounts.splice(index, 1);
+  db.memberships = db.memberships.filter((m) => m.accountId !== identity.userId);
+  for (const unit of db.units) {
+    if (unit.ownerAccountId === identity.userId) unit.ownerAccountId = null;
+    if (unit.tenantAccountId === identity.userId) unit.tenantAccountId = null;
+  }
+}
+
+/**
+ * The demo's stand-in for `POST /auth/account-export`: the same top-level keys as
+ * Core's file, filled from the store. Never the password, as in Core.
+ */
+export function exportAccount(identity: AuthIdentity): Record<string, unknown> {
+  const account = db.accounts.find((a) => a.id === identity.userId);
+  if (!account) throw new ApiError(401, "Your session has expired. Sign in again.");
+
+  return {
+    schema_version: 1,
+    exported_at: new Date().toISOString(),
+    demo: "This file comes from the demo store, not from Core.",
+    profile: {
+      id: account.id,
+      email: account.email,
+      name: account.name,
+      firstName: account.firstName ?? null,
+      lastName: account.lastName ?? null,
+    },
+    memberships: identity.memberships,
+    organization_history: {
+      admin_assignments: db.memberships
+        .filter((m) => m.accountId === account.id && m.isAdmin)
+        .map((m) => ({ organizationId: m.organizationId })),
+      requests: db.organizationRequests.filter((r) => r.requesterUserId === account.id),
+    },
+    claimed_invitations: [],
+    authored_motions: [],
+    motion_status_transitions: [],
+    unit_ballots_note:
+      "These are your units' latest ballots on motions where you were eligible to vote. A co-owner may have cast them.",
+    unit_ballots: [],
+    unit_ballot_motion_statuses: [],
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Organization requests                                               */
 /* ------------------------------------------------------------------ */
@@ -2479,7 +2606,7 @@ export function getDashboard(scoped: ScopedViewer): DashboardSummary {
       panel: "resident",
       activeMotions: listMotions(scoped, "active"),
       topProposals: listProposals(scoped, "open").slice(0, 3),
-      recentNotifications: listNotifications(scoped).slice(0, 4),
+      recentNotifications: listNotifications(scoped).items.slice(0, 4),
     };
   }
 
@@ -2618,20 +2745,22 @@ export function getSettings(viewer: ScopedViewer): AccountSettings {
   if (!account) throw new ApiError(404, "Account not found.");
   return {
     name: account.name,
+    firstName: account.firstName ?? null,
+    lastName: account.lastName ?? null,
     email: account.email,
     authProvider: account.authProvider,
     twoFactorEnabled: account.twoFactorEnabled,
-    // The store holds the profile it serves, so it can change it. Core cannot,
-    // and the page renders the form on this answer rather than on the mode.
     canEditProfile: true,
     access: membershipsOf(account),
   };
 }
 
-export function updateProfile(viewer: ScopedViewer, name: string): AccountSettings {
+export function updateProfile(viewer: ScopedViewer, patch: ProfilePatch): AccountSettings {
   const account = db.accounts.find((a) => a.id === viewer.userId);
   if (!account) throw new ApiError(404, "Account not found.");
-  account.name = name;
+  if (patch.firstName !== undefined) account.firstName = patch.firstName;
+  if (patch.lastName !== undefined) account.lastName = patch.lastName;
+  account.name = [account.firstName, account.lastName].filter(Boolean).join(" ");
   return getSettings(viewer);
 }
 

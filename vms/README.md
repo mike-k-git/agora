@@ -41,6 +41,19 @@ constructor sets it to `msg.sender`. **Only the deploying key can ever execute**
 - **Do Not Redeploy**: A `CREATE` address depends on the nonce of the deployer, and Fuji state is
   persistent. A redeployment therefore gives a new contract address. Pin the values above instead.
 
+### Test contract on Fuji
+
+A second wallet deployed a second contract for the test profile. Only the test stack signs with
+that wallet, because VMS assumes one instance for each wallet. The evaluation stack keeps the
+contract above.
+
+- **Address**: `0x1E456a8B089Bd79966Ba03AFe3F8f50Eb9e1e056` (Chain 43113)
+- **Deploy Tx**: `0x344875cc69bf218ca77abf8d60df01655a592fa76c5a8b8a73ea213fd6b1c66a`
+- **Deploy block**: `60853953`. Pin this value as `ANCHOR_DEPLOY_BLOCK` of the test stack.
+- **RPC Endpoint**: the endpoint above.
+- **Temporary**: the contract leaves this README, `API.md` and the receipt check when the
+  evaluation profile replaces the test profile.
+
 ## Key design
 
 - **Three-token ES256 auth**. The service token opens, seals and reads. The user token casts and
@@ -81,6 +94,7 @@ constructor sets it to `msg.sender`. **Only the deploying key can ever execute**
 | GET | /motions/{motion_id}/roster |
 | GET | /motions/{motion_id} |
 | PUT | /internal/v1/account-erasures/{event_id} |
+| GET | /internal/v1/subjects/{subject_id}/ballots |
 | GET | /health |
 
 [API.md](API.md) gives the full request contract and response contract, with every status code.

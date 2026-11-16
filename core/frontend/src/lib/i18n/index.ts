@@ -1,12 +1,5 @@
-import { en, type Dictionary } from "@/lib/i18n/en";
-
-/**
- * Active dictionary. Only English exists today; when a second locale is added
- * this becomes a lookup by the active locale and nothing else changes.
- */
-export const t: Dictionary = en;
-
-export type { Dictionary };
+export type { Dictionary } from "@/lib/i18n/en";
+export type { Locale } from "@/lib/i18n/locales";
 
 /**
  * Fills `{placeholder}` tokens in a dictionary string.

@@ -1,16 +1,56 @@
 # Trusted configuration, ownership and activation review
 
+Current application composition: see [Voting application activation](voting-application-activation.md). The earlier inactive checkpoints below describe their original revisions. Activation remains opt-in and deployment profile acceptance is separate.
+
 31 October 2026 — #295 / #132. Review outcome: keep inactive. No environment
 loader, deployment values, startup wiring or provider contract is introduced.
 Constructor validation is not acceptance of a complete deployment profile.
 
-Main-targeted review checkpoint: #287 and all canonical parents are landed.
-Remaining changes are the inactive writer/tally/manual governance, OPEN hardening
-and strict private owner. No additional production defect found in this review.
-Current validation: 613 API + 79 focused DB checks, typecheck/build, fresh 16
-migrations and no drift; no failures/skips/cancellations. Historical results below
-are attributed separately. No startup/config/route/migration/dependency change
-remains in #295's diff.
+Landed review checkpoint (2 November): #295 merged as `7869fef` after both
+owners approved `e61a29c`. Author evidence at that head: 613 API + 59 focused DB
+checks, typecheck/build, fresh 16 migrations/no drift. Eduardo independently
+reported 613 API + 494 full DB checks and fresh migrations/no drift at that head.
+The actual-main merge candidate passed 614 API/typecheck/build; its tree matched
+the merge. These are separate runs, not additive totals. The earlier 79 focused
+DB checks belong to `5c8acf9`, not the final owner composition. Regression and
+documentation follow-ups from the independent review remain pre-activation work;
+landing did not register or enable governance.
+
+
+## #295 regression follow-up — 2 November 2026
+
+Core-only follow-up based on main `c84b7a7`; independent review remains pending.
+Executable production behavior is unchanged. The retained aggregate lock now has
+an explicit rationale: the motion lock serializes supported writers; the
+aggregate lock makes the evidence/replay read lock explicit and must not replace
+motion-first order.
+
+- Capture and commit are paused after their first real row lock while a second
+  PostgreSQL transaction locks motion then commands. Both serialize successfully.
+  Reversing the writer's lock order in a disposable control fails both cases with
+  PostgreSQL `40P01`. A test-only Prisma proxy schedules the pause without
+  substituting SQL, isolation or production lock behavior.
+- Replay compares the complete native motion JSON, including `updated_at`, and
+  `xmin` before/after, plus aggregate/commands/journal. A same-value motion UPDATE
+  changes the row version and is caught even when visible values stay identical.
+- An existing CANCEL command refuses capture through the actual result flow,
+  with zero tally reads, zero chain requests and unchanged durable evidence.
+- A test-only CommonJS parent-constructor replacement exercises all five actual
+  child passes under an active parent. Each child stays inactive; no production
+  child handles, activation input or service-injection seam is exposed. The module
+  cache is restored immediately after construction. Enabling any one child with
+  `Boolean(1)` is caught, including the previously missed results child.
+
+Validation on Node 24.18.0 / disposable PostgreSQL 18.6, non-superuser CREATEDB
+owner: 615 API checks and 91 related DB checks pass, zero failures/skips/
+cancellations; typecheck/build, fresh 16 migrations and no schema drift pass.
+The DB selection is `decision-finalization`, `decision-aggregate`,
+`governance-routine` and `schema-contract`; it is not the full DB suite. All eight
+disposable controls fail as expected (lock reversal, same-value replay update,
+ignored CANCEL, five individually enabled children); source is restored afterward.
+These are author regression checks, separate from Eduardo's historical 494-DB
+run. No full stack, browser, live provider/Fuji, deployed lifecycle or activation
+acceptance is claimed. All runtime registration and enablement gates remain.
 
 ## Trust and configuration inputs
 
@@ -34,7 +74,7 @@ Core owns one app-level governance instance and exactly one instance of each of
 its five children. The parent is the only caller of their passes/stops. Do not
 also invoke child `start()` timers or expose child instances to another loop.
 The new `createInactiveGovernanceOwner` constructs all five real children privately
-from one strict, cloned configuration. It exposes only a frozen `runOnce`/`stop`
+from one strict, cloned configuration. It exposes only a frozen `runOnce`/`stop`/`drain`
 facade; no child handles, client injection or start methods. All children and the
 parent are explicitly disabled, and activation inputs are rejected. The app must
 still construct exactly one owner; this is not a global singleton or evidence
@@ -45,6 +85,14 @@ Service HTTP clients/signers and verifier context are private to this lifecycle.
 Fresh instances resume from durable command/receipt/aggregate evidence; in-memory
 cursor/handles are not recovery authority.
 
+Candidate follow-up (8 November): the routine now retains actual owned-work
+completion separately as `drain()`, and supports an explicit candidate cadence.
+The inactive owner exposes `drain()` but still cannot schedule or enable work.
+A subsequent Core application lifecycle slice is described in
+[application-lifecycle.md](application-lifecycle.md). It adds application ownership
+and drain ordering for existing runtime services; governance composition and
+deployed grace acceptance remain separate gates.
+
 Required future shutdown order:
 
 1. Stop outer scheduling and reject new governance/admission work; synchronously
@@ -53,16 +101,22 @@ Required future shutdown order:
    the actual in-flight parent pass separately from its bounded stop wait.
 3. Treat timed-out/incomplete as unresolved work, not quiescence. A result commit
    already admitted may finish. Do not disconnect Prisma solely because `stop()`
-   returned: its timed-out result does not expose or await all late completion.
+   returned: its timed-out result does not await all late completion. The separate
+   `drain()` promise now retains that completion; it does not impose a new bound.
 4. Close request/background users of the shared pool and disconnect only after
    actual work settles, or follow an explicit bounded forced-termination policy.
    Forced termination requires durable recovery checks, not an assumption of no
    remote effect. Configure process/container grace to cover the chosen policy.
 
-Governance is absent from current startup; existing shutdown wiring does not
-implement this order. No governance-specific grace profile was found in the
+Governance remains absent from current startup. The application lifecycle slice
+implements this order for existing runtime services; it does not activate or
+construct governance. No governance-specific grace profile was found in the
 tracked Compose configuration inspected. Do not inherit an assumed platform
 stop/read default as an accepted governance budget.
+
+An opt-in [scheduler capacity rehearsal](governance-capacity-probe.md) now
+measures synthetic page/cadence tradeoffs through the real routine and application
+lifecycle. It is not real-child/DB/provider capacity acceptance and does not close G5.
 
 ## Budget relationships — implementation facts, not deployment values
 
@@ -137,8 +191,8 @@ pool/grace ordering; this inactive facade does not claim that acceptance.
 
 ## Remaining activation gates
 
-- [ ] G1: Canonical parents, including #287, are landed. #295 now targets main;
-  independent review and landing of its remaining integration diff are required.
+- [x] G1: Canonical parents and independently approved #295 are landed. Its
+  review follow-ups and all remaining activation gates stay separate from landing.
 - [ ] G2: R2 transport implementation and synthetic regressions are complete;
   actual service contention/deadline checks and measured lease/CPU margins remain.
   Constructor limits are not an accepted deployment timeout profile.

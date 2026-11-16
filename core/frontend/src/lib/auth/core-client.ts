@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { proxyJson } from "@/lib/api/upstream";
 import { ApiError } from "@/lib/mock/store";
+import type { ProfilePatch } from "@/lib/schemas/settings";
 
 /**
  * The Core backend's authentication endpoints, and nothing else.
@@ -130,9 +131,19 @@ const coreOrganizationSchema = z.object({
  */
 const currentUserSchema = z.object({
   id: z.uuid(),
-  name: z.string().max(511).nullable(),
+  // Core allows 511 code points, so an emoji counts as one, not as two.
+  name: z
+    .string()
+    .refine((value) => Array.from(value).length <= 511)
+    .nullable(),
   email: z.email(),
   organizations: z.array(coreOrganizationSchema),
+});
+
+/** The same answer with the stored name parts, for the one screen that edits them. */
+const coreProfileSchema = currentUserSchema.extend({
+  firstName: z.string().nullable(),
+  lastName: z.string().nullable(),
 });
 
 export type CoreCredential = CoreTokenBundle;
@@ -221,6 +232,22 @@ export async function coreMe(accessToken: string): Promise<CoreCurrentUser> {
   return parse(currentUserSchema, body, "GET /auth/me");
 }
 
+/** The account with its stored name parts. An absent token comes back as a 401. */
+export async function coreReadProfile(accessToken: string | undefined) {
+  const body = await proxyJson<unknown>("/auth/me", { accessToken });
+  return parse(coreProfileSchema, body, "GET /auth/me");
+}
+
+/** Saves the parts in `patch`. Core answers with the account as it now stands. */
+export async function coreUpdateProfile(accessToken: string | undefined, patch: ProfilePatch) {
+  const body = await proxyJson<unknown>("/auth/me", {
+    accessToken,
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+  return parse(coreProfileSchema, body, "PATCH /auth/me");
+}
+
 /**
  * Accepts an invitation, which is how an account gains its first building.
  *
@@ -274,6 +301,55 @@ export async function coreWithdrawOrganizationRequest(
     `/organizations/requests/${encodeURIComponent(requestId)}`,
     { accessToken, method: "DELETE" },
   );
+}
+
+/**
+ * Erases the account behind this token. Empty 204 on success. The password goes
+ * in the body and nowhere else: `proxyJson` never logs one.
+ */
+export async function coreEraseAccount(
+  accessToken: string | undefined,
+  password: string,
+): Promise<void> {
+  const answer = await proxyJson<unknown>("/auth/account-erasure", {
+    accessToken,
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+  // `proxyJson` answers undefined for a 204 and nothing else. Only that confirms the
+  // erasure: any other success is not Core's acknowledgement, so the session stays.
+  if (answer !== undefined) throw new ApiError(502, "Core did not confirm the erasure.");
+}
+
+/**
+ * Only the keys this app relies on. The rest of Core's file passes through
+ * untouched: it is the resident's data, and checking it field by field here
+ * would drop whatever Core adds later.
+ */
+const accountExportSchema = z.looseObject({
+  schema_version: z.literal(1),
+  exported_at: z.string(),
+  profile: z.looseObject({ email: z.string() }),
+});
+
+/**
+ * The signed-in account's data, as Core exports it (`POST /auth/account-export`,
+ * `core/backend/docs/account-export.md`). The subject is the token's: the request
+ * has no body, and Core refuses a selector anyway.
+ *
+ * Returned as the file's text. Core writes it with two-space indentation and a
+ * final newline, and this writes it the same way, so the resident gets the file
+ * Core prepared. Nothing from it reaches a log.
+ */
+export async function coreExportAccount(accessToken: string | undefined): Promise<string> {
+  const body = await proxyJson<unknown>("/auth/account-export", {
+    accessToken,
+    method: "POST",
+  });
+  // Checked, then written from Core's own object: the parsed copy lists the
+  // checked keys first, and the file would no longer read as Core ordered it.
+  parse(accountExportSchema, body, "POST /auth/account-export");
+  return `${JSON.stringify(body, null, 2)}\n`;
 }
 
 /**

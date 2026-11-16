@@ -41,10 +41,11 @@ services:
       target: runtime
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    # Prod's nginx does not route to vms, so it waits only for Core, and
+    # Core's pages answer while the chain RPC is down (#313). Dev's nginx
+    # proxies /api/vms/ and waits for vms too (docker-compose.dev.yml).
     depends_on:
       core-backend:
-        condition: service_healthy
-      vms:
         condition: service_healthy
 
   core-backend:
@@ -383,7 +384,10 @@ services:
     command: ["postgres"]
     environment:
       - POSTGRES_DB=${VMS_DB_NAME}
-      - POSTGRES_USER=${VMS_DB_USER}
+      # The image makes this role the superuser. vms/db-init/00-owner.sh
+      # removes its password and creates VMS_DB_USER as the owner.
+      - POSTGRES_USER=postgres
+      - POSTGRES_OWNER_DB_USER=${VMS_DB_USER}
       - POSTGRES_APP_DB_USER=${VMS_APP_DB_USER}
     volumes:
       - vms-db-data:/var/lib/postgresql
@@ -449,50 +453,137 @@ services:
           create_host_path: false
       - vms-migrate-secrets:/run/vault
 
+  # ELK (infra/elk/README.md). Its services talk only on the elk network,
+  # so no app container can reach Elasticsearch or Logstash; their Vault
+  # agents stay on the default network, where Vault is.
   elasticsearch:
     logging: *json-file-logging
     image: elasticsearch:8.12.0
+    # with-secrets.sh exports ELASTIC_PASSWORD, which the image's entrypoint
+    # makes the elastic user's password on a volume that has none yet
+    entrypoint: ["/bin/tini", "--", "sh", "/usr/local/bin/with-secrets.sh", "/usr/local/bin/docker-entrypoint.sh"]
+    command: ["eswrapper"]
     environment:
       - discovery.type=single-node
       - ES_JAVA_OPTS=-Xms512m -Xmx512m
-      - xpack.security.enabled=false
+      - xpack.security.enabled=true
+      # The snapshot archive of infra/elk/elasticsearch/setup.sh
+      - path.repo=/usr/share/elasticsearch/snapshots
     volumes:
       - es-data:/usr/share/elasticsearch/data
+      - es-snapshots:/usr/share/elasticsearch/snapshots
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - elasticsearch-secrets:/run/vault:ro
+    networks:
+      - elk
+    depends_on:
+      elk-init:
+        condition: service_completed_successfully
+      elasticsearch-vault:
+        condition: service_healthy
     healthcheck:
+      # Answers 401 without a login: up, which is what the others wait for
       test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health"]
       interval: 10s
       timeout: 10s
       retries: 10
 
+  elasticsearch-vault:
+    <<: *vault-agent
+    volumes:
+      - ./infra/vault/agents/agent-elk.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/elasticsearch.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/elasticsearch
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - elasticsearch-secrets:/run/vault
+
+  # Volumes that the ELK services read as uid 1000: a new volume mounts as
+  # root's, so Elasticsearch could not write its snapshots; and Kibana
+  # gets its own copy of the TLS pair of infra/certs, whose key only its
+  # owner on the host may read. Same image as elasticsearch.
+  elk-init:
+    logging: *json-file-logging
+    image: elasticsearch:8.12.0
+    user: root
+    network_mode: none
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        chown 1000:0 /usr/share/elasticsearch/snapshots
+        cp /certs/cert.pem /certs/key.pem /kibana-tls/
+        chown 1000:0 /kibana-tls/cert.pem /kibana-tls/key.pem
+        chmod 600 /kibana-tls/key.pem
+    volumes:
+      - es-snapshots:/usr/share/elasticsearch/snapshots
+      - ./infra/certs:/certs:ro
+      - kibana-tls:/kibana-tls
+    restart: "no"
+
   elasticsearch-setup:
     logging: *json-file-logging
     image: curlimages/curl:8.23.0
+    # The uid of its agent's rendered file (agent-elk.hcl)
+    user: "1000:0"
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh"]
+    command: ["sh", "/setup/setup.sh"]
     volumes:
       - ./infra/elk/elasticsearch:/setup:ro
       - ./infra/elk/kibana:/kibana:ro
-    command: ["/bin/sh", "/setup/setup.sh"]
+      - ./infra/certs/cert.pem:/certs/cert.pem:ro
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - elasticsearch-setup-secrets:/run/vault:ro
     networks:
-      - default
+      - elk
+    # Not on Kibana: Kibana can log in only once this has set the password
+    # of kibana_system, so setup.sh waits for Kibana itself.
     depends_on:
       elasticsearch:
         condition: service_healthy
-      kibana:
+      elasticsearch-setup-vault:
         condition: service_healthy
     restart: "no"
+
+  elasticsearch-setup-vault:
+    <<: *vault-agent
+    volumes:
+      - ./infra/vault/agents/agent-elk.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/elasticsearch-setup.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/elasticsearch-setup
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - elasticsearch-setup-secrets:/run/vault
 
   logstash:
     logging: *json-file-logging
     image: logstash:8.12.0
+    # LOGSTASH_ES_PASSWORD, which logstash.conf reads
+    entrypoint: ["sh", "/usr/local/bin/with-secrets.sh", "/usr/local/bin/docker-entrypoint"]
     volumes:
       - ./infra/elk/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - logstash-secrets:/run/vault:ro
     environment:
       # config.reload.automatic: reload logstash.conf when it changes
       - CONFIG_RELOAD_AUTOMATIC=true
+    networks:
+      - elk
     depends_on:
       elasticsearch:
         condition: service_healthy
+      logstash-vault:
+        condition: service_healthy
       # Logstash creates the index of the day with its first document. The
-      # setup must have applied the index template before that.
+      # setup must have applied the index template and created its user
+      # before that.
       elasticsearch-setup:
         condition: service_completed_successfully
     healthcheck:
@@ -504,21 +595,63 @@ services:
       retries: 10
       start_period: 60s
 
+  logstash-vault:
+    <<: *vault-agent
+    volumes:
+      - ./infra/vault/agents/agent-elk.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/logstash.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/logstash
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - logstash-secrets:/run/vault
+
   kibana:
     logging: *json-file-logging
     image: kibana:8.12.0
+    # ELASTICSEARCH_PASSWORD, the password of kibana_system
+    entrypoint: ["/bin/tini", "--", "sh", "/usr/local/bin/with-secrets.sh", "/usr/local/bin/kibana-docker"]
     environment:
       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      # HTTPS with the certificate of infra/certs (made for localhost)
+      - SERVER_SSL_ENABLED=true
+      - SERVER_SSL_CERTIFICATE=/usr/share/kibana/config/tls/cert.pem
+      - SERVER_SSL_KEY=/usr/share/kibana/config/tls/key.pem
+    volumes:
+      - kibana-tls:/usr/share/kibana/config/tls:ro
+      - ./infra/vault/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
+      - kibana-secrets:/run/vault:ro
+    networks:
+      - elk
     depends_on:
       elasticsearch:
         condition: service_healthy
+      elk-init:
+        condition: service_completed_successfully
+      kibana-vault:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:5601/api/status | grep '\"status\":{\"overall\":{\"level\":\"available\"' "]
+      test: ["CMD-SHELL", "curl -sf --cacert /usr/share/kibana/config/tls/cert.pem https://localhost:5601/api/status | grep '\"status\":{\"overall\":{\"level\":\"available\"' "]
       interval: 10s
       timeout: 10s
       retries: 20
       start_period: 60s
 
+  kibana-vault:
+    <<: *vault-agent
+    volumes:
+      - ./infra/vault/agents/agent-elk.hcl:/vault/agent/agent.hcl:ro
+      - ./infra/vault/agents/kibana.ctmpl:/vault/agent/env.ctmpl:ro
+      - type: bind
+        source: ./infra/vault/run/kibana
+        target: /vault/run
+        read_only: true
+        bind:
+          create_host_path: false
+      - kibana-secrets:/run/vault
 
   filebeat:
     logging: *json-file-logging
@@ -532,8 +665,10 @@ services:
       - COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME}
     volumes:
       - ./infra/elk/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
-      - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ${DOCKER_CONTAINERS_DIR:-/var/lib/docker/containers}:/var/lib/docker/containers:ro
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    networks:
+      - elk
     depends_on:
       logstash:
         condition: service_healthy
@@ -565,6 +700,9 @@ volumes:
   core-db-data:
   vms-db-data:
   es-data:
+  es-snapshots:
+  # Kibana's copy of the TLS pair of infra/certs (elk-init)
+  kibana-tls:
   vault-data:
   # In memory only: each holds one service's rendered secrets (vault agents)
   vms-db-secrets: &secrets-volume
@@ -581,7 +719,16 @@ volumes:
   # core-frontend's user in the prod image (core/frontend/Dockerfile.prod)
   core-frontend-secrets:
     driver_opts: { type: tmpfs, device: tmpfs, o: "mode=0700,uid=1001,gid=1001" }
+  # uid 1000 / gid 0: the users of the ELK images (agent-elk.hcl)
+  elasticsearch-secrets: &elk-secrets-volume
+    driver_opts: { type: tmpfs, device: tmpfs, o: "mode=0700,uid=1000,gid=0" }
+  elasticsearch-setup-secrets: *elk-secrets-volume
+  logstash-secrets: *elk-secrets-volume
+  kibana-secrets: *elk-secrets-volume
 
 networks:
   default:
     name: agora-network
+  # ELK only (see the elasticsearch service)
+  elk:
+    name: agora-elk-network

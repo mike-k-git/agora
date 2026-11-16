@@ -10,10 +10,12 @@ import { OrgBadge } from "@/components/org-badge";
 import { PageContainer } from "@/components/page-header";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { api, queryKeys } from "@/lib/api/client";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import { MIN_QUERY_LENGTH } from "@/lib/search";
+import { useT } from "@/lib/i18n/provider";
 
 function SearchResults({ query }: { query: string }) {
+  const t = useT();
   const enabled = query.length >= MIN_QUERY_LENGTH;
 
   const { data, isPending, isError, error, refetch } = useQuery({
@@ -64,6 +66,7 @@ function SubmittedQuery() {
  * same question twice and leave two answers to keep in step.
  */
 export default function SearchPage() {
+  const t = useT();
   return (
     <PageContainer className="max-w-3xl">
       {/* The visible heading of this page is the query itself, which is not

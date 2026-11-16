@@ -1,16 +1,35 @@
 /**
- * The single source of every user-facing string. JSX must not contain literal
- * copy — import `t` from `@/lib/i18n` instead.
+ * The single source of every user-facing string, and the shape every other language
+ * follows. JSX must not contain literal copy: a client component takes `useT()` from
+ * `@/lib/i18n/provider`, and a server one `getT()` from `@/lib/i18n/server`.
  *
- * Adding a language later means adding a sibling file with the same shape and
- * selecting between them in `@/lib/i18n`; no component changes.
+ * A language is a sibling file typed as `Dictionary`, listed in `locales.ts` and
+ * `dictionaries.ts`, so the compiler refuses one with a missing key.
  */
 export const en = {
+  meta: {
+    /** The locale dates and numbers are written in. */
+    intl: "en-GB",
+    /** This language, in itself, as the switcher shows it. */
+    languageName: "English",
+    description:
+      "Governance for residential buildings: no rule without a vote, no vote that disappears.",
+  },
+
+  language: {
+    label: "Language",
+    switch: "Change language",
+    automatic: "Automatic",
+    automaticHint: "Follows your browser's language.",
+    settingsHint: "Applies on this device.",
+  },
+
   common: {
     appName: "Agora",
     loading: "Loading…",
     retry: "Try again",
     cancel: "Cancel",
+    close: "Close",
     confirm: "Confirm",
     save: "Save changes",
     saving: "Saving…",
@@ -80,6 +99,7 @@ export const en = {
     fieldHint: "Which building this belongs to.",
     choose: "Choose a building…",
     errorRequired: "Choose which building this belongs to.",
+    errorNothingToChange: "Change a name or an address.",
     pickBuildingTitle: "Choose a building",
     pickBuildingBody:
       "This page covers one building at a time. Pick the one you want to work in.",
@@ -112,7 +132,7 @@ export const en = {
     signIn: "Sign in",
     createAccount: "Create an account",
     promise: {
-      one: { title: "No rule without a vote", body: "Every clause in the bylaws links back to the motion that created it." },
+      one: { title: "No rule without a vote", body: "Every decision your building makes goes through a motion its members can read." },
       two: { title: "No vote disappears", body: "Ballots are append-only and every sealed result stays auditable." },
       three: { title: "Everyone sees the same record", body: "Residents and administrators read from one shared history." },
     },
@@ -122,8 +142,81 @@ export const en = {
     privacyTitle: "Privacy Policy",
     termsTitle: "Terms of Service",
     footerLabel: "Legal",
+    /** Above a translated legal text. English is the original, so it shows none. */
+    translationNotice: "",
     prototypeNotice:
       "Agora is a student prototype from 42 Berlin. Use test data only, and do not rely on it for real decisions.",
+  },
+
+  ballots: {
+    title: "Cast your ballot",
+    unitLegend: "Which unit are you voting for?",
+    unitOption: "Unit {unit}",
+    chooseUnitFirst: "Choose a unit to vote or to withdraw.",
+    noUnit: "You hold no unit in this building, so there is no ballot to cast here.",
+    ownersOnly: "Only owners vote on this motion, so there is no ballot for you here.",
+    /* There is no way to read a ballot back, so this says so before anyone reloads. */
+    deadlinePassed: "Voting has closed. A ballot can no longer be cast, changed or withdrawn.",
+    passTitle: "Still voting?",
+    passWarning: "This ballot closes for you in {seconds} s. You then go back to the Dashboard, still signed in.",
+    passContinue: "Continue voting",
+    passFailed: "This ballot could not be opened, so it cannot send a vote yet.",
+    stateNotShown:
+      "Each unit has one ballot, and casting again replaces it until voting closes. Agora does not show how a unit voted once you leave this page.",
+    withdraw: "Withdraw this unit's ballot",
+    resend: "Send again",
+    castConfirmed: "The ballot for unit {unit} is recorded: {choice}.",
+    withdrawConfirmed: "The ballot for unit {unit} is withdrawn.",
+    confirmationCode: "Confirmation code",
+    failure: {
+      invalid: "That ballot could not be sent. Reload the page and try again.",
+      signIn: "Your session has expired. Sign in again.",
+      forbidden: "This request did not come from an Agora page, so it was refused.",
+      noAccess: "This account has no ballot for that unit on this motion.",
+      notOpen: "Voting is not open for this motion.",
+      passExpired: "Your time on this ballot ran out, and nothing was sent. Open the motion again to vote.",
+      locked: "Another ballot for this unit is being processed, and yours was not sent. You can send it again.",
+      notBuilt: "Voting is not available for this motion yet.",
+      unavailable: "Voting is temporarily unavailable. Try again later.",
+      /* Never "rejected" or "not counted": either could be false. */
+      unknown:
+        "Your ballot may have been recorded, but we could not confirm it. To be sure, you can cast it again.",
+      unknownWithdraw:
+        "Your withdrawal may have gone through, but we could not confirm it. To be sure, you can withdraw again.",
+    },
+  },
+
+  results: {
+    failure: {
+      invalid: "This request is not valid. Reload the page and try again.",
+      signIn: "Your session has expired. Sign in again.",
+      accessRefused: "This account cannot see the result of this motion.",
+      resultPending: "The result is not sealed yet. Try again later.",
+      noResult: "This motion was cancelled, so it has no result.",
+      noReceipt: "This unit has no ballot in the sealed result, so it has no receipt.",
+      notBuilt: "Results are not available for this motion yet.",
+      resultUnavailable: "The result is temporarily unavailable. Try again later.",
+      receiptUnavailable: "The receipt is temporarily unavailable. Try again later.",
+    },
+    outcome: {
+      passed: "Passed",
+      failed: "Rejected",
+      no_quorum: "No quorum",
+    },
+    rows: {
+      tallyYes: "Yes (weight)",
+      tallyNo: "No (weight)",
+      passingThreshold: "Passing threshold",
+      quorumThreshold: "Quorum threshold (units)",
+      eligibleWeight: "Eligible weight",
+      eligibleUnitCount: "Eligible units",
+      ballotUnitCount: "Live ballots",
+    },
+    receipt: {
+      title: "Your receipts",
+      download: "Download receipt",
+      verify: "Verify vote",
+    },
   },
 
   receiptCheck: {
@@ -173,6 +266,7 @@ export const en = {
   auth: {
     loginTitle: "Sign in to Agora",
     loginSubtitle: "Use your building account to continue.",
+    accountDeleted: "Your account has been deleted.",
     email: "Email",
     emailPlaceholder: "you@example.com",
     password: "Password",
@@ -189,9 +283,6 @@ export const en = {
     newPassword: "Password",
     newPasswordHint: "At least 8 characters.",
     passwordConfirmation: "Repeat password",
-    inviteCode: "Invitation code",
-    inviteCodeOptional: "Optional",
-    inviteCodeHint: "If your administrator sent you one. Leave empty otherwise.",
     acceptLegalBefore: "I accept the ",
     acceptLegalTerms: "Terms of Service",
     acceptLegalBetween: " and the ",
@@ -206,7 +297,7 @@ export const en = {
       "The request didn't go through: too many attempts, or a problem on our side. Wait a minute and try again.",
     registerDoneTitle: "Account created",
     registerDoneBody:
-      "You are not in a building yet. Ask your administrator to add your unit, then sign in.",
+      "You are not in a building yet. Sign in to paste an invitation code, or to ask for a building of your own.",
     registerDoneAction: "Go to sign in",
     /* The signed-in-but-building-less state. Not an error — a waiting room. */
     welcomeTitle: "You're signed in",
@@ -306,8 +397,6 @@ export const en = {
     loadMore: "Load more",
     opens: "Opens",
     closes: "Closes",
-    closesIn: "Closes in {duration}",
-    opensIn: "Opens in {duration}",
     closed: "Closed",
     youVoted: "You voted {choice}",
     notVoted: "You have not voted",
@@ -345,19 +434,9 @@ export const en = {
       newClauseWording: "Wording that would be added",
       attachment: "Attachment",
       cancelled: "This motion was cancelled",
-      votingPanel: "Cast your vote",
-      votingPanelUnits: "Cast your votes",
-      // Each unit votes on its own, so the buttons are grouped per unit and the
-      // group has to say which one it belongs to.
-      ballotForUnit: "Unit {unit}",
-      ballotsHint:
-        "You hold {count} units in this building. Each one has its own ballot and they can differ.",
       voteYes: "Yes",
       voteNo: "No",
       voteAbstain: "Abstain",
-      voteSaved: "Your vote is recorded. You can change it until voting closes.",
-      changeVoteHint: "Selecting a different option replaces your previous vote.",
-      votingNotOpen: "Voting has not opened yet.",
       votingClosed: "Voting is closed.",
       results: "Result",
       quorumMet: "Quorum met",
@@ -462,7 +541,25 @@ export const en = {
     },
   },
 
+  validation: {
+    emailInvalid: "Enter a valid email address.",
+    emailTooLong: "Email addresses are at most 255 characters.",
+    passwordRequired: "Enter your password.",
+    passwordTooShort: "Passwords are at least 8 characters.",
+    passwordTooLong: "Passwords are at most 128 characters.",
+    newPasswordRequired: "Choose a password.",
+    newPasswordTooShort: "Use at least 8 characters.",
+    newPasswordTooLong: "Use at most 128 characters.",
+    passwordRepeat: "Repeat your password.",
+    passwordsDiffer: "The two passwords do not match.",
+    acceptLegal: "Accept the Terms of Service and the Privacy Policy to continue.",
+    inviteCodeInvalid: "That does not look like an invitation code.",
+  },
+
   proposals: {
+    errorTitleTooShort: "Give the proposal a descriptive title.",
+    errorBodyTooShort: "Explain the problem and what you would like done.",
+    errorArchiveReasonTooShort: "An archive reason of at least 10 characters is required.",
     title: "Proposals",
     subtitle: "Ideas from residents, ranked by support. Proposals are not votes.",
     tabOpen: "Open",
@@ -494,6 +591,9 @@ export const en = {
   },
 
   units: {
+    errorNumberRequired: "Give the unit a number.",
+    errorNumberTooLong: "Unit numbers are at most 255 characters.",
+    errorNameTooLong: "Unit names are at most 255 characters.",
     title: "Units",
     subtitle: "The building's units, who holds them and how each has participated.",
     deleteUnit: "Delete unit",
@@ -507,6 +607,9 @@ export const en = {
     unit: "Unit",
     owner: "Owner",
     tenant: "Tenant",
+    /** The role inside a sentence. German keeps its capital, so this is not derived. */
+    ownerInline: "owner",
+    tenantInline: "tenant",
     noTenant: "No tenant",
     noOwner: "No owner assigned",
     status: "Status",
@@ -586,6 +689,7 @@ export const en = {
     empty: "No notifications yet.",
     markAllRead: "Mark all as read",
     unreadCount: "{count} unread",
+    loadMore: "Load more",
     unread: "Unread",
     typeMotionPublished: "Motion published",
     typeVotingOpened: "Voting opened",
@@ -652,14 +756,20 @@ export const en = {
     subtitle: "Your profile, security and data.",
     profile: "Profile",
     displayName: "Display name",
+    firstName: "First name",
+    lastName: "Last name",
+    nameCannotBeEmptied: "A saved name can be changed, but not removed.",
+    nameInvalid: "This name cannot be saved. Use at most 255 characters of plain text.",
     email: "Email",
     emailReadOnly: "Managed by your sign-in provider and cannot be changed here.",
     saved: "Profile updated.",
+    savedNotShown: "Saved, but the new name may take a moment to show everywhere.",
     accessTitle: "Your access",
+    requestBuildingTitle: "Your own building",
     accessAdmin: "Administrator",
     accessNoUnit: "No unit held here",
     accessEmpty: "You do not belong to a building yet.",
-    profileReadOnly: "The backend serves no way to change this yet.",
+    profileReadOnly: "Your name could not be loaded, so it cannot be changed right now.",
     notReported: "Not reported",
     security: "Security",
     changePassword: "Change password",
@@ -669,6 +779,13 @@ export const en = {
     twoFactorEnable: "Set up two-factor authentication",
     twoFactorDisable: "Disable two-factor authentication",
     dataTitle: "Your data",
+    exportTitle: "Download your data",
+    exportDescription:
+      "A JSON file with what Agora holds about you: your profile, your memberships and their history, your building requests, the invitations you claimed, the motions you wrote and their status changes. It also lists your units' latest ballots, which a co-owner may have cast. It opens in any text editor.",
+    exportButton: "Download my data",
+    exportDone: "Your file is downloading.",
+    exportEmail: "Agora also emails you that an export was made; the email holds none of your data.",
+    exportFailed: "Your data could not be prepared. Try again in a moment.",
     deleteAccount: "Delete account",
     deleteDescription:
       "Deletion is irreversible. It removes your Core sign-in data and pseudonymizes the retained account record. Registering the same email later creates an unrelated account. This is not complete erasure of every related data store.",
@@ -679,6 +796,18 @@ export const en = {
     deleteRetained:
       "Your pseudonymous account record, historical memberships and governance history remain. Under the pre-MVP policy, Core and VMS retain an erasure record and tombstone indefinitely to prevent identity restoration. Current memberships end. Frozen unit eligibility remains, and erasure itself does not change a unit's current ballot. VMS removes your roster identity asynchronously; an issued voting capability may work until that update or for at most 330 seconds from issuance. Unlinked invites and free text are not searched.",
     deleteConfirm: "Delete account",
+    deleteTitle: "Delete your account?",
+    deleteWarning:
+      "Enter your password to permanently delete your account. This takes effect immediately and cannot be undone.",
+    deletePassword: "Current password",
+    deletePasswordRequired: "Enter your current password.",
+    deleteWorking: "Deleting…",
+    /* Signing in can prove the account is still there. Failing to says nothing: Core
+       may be down, or the password wrong. So neither message reads deletion into it. */
+    deleteRefused:
+      "We could not delete your account with that password. If you are sure it is right, try signing in: if you can, your account is still there.",
+    deleteOutcomeUnknown:
+      "We could not confirm whether your account was deleted. Try signing in: if you can, it was not deleted. If you cannot, that alone does not tell you either way, so try again later.",
     backendPending: "This action needs the backend and is not available in this preview.",
   },
 
@@ -711,6 +840,8 @@ export const en = {
   },
 
   errors: {
+    requestFailedStatus: "Request failed with status {status}.",
+    unreachable: "Could not reach the server. Check your connection.",
     generic: "Something went wrong while loading this page.",
     notFound: "Page not found",
     notFoundBody: "The page you were looking for does not exist or has moved.",
@@ -720,7 +851,15 @@ export const en = {
     unreadableResponse: "The answer from the server could not be read.",
     blockedByFilter:
       "The security filter refused this text. Remove any HTML tags, scripts or file paths, then try again. (HTTP 403)",
+    crossSiteWrite: "This request did not come from an Agora page, so it was refused.",
   },
 } as const;
 
-export type Dictionary = typeof en;
+/** Same keys as English, with any text as the value. */
+type Widen<T> = T extends string
+  ? string
+  : T extends readonly string[]
+    ? readonly string[]
+    : { [K in keyof T]: Widen<T[K]> };
+
+export type Dictionary = Widen<typeof en>;

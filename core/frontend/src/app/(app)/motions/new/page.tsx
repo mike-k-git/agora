@@ -20,12 +20,12 @@ import {
   motionOutcomeUnknown,
 } from "@/lib/api/motion-cache";
 import { toDateTimeLocalValue } from "@/lib/format";
-import { t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import {
   toCoreMotionCreateBody,
   type MotionDraftFormValues,
 } from "@/lib/schemas/motion-draft";
+import { useT } from "@/lib/i18n/provider";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -41,6 +41,7 @@ function NewMotionForm({
   initialTitle: string;
   initialDescription: string;
 }) {
+  const t = useT();
   const router = useRouter();
   const queryClient = useQueryClient();
   const { defaultOrgId, mustChoose } = useTargetOrg();
@@ -109,6 +110,7 @@ function NewMotionForm({
  * the words in the motion.
  */
 export default function NewMotionPage() {
+  const t = useT();
   const canCreate = useCan("motion:create");
   const fromProposalId = useSearchParams().get("fromProposal");
 

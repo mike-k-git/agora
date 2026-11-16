@@ -187,8 +187,8 @@ test("every purpose renders a subject, a text and an HTML part with no outside r
 
   assert.ok(renderMail("verify-email", content("verify-email"), links).text.includes(`${origin}/verify-email#token=${token}`));
   assert.ok(renderMail("reset-password", content("reset-password"), links).text.includes(`${origin}/reset-password#token=${token}`));
-  assert.ok(renderMail("invite-existing-account", content("invite-existing-account"), links).text.includes(`${origin}/join?invite=${token}`));
-  assert.ok(renderMail("invite-new-address", content("invite-new-address"), links).text.includes(`${origin}/register?invite=${token}`));
+  assert.ok(renderMail("invite-existing-account", content("invite-existing-account"), links).text.includes(`${origin}/join#invite=${token}`));
+  assert.ok(renderMail("invite-new-address", content("invite-new-address"), links).text.includes(`${origin}/register#invite=${token}`));
   assert.ok(renderMail("invite-new-address", content("invite-new-address"), links).html.includes("Tower &lt;b&gt;&amp;&lt;/b&gt; Co"));
   assert.doesNotMatch(renderMail("account-erased", content("account-erased"), links).text, /https?:/u);
 });
@@ -221,6 +221,9 @@ test("environment: mail defaults, and the settings it refuses", () => {
   assert.throws(() => parseEnvironment({ ...base, SMTP_USER: "agora" }), /set together/u);
   assert.throws(() => parseEnvironment({ ...base, MAIL_RETRY_DELAYS_MS: "1000,soon" }), /MAIL_RETRY_DELAYS_MS/u);
   assert.equal(parseEnvironment({ ...production, PUBLIC_APP_ORIGIN: "https://agora.example" }).PUBLIC_APP_ORIGIN, "https://agora.example");
+  assert.equal(createMailLinks(parseEnvironment({ ...production, PUBLIC_APP_ORIGIN: "https://agora.example:443" }).PUBLIC_APP_ORIGIN).home(), "https://agora.example/");
+  assert.throws(() => parseEnvironment({ ...base, PUBLIC_APP_ORIGIN: "https://agora.example:443/app" }), /origin only/u);
+  assert.equal(createMailLinks(parseEnvironment({ ...production, PUBLIC_APP_ORIGIN: "https://agora.example:8443" }).PUBLIC_APP_ORIGIN).home(), "https://agora.example:8443/");
 });
 
 // A minimal SMTP server whose replies each test chooses.

@@ -10,7 +10,7 @@ import {
 } from "@/lib/api/upstream";
 import { membershipFor } from "@/lib/auth/viewer";
 import type { ScopedViewer } from "@/lib/auth/viewer";
-import { t } from "@/lib/i18n";
+import { en as t } from "@/lib/i18n/en";
 import * as store from "@/lib/mock/store";
 import { ApiError } from "@/lib/mock/store";
 import {
@@ -81,15 +81,20 @@ async function write<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * One motion. A page render passes its own `auth`, read without a refresh; a Route
+ * Handler leaves it out and gets a token refreshed when due.
+ */
 export async function readMotion(
   viewer: ScopedViewer,
   motionId: string,
+  auth?: { accessToken?: string },
 ): Promise<MotionView> {
   if (mockDataEnabled()) return toView(viewer, store.readCoreMotion(viewer, motionId));
 
   return toView(
     viewer,
-    await proxyJson<unknown>(motionPath(motionId), await upstreamAuth(viewer)),
+    await proxyJson<unknown>(motionPath(motionId), auth ?? (await upstreamAuth(viewer))),
   );
 }
 

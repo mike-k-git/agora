@@ -1,3 +1,5 @@
+"use client";
+
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 
@@ -6,7 +8,8 @@ import { Section } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import type { MotionAmendment } from "@/lib/api/types";
 import { routes } from "@/lib/routes";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 function Panel({
   label,
@@ -51,6 +54,7 @@ function Panel({
  * repeal and a new clause have only one side worth reading, and get one panel.
  */
 export function AmendmentView({ amendment }: { amendment: MotionAmendment }) {
+  const t = useT();
   if (amendment.kind === "new") {
     return (
       <Section

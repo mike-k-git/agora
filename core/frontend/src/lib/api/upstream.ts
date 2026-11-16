@@ -1,7 +1,7 @@
 import "server-only";
 
 import { getUpstreamCredential } from "@/lib/auth/session";
-import { ApiError } from "@/lib/mock/store";
+import { ApiError, ErasureRefusedError } from "@/lib/mock/store";
 
 /**
  * Nothing answered. Still a 503 for a read, but a write has to be told apart
@@ -36,7 +36,7 @@ export class UpstreamUnreachableError extends ApiError {
  */
 const inDevelopment = process.env.NODE_ENV !== "production";
 
-function upstreamBase(): string | null {
+export function upstreamBase(): string | null {
   const raw = process.env.AGORA_API_URL?.trim();
   if (!raw) return null;
   return raw.replace(/\/+$/, "");
@@ -119,7 +119,7 @@ function logUpstreamFailure(
  * rather than from an endpoint, and it must not be turned into a placeholder
  * sentence here.
  */
-function readDetail(body: unknown): string | null {
+export function readDetail(body: unknown): string | null {
   if (typeof body !== "object" || body === null || !("detail" in body)) return null;
 
   const detail = (body as { detail: unknown }).detail;
@@ -202,6 +202,20 @@ function isUnauthenticatedRoute(path: string): boolean {
 const CORE_ROUTE_NOT_FOUND = "The requested route does not exist.";
 
 /**
+ * Routes that confirm the current password, where a `401` has two meanings. A dead
+ * token comes with `WWW-Authenticate`, as `createAuthenticate` sends it; a refusal by
+ * the erasure service does not, and may have more than one cause. Core's words are
+ * not parsed to tell them apart.
+ */
+function isErasureRefusal(path: string, response: Response): boolean {
+  return (
+    path === "/auth/account-erasure" &&
+    response.status === 401 &&
+    !response.headers.has("www-authenticate")
+  );
+}
+
+/**
  * True for a `404` that means "this app called a route the backend does not
  * serve", as opposed to one that means "no such record".
  *
@@ -218,7 +232,7 @@ const CORE_ROUTE_NOT_FOUND = "The requested route does not exist.";
  * the screen as Core's bare wording, naming neither the route nor the fact that
  * nothing is broken.
  */
-function isRouteMissing(status: number, detail: string | null): boolean {
+export function isRouteMissing(status: number, detail: string | null): boolean {
   return status === 404 && (detail === null || detail === CORE_ROUTE_NOT_FOUND);
 }
 
@@ -335,6 +349,10 @@ export async function proxyJson<T>(
   }
 
   const detail = readDetail(body);
+
+  if (isErasureRefusal(path, response)) {
+    throw new ErasureRefusedError(detail ?? unexplainedFailure(response.status));
+  }
 
   if (response.status === 401 && !isUnauthenticatedRoute(path)) {
     // A 401 on any route that expects a credential means the session can no

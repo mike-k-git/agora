@@ -18,8 +18,9 @@ async function fixture(run: (f: { app: ReturnType<typeof buildMotionCatalogTestA
   options: { registered?: boolean; act?: (input: unknown) => Promise<BallotActionResult> } = {}) {
   const tokens = createAccessTokenService(randomBytes(32)), calls: unknown[] = [], logs: string[] = [];
   const unused = async (): Promise<never> => { throw new Error("Unexpected unrelated operation"); };
-  const auth: AuthService = { register: unused, login: unused, refresh: unused, logout: unused, eraseAccount: unused,
-    verifyAccessToken: tokens.verify, async getCurrentUser(id) { return id === userId ? { id, name: null, email: "synthetic@example.test", organizations: [] } : null; } };
+  const auth: AuthService = {
+    async updateCurrentUser() { throw new Error("Not used by this test"); }, register: unused, login: unused, refresh: unused, logout: unused, eraseAccount: unused,
+    verifyAccessToken: tokens.verify, async getCurrentUser(id) { return id === userId ? { id, name: null, firstName: null, lastName: null, email: "synthetic@example.test", organizations: [] } : null; } };
   const stream = new Writable({ write(chunk, _encoding, done) { logs.push(String(chunk)); done(); } });
   const app = buildMotionCatalogTestApp(auth, {} as MotionCatalogRepository, { registered: false, logger: { level: "info", stream } });
   if (options.registered ?? true) app.register(motionBallotRoutes, { auth, ballots: { async act(input) {
@@ -104,7 +105,7 @@ test("candidate ballot response never returns another unit's receipt or a thrown
   }
 });
 
-test("normal runtime has no ballot routes or signer/adapter registration", async () => {
+test("default HTTP composition has no ballot routes or signer/adapter registration", async () => {
   await fixture(async ({ app, headers, calls }) => {
     assert.equal((await app.inject({ method: "POST", url: path, headers, payload: { unitId, choice: "yes" } })).statusCode, 404);
     assert.equal((await app.inject({ method: "DELETE", url: `${path}/${unitId}`, headers })).statusCode, 404);

@@ -35,6 +35,7 @@ const unusedOrganizationRequests: OrganizationRequestsService = {
 };
 
 const unusedAuth: AuthService = {
+  async updateCurrentUser() { throw new Error("Not used by this test"); },
   async register() {
     throw new Error("Auth should not be used by memberships tests");
   },
@@ -54,6 +55,8 @@ const unusedAuth: AuthService = {
     return {
       id: userId,
       name: null,
+      firstName: null,
+      lastName: null,
       email: "memberships@example.com",
       organizations: [],
     };

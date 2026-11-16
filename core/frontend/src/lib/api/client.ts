@@ -1,5 +1,8 @@
-import { t } from "@/lib/i18n";
+import { browserT } from "@/lib/i18n/browser";
+import { fill } from "@/lib/i18n";
+import type { BallotCastBody } from "@/lib/schemas/ballot";
 import type { OrganizationDeletionResult } from "@/lib/schemas/organization-settings";
+import type { ProfilePatch } from "@/lib/schemas/settings";
 import type {
   CoreMotionCreateBody,
   CoreMotionPatchBody,
@@ -7,10 +10,11 @@ import type {
   MotionScope,
   MotionView,
 } from "@/lib/schemas/motion-draft";
+import type { CoreResult, ReceiptUnits } from "@/lib/schemas/motion-result";
 import type {
   EstateSummary,
   AccountSettings,
-  AppNotification,
+  NotificationPage,
   AuthIdentity,
   ChatAnswer,
   ClauseDetail,
@@ -26,7 +30,7 @@ import type {
   SearchResult,
   UnitDetail,
   UnitSummary,
-  VoteChoice,
+  MotionStatus,
 } from "@/lib/api/types";
 
 /** How the browser hands the BFF a list cursor. See `getMotionPage`. */
@@ -63,8 +67,11 @@ const BASE_URL = "";
 function errorDetail(body: unknown, status: number): string {
   // Only the web application firewall refuses without a body of ours: a 403 that
   // is not JSON came from it, and "status 403" tells nobody what to change.
+  const t = browserT();
   const fallback =
-    status === 403 ? t.errors.blockedByFilter : `Request failed with status ${status}.`;
+    status === 403
+      ? t.errors.blockedByFilter
+      : fill(t.errors.requestFailedStatus, { status });
   if (typeof body !== "object" || body === null || !("detail" in body)) return fallback;
 
   const detail = (body as { detail: unknown }).detail;
@@ -82,6 +89,16 @@ function errorDetail(body: unknown, status: number): string {
   return fallback;
 }
 
+async function refusal(response: Response): Promise<ApiClientError> {
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    // Response had no JSON body — errorDetail falls back to the status line.
+  }
+  return new ApiClientError(response.status, errorDetail(body, response.status));
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -91,18 +108,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       credentials: "include",
     });
   } catch {
-    throw new ApiClientError(0, "Could not reach the server. Check your connection.");
+    throw new ApiClientError(0, browserT().errors.unreachable);
   }
 
-  if (!response.ok) {
-    let body: unknown = null;
-    try {
-      body = await response.json();
-    } catch {
-      // Response had no JSON body — errorDetail falls back to the status line.
-    }
-    throw new ApiClientError(response.status, errorDetail(body, response.status));
-  }
+  if (!response.ok) throw await refusal(response);
 
   if (response.status === 204) return undefined as T;
   try {
@@ -110,12 +119,28 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     // The status said yes and the body did not arrive. Whether that matters is the
     // caller's to decide, so it stays a typed failure that keeps the status.
-    throw new ApiClientError(response.status, t.errors.unreadableResponse);
+    throw new ApiClientError(response.status, browserT().errors.unreadableResponse);
   }
 }
 
 function post<T>(path: string, body: unknown): Promise<T> {
   return request<T>(path, { method: "POST", body: JSON.stringify(body) });
+}
+
+/** A POST whose answer is a file to save. Refusals read as they do in `request`. */
+async function postForFile(path: string): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${BASE_URL}${path}`, { method: "POST", credentials: "include" });
+  } catch {
+    throw new ApiClientError(0, browserT().errors.unreachable);
+  }
+  if (!response.ok) throw await refusal(response);
+  try {
+    return await response.blob();
+  } catch {
+    throw new ApiClientError(response.status, browserT().errors.unreadableResponse);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -128,6 +153,8 @@ export const queryKeys = {
   motions: (orgId: string, scope: MotionScope) => ["motions", orgId, scope] as const,
   motion: (motionId: string) => ["motions", "detail", motionId] as const,
   motionShowroom: (motionId: string) => ["motions", "showroom", motionId] as const,
+  motionResult: (motionId: string, status: MotionStatus) => ["motions", "result", motionId, status] as const,
+  receiptUnits: (motionId: string) => ["motions", "receipt-units", motionId] as const,
   bylaws: (includeRepealed: boolean) => ["bylaws", { includeRepealed }] as const,
   clause: (clauseId: string) => ["bylaws", "detail", clauseId] as const,
   clauseOptions: (orgId: string) => ["bylaws", "options", orgId] as const,
@@ -135,7 +162,10 @@ export const queryKeys = {
   proposal: (proposalId: string) => ["proposals", "detail", proposalId] as const,
   units: ["units"] as const,
   unit: (unitId: string) => ["units", "detail", unitId] as const,
+  /** The prefix of both below, so one invalidation reaches the bell and the list. */
   notifications: ["notifications"] as const,
+  notificationPages: ["notifications", "pages"] as const,
+  notificationBell: ["notifications", "bell"] as const,
   search: (query: string) => ["search", query] as const,
   settings: ["settings"] as const,
 };
@@ -174,6 +204,12 @@ export const api = {
   getMotion: (motionId: string) => request<MotionView>(`/api/motions/${motionId}`),
   getMotionShowroom: (motionId: string) =>
     request<MotionDetail>(`/api/motions/${motionId}/showroom`),
+  getMotionResult: (motionId: string) =>
+    request<CoreResult>(`/api/motions/${encodeURIComponent(motionId)}/result`),
+  getReceiptUnits: (motionId: string) =>
+    request<ReceiptUnits>(`/api/motions/${encodeURIComponent(motionId)}/receipt-units`),
+  getReceipt: (motionId: string, unitId: string) =>
+    request<unknown>(`/api/motions/${encodeURIComponent(motionId)}/receipt/${encodeURIComponent(unitId)}`),
   createMotionDraft: (body: CoreMotionCreateBody) => post<MotionView>("/api/motions", body),
   saveMotionDraft: (motionId: string, body: CoreMotionPatchBody) =>
     request<MotionView>(`/api/motions/${motionId}`, {
@@ -182,8 +218,12 @@ export const api = {
     }),
   publishMotion: (motionId: string) =>
     post<MotionView>(`/api/motions/${motionId}/publish`, {}),
-  vote: (motionId: string, choice: VoteChoice, unitId: string) =>
-    post<MotionDetail>(`/api/motions/${motionId}/vote`, { choice, unitId }),
+  castBallot: (motionId: string, body: BallotCastBody) =>
+    post<unknown>(`/api/motions/${encodeURIComponent(motionId)}/ballots`, body),
+  openBallotPass: (motionId: string) =>
+    post<{ expiresIn: number }>(`/api/motions/${encodeURIComponent(motionId)}/ballots/pass`, {}),
+  withdrawBallot: (motionId: string, unitId: string) =>
+    post<unknown>(`/api/motions/${encodeURIComponent(motionId)}/ballots/withdrawal`, { unitId }),
   cancelMotion: (motionId: string, reason: string) =>
     post<MotionDetail>(`/api/motions/${motionId}/cancel`, { reason }),
   sealMotion: (motionId: string) => post<MotionDetail>(`/api/motions/${motionId}/seal`, {}),
@@ -222,18 +262,25 @@ export const api = {
       method: "DELETE",
     }),
 
-  getNotifications: () => request<AppNotification[]>("/api/notifications"),
-  markNotificationsRead: (notificationId: string | null) =>
-    post<AppNotification[]>("/api/notifications", { notificationId }),
+  /** The signed-in account's own data, as a JSON file (GDPR). */
+  exportAccount: () => postForFile("/api/account/export"),
+
+  getNotifications: (cursor?: string) =>
+    request<NotificationPage>(
+      cursor ? `/api/notifications?cursor=${encodeURIComponent(cursor)}` : "/api/notifications",
+    ),
+  /** 1 to 50 ids, marked read together or not at all. */
+  markNotificationsRead: (notificationIds: readonly string[]) =>
+    post<null>("/api/notifications", { notificationIds }),
 
   search: (query: string) =>
     request<SearchResult[]>(`/api/search?q=${encodeURIComponent(query)}`),
 
   getSettings: () => request<AccountSettings>("/api/settings"),
-  updateProfile: (name: string) =>
+  updateProfile: (patch: ProfilePatch) =>
     request<AccountSettings>("/api/settings", {
       method: "PATCH",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(patch),
     }),
 
   ask: (question: string) => post<ChatAnswer>("/api/chat", { question }),

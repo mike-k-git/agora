@@ -15,7 +15,9 @@ import {
   X,
 } from "lucide-react";
 
+import { useNotificationReads } from "@/components/notifications/use-notification-reads";
 import { usePanelSwitch } from "@/components/sidebar/panel-switch";
+import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,17 +37,16 @@ import { logout } from "@/lib/auth/client-actions";
 import { routes } from "@/lib/routes";
 import { MIN_QUERY_LENGTH } from "@/lib/search";
 import { cn } from "@/lib/utils";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
+/** Unread on the first page, less what this browser opened and has not sent yet. */
 function useUnreadCount(): number {
-  const { demoData } = useAuth();
+  const reads = useNotificationReads();
   const { data } = useQuery({
-    queryKey: queryKeys.notifications,
-    queryFn: api.getNotifications,
-    // Core serves no notifications, and this runs on every page.
-    enabled: demoData,
+    queryKey: queryKeys.notificationBell,
+    queryFn: () => api.getNotifications(),
   });
-  return data?.filter((n) => !n.read).length ?? 0;
+  return data?.items.filter((n) => !n.read && !reads.pending.has(n.id)).length ?? 0;
 }
 
 /**
@@ -54,6 +55,7 @@ function useUnreadCount(): number {
  * field of its own: a second one would just be this one, drawn twice.
  */
 function HeaderSearch() {
+  const t = useT();
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const searchParams = useSearchParams();
@@ -127,6 +129,7 @@ function HeaderSearch() {
 }
 
 export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
+  const t = useT();
   const { session, demoData } = useAuth();
   const panelSwitch = usePanelSwitch();
   const router = useRouter();
@@ -168,29 +171,28 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        {demoData ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            render={<Link href={routes.notifications} />}
-            aria-label={
-              unreadCount > 0
-                ? `${t.nav.openNotifications} (${unreadCount})`
-                : t.nav.openNotifications
-            }
-            className="relative"
-          >
-            <Bell className="size-4" aria-hidden />
-            {unreadCount > 0 ? (
-              <span
-                aria-hidden
-                className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-primary text-[10px] leading-none font-semibold text-primary-foreground"
-              >
-                {unreadCount > 9 ? "9+" : unreadCount}
-              </span>
-            ) : null}
-          </Button>
-        ) : null}
+        <LanguageSwitcher compact />
+        <Button
+          variant="ghost"
+          size="icon"
+          render={<Link href={routes.notifications} />}
+          aria-label={
+            unreadCount > 0
+              ? `${t.nav.openNotifications} (${unreadCount})`
+              : t.nav.openNotifications
+          }
+          className="relative"
+        >
+          <Bell className="size-4" aria-hidden />
+          {unreadCount > 0 ? (
+            <span
+              aria-hidden
+              className="absolute top-1 right-1 grid size-4 place-items-center rounded-full bg-primary text-[10px] leading-none font-semibold text-primary-foreground"
+            >
+              {unreadCount > 9 ? "9+" : unreadCount}
+            </span>
+          ) : null}
+        </Button>
 
         <DropdownMenu>
           <DropdownMenuTrigger

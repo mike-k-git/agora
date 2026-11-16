@@ -21,9 +21,9 @@ import {
   motionWriteFailureMessage,
   motionWriteNeedsReadBack,
 } from "@/lib/api/motion-cache";
-import { t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import { toMotionDraftFormValues, type MotionView } from "@/lib/schemas/motion-draft";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Edits a saved draft, sending only what changed. Overlapping saves are
@@ -33,6 +33,7 @@ import { toMotionDraftFormValues, type MotionView } from "@/lib/schemas/motion-d
  * refreshes the page, not this baseline.
  */
 function EditMotionForm({ motion }: { motion: MotionView }) {
+  const t = useT();
   const router = useRouter();
   const queryClient = useQueryClient();
   const [baseline] = useState(motion);
@@ -60,7 +61,7 @@ function EditMotionForm({ motion }: { motion: MotionView }) {
       submitLabel={t.common.save}
       onSubmit={(values) => save.mutateAsync(values).catch(() => {})}
     >
-      {save.isError ? <FormError>{motionWriteFailureMessage(save.error)}</FormError> : null}
+      {save.isError ? <FormError>{motionWriteFailureMessage(save.error, t)}</FormError> : null}
     </MotionDraftForm>
   );
 }
@@ -70,6 +71,7 @@ export default function EditMotionPage({
 }: {
   params: Promise<{ motionId: string }>;
 }) {
+  const t = useT();
   const { motionId } = use(params);
   const canCreate = useCan("motion:create");
 

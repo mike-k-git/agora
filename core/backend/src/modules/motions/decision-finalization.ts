@@ -50,6 +50,9 @@ export function createDecisionFinalization(prisma: PrismaClient, options: {
   async function lock(tx: Prisma.TransactionClient, motionId: string) {
     if ((await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM motions WHERE id=${motionId}::uuid FOR UPDATE`).length !== 1) return false;
     await tx.$queryRaw`SELECT id FROM motion_commands WHERE motion_id=${motionId}::uuid ORDER BY id FOR UPDATE`;
+    // The motion lock already serializes supported writers. Retain the aggregate
+    // lock to make the evidence read/replay lock explicit; it is not an
+    // independent serialization requirement or a substitute for motion-first order.
     await tx.$queryRaw`SELECT motion_id FROM motion_decision_aggregates WHERE motion_id=${motionId}::uuid FOR UPDATE`;
     return true;
   }

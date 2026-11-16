@@ -74,11 +74,12 @@ async function withApp(callback: (context: {
   const accessTokens = createAccessTokenService(randomBytes(32));
   const unused = async (): Promise<never> => { throw new Error("Unexpected auth operation in motion catalog test"); };
   const auth: AuthService = {
+    async updateCurrentUser() { throw new Error("Not used by this test"); },
     register: unused, login: unused, refresh: unused, logout: unused, eraseAccount: unused,
     verifyAccessToken: accessTokens.verify,
     async getCurrentUser(id) {
       return knownUsers.has(id)
-        ? { id, name: null, email: "catalog@example.test", organizations: [] } : null;
+        ? { id, name: null, firstName: null, lastName: null, email: "catalog@example.test", organizations: [] } : null;
     },
   };
   const app = buildMotionCatalogTestApp(auth, repository, options);
@@ -104,7 +105,7 @@ test("motion POST/PATCH reject embedded NUL before repository access, without ec
   });
 });
 
-test("candidate motion routes are absent from normal application composition and its OpenAPI", async () => {
+test("application callers without motion services omit motion routes and their OpenAPI", async () => {
   await withApp(async ({ app, calls, headers }) => {
     const response = await app.inject({ method: "GET", url: `/motions?organizationId=${organizationId}`, headers: await headers() });
     assert.equal(response.statusCode, 404);

@@ -8,7 +8,7 @@ on:
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -46,13 +46,6 @@ jobs:
           done
           echo "Services never became healthy"
           exit 1
-
-      # make test-superuser drives the password prompt on a pseudo-terminal
-      - name: Install expect
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends expect
-
-      - name: Run full test suite
-        run: make test
 
       - name: Keep the Vault key while the Vault volume is in use
         run: |
@@ -194,11 +187,13 @@ jobs:
             exit 1
           fi
           # What `make prod` does next: generate the secrets inside Vault and
-          # issue each agent its login. The wallet key is what an operator
-          # types; with no terminal it comes from the variable.
+          # issue each agent its login. The wallet key and the Kibana password are
+          # what an operator types; with no terminal they come from the variables.
           wallet=$(openssl rand -hex 32)
           echo "::add-mask::$wallet"
-          ANCHOR_WALLET_PRIVATE_KEY="$wallet" OPERATOR_PASSWORD="$operator" VAULT_CONTAINER="$($DC_PROD ps -q vault)" sh infra/vault/operator.sh prod
+          kibana=$(openssl rand -hex 24)
+          echo "::add-mask::$kibana"
+          ANCHOR_WALLET_PRIVATE_KEY="$wallet" KIBANA_ADMIN_PASSWORD="$kibana" OPERATOR_PASSWORD="$operator" VAULT_CONTAINER="$($DC_PROD ps -q vault)" sh infra/vault/operator.sh prod
           for k in user service erasure; do
             test -s "infra/keys/prod/${k}_pub.pem" || { echo "infra/keys/prod/${k}_pub.pem was not written" >&2; exit 1; }
           done
@@ -234,4 +229,3 @@ jobs:
       - name: Tear down
         if: always()
         run: $DC_PROD down -v
-

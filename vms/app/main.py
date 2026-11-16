@@ -1,6 +1,9 @@
 import asyncio
+import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import override
 
 from cryptography.hazmat.primitives.asymmetric.ec import (
     SECP256R1,
@@ -16,8 +19,41 @@ from app.ballot import BallotError, MotionNotOpen, TokenExpired, UnitNotHeld
 from app.chain import connect, verify, writer_address
 from app.config import settings
 from app.deps import CHALLENGE_INVALID_TOKEN, AppState, SessionDep, set_app_state
+from app.lifecycle import (
+    AnchorError,
+    CancelledDuringAnchoring,
+    ChainUnavailable,
+    CommitmentMismatch,
+    Incomplete,
+    InsufficientFunds,
+    LogMissing,
+    NotAnchored,
+    ProofRowMismatch,
+    ProofRowMissing,
+    Reverted,
+    WrongChain,
+)
 from app.proof import ProofError
-from app.routers import erasure, motion
+from app.routers import erasure, motion, subjects
+
+
+class RedactSubject(logging.Filter):
+    @override
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (
+            isinstance(record.args, tuple)
+            and len(record.args) == 5
+            and isinstance(record.args[2], str)
+        ):
+            args = list(record.args)
+            args[2] = re.sub(
+                r"(/internal/v1/subjects/)[^/?]+", r"\1<redacted>", record.args[2]
+            )
+            record.args = tuple(args)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(RedactSubject())
 
 
 def load_es256_public_key(path: Path) -> EllipticCurvePublicKey:
@@ -113,6 +149,7 @@ app = create_app(openapi_enabled=settings.openapi_enabled)
 
 app.include_router(motion.router)
 app.include_router(erasure.router)
+app.include_router(subjects.router)
 
 
 @app.exception_handler(ProofError)
@@ -139,6 +176,79 @@ async def ballot_error(_request: Request, exc: BallotError) -> JSONResponse:
         case MotionNotOpen():
             return JSONResponse(
                 {"detail": "motion is not open"},
+                status.HTTP_409_CONFLICT,
+            )
+        case _:
+            raise exc
+
+
+@app.exception_handler(AnchorError)
+async def anchor_error(_request: Request, exc: AnchorError) -> JSONResponse:
+    match exc:
+        case CommitmentMismatch():
+            return JSONResponse(
+                {"detail": "local commitment does not match on-chain commitment"},
+                status.HTTP_409_CONFLICT,
+            )
+        case LogMissing():
+            return JSONResponse(
+                {
+                    "detail": "local commitment matches on-chain commitment but no "
+                    + "Committed log found"
+                },
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        case NotAnchored():
+            return JSONResponse(
+                {"detail": "motion is cancelled"}, status.HTTP_409_CONFLICT
+            )
+        case Reverted():
+            return JSONResponse(
+                {"detail": "anchor transaction reverted"},
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        case WrongChain():
+            return JSONResponse(
+                {"detail": "anchor node is on another chain"},
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        case InsufficientFunds(status=s):
+            return JSONResponse(
+                {
+                    "detail": "anchor wallet has insufficient funds, "
+                    + f"motion is in '{s.value}'"
+                },
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        case Incomplete(status=s):
+            return JSONResponse(
+                {
+                    "detail": "anchoring did not complete, "
+                    + f"motion is in '{s.value}'"
+                },
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        case ChainUnavailable():
+            return JSONResponse(
+                {"detail": "chain_unavailable"},
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        case ProofRowMissing():
+            return JSONResponse(
+                {"detail": "proof row conflict but no row found"},
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        case ProofRowMismatch():
+            return JSONResponse(
+                {
+                    "detail": "motion already has a proof row with a different "
+                    + "commitment"
+                },
+                status.HTTP_409_CONFLICT,
+            )
+        case CancelledDuringAnchoring():
+            return JSONResponse(
+                {"detail": "motion was cancelled during anchoring"},
                 status.HTTP_409_CONFLICT,
             )
         case _:

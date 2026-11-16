@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { toDateTimeLocalValue } from "@/lib/format";
-import { t } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
 
 /**
  * The motion contract with Core: `core/backend/docs/motion-frontend-handoff.md`.
@@ -72,60 +72,61 @@ export function hasMinimumVotingWindow(opensAt: string, closesAt: string): boole
 /** Core's own text rule: PostgreSQL cannot store U+0000. */
 const hasNoNul = (value: string) => !value.includes("\u0000");
 
-export const motionDraftFormSchema = z
-  .object({
-    /** Required: a motion belongs to one building, chosen by the viewer. */
-    orgId: z.string().min(1, t.organization.errorRequired),
-    /** Required: what the list and the notices name the motion by. */
-    title: z
-      .string()
-      .trim()
-      .min(1, t.motions.form.errorTitleRequired)
-      .max(255, t.motions.form.errorTitleTooLong)
-      .refine(hasNoNul, t.motions.form.errorInvalidText),
-    /** Required: what is being decided. */
-    description: z
-      .string()
-      .trim()
-      .min(1, t.motions.form.errorDescriptionRequired)
-      .refine(hasNoNul, t.motions.form.errorInvalidText),
-    /** Required: decides who may vote. */
-    voteType: z.enum(["OWNER_VOTING", "TENANT_VOTING"]),
-    /** Required: a share of the weight that must take part. 0 is allowed. */
-    quorumPercent: z.string(),
-    /** Required: the YES share that passes. It cannot be 0. */
-    passingPercent: z.string(),
-    /** Required: when voting opens, in the viewer's zone. */
-    opensAt: z.string().min(1, t.motions.form.errorDateRequired),
-    /** Required: when voting closes, in the viewer's zone. */
-    closesAt: z.string().min(1, t.motions.form.errorDateRequired),
-  })
-  .superRefine((values, context) => {
-    const issue = (path: string, message: string) =>
-      context.addIssue({ code: "custom", path: [path], message });
+export const motionDraftFormSchema = (t: Dictionary) =>
+  z
+    .object({
+      /** Required: a motion belongs to one building, chosen by the viewer. */
+      orgId: z.string().min(1, t.organization.errorRequired),
+      /** Required: what the list and the notices name the motion by. */
+      title: z
+        .string()
+        .trim()
+        .min(1, t.motions.form.errorTitleRequired)
+        .max(255, t.motions.form.errorTitleTooLong)
+        .refine(hasNoNul, t.motions.form.errorInvalidText),
+      /** Required: what is being decided. */
+      description: z
+        .string()
+        .trim()
+        .min(1, t.motions.form.errorDescriptionRequired)
+        .refine(hasNoNul, t.motions.form.errorInvalidText),
+      /** Required: decides who may vote. */
+      voteType: z.enum(["OWNER_VOTING", "TENANT_VOTING"]),
+      /** Required: a share of the weight that must take part. 0 is allowed. */
+      quorumPercent: z.string(),
+      /** Required: the YES share that passes. It cannot be 0. */
+      passingPercent: z.string(),
+      /** Required: when voting opens, in the viewer's zone. */
+      opensAt: z.string().min(1, t.motions.form.errorDateRequired),
+      /** Required: when voting closes, in the viewer's zone. */
+      closesAt: z.string().min(1, t.motions.form.errorDateRequired),
+    })
+    .superRefine((values, context) => {
+      const issue = (path: string, message: string) =>
+        context.addIssue({ code: "custom", path: [path], message });
 
-    if (percentToRatio(values.quorumPercent) === null) {
-      issue("quorumPercent", t.motions.form.errorPercent);
-    }
+      if (percentToRatio(values.quorumPercent) === null) {
+        issue("quorumPercent", t.motions.form.errorPercent);
+      }
 
-    const passing = percentToRatio(values.passingPercent);
-    if (passing === null) issue("passingPercent", t.motions.form.errorPercent);
-    else if (passing === "0.0000") issue("passingPercent", t.motions.form.errorPassingZero);
+      const passing = percentToRatio(values.passingPercent);
+      if (passing === null) issue("passingPercent", t.motions.form.errorPercent);
+      else if (passing === "0.0000") issue("passingPercent", t.motions.form.errorPassingZero);
 
-    const opensAt = localToUtcIso(values.opensAt);
-    const closesAt = localToUtcIso(values.closesAt);
-    if (values.opensAt !== "" && opensAt === null) {
-      issue("opensAt", t.motions.form.errorDateRequired);
-    }
-    if (values.closesAt !== "" && closesAt === null) {
-      issue("closesAt", t.motions.form.errorDateRequired);
-    }
-    if (opensAt && closesAt && !hasMinimumVotingWindow(opensAt, closesAt)) {
-      issue("closesAt", t.motions.form.errorWindowTooShort);
-    }
-  });
+      const opensAt = localToUtcIso(values.opensAt);
+      const closesAt = localToUtcIso(values.closesAt);
+      if (values.opensAt !== "" && opensAt === null) {
+        issue("opensAt", t.motions.form.errorDateRequired);
+      }
+      if (values.closesAt !== "" && closesAt === null) {
+        issue("closesAt", t.motions.form.errorDateRequired);
+      }
+      if (opensAt && closesAt && !hasMinimumVotingWindow(opensAt, closesAt)) {
+        issue("closesAt", t.motions.form.errorWindowTooShort);
+      }
+    });
 
-export type MotionDraftFormValues = z.infer<typeof motionDraftFormSchema>;
+export type MotionDraftFormValues = z.infer<ReturnType<typeof motionDraftFormSchema>>;
 
 /* ------------------------------------------------------------------ */
 /* Core DTOs                                                           */

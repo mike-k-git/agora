@@ -1,0 +1,16 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "503-chain-unavailable",
+  "state": "anchoring_with_an_unreadable_chain",
+  "request": {
+    "method": "POST",
+    "path": "/motions/open",
+    "auth": "service",
+    "body": { "$ref": "request.json" }
+  },
+  "response": {
+    "status": 503,
+    "body": { "detail": "chain_unavailable" }
+  },
+  "core": "retry"
+}

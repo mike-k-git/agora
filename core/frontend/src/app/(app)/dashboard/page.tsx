@@ -19,7 +19,8 @@ import { api, queryKeys } from "@/lib/api/client";
 import type { AdminDashboard, MotionSummary, ResidentDashboard } from "@/lib/api/types";
 import { buildingLabel } from "@/lib/format";
 import { routes } from "@/lib/routes";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 function StatTile({ label, value }: { label: string; value: number }) {
   return (
@@ -31,6 +32,7 @@ function StatTile({ label, value }: { label: string; value: number }) {
 }
 
 function ViewAll({ href }: { href: string }) {
+  const t = useT();
   return (
     <Button variant="link" size="sm" render={<Link href={href} />}>
       {t.common.viewAll}
@@ -43,6 +45,7 @@ function ViewAll({ href }: { href: string }) {
 /* ------------------------------------------------------------------ */
 
 function ResidentView({ data }: { data: ResidentDashboard }) {
+  const t = useT();
   return (
     <div className="mt-8 flex flex-col gap-8">
       <Section
@@ -110,6 +113,7 @@ function NeedsAttention({
   body: string;
   motions: MotionSummary[];
 }) {
+  const t = useT();
   if (motions.length === 0) return null;
 
   return (
@@ -123,7 +127,7 @@ function NeedsAttention({
         {motions.map((motion) => (
           <li key={motion.id} className="flex flex-wrap items-center gap-2">
             <OrgBadge org={motion.org} />
-            <span className="min-w-0 flex-1 truncate text-sm">{motion.title}</span>
+            <span className="min-w-48 flex-1 truncate text-sm">{motion.title}</span>
             <Button
               variant="outline"
               size="sm"
@@ -139,6 +143,7 @@ function NeedsAttention({
 }
 
 function AdminView({ data }: { data: AdminDashboard }) {
+  const t = useT();
   return (
     <div className="mt-8 flex flex-col gap-8">
       <NeedsAttention
@@ -205,7 +210,7 @@ function AdminView({ data }: { data: AdminDashboard }) {
               >
                 <OrgBadge org={entry.org} />
                 <span className="text-sm font-medium">{entry.actor}</span>
-                <span className="min-w-0 flex-1 text-sm text-muted-foreground text-pretty">
+                <span className="min-w-40 flex-1 text-sm wrap-anywhere text-muted-foreground text-pretty">
                   {entry.action}
                 </span>
                 <RelativeTime
@@ -244,6 +249,7 @@ function AdminView({ data }: { data: AdminDashboard }) {
  * here needs a request.
  */
 function ActiveUnit() {
+  const t = useT();
   const { session, panel, org } = useAuth();
 
   // In the admin panel the building on screen is administered, not lived in.
@@ -255,14 +261,14 @@ function ActiveUnit() {
 
   return (
     <Card className="mt-6">
-      <p className="text-xs text-muted-foreground">{buildingLabel(org)}</p>
+      <p className="text-xs text-muted-foreground">{buildingLabel(org, t)}</p>
       <p className="mt-1 font-heading text-lg font-semibold">
         {fill(t.dashboard.myUnitLine, {
           unit: held.unit ?? t.common.notAvailable,
           role:
             held.unitRole === "OWNER"
-              ? t.units.owner.toLowerCase()
-              : t.units.tenant.toLowerCase(),
+              ? t.units.ownerInline
+              : t.units.tenantInline,
         })}
       </p>
       {org.units.length > 1 ? (
@@ -284,6 +290,7 @@ function ActiveUnit() {
  * disappears whenever the half that does not fails.
  */
 function Estate() {
+  const t = useT();
   const { panel } = useAuth();
   const { data } = useQuery({
     queryKey: queryKeys.estate,
@@ -337,6 +344,7 @@ function Estate() {
  * An administrator's equivalent is `Estate`.
  */
 function ResidentBuildings() {
+  const t = useT();
   const { panel, scope } = useAuth();
   if (panel !== "resident") return null;
 
@@ -345,7 +353,7 @@ function ResidentBuildings() {
       <div className="flex flex-col gap-4">
         {scope.map((building) => (
           <Card key={building.orgId} padding="lg" className="flex flex-col gap-1">
-            <p className="font-heading text-base font-semibold">{buildingLabel(building)}</p>
+            <p className="font-heading text-base font-semibold">{buildingLabel(building, t)}</p>
             {building.orgAddress ? (
               <p className="text-xs text-muted-foreground">{building.orgAddress}</p>
             ) : null}
@@ -358,8 +366,8 @@ function ResidentBuildings() {
                         unit: held.unit ?? t.common.notAvailable,
                         role:
                           held.unitRole === "OWNER"
-                            ? t.units.owner.toLowerCase()
-                            : t.units.tenant.toLowerCase(),
+                            ? t.units.ownerInline
+                            : t.units.tenantInline,
                       }),
                     )
                     .join(" · ")}
@@ -372,6 +380,7 @@ function ResidentBuildings() {
 }
 
 export default function DashboardPage() {
+  const t = useT();
   const { panel, demoData } = useAuth();
 
   // Motions, proposals and the action log have no Core endpoint yet, so this read

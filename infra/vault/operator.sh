@@ -11,8 +11,8 @@
 # 2. Writes each service's database secrets to secret/<service>/db. A value
 #    already in Vault is never changed: a different one stops with an error,
 #    because the database still holds the old password.
-# 3. Writes the other secrets (token keys, SMTP and wallet keys) to
-#    secret/<service>/app. Dev: Vault follows the env file. Prod: a value in
+# 3. Writes the other secrets (token keys, SMTP and wallet keys, the ELK
+#    passwords) to secret/<service>/app. Dev: Vault follows the env file. Prod: a value in
 #    Vault is kept, a missing one is generated or asked; the public halves of
 #    the signing keys go to $KEYS_PROD_DIR, checked against Vault each time.
 # 4. Issues each service's agent a role_id and a fresh secret_id (one use,
@@ -22,7 +22,7 @@
 #   VAULT_CONTAINER    id of the running, unsealed Vault container (required)
 #   OPERATOR_PASSWORD  the operator password; else dev reads $OPERATOR_PW_FILE
 #                      and prod asks for it on the terminal
-#   SMTP_PASSWORD, ANCHOR_WALLET_PRIVATE_KEY
+#   SMTP_PASSWORD, ANCHOR_WALLET_PRIVATE_KEY, KIBANA_ADMIN_PASSWORD
 #                      prod: used when Vault has none yet and no terminal is
 #                      attached (CI); else asked on the terminal
 #   ROTATE             prod: the one value to replace (make vault-rotate-prod)
@@ -46,7 +46,7 @@ RUN_DIR=${RUN_DIR:-infra/vault/run}
 ROTATE=${ROTATE:-}
 # The services with a database secret, and every service with an agent
 DB_SERVICES="vms-db vms-migrate vms core-db core-migrate core-backend core-seed-dev core-test-db core-db-test"
-SERVICES="$DB_SERVICES core-frontend anvil-deployer"
+SERVICES="$DB_SERVICES core-frontend anvil-deployer elasticsearch kibana logstash elasticsearch-setup"
 
 fail() { printf '\033[31m >> %s\033[0m\n' "$*" >&2; exit 1; }
 note() { printf '\033[34m >> %s\033[0m\n' "$*"; }
@@ -61,11 +61,15 @@ readers() {
     VMS_USER_PRIVATE_KEY_BASE64 | VMS_SERVICE_PRIVATE_KEY_BASE64 | VMS_ERASURE_PRIVATE_KEY_BASE64)
       echo "core-backend-vault core-backend vms" ;;
     JWT_SECRET) echo "core-frontend-vault core-frontend" ;;
+    # elasticsearch-setup sets the password in Elasticsearch at each run
+    KIBANA_ADMIN_PASSWORD) echo "elasticsearch-setup-vault elasticsearch-setup" ;;
+    ELASTIC_PASSWORD | KIBANA_SYSTEM_PASSWORD | LOGSTASH_ES_PASSWORD)
+      fail "$1 is not rotated by this command: see infra/elk/README.md, Access." ;;
     ANCHOR_WALLET_PRIVATE_KEY)
       fail "ANCHOR_WALLET_PRIVATE_KEY is not rotated by this command: the anchor contract accepts writes only from the wallet that deployed it (infra/anvil/src/Anchors.sol), so a new key needs a new contract first. See README.md, Vault, 'Rotating a value'." ;;
     *_DB_PASSWORD)
       fail "$1 is not rotated by this command: the database keeps the old password until it is changed there too. See README.md, Vault, 'Rotating a value'." ;;
-    *) fail "Unknown value '$1'. Rotatable: SMTP_PASSWORD JWT_SECRET CORE_ACCESS_TOKEN_SECRET VMS_USER_PRIVATE_KEY_BASE64 VMS_SERVICE_PRIVATE_KEY_BASE64 VMS_ERASURE_PRIVATE_KEY_BASE64." ;;
+    *) fail "Unknown value '$1'. Rotatable: SMTP_PASSWORD JWT_SECRET CORE_ACCESS_TOKEN_SECRET VMS_USER_PRIVATE_KEY_BASE64 VMS_SERVICE_PRIVATE_KEY_BASE64 VMS_ERASURE_PRIVATE_KEY_BASE64 KIBANA_ADMIN_PASSWORD." ;;
   esac
 }
 
@@ -182,8 +186,8 @@ want() {
   case $1 in
     vms-db) jq -cn '{owner_password: env.OWNER, app_password: env.APP}' ;;
     vms-migrate) jq -cn '{owner_password: env.OWNER}' ;;
-    # Dev also runs the tests and the migration check from the vms container,
-    # on the _test and _check databases, as the owner.
+    # In dev, the vms container also runs the tests on the _test database,
+    # as the owner. In prod, vms gets only the app password.
     vms)
       if [ "$MODE" = dev ]; then
         jq -cn '{app_password: env.APP, owner_password: env.OWNER}'
@@ -315,6 +319,7 @@ ask() {
     case $name in
       SMTP_PASSWORD) [ -n "$SMTP" ] || fail "No value was given for SMTP_PASSWORD: nothing was stored." ;;
       ANCHOR_WALLET_PRIVATE_KEY) [ -n "$WALLET" ] || fail "No value was given for ANCHOR_WALLET_PRIVATE_KEY: nothing was stored." ;;
+      KIBANA_ADMIN_PASSWORD) [ -n "$KADMIN" ] || fail "No value was given for KIBANA_ADMIN_PASSWORD: nothing was stored." ;;
     esac
   done
 }
@@ -328,6 +333,15 @@ typed() {
       printf '%s\n' "$2" | grep -Eq '^(0x)?[0-9a-fA-F]{64}$' \
         || fail "ANCHOR_WALLET_PRIVATE_KEY must be 64 hex digits, with or without 0x: nothing was stored."
       WALLET=$2 ;;
+    # The login of the Kibana page (infra/elk/README.md, Access)
+    KIBANA_ADMIN_PASSWORD)
+      [ ${#2} -ge 12 ] || fail "KIBANA_ADMIN_PASSWORD must have at least 12 characters: nothing was stored."
+      # A tab or another control character cannot be typed on the Kibana
+      # page, and setup.sh would put it raw into the JSON it sends.
+      case $2 in
+        *[[:cntrl:]]*) fail "KIBANA_ADMIN_PASSWORD holds a tab or another control character: nothing was stored." ;;
+      esac
+      KADMIN=$2 ;;
   esac
 }
 
@@ -341,6 +355,10 @@ if [ "$MODE" = dev ]; then
   JWT=$(env_value JWT_SECRET)
   SUPERUSER=$(env_value DEV_SUPERUSER_PASSWORD)
   WALLET=$(env_value ANCHOR_WALLET_PRIVATE_KEY)
+  ELASTIC=$(env_value ELASTIC_PASSWORD)
+  KSYSTEM=$(env_value KIBANA_SYSTEM_PASSWORD)
+  LSWRITER=$(env_value LOGSTASH_ES_PASSWORD)
+  KADMIN=$(env_value KIBANA_ADMIN_PASSWORD)
   need CORE_ACCESS_TOKEN_SECRET "$ACCESS"
   need VMS_USER_PRIVATE_KEY_BASE64 "$KEY_USER"
   need VMS_SERVICE_PRIVATE_KEY_BASE64 "$KEY_SERVICE"
@@ -348,10 +366,14 @@ if [ "$MODE" = dev ]; then
   need JWT_SECRET "$JWT"
   need DEV_SUPERUSER_PASSWORD "$SUPERUSER"
   need ANCHOR_WALLET_PRIVATE_KEY "$WALLET"
-  APP_SERVICES="core-backend core-frontend core-seed-dev vms anvil-deployer"
+  need ELASTIC_PASSWORD "$ELASTIC"
+  need KIBANA_SYSTEM_PASSWORD "$KSYSTEM"
+  need LOGSTASH_ES_PASSWORD "$LSWRITER"
+  need KIBANA_ADMIN_PASSWORD "$KADMIN"
+  APP_SERVICES="core-backend core-frontend core-seed-dev vms anvil-deployer elasticsearch kibana logstash elasticsearch-setup"
 else
   [ -f "$ENV_FILE" ] || fail "$ENV_FILE does not exist. Copy it from .env.example first."
-  for name in CORE_ACCESS_TOKEN_SECRET VMS_USER_PRIVATE_KEY_BASE64 VMS_SERVICE_PRIVATE_KEY_BASE64 VMS_ERASURE_PRIVATE_KEY_BASE64 SMTP_PASSWORD JWT_SECRET ANCHOR_WALLET_PRIVATE_KEY; do
+  for name in CORE_ACCESS_TOKEN_SECRET VMS_USER_PRIVATE_KEY_BASE64 VMS_SERVICE_PRIVATE_KEY_BASE64 VMS_ERASURE_PRIVATE_KEY_BASE64 SMTP_PASSWORD JWT_SECRET ANCHOR_WALLET_PRIVATE_KEY ELASTIC_PASSWORD KIBANA_SYSTEM_PASSWORD LOGSTASH_ES_PASSWORD KIBANA_ADMIN_PASSWORD; do
     [ -z "$(env_value "$name")" ] \
       || note "$name in $ENV_FILE is not used: prod reads it from Vault. The line can go."
   done
@@ -363,6 +385,17 @@ else
   SMTP=$(field "$backend" smtp_password)
   JWT=$(field "$(current core-frontend/app)" jwt_secret)
   WALLET=$(field "$(current vms/app)" anchor_wallet_key)
+  # elasticsearch-setup holds all four ELK passwords: it is the reference.
+  # Elasticsearch keeps the elastic password it first started with, so a
+  # value already in Vault is kept.
+  elk=$(current elasticsearch-setup/app)
+  ELASTIC=$(field "$elk" elastic_password)
+  KSYSTEM=$(field "$elk" kibana_system_password)
+  LSWRITER=$(field "$elk" logstash_es_password)
+  KADMIN=$(field "$elk" kibana_admin_password)
+  [ -n "$ELASTIC" ] || ELASTIC=$(new_password)
+  [ -n "$KSYSTEM" ] || KSYSTEM=$(new_password)
+  [ -n "$LSWRITER" ] || LSWRITER=$(new_password)
   SUPERUSER=
   case $ROTATE in
     CORE_ACCESS_TOKEN_SECRET) ACCESS= ;;
@@ -370,6 +403,7 @@ else
       [ -n "$(env_value SMTP_USER)" ] || fail "SMTP_USER is empty in $ENV_FILE: Core sends without a password, there is none to rotate."
       SMTP= ;;
     JWT_SECRET) JWT= ;;
+    KIBANA_ADMIN_PASSWORD) KADMIN= ;;
   esac
   if [ -z "$ACCESS" ]; then
     ACCESS=$(openssl rand -base64 32) || fail "OpenSSL could not generate random bytes."
@@ -381,15 +415,17 @@ else
   [ -n "$WALLET" ] || ask_for="ANCHOR_WALLET_PRIVATE_KEY"
   # Core logs in to the SMTP server only with a user; Mailpit needs neither.
   [ -z "$(env_value SMTP_USER)" ] || [ -n "$SMTP" ] || ask_for="$ask_for SMTP_PASSWORD"
+  # The Kibana login is the operator's own: typed once, never generated
+  [ -n "$KADMIN" ] || ask_for="$ask_for KIBANA_ADMIN_PASSWORD"
   ask "$ask_for"
   mkdir -p "$KEYS_PROD_DIR"
   rm -f "$KEYS_PROD_DIR"/*.new
   KEY_USER=$(pair user "$KEY_USER")
   KEY_SERVICE=$(pair service "$KEY_SERVICE")
   KEY_ERASURE=$(pair erasure "$KEY_ERASURE")
-  APP_SERVICES="core-backend core-frontend vms"
+  APP_SERVICES="core-backend core-frontend vms elasticsearch kibana logstash elasticsearch-setup"
 fi
-export ACCESS KEY_USER KEY_SERVICE KEY_ERASURE SMTP JWT SUPERUSER WALLET
+export ACCESS KEY_USER KEY_SERVICE KEY_ERASURE SMTP JWT SUPERUSER WALLET ELASTIC KSYSTEM LSWRITER KADMIN
 
 # want_app <service>: the keys that service's agent renders from secret/<service>/app
 want_app() {
@@ -402,6 +438,11 @@ want_app() {
     core-frontend) jq -cn '{jwt_secret: env.JWT}' ;;
     core-seed-dev) jq -cn '{superuser_password: env.SUPERUSER}' ;;
     vms | anvil-deployer) jq -cn '{anchor_wallet_key: env.WALLET}' ;;
+    elasticsearch) jq -cn '{elastic_password: env.ELASTIC}' ;;
+    kibana) jq -cn '{kibana_system_password: env.KSYSTEM}' ;;
+    logstash) jq -cn '{logstash_es_password: env.LSWRITER}' ;;
+    elasticsearch-setup) jq -cn '{elastic_password: env.ELASTIC, kibana_system_password: env.KSYSTEM,
+        logstash_es_password: env.LSWRITER, kibana_admin_password: env.KADMIN}' ;;
   esac
 }
 
@@ -420,7 +461,7 @@ for service in $APP_SERVICES; do
     done_msg "wrote $(echo "$changed" | tr '\n' ' ')to secret/$path"
   fi
 done
-unset CUR WANT ACCESS KEY_USER KEY_SERVICE KEY_ERASURE SMTP JWT SUPERUSER WALLET
+unset CUR WANT ACCESS KEY_USER KEY_SERVICE KEY_ERASURE SMTP JWT SUPERUSER WALLET ELASTIC KSYSTEM LSWRITER KADMIN
 
 # The public halves, once Vault holds their private keys
 if [ "$MODE" = prod ]; then

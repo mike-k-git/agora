@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
@@ -7,14 +6,19 @@ import { SignOutButton } from "@/components/auth/sign-out-button";
 import { OrganizationRequests } from "@/components/auth/organization-requests";
 import { WelcomeAccessRefresh } from "@/components/auth/welcome-access-refresh";
 import { SiteFooter } from "@/components/layout/site-footer";
+import { DeleteAccountDialog } from "@/components/settings/delete-account-dialog";
+import { ExportDataButton } from "@/components/settings/export-data-button";
 import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { mockDataEnabled } from "@/lib/api/data-mode";
 import { hasBuilding } from "@/lib/api/types";
 import { getSession } from "@/lib/auth/session";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import { getT } from "@/lib/i18n/server";
 
-export const metadata: Metadata = { title: t.auth.welcomeTitle };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t.auth.welcomeTitle };
+}
 
 /**
  * Where an account that belongs to no building lands.
@@ -31,6 +35,7 @@ export const metadata: Metadata = { title: t.auth.welcomeTitle };
  * belt-and-braces case where the cookie changes between the two.
  */
 export default async function WelcomePage() {
+  const t = await getT();
   const session = await getSession();
   if (!session) redirect(routes.login);
   if (hasBuilding(session)) redirect(routes.dashboard);
@@ -66,15 +71,26 @@ export default async function WelcomePage() {
           </p>
         </div>
 
-        {/* Reads `?invite=` from the link, so it needs the client boundary and
-            a fallback while it resolves. */}
-        <Suspense fallback={<Skeleton className="h-24 w-full rounded-lg" />}>
-          <ClaimInviteForm />
-        </Suspense>
+        <ClaimInviteForm />
       </Card>
 
       <OrganizationRequests />
       <WelcomeAccessRefresh />
+
+      {/* Settings needs a building, and the proxy sends an account with none here.
+          Your own data cannot depend on belonging to something: neither getting a
+          copy of it nor deleting the account. */}
+      <Card className="flex flex-col items-start gap-2">
+        <h2 className="font-heading text-sm font-semibold">{t.settings.exportTitle}</h2>
+        <p className="text-sm text-muted-foreground text-pretty">{t.settings.exportDescription}</p>
+        <ExportDataButton mentionsEmail={!mockDataEnabled()} />
+      </Card>
+
+      <Card variant="destructive" className="flex flex-col items-start gap-2">
+        <h2 className="font-heading text-sm font-semibold">{t.settings.deleteAccount}</h2>
+        <p className="text-sm text-pretty">{t.settings.deleteDescription}</p>
+        <DeleteAccountDialog />
+      </Card>
 
       <div>
         <SignOutButton />

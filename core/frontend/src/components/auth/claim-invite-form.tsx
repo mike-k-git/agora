@@ -1,32 +1,36 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useForm } from "react-hook-form";
+import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import { Button } from "@/components/ui/button";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { claimInvite } from "@/lib/auth/client-actions";
 import { claimInviteSchema, type ClaimInviteInput } from "@/lib/auth/schemas";
+import { inviteFromHash } from "@/lib/invites";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 /**
  * Accepts an invitation from the welcome page.
  *
  * The code arrives two ways and both end here: pasted by hand, or carried in
- * `?invite=` by the link an administrator sent. The link is not claimed on
- * sight — it fills the field and waits for the person to press the button, so
- * that opening a link never silently joins somebody to a building.
+ * the fragment (`#invite=`) of the link an administrator sent. The link is not
+ * claimed on sight — it fills the field and waits for the person to press the
+ * button, so that opening a link never silently joins somebody to a building.
+ *
+ * The fragment is read once and then taken out of the address, so the token is
+ * not left in the address bar, in the history entry or in a copied link.
  *
  * On success the session cookie has been rewritten with the building that was
  * just granted, so the app is reachable and `refresh()` is what lets the server
  * see the new cookie.
  */
 export function ClaimInviteForm() {
+  const t = useT();
   const router = useRouter();
-  const searchParams = useSearchParams();
   const [formError, setFormError] = useState<string | null>(null);
 
   const {
@@ -34,15 +38,28 @@ export function ClaimInviteForm() {
     handleSubmit,
     setValue,
     formState: { errors, isSubmitting },
-  } = useForm<ClaimInviteInput>({
-    resolver: zodResolver(claimInviteSchema),
+  } = useLocalizedForm<ClaimInviteInput>({
+    resolver: zodResolver(claimInviteSchema(t)),
     defaultValues: { token: "" },
   });
 
-  const fromLink = searchParams.get("invite");
   useEffect(() => {
-    if (fromLink) setValue("token", fromLink);
-  }, [fromLink, setValue]);
+    function takeFromLink() {
+      const token = inviteFromHash(window.location.hash);
+      if (!token) return;
+      setValue("token", token);
+      window.history.replaceState(
+        window.history.state,
+        "",
+        window.location.pathname + window.location.search,
+      );
+    }
+
+    takeFromLink();
+    // A second link opened in the same tab changes only the fragment.
+    window.addEventListener("hashchange", takeFromLink);
+    return () => window.removeEventListener("hashchange", takeFromLink);
+  }, [setValue]);
 
   async function onSubmit(values: ClaimInviteInput) {
     setFormError(null);

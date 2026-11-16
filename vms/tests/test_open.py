@@ -15,17 +15,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from web3 import AsyncHTTPProvider, AsyncWeb3
 from web3.contract import AsyncContract
 from web3.exceptions import BadFunctionCallOutput, Web3RPCError
-from web3.types import EventData, TxReceipt
+from web3.types import EventData
 
 from app import chain as real_chain
-from app.chain import Commit, Kind, committed_logs, first_block_with
+from app.chain import Kind, committed_logs, first_block_with
 from app.config import settings
 from app.deps import get_contract
 from app.main import app
 from app.models import Motion, MotionStatus, QuorumBasis, RosterCommitment, RosterEntry
 from app.signing import sign
 from tests.auth_helpers import bearer, service_token
-from tests.conftest import LogRanges, commit_stub
+from tests.conftest import LogRanges
+from tests.fault_chain import Faults
 from tests.merkle_helpers import rebuild_policy_leaf, rebuild_roster_leaf
 from tests.payloads import (
     MotionPayload,
@@ -348,36 +349,11 @@ async def test_crash_recovery(
 async def test_anchor_succeeds_but_receipt_is_lost(
     client: AsyncClient,
     contract: AsyncContract,
-    monkeypatch: pytest.MonkeyPatch,
     log_ranges: LogRanges,
+    faults: Faults,
 ):
-    real_commit: Commit = real_chain.commit
 
-    @commit_stub
-    async def anchor_then_die(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> NoReturn:
-        _ = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            private_key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
-        raise RuntimeError("receipt lost")
-
-    monkeypatch.setattr(real_chain, "commit", anchor_then_die)
+    faults.lost_receipt()
 
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
@@ -467,18 +443,10 @@ async def test_open_fails_with_wrong_signature(
 async def test_broadcast_fails_then_retry_succeeds(
     client: AsyncClient,
     contract: AsyncContract,
-    monkeypatch: pytest.MonkeyPatch,
     db_session: AsyncSession,
+    faults: Faults,
 ):
-    real_commit: Commit = real_chain.commit
-
-    @commit_stub
-    async def die_before_broadcast(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
-        raise RuntimeError("broadcast fails")
-
-    monkeypatch.setattr(real_chain, "commit", die_before_broadcast)
+    faults.broadcast_fails()
 
     motion_id = uuid.uuid4()
     unit_id = uuid.uuid4()
@@ -516,8 +484,6 @@ async def test_broadcast_fails_then_retry_succeeds(
     logs = await committed_logs(contract, motion_id, from_block=0)
     assert len(logs) == 0
 
-    monkeypatch.setattr(real_chain, "commit", real_commit)
-
     r2 = await client.post(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
@@ -533,53 +499,19 @@ async def test_broadcast_fails_then_retry_succeeds(
 async def test_proof_row_conflict(
     client: AsyncClient,
     contract: AsyncContract,
-    monkeypatch: pytest.MonkeyPatch,
     db_session: AsyncSession,
+    faults: Faults,
 ):
-    real_commit: Commit = real_chain.commit
-
-    @commit_stub
-    async def anchor_then_lose_the_race(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> TxReceipt:
-        receipt = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            private_key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
-        db_session.add(
-            RosterCommitment(
-                motion_id=motion_id,
-                merkle_root=value.hex(),
-                signature="",
-                anchored_tx=receipt["transactionHash"].hex(),
-                preimage_version=1,
-            )
-        )
-        _ = await db_session.execute(
-            update(Motion)
-            .where(Motion.id == motion_id)
-            .values(motion_status=MotionStatus.open)
-        )
-        await db_session.commit()
-        return receipt
-
-    monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
-
     motion_id = uuid.uuid4()
+    faults.lost_race(
+        lambda tx, value: RosterCommitment(
+            motion_id=motion_id,
+            merkle_root=value.hex(),
+            signature="",
+            anchored_tx=tx,
+            preimage_version=1,
+        )
+    )
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
     payload: MotionPayload = {
@@ -614,6 +546,7 @@ async def test_proof_row_conflict(
     ).all()
 
     assert len(proofs) == 1
+    assert proofs[0].signature == ""
     assert r.json()["tx_hash"] == proofs[0].anchored_tx
 
     logs = await committed_logs(contract, motion_id, from_block=0)
@@ -623,52 +556,19 @@ async def test_proof_row_conflict(
 @pytest.mark.usefixtures("chain")
 async def test_proof_row_conflict_different_root(
     client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-    db_session: AsyncSession,
+    faults: Faults,
 ):
-    real_commit: Commit = real_chain.commit
-
-    @commit_stub
-    async def anchor_then_lose_the_race(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        nonce_lock: asyncio.Lock,
-    ) -> TxReceipt:
-        receipt = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            private_key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
-        db_session.add(
-            RosterCommitment(
-                motion_id=motion_id,
-                merkle_root=(b"\x00" * 32).hex(),
-                signature="",
-                anchored_tx=receipt["transactionHash"].hex(),
-                preimage_version=1,
-            )
-        )
-        _ = await db_session.execute(
-            update(Motion)
-            .where(Motion.id == motion_id)
-            .values(motion_status=MotionStatus.open)
-        )
-        await db_session.commit()
-        return receipt
-
-    monkeypatch.setattr(real_chain, "commit", anchor_then_lose_the_race)
-
     motion_id = uuid.uuid4()
+    faults.lost_race(
+        lambda tx, _value: RosterCommitment(
+            motion_id=motion_id,
+            merkle_root=(b"\x00" * 32).hex(),
+            signature="",
+            anchored_tx=tx,
+            preimage_version=1,
+        )
+    )
+
     unit_id = uuid.uuid4()
     unit_id2 = uuid.uuid4()
     payload: MotionPayload = {
@@ -985,7 +885,7 @@ async def test_the_read_before_broadcast_fails(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r.json()["detail"] == "chain_unavailable"
     motion_status = await db_session.scalar(
         select(Motion.motion_status).where(Motion.id == motion_id)
     )
@@ -994,19 +894,16 @@ async def test_the_read_before_broadcast_fails(
 
 async def test_the_read_after_a_failed_broadcast_fails(
     client: AsyncClient,
-    chain: AsyncWeb3[AsyncHTTPProvider],
     db_session: AsyncSession,
-    dead_url: str,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    faults: Faults,
     monkeypatch: pytest.MonkeyPatch,
+    dead_url: str,
 ) -> None:
-    @commit_stub
-    async def cut_then_fail(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
+    async def cut(_motion_id: uuid.UUID) -> None:
         monkeypatch.setattr(chain.provider, "endpoint_uri", dead_url)
-        raise RuntimeError("broadcast fails")
 
-    monkeypatch.setattr(real_chain, "commit", cut_then_fail)
+    faults.broadcast_fails(before=cut)
     motion_id = uuid.uuid4()
     payload = open_motion_payload(
         motion_id,
@@ -1017,7 +914,7 @@ async def test_the_read_after_a_failed_broadcast_fails(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r.json()["detail"] == "chain_unavailable"
     motion_status = await db_session.scalar(
         select(Motion.motion_status).where(Motion.id == motion_id)
     )
@@ -1062,11 +959,11 @@ async def test_a_node_on_another_chain(
         users=(uuid.uuid4(), uuid.uuid4()),
         units=(uuid.uuid4(), uuid.uuid4()),
     )
-    with pytest.raises(real_chain.WrongChainError) as exc_info:
-        _ = await client.post(
-            "/motions/open", json=payload, headers=bearer(service_token())
-        )
-    assert str(exc_info.value) == "node is on chain 31337, CHAIN_ID is 1"
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert r.json()["detail"] == "anchor node is on another chain"
     failed = [
         rec
         for rec in caplog.records
@@ -1110,35 +1007,9 @@ async def test_open_the_log_read_after_a_failed_broadcast_fails(
     db_session: AsyncSession,
     dead_url: str,
     monkeypatch: pytest.MonkeyPatch,
+    faults: Faults,
 ) -> None:
-    real_commit: real_chain.Commit = real_chain.commit
-
-    @commit_stub
-    async def anchor_and_die(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ):
-        _ = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            private_key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
-        raise RuntimeError("crash after broadcast, before proof row")
-
-    monkeypatch.setattr(real_chain, "commit", anchor_and_die)
-
+    faults.lost_receipt()
     real_committed_logs = real_chain.committed_logs
 
     async def failing_committed_logs(
@@ -1165,7 +1036,7 @@ async def test_open_the_log_read_after_a_failed_broadcast_fails(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r.json()["detail"] == "chain_unavailable"
 
     motion_status = await db_session.scalar(
         select(Motion.motion_status).where(Motion.id == motion_id)
@@ -1179,34 +1050,12 @@ async def test_open_an_rpc_failure_of_the_broadcast_skips_the_chain_id_read(
     db_session: AsyncSession,
     dead_url: str,
     monkeypatch: pytest.MonkeyPatch,
+    faults: Faults,
 ) -> None:
-    real_commit: real_chain.Commit = real_chain.commit
-
-    @commit_stub
-    async def cut_then_commit(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ):
+    async def cut(_motion_id: uuid.UUID) -> None:
         monkeypatch.setattr(chain.provider, "endpoint_uri", dead_url)
-        return await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            private_key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
 
-    monkeypatch.setattr(real_chain, "commit", cut_then_commit)
+    faults.before(cut)
 
     calls: list[int] = []
 
@@ -1228,7 +1077,7 @@ async def test_open_an_rpc_failure_of_the_broadcast_skips_the_chain_id_read(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r.json()["detail"] == "chain_unavailable"
 
     motion_status = await db_session.scalar(
         select(Motion.motion_status).where(Motion.id == motion_id)
@@ -1243,34 +1092,9 @@ async def test_open_an_rpc_failure_in_the_search_returns_503(
     monkeypatch: pytest.MonkeyPatch,
     dead_url: str,
     db_session: AsyncSession,
+    faults: Faults,
 ):
-    real_commit: Commit = real_chain.commit
-
-    @commit_stub
-    async def anchor_then_die(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> NoReturn:
-        _ = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            private_key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
-        raise RuntimeError("receipt lost")
-
-    monkeypatch.setattr(real_chain, "commit", anchor_then_die)
+    faults.lost_receipt()
 
     async def failing_first_block_with(
         w3: AsyncWeb3[AsyncHTTPProvider],
@@ -1295,7 +1119,7 @@ async def test_open_an_rpc_failure_in_the_search_returns_503(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r.json()["detail"] == "chain_unavailable"
 
     motion_status = await db_session.scalar(
         select(Motion.motion_status).where(Motion.id == motion_id)
@@ -1308,35 +1132,9 @@ async def test_open_a_node_error_in_the_search_returns_503(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    faults: Faults,
 ):
-    real_commit: Commit = real_chain.commit
-
-    @commit_stub
-    async def anchor_then_die(
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: real_chain.Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> NoReturn:
-        _ = await real_commit(
-            w3,
-            contract,
-            motion_id,
-            kind,
-            value,
-            private_key,
-            chain_id,
-            nonce_lock=nonce_lock,
-        )
-        raise RuntimeError("receipt lost")
-
-    monkeypatch.setattr(real_chain, "commit", anchor_then_die)
-
+    faults.lost_receipt()
     calls: list[int] = []
 
     async def read_commitment_only_once(
@@ -1363,5 +1161,5 @@ async def test_open_a_node_error_in_the_search_returns_503(
         "/motions/open", json=payload, headers=bearer(service_token())
     )
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    assert r.json()["detail"] == "chain_unavailable"
     assert f"storage read failed read for motion {motion_id} at block " in caplog.text

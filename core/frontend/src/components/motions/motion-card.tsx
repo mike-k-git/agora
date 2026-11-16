@@ -13,16 +13,19 @@ import { OrgBadge } from "@/components/org-badge";
 import { RelativeTime } from "@/components/relative-time";
 import type { MotionSummary, VoteChoice } from "@/lib/api/types";
 import { routes } from "@/lib/routes";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
-const VOTE_LABEL = {
+const voteLabel = (t: Dictionary) => ({
   YES: t.motions.detail.voteYes,
   NO: t.motions.detail.voteNo,
   ABSTAIN: t.motions.detail.voteAbstain,
-} as const;
+}) as const;
 
 /** One line telling the viewer where they personally stand on this motion. */
 function VoteStatus({ motion }: { motion: MotionSummary }) {
+  const t = useT();
   if (!motion.isEligible) {
     return (
       <span className="flex items-center gap-1.5 text-muted-foreground">
@@ -46,7 +49,7 @@ function VoteStatus({ motion }: { motion: MotionSummary }) {
               total: motion.myBallots.length,
             })
           : fill(t.motions.youVoted, {
-              choice: VOTE_LABEL[cast[0].choice as VoteChoice],
+              choice: voteLabel(t)[cast[0].choice as VoteChoice],
             })}
       </span>
     );
@@ -68,6 +71,7 @@ export function MotionCard({
   motion: MotionSummary;
   className?: string;
 }) {
+  const t = useT();
   const isLive = motion.status === "OPEN";
   const isUpcoming = motion.status === "PUBLISHED";
 

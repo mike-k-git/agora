@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CheckCircle2 } from "lucide-react";
 
@@ -12,7 +11,8 @@ import { FormCheckbox, FormError, FormInput } from "@/components/ui/form-field";
 import { register as registerAccount } from "@/lib/auth/client-actions";
 import { registerSchema, type RegisterInput } from "@/lib/auth/schemas";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 /**
  * Creating an account does not sign anyone in.
@@ -23,6 +23,7 @@ import { t } from "@/lib/i18n";
  * gap — see `docs/BACKEND-CONTRACT.md` §1.4.
  */
 export function RegisterForm() {
+  const t = useT();
   const [formError, setFormError] = useState<string | null>(null);
   const [created, setCreated] = useState(false);
 
@@ -30,13 +31,12 @@ export function RegisterForm() {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
-  } = useForm<RegisterInput>({
-    resolver: zodResolver(registerSchema),
+  } = useLocalizedForm<RegisterInput>({
+    resolver: zodResolver(registerSchema(t)),
     defaultValues: {
       email: "",
       password: "",
       passwordConfirmation: "",
-      inviteCode: "",
       acceptLegal: false,
     },
   });
@@ -103,21 +103,6 @@ export function RegisterForm() {
         placeholder={t.auth.passwordPlaceholder}
         error={errors.passwordConfirmation?.message}
         {...register("passwordConfirmation")}
-      />
-
-      <FormInput
-        label={
-          <span className="flex items-baseline gap-2">
-            {t.auth.inviteCode}
-            <span className="text-xs font-normal text-muted-foreground">
-              {t.auth.inviteCodeOptional}
-            </span>
-          </span>
-        }
-        autoComplete="off"
-        description={t.auth.inviteCodeHint}
-        error={errors.inviteCode?.message}
-        {...register("inviteCode")}
       />
 
       <FormCheckbox

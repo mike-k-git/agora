@@ -1,27 +1,23 @@
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { withScope } from "@/lib/api/handler";
-import type { MotionDetail } from "@/lib/api/types";
-import { proxyJson, upstreamAuth } from "@/lib/api/upstream";
-import { sealMotion } from "@/lib/mock/store";
+import { ApiError, sealMotion } from "@/lib/mock/store";
+import { getT } from "@/lib/i18n/server";
 
 /**
- * Sealing is the one write that changes the rulebook: on a passing amendment
- * the clause is rewritten in the same transaction that records the result. The
- * frontend cannot do that half-way, which is why this is a single call and not
- * a tally followed by an edit.
+ * The demo's way to end a vote, so its result screens have something to show.
+ * Against Core there is no such call (#132): a routine closes each motion on time.
  */
 export async function POST(
   _request: Request,
   { params }: { params: Promise<{ motionId: string }> },
 ) {
+  const t = await getT();
   const { motionId } = await params;
 
   return withScope(async (viewer) => {
     if (mockDataEnabled()) return sealMotion(viewer, motionId);
 
-    return proxyJson<MotionDetail>(`/motions/${encodeURIComponent(motionId)}/seal`, {
-      ...(await upstreamAuth(viewer)),
-      method: "POST",
-    });
+    // Core seals at the closing time by itself, and no administrator can ask it to.
+    throw new ApiError(501, t.motions.detail.votingNotAvailable);
   });
 }

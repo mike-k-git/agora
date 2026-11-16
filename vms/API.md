@@ -20,8 +20,9 @@ The edge serves vms under `/api/vms/`. `infra/nginx/nginx.conf` maps `location /
 below without `/api/vms`. A browser calls `/api/vms/motions/<id>/tally`. The engine handles
 `/motions/<id>/tally`.
 
-The engine has two routers: `/motions/*` serves the voting lifecycle. `/internal/v1/account-erasures/*`
-serves the GDPR erasure sink. `/health` belongs to neither router.
+The engine has three routers: `/motions/*` serves the voting lifecycle. `/internal/v1/account-erasures/*`
+serves the GDPR erasure sink. `/internal/v1/subjects/*` serves the data export. `/health` belongs
+to none of the three routers.
 
 ## Authentication
 
@@ -32,7 +33,7 @@ pins `JWT_ALGORITHMS` to `["ES256"]` as the defence against `alg:none`.
 | Token | Typ | Aud | Public key (dev) | Sent by | Guards |
 | --- | --- | --- | --- | --- | --- |
 | user | `voting-user+jwt` | `cast-withdraw` | `infra/keys/user_pub.pem` | a resident who votes | `POST`/`DELETE` on `…/ballots…` |
-| service | `voting-service+jwt` | `open-seal` | `infra/keys/service_pub.pem` | Core | `open`, `seal`, `cancel`, and every `GET` under `/motions` |
+| service | `voting-service+jwt` | `open-seal` | `infra/keys/service_pub.pem` | Core | `open`, `seal`, `cancel`, every `GET` under `/motions`, and `GET …/subjects/{subject_id}/ballots` |
 | erasure | `voting-erasure+jwt` | `account-erasure` | `infra/keys/erasure_pub.pem` | Core's erasure job | `PUT …/account-erasures/{event_id}` |
 
 Send the token in the header: `Authorization: Bearer <jwt>`.
@@ -118,13 +119,14 @@ stays in `anchoring` or `sealing`. A retry finds the anchor and waits again.
 | 500 | `local commitment matches on-chain commitment but no Committed log found` | the commitments agree but no `Committed` event exists to source a transaction hash |
 | 500 | `anchor transaction reverted` | the contract rejected the write |
 | 500 | `proof row conflict but no row found` | the proof insert conflicted and the engine could not read the conflicting row back |
-| 500 | none | the write failed on a node of another chain, and a re-read found no anchor |
+| 500 | `anchor node is on another chain` | the write failed on a node of another chain, and a re-read found no anchor |
 | 503 | `anchor wallet has insufficient funds, motion is in '<status>'` | the anchor wallet cannot pay for the write; the motion stays in the named status |
-| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed for another reason, and a re-read found no anchor. The engine also returns it when the contract does not hold the commitment at the `finalized` block within 15 s. On `open`, the engine also returns it when a chain read before or after the write fails with an RPC failure. `seal` returns `chain_unavailable` for that failure |
+| 503 | `anchoring did not complete, motion is in '<status>'` | the write failed for another reason on a readable chain, and a re-read found no anchor. The engine also returns it when the contract does not hold the commitment at the `finalized` block within 15 s |
+| 503 | `chain_unavailable` | a chain read before or after the write fails with an RPC failure, on `open` and on `seal`. The motion keeps its status. The write can still reach the chain |
 
-The two 503 details include the status of the motion at the point of failure. An open reports
-`anchoring`. A seal reports `sealing`. The caller therefore learns the state in which the engine
-left the motion.
+`anchor wallet has insufficient funds` and `anchoring did not complete` include the status of the
+motion at the point of failure. An open reports `anchoring`. A seal reports `sealing`. The caller
+therefore learns the state in which the engine left the motion.
 
 A 500 without a `detail` has the plain-text body `Internal Server Error`, not JSON. The engine
 returns it for an error that it does not map to a status.
@@ -136,7 +138,7 @@ chain holds the anchor and cannot undo it. `/roster` therefore serves that motio
 A retry of `open` on a cancelled motion with no proof row reads the chain. It never writes
 to the chain. When the chain holds the roster root, the engine writes the proof row and returns
 this detail. Otherwise the engine returns `motion is cancelled`. When that read fails with an
-RPC failure, the engine returns 500 with no `detail`.
+RPC failure, the engine returns `503 chain_unavailable`.
 
 ---
 
@@ -290,12 +292,12 @@ reached the chain and the proof row did not reach the database, `open` writes th
 "Anchoring errors" describes that case. No route moves the motion back to `open`.
 
 A cancel before the outcome of `open` is known can leave an anchor on the chain with no proof row.
-An `open` attempt is unresolved after a timeout, a connection failure or
-`503 anchoring did not complete`, because its roster transaction can still reach the chain.
-The caller therefore retries `open` until the engine returns 200, `409 motion is cancelled` or
-`409 motion was cancelled during anchoring`. Only then does the caller send `cancel`.
-A `503 anchor wallet has insufficient funds` proves only that its own request did not broadcast.
-The caller sends `cancel` at once only when no older `open` attempt is unresolved.
+An `open` attempt is unresolved after a timeout, a connection failure,
+`503 anchoring did not complete` or `503 chain_unavailable`, because its roster transaction can
+still reach the chain. The caller therefore retries `open` until the engine returns 200,
+`409 motion is cancelled` or `409 motion was cancelled during anchoring`. Only then does the caller
+send `cancel`. A `503 anchor wallet has insufficient funds` proves only that its own request did
+not broadcast. The caller sends `cancel` at once only when no older `open` attempt is unresolved.
 
 ---
 
@@ -326,7 +328,7 @@ route is idempotent.
 | 500 | `decision does not exist for sealed motion` | the status is `sealed` and no `Decision` row exists |
 | 500 * | `could not verify decision digest signature` | the engine signed the decision digest and could not recover its own writer address from the signature |
 | 503 | `lock is not available` | row lock timeout |
-| 503 | `chain_unavailable` | an RPC failure in the read of the roster anchor, or in a chain read before or after the write. When a read before or after the write fails, the motion stays in `sealing` |
+| 503 | `chain_unavailable` | an RPC failure in the read of the roster anchor. The motion keeps its status. "Anchoring errors" lists the same detail for a chain read before or after the write |
 
 \* This error occurs before the anchor. The engine therefore leaves the motion unanchored, not
 half-committed.
@@ -582,6 +584,51 @@ change the unit, the weight of the unit, or any ballot leaf.
 
 ---
 
+## GET /internal/v1/subjects/{subject_id}/ballots
+
+Get the unit ballots of one subject, for the data export of Core. Send a service token.
+
+**Path:** `subject_id`, a lowercase and hyphenated UUID. An uppercase UUID is a 422.
+
+**200** (`SubjectBallots`):
+
+```
+{
+  "unit_ballots": [
+    {
+      "motion_id": UUID,
+      "unit_id": UUID,
+      "weight": "<decimal string, 4 dp>",
+      "choice": "yes"|"no"|"withdrawn" | null,
+      "cast_at": "<ISO 8601 with offset>" | null
+    },
+    …
+  ]
+}
+```
+
+The list holds one row for each roster row of the subject, in `motion_id`, `unit_id` order. It also
+holds the rows of a motion in `anchoring` or `cancelled`, because `open` writes the roster before
+it anchors. `weight` is the roster weight of the unit. A row holds the latest ballot event of the
+unit. A co-owner of the unit may have cast it. After a withdrawal, `choice` is `withdrawn` and
+`cast_at` is the time of the withdrawal. A unit without a ballot has a `null` `choice` and
+`cast_at`.
+
+The list is empty when no roster row holds the subject. After an erasure, the roster rows do not
+hold the subject, so the list is empty. The ballot events of the unit stay. The engine reads the
+rows at request time, in one statement. All the rows therefore come from one snapshot. The route
+does not take a lock.
+
+**Errors:**
+
+| Status | `detail` | Trigger |
+| --- | --- | --- |
+| 401 | `Unauthorized` | no `Authorization` header |
+| 401 | `invalid_token` | the service token fails verification, or the caller sends a user or erasure token |
+| 422 | `list` | `subject_id` is not canonical. `msg` is `Value error, uuid must be lowercase and hyphenated` |
+
+---
+
 ## GET /health
 
 The route needs no token.
@@ -619,6 +666,7 @@ Ask the operator of the deployment for all three.
 | --- | --- | --- |
 | local (`make dev`) | 31337 | `0x5FbDB2315678afecb367f032d93F642f64180aa3` |
 | Avalanche Fuji | 43113 | `0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` |
+| Avalanche Fuji, test profile | 43113 | `0x1E456a8B089Bd79966Ba03AFe3F8f50Eb9e1e056` |
 
 The receipt does not carry the address, by design. A receipt that named the contract would let the
 service name a contract that the service controls. The service could then write any digest into
@@ -875,33 +923,38 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Adoption status
 
-- **One consumer, on one route.** Core calls the erasure sink from
-  `core/backend/src/modules/auth/vms-erasure-client.ts`. That client `PUT`s to
-  `/internal/v1/account-erasures/{event_id}`. Nothing calls the motion routes. No Core code and no
-  frontend code casts, withdraws, opens, seals or reads a tally. The shapes above are the
-  declaration of the engine, and not a negotiated agreement. No separate vms-to-Core contract
-  document exists for them, and no ADR exists for them. This file is that record.
-  `vms-erasure-client.ts` still signs with the service key and the service typ. VMS returns 401 to
-  it until Core switches under #132.
+- **Six Core clients, on seven routes.** Core calls the engine from `core/backend/src/modules/`:
+  `auth/vms-erasure-client.ts` (`PUT …/account-erasures/{event_id}`, with the erasure token),
+  `motions/vms-open-client.ts` (`open`), `motions/vms-seal-client.ts` (`seal`),
+  `motions/vms-state-client.ts` (`GET /motions/{motion_id}`), `motions/vms-tally-client.ts`
+  (`/tally`) and `motions/vms-ballot-client.ts` (`cast` and `withdraw`). Core does not call
+  `cancel`, `/receipt`, `/roster` or the subject ballots route yet. The shapes above are the
+  declaration of the engine. `contracts/vms/0.5.0/` holds the cases that Core and VMS share.
 - **Breaking changes in #119** (issue #36), against the previous engine surface: withdrawal moved
   from `DELETE /motions/{motion_id}/ballots` to `DELETE /motions/{motion_id}/ballots/{unit_id}`,
   and `BallotCreate` gained a required `unit_id`. The engine keeps no compatibility route. The old
   cast shape is 422. The old withdrawal path answers **405**, not 404, because the cast route still
   owns `/motions/{motion_id}/ballots` and only the method does not match.
-- **To confirm with Core when a ballot client is built:** the request shapes and the path shapes of
-  cast and withdraw above.
 - **Provider coverage:** `vms/tests/test_api_declaration.py` pins two things. It pins that the served
   version equals the **0.5.0** declared above. It pins the 405 on the retired withdrawal path.
-  `test_open.py`, `test_ballot.py`, `test_seal.py`, `test_cancel.py`, `test_erasure.py`, `test_lifecycle.py`,
-  `test_state.py`, `test_openapi_gate.py` and `test_health.py` pin the status codes on the paths
-  that they exercise. The provider test of `contracts/vms/0.5.0/` pins the whole response of every
-  `open` and erasure case. Not every `detail` string above has a test. `unknown motion` and the
-  roster and receipt 500s are documented from the code, and not from a test.
+  `test_open.py`, `test_ballot.py`, `test_seal.py`, `test_cancel.py`, `test_erasure.py`,
+  `test_lifecycle.py`, `test_state.py`, `test_subject_ballots.py`, `test_openapi_gate.py`
+  and `test_health.py` pin the status codes on the paths that they exercise. The provider test of
+  `contracts/vms/0.5.0/` pins the whole response of every case. Not every `detail` string above has
+  a test. `unknown motion` and the roster and receipt 500s are documented from the code, and not
+  from a test.
 
 ---
 
 ## Version history
 
+- **0.5.0** (amended by #331) – The engine adds `GET /internal/v1/subjects/{subject_id}/ballots`
+  for the data export of Core. The other paths, bodies and statuses do not change.
+- **0.5.0** (amended by #299) – After an RPC failure of a chain read before or after the write,
+  `open` returns `503 chain_unavailable`, as `seal` does. A retry of `open` on a cancelled motion
+  returns it where it returned 500. A failed write on a node of another chain returns
+  `500 anchor node is on another chain` with a JSON body, where it returned plain text. The
+  paths, the success bodies and the statuses of the other answers do not change.
 - **0.5.0** (amended by #297) – `/tally` verifies the sealed root before the signature, as
   `/receipt` does. A row with another `sealed_root` gets
   `500 rebuilt and provided root do not match` on both routes. Both routes load the `Decision` row

@@ -12,11 +12,11 @@ import {
   listOrganizationRequests,
   withdrawOrganizationRequest,
 } from "@/lib/auth/client-actions";
-import { t } from "@/lib/i18n";
 import type {
   OrganizationRequestsView,
   OrganizationStatusView,
 } from "@/lib/schemas/organization-request";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * The account's own building requests, and the form for another one.
@@ -33,6 +33,7 @@ import type {
  * moment Core serves the route. Until then the answer is shown as it came.
  */
 export function OrganizationRequests() {
+  const t = useT();
   const [view, setView] = useState<OrganizationRequestsView | null>(null);
   const [sent, setSent] = useState<OrganizationStatusView[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);

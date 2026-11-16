@@ -28,11 +28,13 @@ in `docs/INTEGRATION-STATUS.md` §1.
 A real login reaches the app: the account, its name and every building it may act
 in. Building administration works end to end.
 
-**What is missing is governance.** The motion routes are written and accepted, but
-not registered. The ballot routes are written too (#300) and also not registered.
+**What is missing is governance.** The motion routes are registered (#315), so drafts
+and publication work, but nothing opens a motion yet. The ballot routes are written
+(#300) and not registered.
 Results and receipts wait on B07 (#276).
-Proposals, bylaws and notifications have no endpoints, so they exist only in the
-demo store.
+Proposals and bylaws have no endpoints, so they exist only in the demo store.
+Notifications run on Core's routes (#345, registered by #362): a notice for each
+published motion, read in pages and marked read in batches.
 
 An earlier version filled the identity gap from the demo store, matched by email.
 It is gone: `POST /auth/register` is public and unverified, so guessing a seeded
@@ -116,6 +118,7 @@ only new accounts, which is what it was built for.
 |---|---|
 | **Names in the membership serializer** | `name` arrives for the *caller*; `GET /organizations/{id}/memberships` still selects only `userEmail`, so the resident directory names neighbours by address |
 | **A validity window on `organization_admins`** | `memberships` has `valid_from`/`valid_to`; the admin relation has neither, so revoking rights deletes the row and leaves no record they were held. For a product whose point is an auditable decision trail, worth a second look before it matters |
+| **A saved language on the account** | `GET /auth/me` could return a `locale` and `PATCH /auth/me` take one (`en`, `de`, `ru`). Until then a cookie holds the choice, so it stays on one device. The order is already the account, then the browser, then English. |
 
 ### 1.2 `POST /auth/refresh` — **consumed**
 
@@ -275,8 +278,8 @@ Two consequences to close:
 | Topic | Contract | Frontend |
 |---|---|---|
 | Drafts, editing, list, publication | `core/backend/docs/motion-frontend-handoff.md` | `src/lib/schemas/motion-draft.ts`, `src/lib/api/motions.ts` |
-| Cast, change, withdraw | `core/backend/docs/resident-ballot-route-candidate.md`, routes not registered | its own branch, not started |
-| Results, receipt download | B07 on #276, not agreed yet | not started |
+| Cast, change, withdraw | `core/backend/docs/resident-ballot-route-candidate.md`, routes not registered | `src/lib/schemas/ballot.ts`, `src/lib/api/ballots.ts` |
+| Results, receipt download | `core/backend/docs/motion-result-receipt-contract.md`, routes not registered | `src/lib/schemas/motion-result.ts`, `src/lib/api/motion-result.ts` |
 
 Rules from those contracts that the screens rely on:
 
@@ -327,10 +330,9 @@ has no clause picker. It returns with a bylaws contract.
 | Endpoint | Serves | Notes |
 |---|---|---|
 | `GET /dashboard` | `getDashboard` | shape differs by panel — resident and admin dashboards are different types |
-| `GET /notifications` | `getNotifications` | |
-| `POST /notifications/read` | `markNotificationsRead(id \| null)` | `null` = mark all |
+| `GET /notifications?cursor=` | `getNotifications` | Core's contract from #345: `{items, nextCursor}`, 50 to a page, `MOTION_PUBLISHED` only |
+| `POST /notifications/read` | `markNotificationsRead(ids)` | `{notificationIds}`, 1 to 50; 204, or 404 for the whole batch with nothing changed |
 | `GET /search?q=` | `search` | spans bylaws, motions and residents; minimum query length is 2 |
-| `GET /settings` / `PATCH /settings` | `getSettings`, `updateProfile` | |
 
 **Correction to an earlier draft.** This document used to say that the
 dashboard and notifications were the only two endpoints that may span

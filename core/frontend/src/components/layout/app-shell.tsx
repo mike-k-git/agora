@@ -7,11 +7,12 @@ import { AppHeader } from "@/components/layout/app-header";
 import { SessionRefresh } from "@/components/layout/session-refresh";
 import { Sidebar } from "@/components/sidebar/sidebar";
 import { Button } from "@/components/ui/button";
-import { t } from "@/lib/i18n";
 
 import { SiteFooter } from "@/components/layout/site-footer";
+import { useT } from "@/lib/i18n/provider";
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const t = useT();
   // The drawer closes from the links themselves (`onNavigate`) rather than by
   // watching the pathname, so no effect is needed.
   const [navOpen, setNavOpen] = useState(false);
@@ -60,8 +61,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <AppHeader onOpenNav={() => setNavOpen(true)} />
         <main id="main" className="min-h-0 flex-1 overflow-y-auto">
-          {children}
-          <SiteFooter />
+          {/* At least as tall as `<main>`, so on a short page the footer sits at the
+              bottom of the screen instead of right under the content. */}
+          <div className="flex min-h-full flex-col">
+            <div className="flex-1">{children}</div>
+            <SiteFooter languageSwitcher={false} />
+          </div>
         </main>
       </div>
     </div>

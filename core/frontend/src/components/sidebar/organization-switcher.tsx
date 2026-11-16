@@ -16,8 +16,10 @@ import { useAuth } from "@/context/auth-context";
 import { setActiveOrganization, setActiveUnit } from "@/lib/auth/client-actions";
 import { ALL_BUILDINGS, type OrgMembership, type UnitMembership } from "@/lib/api/types";
 import { buildingLabel, compareBuildings, tenureLabel } from "@/lib/format";
-import { fill, t } from "@/lib/i18n";
+import { fill } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import type { Dictionary } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * The building name, styled to stand apart from the Agora wordmark above it.
@@ -31,6 +33,7 @@ function ActiveBuilding({
   membership: OrgMembership | null;
   count: number;
 }) {
+  const t = useT();
   const Icon = membership ? Building2 : LayoutGrid;
 
   return (
@@ -38,11 +41,11 @@ function ActiveBuilding({
       <Icon className="size-4 shrink-0 text-primary" aria-hidden />
       <span className="min-w-0 flex-1 text-left">
         <span className="block truncate text-sm leading-tight font-semibold text-primary">
-          {membership ? buildingLabel(membership) : t.organization.allBuildings}
+          {membership ? buildingLabel(membership, t) : t.organization.allBuildings}
         </span>
         <span className="block truncate text-xs leading-tight text-muted-foreground">
           {membership
-            ? `${tenureLabel(membership)}${membership.isAdmin ? t.organization.adminSuffix : ""}`
+            ? `${tenureLabel(membership, t)}${membership.isAdmin ? t.organization.adminSuffix : ""}`
             : fill(t.organization.allBuildingsCount, { count })}
         </span>
       </span>
@@ -51,13 +54,13 @@ function ActiveBuilding({
 }
 
 /** How one unit reads in a list: `1A — owner`. */
-function unitLine(held: UnitMembership): string {
+function unitLine(held: UnitMembership, t: Dictionary): string {
   return fill(t.organization.unitLine, {
     unit: held.unit ?? t.common.notAvailable,
     role:
       held.unitRole === "OWNER"
-        ? t.units.owner.toLowerCase()
-        : t.units.tenant.toLowerCase(),
+        ? t.units.ownerInline
+        : t.units.tenantInline,
   });
 }
 
@@ -73,6 +76,7 @@ function unitLine(held: UnitMembership): string {
  * with one item is a control that does nothing.
  */
 function UnitSwitcher() {
+  const t = useT();
   const { session, org } = useAuth();
   const { pending, error, run } = useScopeSwitch();
 
@@ -94,7 +98,7 @@ function UnitSwitcher() {
           {t.organization.unitLabel}
         </span>
         <span className="block truncate text-sm leading-tight font-medium">
-          {unitLine(active)}
+          {unitLine(active, t)}
         </span>
       </span>
     </span>
@@ -145,7 +149,7 @@ function UnitSwitcher() {
                   aria-hidden
                   className={cn("shrink-0", held.unitId !== active.unitId && "invisible")}
                 />
-                <span className="min-w-0 flex-1 truncate text-sm">{unitLine(held)}</span>
+                <span className="min-w-0 flex-1 truncate text-sm">{unitLine(held, t)}</span>
               </DropdownMenuItem>
             ))}
           </DropdownMenuGroup>
@@ -169,6 +173,7 @@ function UnitSwitcher() {
  * mixing them here is what would make the panels leaky.
  */
 export function OrganizationSwitcher() {
+  const t = useT();
   const { session, org: active, scope } = useAuth();
   const { pending, error, run } = useScopeSwitch();
 
@@ -254,7 +259,7 @@ export function OrganizationSwitcher() {
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">
-                      {buildingLabel(membership)}
+                      {buildingLabel(membership, t)}
                     </span>
                     {/* Omitted rather than rendered empty: an address line with
                         nothing in it leaves a gap that reads as a layout fault. */}
@@ -267,7 +272,7 @@ export function OrganizationSwitcher() {
                       {membership.isAdmin ? (
                         <ShieldCheck className="size-3 text-primary" aria-hidden />
                       ) : null}
-                      {tenureLabel(membership)}
+                      {tenureLabel(membership, t)}
                     </span>
                   </span>
                 </DropdownMenuItem>

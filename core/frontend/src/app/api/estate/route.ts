@@ -7,6 +7,7 @@ import { mockDataEnabled } from "@/lib/api/data-mode";
 import { parseBody, withScope } from "@/lib/api/handler";
 import { upstreamAuth } from "@/lib/api/upstream";
 import { membershipFor } from "@/lib/auth/viewer";
+import { en } from "@/lib/i18n/en";
 import { updateBuildingSchema } from "@/lib/schemas/resident";
 import { estateSummary, updateBuilding } from "@/lib/mock/store";
 
@@ -41,7 +42,7 @@ export async function GET() {
  */
 export async function PATCH(request: Request) {
   return withScope(async (viewer) => {
-    const { orgId, ...changes } = await parseBody(request, updateBuildingSchema);
+    const { orgId, ...changes } = await parseBody(request, updateBuildingSchema(en));
     if (mockDataEnabled()) return updateBuilding(viewer, orgId, changes);
 
     const membership = membershipFor(viewer, orgId, "building:edit");

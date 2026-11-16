@@ -11,13 +11,13 @@ describe("safe", () => {
   test("passes the action's own answer through, refusals included", async () => {
     const ok = safe(
       async (a: number, b: number): Promise<Result> => ({ ok: true, sum: a + b }),
-      refused,
+      () => refused,
     );
     assert.deepEqual(await ok(2, 3), { ok: true, sum: 5 });
 
     const no = safe(
       async (): Promise<Result> => ({ ok: false, message: "wrong password" }),
-      refused,
+      () => refused,
     );
     assert.deepEqual(await no(), { ok: false, message: "wrong password" });
   });
@@ -25,7 +25,7 @@ describe("safe", () => {
   test("resolves to the refusal when the call throws, as on nginx's 429", async () => {
     const blocked = safe(async () => {
       throw new Error("An unexpected response was received from the server.");
-    }, refused);
+    }, () => refused);
     assert.deepEqual(await blocked(), refused);
   });
 });

@@ -128,6 +128,10 @@ and the page shows "Counted".
 To refresh the unit test fixture, write the last `jq` to
 `tests/unit/fixtures/receipt-3-units.json` instead. The new file has a new
 digest, so also change `COMMITTED` in `tests/unit/receipt-chain.test.ts`.
+Copy the refreshed JSON unchanged to `../backend/tests/fixtures/receipt-3-units.json`
+as well; Core's API and database test containers use that copy without the frontend tree.
+Run `make receipt-fixture-check` from the repository root to compare the copies.
+Both `make test` and `make test-ci` also run this check.
 
 ---
 
@@ -170,7 +174,7 @@ you paste it on `/welcome`.
   an invitation, end a tenure
 - motion screens are written to Core's contract and say "not available yet"
   until Core registers those routes
-- bylaws, proposals, notifications, search and the dashboard answer `501`,
+- bylaws, proposals, search and the dashboard answer `501`,
   because Core has no endpoints for them. They run only in the demo store
 
 ---
@@ -190,7 +194,8 @@ you paste it on `/welcome`.
 | Accept an invitation | ✅ from `/welcome`, by link or pasted code |
 | Motion drafts, editing, list, publishing | 🟡 written to the contract; routes not registered yet |
 | Voting, results, receipts | 🟡 "not available yet"; contracts on #300 and #276 |
-| Bylaws, proposals, notifications, search, dashboard | ❌ no endpoints exist |
+| Notifications | ✅ a notice for each published motion |
+| Bylaws, proposals, search, dashboard | ❌ no endpoints exist |
 
 Two things to know before you use invitations: **nothing sends the link** —
 invitations do not use Core's mail service yet, so the administrator copies it —

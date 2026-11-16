@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { FilePlus2, Plus } from "lucide-react";
 
@@ -35,12 +34,14 @@ import {
   type CreateProposalValues,
 } from "@/lib/schemas/proposal";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 type Status = "open" | "archived";
 
 /** Turns a proposal that has gathered support into a draft motion. */
 function DraftMotionButton({ proposalId }: { proposalId: string }) {
+  const t = useT();
   return (
     <Button
       variant="outline"
@@ -54,6 +55,7 @@ function DraftMotionButton({ proposalId }: { proposalId: string }) {
 }
 
 function ProposalList({ status }: { status: Status }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const canReact = useCan("proposal:react");
   const canDraftMotion = useCan("motion:create");
@@ -121,6 +123,7 @@ function SubmitProposalDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const { defaultOrgId, mustChoose } = useTargetOrg();
 
@@ -129,8 +132,8 @@ function SubmitProposalDialog({
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm<CreateProposalValues>({
-    resolver: zodResolver(createProposalSchema),
+  } = useLocalizedForm<CreateProposalValues>({
+    resolver: zodResolver(createProposalSchema(t)),
     defaultValues: { orgId: defaultOrgId, title: "", body: "" },
   });
 
@@ -146,7 +149,7 @@ function SubmitProposalDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:min-w-lg">
         <DialogHeader>
           <DialogTitle>{t.proposals.submitTitle}</DialogTitle>
           <DialogDescription>{t.proposals.submitDescription}</DialogDescription>
@@ -198,6 +201,7 @@ function SubmitProposalDialog({
 }
 
 export default function ProposalsPage() {
+  const t = useT();
   const canSubmit = useCan("proposal:create");
   const [status, setStatus] = useState<Status>("open");
   const [submitOpen, setSubmitOpen] = useState(false);

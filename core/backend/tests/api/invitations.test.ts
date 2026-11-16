@@ -257,6 +257,7 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
 }
 
 const unusedAuth: AuthService = {
+  async updateCurrentUser() { throw new Error("Not used by this test"); },
   async register() {
     throw new Error("Auth should not be used by invitations tests");
   },
@@ -276,6 +277,8 @@ const unusedAuth: AuthService = {
     return {
       id: userId,
       name: null,
+      firstName: null,
+      lastName: null,
       email: "invitations@example.com",
       organizations: [],
     };
@@ -415,6 +418,43 @@ test("an administrator can invite, list, and revoke an invitation", async () => 
       assert.equal(revokeAgainResponse.statusCode, 204);
     },
   );
+});
+
+test("2.7-A: a revoked invitation cannot create a membership through the claim route", async () => {
+  await withTestApp(async ({ app, adminId, memberId, organizationId, unitId }) => {
+    const created = await app.inject({
+      method: "POST",
+      url: `/organizations/${organizationId}/invites`,
+      headers: bearer(adminId),
+      payload: { email: "resident@agora.test", unitId, role: "OWNER" },
+    });
+    assert.equal(created.statusCode, 201);
+    const { id, claimToken } = created.json();
+
+    const revoked = await app.inject({
+      method: "DELETE",
+      url: `/invites/${id}`,
+      headers: bearer(adminId),
+    });
+    assert.equal(revoked.statusCode, 204);
+
+    const claim = await app.inject({
+      method: "POST",
+      url: "/invites/claim",
+      headers: bearer(memberId),
+      payload: { token: claimToken },
+    });
+    assert.equal(claim.statusCode, 409);
+    assert.deepEqual(claim.json(), { detail: "The invite is no longer claimable." });
+
+    const memberships = await app.inject({
+      method: "GET",
+      url: `/organizations/${organizationId}/memberships`,
+      headers: bearer(adminId),
+    });
+    assert.equal(memberships.statusCode, 200);
+    assert.deepEqual(memberships.json(), []);
+  });
 });
 
 test("invite creation validates the body and hides foreign units", async () => {

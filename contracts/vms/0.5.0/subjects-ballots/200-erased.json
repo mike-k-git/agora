@@ -1,0 +1,17 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "200-erased",
+  "state": "opened_then_erased",
+  "request": {
+    "method": "GET",
+    "path": "/internal/v1/subjects/461a84f2-0b04-4ef1-8ecb-1978df7e911a/ballots",
+    "auth": "service"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "unit_ballots": []
+    }
+  },
+  "core": "success"
+}

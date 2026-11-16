@@ -1,0 +1,17 @@
+{
+  "motionId": "11111111-1111-4111-8111-111111111111",
+  "status": "CANCELLED_NO_QUORUM",
+  "outcome": "no_quorum",
+  "tallyYes": "1.0000",
+  "tallyNo": "0.0000",
+  "passingThreshold": "0.5000",
+  "quorumBasis": "headcount",
+  "quorumThreshold": "0.5000",
+  "quorumMet": false,
+  "eligibleUnitCount": 4,
+  "eligibleWeight": "4.0000",
+  "ballotUnitCount": 1,
+  "anchor": {
+    "status": "withheld"
+  }
+}

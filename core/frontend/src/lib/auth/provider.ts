@@ -6,6 +6,8 @@ import type { CoreOrganizationAccess } from "@/lib/auth/core-client";
 import {
   coreClaimInvite,
   coreCreateOrganizationRequest,
+  coreEraseAccount,
+  coreExportAccount,
   coreListOwnOrganizationRequests,
   coreLogin,
   coreMe,
@@ -19,6 +21,8 @@ import {
   authenticate,
   claimInvite,
   createOrganizationRequest,
+  eraseAccount,
+  exportAccount,
   listOwnOrganizationRequests,
   refreshAccess,
   switchOrganization,
@@ -84,6 +88,12 @@ export type AuthProvider = {
   listOrganizationRequests(identity: AuthIdentity): Promise<unknown | null>;
 
   withdrawOrganizationRequest(identity: AuthIdentity, requestId: string): Promise<void>;
+
+  /** Erases the account after checking its current password. */
+  eraseAccount(identity: AuthIdentity, password: string): Promise<void>;
+
+  /** The account's data as a readable JSON file, for the account itself only. */
+  exportAccount(identity: AuthIdentity): Promise<string>;
 
   /**
    * Re-resolves the identity against a different building. Must reject
@@ -174,6 +184,14 @@ const mockAuthProvider: AuthProvider = {
     withdrawOrganizationRequest(identity, requestId);
   },
 
+  async eraseAccount(identity, password) {
+    eraseAccount(identity, password);
+  },
+
+  async exportAccount(identity) {
+    return `${JSON.stringify(exportAccount(identity), null, 2)}\n`;
+  },
+
   async setActiveOrganization(identity, orgId) {
     return switchOrganization(identity, orgId);
   },
@@ -230,14 +248,17 @@ function toMembership(organization: CoreOrganizationAccess): OrgMembership {
  * administrator keep the admin panel for as long as they avoided signing out.
  * The cost is one round trip on a control used a few times a day.
  */
-async function readAccess(): Promise<OrgMembership[]> {
+async function readAccount() {
   const credential = await getUpstreamCredential();
   if (!credential) {
     throw new ApiError(401, "Your session has expired. Sign in again.");
   }
 
-  const user = await coreMe(credential.accessToken);
-  return user.organizations.map(toMembership);
+  return coreMe(credential.accessToken);
+}
+
+async function readAccess(): Promise<OrgMembership[]> {
+  return (await readAccount()).organizations.map(toMembership);
 }
 
 /**
@@ -314,6 +335,14 @@ const coreAuthProvider: AuthProvider = {
     await coreWithdrawOrganizationRequest(await accessToken(), requestId);
   },
 
+  async eraseAccount(_identity, password) {
+    await coreEraseAccount(await accessToken(), password);
+  },
+
+  async exportAccount() {
+    return coreExportAccount(await accessToken());
+  },
+
   async claimInvite(identity, token) {
     const credential = await getUpstreamCredential();
     if (!credential) {
@@ -388,10 +417,12 @@ const coreAuthProvider: AuthProvider = {
   },
 
   async refreshAccess(identity) {
-    const memberships = await readAccess();
+    const user = await readAccount();
+    const memberships = user.organizations.map(toMembership);
 
     return {
       ...identity,
+      name: user.name,
       memberships,
       ...selectScope(memberships, {
         panel: identity.panel,

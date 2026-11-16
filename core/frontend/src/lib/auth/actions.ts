@@ -1,8 +1,14 @@
 "use server";
 
 import type { AuthIdentity, Panel } from "@/lib/api/types";
+import { cookies } from "next/headers";
+
+import { en } from "@/lib/i18n/en";
+import { isLocale, LOCALE_COOKIE, type Locale } from "@/lib/i18n/locales";
+import { translatedForRequest } from "@/lib/i18n/server";
 import { ApiError } from "@/lib/mock/store";
 import { coreLogout } from "@/lib/auth/core-client";
+import { describeErasureFailure } from "@/lib/auth/account-erasure";
 import { authProvider } from "@/lib/auth/provider";
 import {
   claimInviteSchema,
@@ -15,10 +21,14 @@ import {
 import {
   clearSessionCookie,
   getSession,
-  getUpstreamCredential,
   issueSession,
   peekRefreshToken,
+  reissueSession,
 } from "@/lib/auth/session";
+import {
+  accountErasureFormSchema,
+  type AccountErasureFormValues,
+} from "@/lib/schemas/account-erasure";
 import {
   coreOrganizationRequestSchema,
   coreOwnOrganizationRequestsSchema,
@@ -31,12 +41,41 @@ import {
   type OrganizationStatusView,
 } from "@/lib/schemas/organization-request";
 
+const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365;
+
 export type ActionResult = { ok: true } | { ok: false; message: string };
 
+/**
+ * Saves the language chosen in the switcher, or forgets it so the browser decides
+ * again. A cookie stands in for the account field Core does not have yet.
+ */
+export async function setLanguage(locale: Locale | null): Promise<ActionResult> {
+  const cookieStore = await cookies();
+  if (locale === null) {
+    cookieStore.delete(LOCALE_COOKIE);
+    return { ok: true };
+  }
+  if (!isLocale(locale)) return refuse("Check the form and try again.");
+
+  cookieStore.set(LOCALE_COOKIE, locale, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: ONE_YEAR_SECONDS,
+  });
+  return { ok: true };
+}
+
+/** A failed action, in the language of the person who ran it. */
+async function refuse(message: string): Promise<{ ok: false; message: string }> {
+  return { ok: false, message: await translatedForRequest(message) };
+}
+
 export async function login(input: LoginInput): Promise<ActionResult> {
-  const parsed = loginSchema.safeParse(input);
+  const parsed = loginSchema(en).safeParse(input);
   if (!parsed.success) {
-    return { ok: false, message: "Enter a valid email address and password." };
+    return refuse("Enter a valid email address and password.");
   }
 
   let result;
@@ -46,12 +85,12 @@ export async function login(input: LoginInput): Promise<ActionResult> {
     // The Core provider refuses through ApiError — a wrong password, an
     // unreachable backend, a missing bridge. All of them are things the person
     // in front of the form needs told, not swallowed.
-    if (error instanceof ApiError) return { ok: false, message: error.message };
+    if (error instanceof ApiError) return refuse(error.message);
     throw error;
   }
 
   if (!result) {
-    return { ok: false, message: "Email or password is incorrect." };
+    return refuse("Email or password is incorrect.");
   }
 
   await issueSession(result.identity, result.upstream);
@@ -66,32 +105,19 @@ export async function login(input: LoginInput): Promise<ActionResult> {
  * form says so rather than dropping someone into an empty shell.
  */
 export async function register(input: RegisterInput): Promise<ActionResult> {
-  const parsed = registerSchema.safeParse(input);
+  const parsed = registerSchema(en).safeParse(input);
   if (!parsed.success) {
     // The client already validated with the same schema, so reaching this means
     // the form was bypassed. One sentence is enough — field-level messages are
     // the form's job, and repeating them here would let a crafted request
     // enumerate the rules.
-    return { ok: false, message: "Check the form and try again." };
-  }
-
-  // Accepted by the form, refused here, and deliberately not sent upstream:
-  // `POST /auth/register` takes `{email, password}` and nothing else, so a code
-  // would either be rejected as an unknown field or — worse — silently dropped,
-  // leaving someone convinced they had joined a building they had not.
-  if (parsed.data.inviteCode) {
-    return {
-      ok: false,
-      message:
-        "Invite codes are not accepted yet. Leave the field empty to create the " +
-        "account, and ask your administrator to add you to the building.",
-    };
+    return refuse("Check the form and try again.");
   }
 
   try {
     await authProvider.register(parsed.data.email, parsed.data.password);
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, message: error.message };
+    if (error instanceof ApiError) return refuse(error.message);
     throw error;
   }
 
@@ -126,6 +152,32 @@ export async function logout(): Promise<ActionResult> {
 }
 
 /**
+ * Erases the signed-in account, then ends the session here. Core has already
+ * revoked the credentials, so there is nothing to sign out of upstream.
+ *
+ * A Server Action, not a Route Handler: the WAF leaves the password out of its
+ * inspection and audit log only on a Server Action body. Nothing logs it here.
+ */
+export async function eraseAccount(input: AccountErasureFormValues): Promise<ActionResult> {
+  const parsed = accountErasureFormSchema(en).safeParse(input);
+  if (!parsed.success) return refuse("Enter your current password.");
+
+  const session = await getSession();
+  if (!session) return refuse("Your session has expired.");
+
+  try {
+    await authProvider.eraseAccount(session, parsed.data.password);
+  } catch (error) {
+    const message = describeErasureFailure(error);
+    if (message !== null) return refuse(message);
+    throw error;
+  }
+
+  await clearSessionCookie();
+  return { ok: true };
+}
+
+/**
  * Accepts an invitation and re-issues the session with what it granted.
  *
  * The cookie has to be rewritten, not refreshed by a page load: the account was
@@ -134,20 +186,20 @@ export async function logout(): Promise<ActionResult> {
  * the person as somebody with nowhere to go.
  */
 export async function claimInvite(input: ClaimInviteInput): Promise<ActionResult> {
-  const parsed = claimInviteSchema.safeParse(input);
+  const parsed = claimInviteSchema(en).safeParse(input);
   if (!parsed.success) {
-    return { ok: false, message: "That does not look like an invitation code." };
+    return refuse("That does not look like an invitation code.");
   }
 
   const session = await getSession();
-  if (!session) return { ok: false, message: "Your session has expired." };
+  if (!session) return refuse("Your session has expired.");
 
   try {
     const next = await authProvider.claimInvite(session, parsed.data.token);
-    await issueSession(next, await getUpstreamCredential());
+    await reissueSession(next);
     return { ok: true };
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, message: error.message };
+    if (error instanceof ApiError) return refuse(error.message);
     throw error;
   }
 }
@@ -162,13 +214,13 @@ export async function requestOrganization(
 ): Promise<
   { ok: true; request: OrganizationStatusView | null } | { ok: false; message: string }
 > {
-  const parsed = organizationRequestFormSchema.safeParse(input);
+  const parsed = organizationRequestFormSchema(en).safeParse(input);
   if (!parsed.success) {
-    return { ok: false, message: "Check the building's name and address." };
+    return refuse("Check the building's name and address.");
   }
 
   const session = await getSession();
-  if (!session) return { ok: false, message: "Your session has expired." };
+  if (!session) return refuse("Your session has expired.");
 
   try {
     const created = await authProvider.createOrganizationRequest(
@@ -180,7 +232,7 @@ export async function requestOrganization(
       request: toOrganizationStatusView(coreOrganizationRequestSchema.parse(created)),
     };
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, message: error.message };
+    if (error instanceof ApiError) return refuse(error.message);
     throw error;
   }
 }
@@ -190,7 +242,7 @@ export async function listOrganizationRequests(): Promise<
   { ok: true; view: OrganizationRequestsView } | { ok: false; message: string }
 > {
   const session = await getSession();
-  if (!session) return { ok: false, message: "Your session has expired." };
+  if (!session) return refuse("Your session has expired.");
 
   try {
     const own = await authProvider.listOrganizationRequests(session);
@@ -201,7 +253,7 @@ export async function listOrganizationRequests(): Promise<
       ),
     };
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, message: error.message };
+    if (error instanceof ApiError) return refuse(error.message);
     throw error;
   }
 }
@@ -211,13 +263,13 @@ export async function withdrawOrganizationRequest(
   requestId: string,
 ): Promise<ActionResult> {
   const session = await getSession();
-  if (!session) return { ok: false, message: "Your session has expired." };
+  if (!session) return refuse("Your session has expired.");
 
   try {
     await authProvider.withdrawOrganizationRequest(session, requestId);
     return { ok: true };
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, message: error.message };
+    if (error instanceof ApiError) return refuse(error.message);
     throw error;
   }
 }
@@ -236,15 +288,15 @@ export async function withdrawOrganizationRequest(
  */
 export async function setActiveOrganization(orgId: string): Promise<ActionResult> {
   const session = await getSession();
-  if (!session) return { ok: false, message: "Your session has expired." };
+  if (!session) return refuse("Your session has expired.");
 
   try {
     const next = await authProvider.setActiveOrganization(session, orgId);
     // Re-issuing the cookie must not drop the backend credential with it.
-    await issueSession(next, await getUpstreamCredential());
+    await reissueSession(next);
     return { ok: true };
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, message: error.message };
+    if (error instanceof ApiError) return refuse(error.message);
     throw error;
   }
 }
@@ -289,19 +341,19 @@ export async function refreshAccess(): Promise<{
   message?: string;
 }> {
   const session = await getSession();
-  if (!session) return { ok: false, changed: false, message: "Your session has expired." };
+  if (!session) return { ...(await refuse("Your session has expired.")), changed: false };
 
   try {
     const next = await authProvider.refreshAccess(session);
     const changed = accessFingerprint(next) !== accessFingerprint(session);
-    if (changed) await issueSession(next, await getUpstreamCredential());
+    if (changed) await reissueSession(next);
     return { ok: true, changed };
   } catch (error) {
     return {
-      ok: false,
-      changed: false,
-      message:
+      ...(await refuse(
         error instanceof ApiError ? error.message : "Could not re-read your access.",
+      )),
+      changed: false,
     };
   }
 }
@@ -320,6 +372,7 @@ export async function refreshAccess(): Promise<{
  */
 function accessFingerprint(identity: AuthIdentity): string {
   return JSON.stringify([
+    identity.name,
     identity.panel,
     identity.activeOrgId,
     identity.activeUnitId,
@@ -335,14 +388,14 @@ function accessFingerprint(identity: AuthIdentity): string {
 
 export async function setActiveUnit(unitId: string): Promise<ActionResult> {
   const session = await getSession();
-  if (!session) return { ok: false, message: "Your session has expired." };
+  if (!session) return refuse("Your session has expired.");
 
   try {
     const next = await authProvider.setActiveUnit(session, unitId);
-    await issueSession(next, await getUpstreamCredential());
+    await reissueSession(next);
     return { ok: true };
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, message: error.message };
+    if (error instanceof ApiError) return refuse(error.message);
     throw error;
   }
 }
@@ -361,14 +414,14 @@ export async function setActiveUnit(unitId: string): Promise<ActionResult> {
  */
 export async function setPanel(panel: Panel): Promise<ActionResult> {
   const session = await getSession();
-  if (!session) return { ok: false, message: "Your session has expired." };
+  if (!session) return refuse("Your session has expired.");
 
   try {
     const next = await authProvider.setPanel(session, panel);
-    await issueSession(next, await getUpstreamCredential());
+    await reissueSession(next);
     return { ok: true };
   } catch (error) {
-    if (error instanceof ApiError) return { ok: false, message: error.message };
+    if (error instanceof ApiError) return refuse(error.message);
     throw error;
   }
 }

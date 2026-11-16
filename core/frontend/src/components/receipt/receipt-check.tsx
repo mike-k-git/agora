@@ -3,13 +3,14 @@
 import { checkReceipt, type Verdict } from "@/lib/receipt/verify";
 import { type ChangeEvent, type SubmitEvent, useState } from "react";
 import { Label } from "@/components/ui/label";
-import { t } from "@/lib/i18n";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { VerdictView } from "@/components/receipt/verdict-view";
+import { useT } from "@/lib/i18n/provider";
 
 export function ReceiptCheck() {
+  const t = useT();
   const [text, setText] = useState("");
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [pending, setPending] = useState(false);

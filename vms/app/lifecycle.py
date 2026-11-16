@@ -1,51 +1,89 @@
-import asyncio
 import logging
-from collections.abc import Awaitable
-from typing import Callable, cast
+from dataclasses import dataclass
+from typing import Callable, NoReturn
 
-from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from web3 import AsyncWeb3
-from web3.contract import AsyncContract
-from web3.exceptions import Web3RPCError
-from web3.providers import AsyncHTTPProvider
 
-from app import chain
-from app.base import Base
+from app import chain as chain_mod
 from app.config import settings
-from app.models import Motion, MotionStatus
+from app.models import Decision, Motion, MotionStatus, RosterCommitment
 from app.queries import lock_motion
 
 logger = logging.getLogger(__name__)
+TERMINAL = {
+    chain_mod.Kind.ROSTER_ROOT: MotionStatus.open,
+    chain_mod.Kind.SEALED_ROOT: MotionStatus.sealed,
+}
+
+
+class AnchorError(Exception): ...
+
+
+class CommitmentMismatch(AnchorError): ...
+
+
+class LogMissing(AnchorError): ...
+
+
+class NotAnchored(AnchorError): ...
+
+
+class Reverted(AnchorError): ...
+
+
+class WrongChain(AnchorError): ...
+
+
+@dataclass
+class InsufficientFunds(AnchorError):
+    status: MotionStatus
+
+
+@dataclass
+class Incomplete(AnchorError):
+    status: MotionStatus
+
+
+class ChainUnavailable(AnchorError): ...
+
+
+class ProofRowMissing(AnchorError): ...
+
+
+class ProofRowMismatch(AnchorError): ...
+
+
+class CancelledDuringAnchoring(AnchorError): ...
+
+
+ProofRow = RosterCommitment | Decision
 
 
 async def anchor_and_record(
     *,
     session: AsyncSession,
-    w3: AsyncWeb3[AsyncHTTPProvider],
-    contract: AsyncContract,
+    chain: chain_mod.Chain,
     motion: Motion,
-    kind: chain.Kind,
+    kind: chain_mod.Kind,
     commitment: bytes,
-    terminal_status: MotionStatus,
-    build_proof: Callable[[str], Base],
-    load_proof: Callable[[], Awaitable[tuple[str, str] | None]],
-    nonce_lock: asyncio.Lock,
+    build_proof: Callable[[str], ProofRow],
     broadcast: bool = True,
 ) -> str:
-
     motion_id = motion.id
+
+    def unavailable(exc: Exception) -> NoReturn:
+        logger.error(
+            "chain unavailable during anchoring, motion %s is in '%s'",
+            motion_id,
+            motion.motion_status.value,
+        )
+        raise ChainUnavailable from exc
 
     async def look_at_chain() -> str | None:
         try:
-            head = await w3.eth.get_block_number()
-            existing = cast(
-                bytes,
-                await contract.functions.commitments(
-                    chain.to_subject_id(motion_id), kind
-                ).call(block_identifier=head),
-            )
+            head, existing = await chain.slot(motion_id, kind)
             if existing == bytes(32):
                 return None
             if existing != commitment:
@@ -53,135 +91,95 @@ async def anchor_and_record(
                     "local commitment does not match on-chain commitment for motion %s",
                     motion_id,
                 )
-                raise HTTPException(
-                    status.HTTP_409_CONFLICT,
-                    "local commitment does not match on-chain commitment",
-                )
-            block = await chain.first_block_with(
-                w3, contract, motion_id, kind, settings.anchor_deploy_block, head
-            )
-            logs = await chain.committed_logs(
-                contract, motion_id, from_block=block, to_block=block
-            )
-        except (*chain.RPC_FAILURES, Web3RPCError) as exc:
-            raise chain.ChainUnavailableError("anchor read failed") from exc
-
-        anchored = [log for log in logs if log["args"]["kind"] == kind]
-        if not anchored:
+                raise CommitmentMismatch
+            tx = await chain.anchor_tx(motion_id, kind, head)
+        except chain_mod.ChainUnavailableError as exc:
+            unavailable(exc)
+        if tx is None:
             logger.error(
                 "local commitment matches on-chain commitment but no Committed "
                 + "log found for motion %s, ANCHOR_DEPLOY_BLOCK: %d",
                 motion_id,
                 settings.anchor_deploy_block,
             )
-            raise HTTPException(
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-                "local commitment matches on-chain commitment "
-                + "but no Committed log found",
-            )
-
-        return anchored[-1]["transactionHash"].hex()
+            raise LogMissing
+        return tx
 
     tx = await look_at_chain()
     if tx is None and not broadcast:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="motion is cancelled")
+        raise NotAnchored
     if tx is None:
         try:
-            receipt = await chain.commit(
-                w3,
-                contract,
-                motion_id,
-                kind,
-                commitment,
-                settings.anchor_wallet_private_key,
-                settings.chain_id,
-                nonce_lock=nonce_lock,
-            )
-            tx = receipt["transactionHash"].hex()
+            tx = await chain.commit(motion_id, kind, commitment)
         except Exception as exc:
             logger.exception("anchoring failed for motion %s", motion_id)
             tx = await look_at_chain()
             if tx is None:
-                if isinstance(exc, chain.WrongChainError):
-                    raise
-                if isinstance(exc, chain.AnchorRevertedError):
-                    logger.error(
-                        "anchor transaction reverted for motion %s",
-                        motion_id,
-                    )
-                    raise HTTPException(
-                        status.HTTP_500_INTERNAL_SERVER_ERROR,
-                        detail="anchor transaction reverted",
-                    ) from exc
-                if isinstance(exc, chain.InsufficientFundsError):
-                    logger.critical(
-                        "anchor wallet has insufficient funds, motion %s is in '%s'",
-                        motion_id,
-                        motion.motion_status.value,
-                    )
-                    raise HTTPException(
-                        status.HTTP_503_SERVICE_UNAVAILABLE,
-                        detail="anchor wallet has insufficient funds, motion is "
-                        + f"in '{motion.motion_status.value}'",
-                    ) from exc
-                logger.error(
-                    "anchoring did not complete, motion %s is in '%s'",
-                    motion_id,
-                    motion.motion_status.value,
-                )
-                raise HTTPException(
-                    status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="anchoring did not complete, motion is "
-                    + f"in '{motion.motion_status.value}'",
-                ) from exc
+                match exc:
+                    case chain_mod.WrongChainError():
+                        raise WrongChain from exc
+                    case chain_mod.AnchorRevertedError():
+                        logger.error(
+                            "anchor transaction reverted for motion %s",
+                            motion_id,
+                        )
+                        raise Reverted from exc
+                    case chain_mod.InsufficientFundsError():
+                        logger.critical(
+                            "anchor wallet has insufficient funds, motion %s is "
+                            + "in '%s'",
+                            motion_id,
+                            motion.motion_status.value,
+                        )
+                        raise InsufficientFunds(motion.motion_status) from exc
+                    case _:
+                        logger.error(
+                            "anchoring did not complete, motion %s is in '%s'",
+                            motion_id,
+                            motion.motion_status.value,
+                        )
+                        raise Incomplete(motion.motion_status) from exc
             logger.warning(
                 "adopted on-chain anchor for motion %s, tx %s", motion_id, tx
             )
 
-    if (
-        settings.chain_id not in chain.CHAINS_WITHOUT_FINALITY
-        and not await chain.wait_until_final(contract, motion_id, kind, commitment)
-    ):
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            f"anchoring did not complete, motion is in '{motion.motion_status.value}'",
-        )
+    try:
+        final = await chain.is_final(motion_id, kind, commitment)
+    except chain_mod.ChainUnavailableError as exc:
+        unavailable(exc)
+
+    if not final:
+        raise Incomplete(motion.motion_status)
 
     motion = await lock_motion(motion_id, session)
     cancelled = motion.motion_status is MotionStatus.cancelled
-    session.add(build_proof(tx))
+    proof = build_proof(tx)
+    key = proof.commitment_key()
+    session.add(proof)
     if not cancelled:
-        motion.motion_status = terminal_status
+        motion.motion_status = TERMINAL[kind]
 
     try:
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
-        existing = await load_proof()
-        if existing is None:
+        model = type(proof)
+        stored = await session.scalar(select(model).where(model.motion_id == motion_id))
+        if stored is None:
             logger.exception(
                 "proof row conflict but no row found for motion %s", motion_id
             )
-            raise HTTPException(
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-                "proof row conflict but no row found",
-            ) from exc
-        r, t = existing
-        if r != commitment.hex():
+            raise ProofRowMissing from exc
+        if stored.commitment_key() != key:
             logger.error(
                 "motion %s already has a proof row with a different commitment",
                 motion_id,
                 exc_info=True,
             )
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                "motion already has a proof row with a different commitment",
-            ) from exc
-        tx = t
+            raise ProofRowMismatch from exc
+        tx = stored.anchored_tx
 
     if cancelled:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="motion was cancelled during anchoring"
-        )
+        raise CancelledDuringAnchoring
 
     return tx

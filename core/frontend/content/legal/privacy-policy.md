@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Version: 2026-10-20
+Version: 2026-11-05
 
 Agora is a student project of 42 Berlin: a prototype for running votes in residential buildings. This version covers the prototype as it runs for the team and for the 42 evaluation, with test accounts and test data. It will be rewritten before the service opens to the public.
 
@@ -21,7 +21,7 @@ This prototype may only hold test data. Use a made-up name and email address (fo
 | What | Why | How long |
 | --- | --- | --- |
 | Your email address | To sign you in, and to send account emails: confirmation, password reset, invitations, data requests (not active yet) | Until you delete your account (see Invitations) |
-| Your name, if you add one (not active yet) | To show who you are to the members of your building | Until you delete your account or change it |
+| Your first and last name, if you add them | To show who you are to the members of your building | Until you delete your account or change it |
 | Your password | Stored only as a salted hash (Argon2id); nobody, including the team, can read it | Until you delete your account or change it |
 | Your second-factor secret and recovery codes (not active yet) | For two-factor sign-in; the recovery codes are stored only as hashes | Until you delete your account |
 | Your sessions | To keep you signed in | 60 minutes without activity in the browser; at most 30 days in total |
@@ -49,11 +49,11 @@ Voting is not active yet; this is how it will work.
 
 ## Deleting your account
 
-You can delete your account at any time, after confirming your password; the button in your settings is (not active yet). We then remove your email address, name, password, second-factor secret, sessions and admin rights at once, end your memberships, and delete the invitations you used. An invitation you never used keeps your email address (see the table above). We also ask the vote engine to remove its own link to your account; that step is not active yet, and once it is, it runs when the vote engine is reachable, so it can take a while.
+You can delete your account at any time from your settings, after confirming your password. We then remove your email address, name, password, second-factor secret, sessions and admin rights at once, end your memberships, and delete the invitations you used. An invitation you never used keeps your email address (see the table above). We also ask the vote engine to remove its own link to your account; that step is not active yet, and once it is, it runs when the vote engine is reachable, so it can take a while.
 
 What stays: an internal account number, the dates of your memberships, and your unit's votes, because they belong to the unit and to the building's record. These no longer name you, but together with your building and unit they may still identify you, so they remain personal data. A record that your account was deleted is also kept, so that a delayed or restored copy of the data can't bring your identity back. Deleting your account doesn't remove what was already written to technical logs.
 
-You can also download a copy of your data from your settings (not active yet).
+You can also download a copy of your data from your settings.
 
 ## Your rights
 
@@ -63,11 +63,11 @@ We process your data to provide the service you signed up for (GDPR Art. 6(1)(b)
 
 ## Cookies and browser storage
 
-We use one cookie, `session`, which keeps you signed in. It can't be read by the page's scripts and is sent only to Agora. We also save your light or dark theme choice in your browser. There are no other cookies, and nothing from third parties.
+We use up to two cookies. `session` keeps you signed in. `locale` holds the language you chose, for one year, and exists only if you choose one. Neither can be read by the page's scripts, and both are sent only to Agora. We also save your light or dark theme choice in your browser. There are no other cookies, and nothing from third parties.
 
 ## Who else sees your data
 
-Nobody outside the team, apart from the public fingerprints on the blockchain described above. Fonts are served by Agora itself; the page loads nothing from other sites.
+Nobody outside the team, apart from the public fingerprints on the blockchain described above, and one case you start yourself: when you check a receipt at `/verify` on the test network, your browser asks a public Avalanche server for the transaction, which shows that server your IP address and the transaction you are checking. The receipt file itself stays in your browser. Otherwise, fonts are served by Agora itself and the pages load nothing from other sites.
 
 ## Age
 

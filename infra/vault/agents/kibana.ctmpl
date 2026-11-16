@@ -1,0 +1,3 @@
+{{ with secret "secret/data/kibana/app" -}}
+ELASTICSEARCH_PASSWORD='{{ .Data.data.kibana_system_password | replaceAll "'" "'\\''" }}'
+{{ end -}}

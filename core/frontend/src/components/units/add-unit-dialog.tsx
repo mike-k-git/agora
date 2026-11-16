@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Plus } from "lucide-react";
 
@@ -19,7 +18,8 @@ import {
 import { FormError, FormField, FormInput } from "@/components/ui/form-field";
 import { api, queryKeys } from "@/lib/api/client";
 import { createUnitSchema, type CreateUnitValues } from "@/lib/schemas/resident";
-import { t } from "@/lib/i18n";
+import { useT } from "@/lib/i18n/provider";
+import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
 /**
  * Adds a unit to a building.
@@ -30,6 +30,7 @@ import { t } from "@/lib/i18n";
  * question has one possible answer and is not put.
  */
 export function AddUnitDialog() {
+  const t = useT();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const { defaultOrgId, mustChoose } = useTargetOrg();
@@ -39,8 +40,8 @@ export function AddUnitDialog() {
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm<CreateUnitValues>({
-    resolver: zodResolver(createUnitSchema),
+  } = useLocalizedForm<CreateUnitValues>({
+    resolver: zodResolver(createUnitSchema(t)),
     defaultValues: { orgId: defaultOrgId, number: "", name: "" },
   });
 

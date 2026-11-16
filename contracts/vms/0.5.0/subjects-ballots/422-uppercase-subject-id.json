@@ -1,0 +1,25 @@
+{
+  "$schema": "../case.schema.json",
+  "case": "422-uppercase-subject-id",
+  "state": "new_motion",
+  "request": {
+    "method": "GET",
+    "path": "/internal/v1/subjects/461A84F2-0B04-4EF1-8ECB-1978DF7E911A/ballots",
+    "auth": "service"
+  },
+  "response": {
+    "status": 422,
+    "body": {
+      "detail": [
+        {
+          "type": "value_error",
+          "loc": ["path", "subject_id"],
+          "msg": "Value error, uuid must be lowercase and hyphenated",
+          "input": "461A84F2-0B04-4EF1-8ECB-1978DF7E911A",
+          "ctx": { "error": {} }
+        }
+      ]
+    }
+  },
+  "core": "operator"
+}

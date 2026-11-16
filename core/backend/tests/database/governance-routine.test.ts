@@ -1,3 +1,5 @@
+import { createApplicationLifecycle } from "../../src/application-lifecycle";
+import { createDatabaseClient } from "../../src/database/prisma";
 import { createScheduledResultService } from "../../src/modules/motions/scheduled-results";
 import { fixture as verificationFixture } from "../helpers/decision-verifier-fixture";
 import assert from "node:assert/strict";
@@ -38,7 +40,7 @@ async function fixture(run: (f: Awaited<ReturnType<typeof setup>>) => Promise<vo
   const f = await setup(late);
   try { await run(f); }
   finally {
-    await Promise.all(f.routines.map((routine) => routine.stop()));
+    await Promise.all(f.routines.map((routine) => routine.drain()));
     await new Promise<void>((resolve, reject) => f.server.close((error) => error ? reject(error) : resolve()));
     await f.pool.end(); await f.database.disconnect();
   }
@@ -95,16 +97,25 @@ async function setup(late: boolean) {
   const address = server.address(); assert.ok(address && typeof address !== "string");
   const baseUrl = `http://127.0.0.1:${address.port}`;
   const routines: ReturnType<typeof createGovernanceRoutine>[] = [];
-  function build() {
-    const routine = createGovernanceRoutine({ enabled: true, stopTimeoutMs: 1000, logger, services: {
-      prepareOpen: createScheduledOpenService({ repository: createMotionsRepository(database.prisma), enabled: true, logger }),
-      deliverOpen: createOpenDeliveryService({ repository: createMotionDeliveryRepository(database.prisma), enabled: true, logger,
+  function build(options: { beforePrepareOpen?: () => Promise<void>; stopTimeoutMs?: number; prisma?: typeof database.prisma } = {}) {
+    const prisma = options.prisma ?? database.prisma;
+    const repository = createMotionsRepository(prisma);
+    const preparation = options.beforePrepareOpen ? {
+      ...repository,
+      async prepareScheduledOpen(motionId: string) {
+        await options.beforePrepareOpen!();
+        return repository.prepareScheduledOpen(motionId);
+      },
+    } : repository;
+    const routine = createGovernanceRoutine({ enabled: true, stopTimeoutMs: options.stopTimeoutMs ?? 1000, logger, services: {
+      prepareOpen: createScheduledOpenService({ repository: preparation, enabled: true, logger, stopTimeoutMs: options.stopTimeoutMs ?? 1000 }),
+      deliverOpen: createOpenDeliveryService({ repository: createMotionDeliveryRepository(prisma), enabled: true, logger,
         client: createVmsOpenClient({ baseUrl, privateKeyBase64: encoded(serviceKey.privateKey), requestTimeoutMs: 10_000 }) }),
-      prepareClose: createScheduledCloseService({ repository: createScheduledCloseRepository(database.prisma), enabled: true, logger, pageSize: 10, stopTimeoutMs: 1000 }),
-      deliverSeal: createSealDeliveryService({ repository: createSealDeliveryRepository(database.prisma, { retryGapSeconds: 1 }), enabled: true, logger,
+      prepareClose: createScheduledCloseService({ repository: createScheduledCloseRepository(prisma), enabled: true, logger, pageSize: 10, stopTimeoutMs: 1000 }),
+      deliverSeal: createSealDeliveryService({ repository: createSealDeliveryRepository(prisma, { retryGapSeconds: 1 }), enabled: true, logger,
         client: createVmsSealClient({ baseUrl, privateKeyBase64: encoded(serviceKey.privateKey), requestTimeoutMs: 2000 }),
         pageSize: 10, leaseSeconds: 120, minimumRemainingSeconds: 70, stopTimeoutMs: 1000 }),
-      finalizeResults: createScheduledResultService(database.prisma, { enabled: false, pageSize: 10, stopTimeoutMs: 1000, logger, flow: { tally: { baseUrl, privateKeyBase64: encoded(serviceKey.privateKey), requestTimeoutMs: 2000 }, finalization: { verification: verificationFixture().options } } }),
+      finalizeResults: createScheduledResultService(prisma, { enabled: false, pageSize: 10, stopTimeoutMs: 1000, logger, flow: { tally: { baseUrl, privateKeyBase64: encoded(serviceKey.privateKey), requestTimeoutMs: 2000 }, finalization: { verification: verificationFixture().options } } }),
     } });
     routines.push(routine); return routine;
   }
@@ -160,5 +171,76 @@ test("governance routine earlier cancellation metadata suppresses close/SEAL wit
     await f.expire(); await routine.runOnce(); assert.deepEqual(f.calls, ["open"]);
     assert.equal(await f.database.prisma.motionCommand.count({ where: { motionId: f.motionId, type: "SEAL" } }), 0);
     assert.equal((await f.database.prisma.motion.findUniqueOrThrow({ where: { id: f.motionId } })).status, "OPEN");
+  });
+});
+
+
+test("governance drain retains the pool for a real OPEN preparation committed after the stop timeout", async () => {
+  await fixture(async (f) => {
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const routine = f.build({ stopTimeoutMs: 10, beforePrepareOpen: async () => {
+      entered.resolve();
+      await release.promise;
+    } });
+    const pass = routine.runOnce();
+    await entered.promise;
+    let poolReleaseAllowed = false;
+    const draining = routine.drain().then(() => { poolReleaseAllowed = true; });
+    try {
+      assert.equal(await routine.stop(), "timed-out");
+      assert.equal(await f.database.prisma.motionCommand.count({ where: { motionId: f.motionId } }), 0);
+      assert.equal(poolReleaseAllowed, false);
+    } finally {
+      release.resolve();
+      await pass; // Failed assertions must still finish admitted work before fixture teardown.
+    }
+    const result = await pass;
+    assert.equal(result.prepareOpen.kind, "completed");
+    if (result.prepareOpen.kind === "completed") assert.equal(result.prepareOpen.summary.created, 1);
+    await draining;
+    assert.equal(poolReleaseAllowed, true);
+    assert.equal(await f.database.prisma.motionCommand.count({ where: { motionId: f.motionId, type: "OPEN" } }), 1);
+    assert.deepEqual(f.calls, [], "stopping must prevent delivery after the late preparation commit");
+  });
+});
+
+
+test("application lifecycle retains a real borrowed pool through a late governance commit", async () => {
+  await fixture(async (f) => {
+    // A distinct real Prisma pool can be disconnected by the application while
+    // the fixture's inspector remains available to verify durable completion.
+    const borrowed = createDatabaseClient(publicationDatabaseUrl(f.database));
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const routine = f.build({ prisma: borrowed.prisma, stopTimeoutMs: 5, beforePrepareOpen: async () => {
+      entered.resolve(); await release.promise;
+    } });
+    let pass: ReturnType<typeof routine.runOnce> | undefined;
+    let disconnected = false;
+    const application = createApplicationLifecycle({
+      http: { async listen() {}, async close() {} },
+      database: { async disconnect() { await borrowed.disconnect(); disconnected = true; } },
+      owners: [{ start() { pass = routine.runOnce(); }, stop: routine.stop, drain: routine.drain }],
+      logger: { error() {} },
+    });
+    try {
+      await application.start(); await entered.promise;
+      const stopping = application.shutdown();
+      assert.equal(await routine.stop(), "timed-out");
+      assert.equal(await f.database.prisma.motionCommand.count({ where: { motionId: f.motionId } }), 0);
+      assert.equal(disconnected, false);
+      release.resolve();
+      assert.equal(await stopping, "closed");
+      assert.equal(disconnected, true);
+      const result = await pass!;
+      assert.equal(result.prepareOpen.kind, "completed");
+      if (result.prepareOpen.kind === "completed") assert.equal(result.prepareOpen.summary.created, 1);
+      assert.equal(await f.database.prisma.motionCommand.count({ where: { motionId: f.motionId, type: "OPEN" } }), 1);
+      assert.deepEqual(f.calls, [], "stop must prevent delivery after the late commit");
+    } finally {
+      release.resolve();
+      await pass;
+      await application.shutdown();
+      await borrowed.disconnect();
+    }
   });
 });

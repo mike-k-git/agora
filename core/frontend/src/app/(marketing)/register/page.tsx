@@ -4,11 +4,16 @@ import Link from "next/link";
 import { RegisterForm } from "@/components/auth/register-form";
 import { Button } from "@/components/ui/button";
 import { routes } from "@/lib/routes";
-import { t } from "@/lib/i18n";
+import { getT } from "@/lib/i18n/server";
+import { openGraph } from "@/lib/metadata";
 
-export const metadata: Metadata = { title: t.auth.registerTitle };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t.auth.registerTitle, openGraph: await openGraph({ path: routes.register, title: t.auth.registerTitle }) };
+}
 
-export default function RegisterPage() {
+export default async function RegisterPage() {
+  const t = await getT();
   return (
     <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center gap-6 px-4 py-12">
       <div>

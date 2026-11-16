@@ -1,6 +1,6 @@
 # Mail service (#183)
 
-Core's account mails go through one module, `src/modules/mail/`. It owns the address limit, the six templates, the links, the SMTP connection and the retries. A route that sends mail makes two calls, `reserve` and `send`, and acts on the result as the tables below say. Account erasure now uses it for a post-commit notice; #219 confirmation/reset/invites and #124 export integration remain separate work.
+Core's account mails go through one module, `src/modules/mail/`. It owns the address limit, the six templates, the links, the SMTP connection and the retries. A route that sends mail makes two calls, `reserve` and `send`, and acts on the result as the tables below say. Account erasure uses it for a post-commit notice. [Account export](account-export.md) uses it for a confirmation after preparing the download. #219 confirmation/reset/invites remain separate work.
 
 In the stack every mail goes to Mailpit, a catcher that delivers nothing and shows each mail on http://127.0.0.1:8025 (dev and prod, on the machine running the stack only). Real delivery needs a real SMTP server and comes with the public server (#204).
 
@@ -25,8 +25,8 @@ Content per purpose (`contract.ts`): tokens are the plaintext tokens Core just i
 | --- | --- | --- |
 | `verify-email` | `token`, `expiresAt` | `<origin>/verify-email#token=…` |
 | `reset-password` | `token`, `expiresAt` | `<origin>/reset-password#token=…` |
-| `invite-existing-account` | `token`, `expiresAt`, `organizationName` | `<origin>/join?invite=…` |
-| `invite-new-address` | `token`, `expiresAt`, `organizationName` | `<origin>/register?invite=…` |
+| `invite-existing-account` | `token`, `expiresAt`, `organizationName` | `<origin>/join#invite=…` |
+| `invite-new-address` | `token`, `expiresAt`, `organizationName` | `<origin>/register#invite=…` |
 | `export-done` | `exportedAt` | `<origin>/` |
 | `account-erased` | `erasedAt` | none |
 
@@ -89,12 +89,12 @@ integration does not activate the separate VMS erasure-delivery worker.
 
 ## Links and the frontend
 
-Links are built only from `PUBLIC_APP_ORIGIN`, never from a request's Host or Origin header. The verification and reset tokens go after the `#` of the link, which browsers never send to a server, and the page uses them only after the person presses a button, so mail scanners that open links consume nothing (#218).
+Links are built only from `PUBLIC_APP_ORIGIN`, never from a request's Host or Origin header. The verification, reset and invite tokens go after the `#` of the link, which browsers never send to a server, and the page uses them only after the person presses a button, so mail scanners that open links consume nothing (#218).
 
 | Page | State |
 | --- | --- |
-| `/join?invite=` | Built: fills the invitation code and waits for the button (`claim-invite-form.tsx`) |
-| `/register?invite=` | The form has an invite code field but does not read it from the link yet |
+| `/join#invite=` | Built: fills the invitation code, removes the fragment and waits for the button (`claim-invite-form.tsx`) |
+| `/register#invite=` | The register form does not have an invite field yet |
 | `/verify-email#token=` | Not built |
 | `/reset-password#token=` | Not built |
 

@@ -3,8 +3,10 @@
 // - /verify-email and /reset-password read the token from the fragment (after
 //   `#`), which browsers never send to a server, and use it only after the
 //   person presses a button (#218). These two pages are not built yet.
-// - /join and /register take an invite in `?invite=`, as /join already does
-//   (claim-invite-form.tsx); /register does not read it yet.
+// - /join and /register also take the invite in the fragment
+//   (`#invite=`). The claim form of /join reads it, removes the fragment and
+//   waits for the button (claim-invite-form.tsx). The register form does not
+//   read it yet.
 export const mailLinkPaths = {
   verifyEmail: "/verify-email",
   resetPassword: "/reset-password",
@@ -22,16 +24,14 @@ export interface MailLinks {
 
 export function createMailLinks(publicOrigin: string): MailLinks {
   const origin = new URL(publicOrigin).origin;
-  const withFragment = (path: string, token: string) =>
-    `${origin}${path}#token=${encodeURIComponent(token)}`;
-  const withInvite = (path: string, token: string) =>
-    `${origin}${path}?invite=${encodeURIComponent(token)}`;
+  const withFragment = (path: string, key: string, token: string) =>
+    `${origin}${path}#${key}=${encodeURIComponent(token)}`;
 
   return {
-    verifyEmail: (token) => withFragment(mailLinkPaths.verifyEmail, token),
-    resetPassword: (token) => withFragment(mailLinkPaths.resetPassword, token),
-    joinWithInvite: (token) => withInvite(mailLinkPaths.joinWithInvite, token),
-    registerWithInvite: (token) => withInvite(mailLinkPaths.registerWithInvite, token),
+    verifyEmail: (token) => withFragment(mailLinkPaths.verifyEmail, "token", token),
+    resetPassword: (token) => withFragment(mailLinkPaths.resetPassword, "token", token),
+    joinWithInvite: (token) => withFragment(mailLinkPaths.joinWithInvite, "invite", token),
+    registerWithInvite: (token) => withFragment(mailLinkPaths.registerWithInvite, "invite", token),
     home: () => `${origin}/`,
   };
 }

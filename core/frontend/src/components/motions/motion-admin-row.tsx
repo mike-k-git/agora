@@ -7,8 +7,8 @@ import { MotionStatusBadge, MotionTypeBadge } from "@/components/badges";
 import { OrgBadge } from "@/components/org-badge";
 import { RelativeTime } from "@/components/relative-time";
 import type { MotionSummary } from "@/lib/api/types";
-import { t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * A motion as administration sees it: what it is, where it is in its life, and
@@ -20,6 +20,7 @@ import { routes } from "@/lib/routes";
  * keep apart.
  */
 export function MotionAdminRow({ motion }: { motion: MotionSummary }) {
+  const t = useT();
   return (
     <Link
       href={routes.motion(motion.id)}

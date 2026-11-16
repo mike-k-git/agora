@@ -54,6 +54,7 @@ const operatorDetails = new Map<string, string>([
 const retryDetails = new Map<string, string>([
   ["lock is not available", "lock_unavailable"],
   ["anchoring did not complete, motion is in 'anchoring'", "anchoring_incomplete"],
+  ["chain_unavailable", "chain_unavailable"],
 ]);
 
 // A response limit is a local consumer bound, not a new provider wire schema.

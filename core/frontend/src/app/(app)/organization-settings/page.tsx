@@ -13,11 +13,11 @@ import { WrongPanel } from "@/components/wrong-panel";
 import { Card } from "@/components/ui/card";
 import { useCan } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
-import { t } from "@/lib/i18n";
 import {
   toDeletionStatusView,
   toOrganizationSettingsView,
 } from "@/lib/schemas/organization-settings";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * The settings of one building, the one the switcher points at.
@@ -26,6 +26,7 @@ import {
  * has no answer of its own and this page asks which one is meant.
  */
 export default function OrganizationSettingsPage() {
+  const t = useT();
   const canEdit = useCan("building:edit");
   const { defaultOrgId, mustChoose } = useTargetOrg();
   const [chosenOrgId, setChosenOrgId] = useState("");

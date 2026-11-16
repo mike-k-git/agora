@@ -19,8 +19,8 @@ This module classifies a failure and never retries it. `commit` raises
 `InsufficientFundsError` when the node reports insufficient funds. `commit`
 raises `AnchorRevertedError` on a status-0 receipt. `commit` raises
 `WrongChainError` when a broadcast fails on a node of another chain.
-The caller picks the status code. This module stores no attempt count,
-no backoff and no nonce.
+lifecycle.anchor_and_record picks the status code. This module stores no
+attempt count, no backoff and no nonce.
 """
 
 import asyncio
@@ -28,14 +28,15 @@ import enum
 import json
 import logging
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Protocol, cast, override
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 from eth_account.datastructures import SignedTransaction
 from eth_account.signers.local import LocalAccount
-from eth_typing import ABI, URI, BlockIdentifier, ChecksumAddress
+from eth_typing import ABI, URI, BlockIdentifier, BlockNumber, ChecksumAddress
 from web3 import Account, AsyncWeb3, Web3
 from web3.contract import AsyncContract
 from web3.exceptions import Web3RPCError
@@ -73,6 +74,79 @@ class ChainUnavailableError(RuntimeError): ...
 
 
 class WrongChainError(RuntimeError): ...
+
+
+class Chain(Protocol):
+    async def slot(
+        self, motion_id: uuid.UUID, kind: Kind
+    ) -> tuple[BlockNumber, bytes]: ...
+    async def anchor_tx(
+        self, motion_id: uuid.UUID, kind: Kind, head: BlockNumber
+    ) -> str | None: ...
+    async def commit(self, motion_id: uuid.UUID, kind: Kind, value: bytes) -> str: ...
+    async def is_final(
+        self, motion_id: uuid.UUID, kind: Kind, value: bytes
+    ) -> bool: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Web3Chain(Chain):
+    w3: AsyncWeb3[AsyncHTTPProvider]
+    contract: AsyncContract
+    private_key: str
+    chain_id: int
+    deploy_block: int
+    nonce_lock: asyncio.Lock
+
+    @override
+    async def slot(self, motion_id: uuid.UUID, kind: Kind) -> tuple[BlockNumber, bytes]:
+        try:
+            head = await self.w3.eth.get_block_number()
+            value = cast(
+                bytes,
+                await self.contract.functions.commitments(
+                    to_subject_id(motion_id), kind
+                ).call(block_identifier=head),
+            )
+        except (*RPC_FAILURES, Web3RPCError) as exc:
+            raise ChainUnavailableError("anchor read failed") from exc
+        return head, value
+
+    @override
+    async def anchor_tx(
+        self, motion_id: uuid.UUID, kind: Kind, head: BlockNumber
+    ) -> str | None:
+        try:
+            block = await first_block_with(
+                self.w3, self.contract, motion_id, kind, self.deploy_block, head
+            )
+            logs = await committed_logs(
+                self.contract, motion_id, from_block=block, to_block=block
+            )
+        except (*RPC_FAILURES, Web3RPCError) as exc:
+            raise ChainUnavailableError("anchor read failed") from exc
+        anchored = [log for log in logs if log["args"]["kind"] == kind]
+        return anchored[-1]["transactionHash"].hex() if anchored else None
+
+    @override
+    async def commit(self, motion_id: uuid.UUID, kind: Kind, value: bytes) -> str:
+        receipt = await commit(
+            self.w3,
+            self.contract,
+            motion_id,
+            kind,
+            value,
+            self.private_key,
+            self.chain_id,
+            nonce_lock=self.nonce_lock,
+        )
+        return receipt["transactionHash"].hex()
+
+    @override
+    async def is_final(self, motion_id: uuid.UUID, kind: Kind, value: bytes) -> bool:
+        if self.chain_id in CHAINS_WITHOUT_FINALITY:
+            return True
+        return await wait_until_final(self.contract, motion_id, kind, value)
 
 
 async def read_chain_id(w3: AsyncWeb3[AsyncHTTPProvider]) -> int:
@@ -177,22 +251,6 @@ async def verify(
         raise ChainVerificationError(
             f"contract authorizes {writer}, this service signs as {expected_writer}"
         )
-
-
-class Commit(Protocol):
-    async def __call__(
-        self,
-        w3: AsyncWeb3[AsyncHTTPProvider],
-        contract: AsyncContract,
-        motion_id: uuid.UUID,
-        kind: Kind,
-        value: bytes,
-        private_key: str,
-        chain_id: int,
-        /,
-        *,
-        nonce_lock: asyncio.Lock,
-    ) -> TxReceipt: ...
 
 
 async def commit(
@@ -328,8 +386,3 @@ async def first_block_with(
         else:
             low = mid + 1
     return low
-
-
-# Fails when Commit and commit drift apart.
-# A stub in tests/ replaces one with the other.
-_: Commit = commit

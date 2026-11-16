@@ -269,6 +269,7 @@ const unusedMemberships: MembershipsService = {
 };
 
 const unusedAuth: AuthService = {
+  async updateCurrentUser() { throw new Error("Not used by this test"); },
   async register() {
     throw new Error("Auth should not be used by organizations tests");
   },
@@ -288,6 +289,8 @@ const unusedAuth: AuthService = {
     return {
       id: userId,
       name: null,
+      firstName: null,
+      lastName: null,
       email: "organizations@example.com",
       organizations: [],
     };
@@ -472,7 +475,7 @@ test("members see the directory but cannot administer it", async () => {
   });
 });
 
-test("strangers cannot see or modify organizations and units", async () => {
+test("2.8-A: strangers cannot see or modify organizations and units", async () => {
   await withTestApp(async ({ app, repository }) => {
     const organizationId = randomUUID();
     const unitId = randomUUID();

@@ -51,6 +51,7 @@ src/
 ├── app/                    Next.js App Router
 │   ├── (marketing)/        Public pages. Server components — 'use client' is banned here
 │   ├── (app)/              The signed-in product. Client components, data via TanStack Query
+│   │                       (a motion's page fills that cache on the server first: SSR.md)
 │   ├── (dev)/              Component gallery. 404s in production
 │   ├── welcome/            Signed in, but part of no building yet
 │   └── api/                THE BFF. One Route Handler per endpoint
@@ -90,7 +91,7 @@ src/
     │   └── permissions.ts  THE capability matrix. Server and client read the same one
     │
     ├── mock/               The demo store: seed.ts (fixtures) + store.ts (selectors)
-    ├── i18n/               en.ts is the dictionary. No UI string in JSX
+    ├── i18n/               en, de, ru dictionaries and which one a request gets. No UI string in JSX
     ├── schemas/            zod: forms, Core DTOs, UI models and their mappers
     └── routes.ts           Every path in the app. No string literal paths in JSX
 ```
@@ -164,7 +165,7 @@ ordinary resident in every other. That is why:
 
 | Layer | File | What it decides |
 |---|---|---|
-| Edge | `src/proxy.ts` | Can this session load this URL at all |
+| Edge | `src/proxy.ts` | Can this session load this URL at all. Did a write to `/api/*` come from our own pages |
 | Route Handler | `src/lib/auth/permissions.ts` via `can()` | Can this viewer perform this operation, in this building |
 | UI | `useCan()` in `src/context/auth-context.tsx` | Should this button render |
 
@@ -183,7 +184,7 @@ Breaking these is a review comment, not a preference.
 | `(app)/` gets data only through TanStack Query | One cache, one set of loading/error states, one invalidation story |
 | Paths come from `src/lib/routes.ts` | A renamed route is one edit, not a grep |
 | Navigation is generated from `src/config/nav.ts` | The sidebar cannot drift from the panel model |
-| UI strings come from `src/lib/i18n/en.ts` | A second language is a new file, not a rewrite |
+| UI strings come from `useT()` in a client component and `await getT()` on the server | One process serves many people, so a language is never held in a module-level constant |
 | A new Core contract gets a schema and a mapper in `src/lib/schemas/`, with tests | Screens read the UI model, so a Core change is one edit, and a mismatch fails at the parse. Older shapes are in `src/lib/api/types.ts` |
 | UI primitives come from `src/components/ui/` (shadcn) | Write your own only when no analogue exists |
 | `any` is banned, TypeScript is strict | |
@@ -197,6 +198,18 @@ Breaking these is a review comment, not a preference.
 a spinner. `src/app/(app)/units/page.tsx` is the canonical example.
 
 ---
+
+
+### Languages
+
+English, German and Russian. Each request gets its language in this order: the saved choice, the browser's `Accept-Language`, then English. A language we do not have is skipped.
+
+- `en.ts` is the shape. `de.ts` and `ru.ts` are typed against it, so a missing key does not compile.
+- A language is a new dictionary, a line in `locales.ts` and `dictionaries.ts`, and a translation of each file in `content/legal/`. The tests fail until the keys, placeholders and legal versions match.
+- The root layout reads the request, so every page is rendered per request.
+- Code outside a render uses `browserT()` in the browser, which reads `<html lang>`.
+- Server code writes English. `translateServerMessage` translates it, and Core's sentences, once at the BFF boundary. An unknown sentence stays English.
+- English legal text is the original. Translations carry a notice that says so.
 
 ## 6. Errors, and who each message is for
 
@@ -243,10 +256,20 @@ Two things there are load-bearing:
 - **Refresh credentials rotate, and Core revokes the whole family on a replay.**
   Concurrent refreshes are therefore collapsed into one in-flight call keyed by
   the credential being spent. Remove that guard and a page firing four queries
-  at once signs the viewer out.
+  at once signs the viewer out. A request that left the browser with the old
+  cookie and arrives after the refresh finished gets the successor too, for 60
+  seconds (`recentSuccessors`), instead of spending the old credential again.
+  Sign-out drops that family's successors and marks its refresh credentials
+  signed out for 20 minutes (`signedOut`). `issueSession` checks the mark after its
+  last `await`, right before it writes the cookie, so nothing already under way
+  writes the session back: a refresh whose answer arrives late, a successor from
+  the grace path, a renewal, an action that changes the identity. An old cookie of
+  that session gets no credential here, even if Core missed the sign-out.
 - **Only Route Handlers and Server Actions may set cookies.** That is why the
   refresh lives on this path and not in a Server Component; a page render
-  cannot re-issue the cookie and would throw.
+  cannot re-issue the cookie and would throw. A render that reads Core takes
+  `peekLiveAccessToken`, which never refreshes, and leaves the read to the
+  browser when the token has less than a minute left (`SSR.md`).
 
 Signing out revokes the family upstream before clearing the cookie — best
 effort, because the cookie must be cleared even when Core is unreachable.
@@ -275,6 +298,23 @@ through TanStack Query, so anyone doing anything produces several a minute,
 while a tab left open on a rendered page produces none. `issueSession` caps
 every deadline at the ceiling, so activity can postpone a sign-in but never
 abolish one.
+
+### A ballot lasts ten minutes, the session does not change
+
+A ballot panel is narrower than the session. A panel opened and left on a
+shared machine must stop being able to vote, without signing anyone out.
+
+| Step | What happens |
+|---|---|
+| The panel appears | `POST /api/motions/{id}/ballots/pass` issues a pass: an httpOnly, `SameSite=Strict` cookie, signed, for this user and this motion, on the path `/api/motions/{id}/ballots` only. The answer is a duration (`expiresIn: 600`), counted on the browser's clock |
+| A vote or a withdrawal | `guarded` in `src/lib/api/ballots.ts` checks origin, session, then the pass. No live pass: `428 passExpired`, nothing goes to Core |
+| One minute left | A dialog counts down. "Continue voting" asks for a new pass. Nothing renews it on its own: a tab left alone must run out |
+| Time is up, or the server answered 428 | The page goes to the Dashboard. The session stays: the Dashboard's requests refresh it as usual |
+
+The pass only refuses. Core still checks the token, the frozen roster and the
+deadline. In production Core is not reachable from outside (nginx serves only
+the frontend, and the superuser port only `/auth` and building requests), so
+the pass cannot be bypassed by calling Core directly.
 
 ---
 

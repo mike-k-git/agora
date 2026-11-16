@@ -22,15 +22,16 @@ import {
   motionWriteFailureMessage,
   motionWriteNeedsReadBack,
 } from "@/lib/api/motion-cache";
-import { t } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
 import type { MotionView } from "@/lib/schemas/motion-draft";
+import { useT } from "@/lib/i18n/provider";
 
 /**
  * Editing and publishing a saved draft. Publishing publishes what was saved, so
  * it lives here, away from the form and its unsaved text.
  */
 export function MotionDraftActions({ motion }: { motion: MotionView }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   /** The button turns off only after a render, so a double click gets here twice. */
@@ -85,7 +86,7 @@ export function MotionDraftActions({ motion }: { motion: MotionView }) {
             <DialogDescription>{t.motions.form.publishDescription}</DialogDescription>
           </DialogHeader>
 
-          {publish.isError ? <FormError>{motionWriteFailureMessage(publish.error)}</FormError> : null}
+          {publish.isError ? <FormError>{motionWriteFailureMessage(publish.error, t)}</FormError> : null}
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>

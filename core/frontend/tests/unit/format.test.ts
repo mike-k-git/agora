@@ -6,13 +6,15 @@ import {
   compareBuildings,
   formatDate,
   formatDateTime,
-  formatDuration,
   formatRelative,
   isPast,
   percentage,
   tenureLabel,
   toDateTimeLocalValue,
 } from "@/lib/format";
+import { de } from "@/lib/i18n/de";
+import { en as t } from "@/lib/i18n/en";
+import { ru } from "@/lib/i18n/ru";
 
 const unit = (label: string | null, role: "OWNER" | "TENANT" = "OWNER") => ({
   membershipId: `m-${label}`,
@@ -23,33 +25,33 @@ const unit = (label: string | null, role: "OWNER" | "TENANT" = "OWNER") => ({
 
 describe("tenureLabel", () => {
   test("names the first unit and counts the rest", () => {
-    assert.match(tenureLabel({ units: [unit("1A")] }), /1A/);
-    const many = tenureLabel({ units: [unit("1A"), unit("2B", "TENANT")] });
+    assert.match(tenureLabel({ units: [unit("1A")] }, t), /1A/);
+    const many = tenureLabel({ units: [unit("1A"), unit("2B", "TENANT")] }, t);
     assert.match(many, /1A/);
     assert.match(many, /1/, "the second is counted, not named");
     assert.doesNotMatch(many, /2B/);
   });
 
   test("the role comes from the first unit", () => {
-    const owner = tenureLabel({ units: [unit("1A", "OWNER")] });
-    const tenant = tenureLabel({ units: [unit("1A", "TENANT")] });
+    const owner = tenureLabel({ units: [unit("1A", "OWNER")] }, t);
+    const tenant = tenureLabel({ units: [unit("1A", "TENANT")] }, t);
     assert.notEqual(owner, tenant);
   });
 
   test("a building held without a unit says so rather than rendering blank", () => {
-    const label = tenureLabel({ units: [] });
+    const label = tenureLabel({ units: [] }, t);
     assert.ok(label.length > 0);
     assert.doesNotMatch(label, /undefined|null/);
   });
 
   test("a unit with no number of its own does not print null", () => {
-    assert.doesNotMatch(tenureLabel({ units: [unit(null)] }), /null/);
+    assert.doesNotMatch(tenureLabel({ units: [unit(null)] }, t), /null/);
   });
 });
 
 describe("buildingLabel", () => {
   test("a building with no name still gets a label", () => {
-    const label = buildingLabel({ orgName: null });
+    const label = buildingLabel({ orgName: null }, t);
     assert.ok(label.length > 0);
     assert.doesNotMatch(label, /null/);
   });
@@ -80,40 +82,43 @@ const DAY = 24 * HOUR;
 describe("formatDate and formatDateTime", () => {
   test("render a date, and the time only where it is asked for", () => {
     const iso = at(0);
-    assert.ok(formatDate(iso).length > 0);
-    assert.ok(formatDateTime(iso).length > formatDate(iso).length);
+    assert.ok(formatDate(iso, t).length > 0);
+    assert.ok(formatDateTime(iso, t).length > formatDate(iso, t).length);
   });
 });
 
 describe("formatRelative", () => {
   test("picks the unit the distance deserves", () => {
-    assert.match(formatRelative(at(-5 * MINUTE), NOON), /minute/);
-    assert.match(formatRelative(at(-5 * HOUR), NOON), /hour/);
-    assert.match(formatRelative(at(-5 * DAY), NOON), /day/);
+    assert.match(formatRelative(at(-5 * MINUTE), t, NOON), /minute/);
+    assert.match(formatRelative(at(-5 * HOUR), t, NOON), /hour/);
+    assert.match(formatRelative(at(-5 * DAY), t, NOON), /day/);
   });
 
   test("distinguishes past from future", () => {
     assert.notEqual(
-      formatRelative(at(-2 * HOUR), NOON),
-      formatRelative(at(2 * HOUR), NOON),
+      formatRelative(at(-2 * HOUR), t, NOON),
+      formatRelative(at(2 * HOUR), t, NOON),
     );
   });
 
   test("beyond a month it stops counting days", () => {
-    assert.doesNotMatch(formatRelative(at(-200 * DAY), NOON), /day/);
+    assert.doesNotMatch(formatRelative(at(-200 * DAY), t, NOON), /day/);
   });
 });
 
-describe("formatDuration", () => {
-  test("is unsigned, and singular where it should be", () => {
-    assert.equal(formatDuration(at(-1 * MINUTE), NOON), "1 minute");
-    assert.equal(formatDuration(at(90 * MINUTE), NOON), "2 hours");
-    assert.equal(formatDuration(at(3 * DAY), NOON), "3 days");
+describe("formatDateTime with a named zone", () => {
+  test("converts to that zone and writes its name", () => {
+    // A server and a browser both render this before hydration, so it must not depend on either.
+    assert.equal(formatDateTime("2026-12-01T10:30:00.000Z", t, "UTC").includes("10:30"), true);
+    assert.match(formatDateTime("2026-12-01T10:30:00.000Z", t, "UTC"), /UTC/);
+    assert.match(formatDateTime("2026-12-01T10:30:00.000Z", t, "Europe/Berlin"), /11:30/);
   });
+});
 
-  test("never rounds a real gap down to zero", () => {
-    // "0 minutes left" on a vote that is still open reads as closed.
-    assert.equal(formatDuration(at(1_000), NOON), "1 minute");
+describe("in another language", () => {
+  test("dates follow the dictionary they are given", () => {
+    assert.equal(formatDate(at(0), de), "26. Juli 2026");
+    assert.match(formatDate(at(0), ru), /июл/);
   });
 });
 
