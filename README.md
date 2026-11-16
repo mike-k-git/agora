@@ -11,7 +11,7 @@ Goal: show how a small community can take decisions online with one vote per uni
 Key features:
 - Accounts with email and password; a building is created on request and approved by a platform operator (superuser).
 - Building administration: units, invitations for owners and tenants, memberships, roles (administrator, owner, tenant).
-- Motions: draft, publish, scheduled opening, voting with change of mind until the close, automatic close and seal. *(Core runtime not active yet.)*
+- Motions: draft, publish, scheduled opening, voting with change of mind until the close, automatic close and seal. *(Core runs motions end to end; voting is opt-in at startup (#352). A full vote passed on the local Anvil stack and on Fuji from the school PC (#132).)*
 - Verifiable results: a Merkle commitment of the ballots is anchored on Avalanche; each unit's latest ballot gets a receipt that a browser page (`/verify`) or an offline script (`vms/verifier.py`) checks (inclusion in the sealed tree, decision digest, signer, and with chain access the anchored value). The ballots themselves are not published, so a receipt is not a recount.
 - Append-only history: decisions and their corrections are new records, never edits.
 - Security: HTTPS only, a web application firewall (ModSecurity, OWASP CRS), every secret held in HashiCorp Vault, centralised logs in ELK.
@@ -521,6 +521,29 @@ agora/
 
 *To be completed: each feature with the member(s) who built it.*
 
+### Frontend
+
+Built by Oleksandr. Each feature works against Core on the evaluated build, unless it says otherwise.
+
+| Feature | What it does |
+|---|---|
+| Sign-up and sign-in | Accounts, Terms and Privacy accepted at sign-up, session kept in a cookie and refreshed |
+| Profile | First and last name, edited against Core (#323) |
+| Joining a unit | Joining a unit through an invitation link (#368) |
+| Building administration | Building name and address, units, inviting owners and tenants, managing residents |
+| Account deletion | Password confirmation, with an honest message when the outcome is unknown (#309) |
+| Account export | Downloads the account's data as a JSON file (#360) |
+| Notifications | List and mark as read (#360, #365) |
+| Motions | Drafts: create, edit, publish and list (#308, #315) |
+| Ballots | Cast, change and withdraw until the close (#312, #335) |
+| Results and receipts | The sealed result of a motion and the receipt of each unit |
+| Languages | English, German and Russian, chosen by the saved choice, then the browser, then English; a switcher in the header, the footer and settings (#324) |
+| Building requests | Asking for a new building. *(Status and withdrawal of a request not active yet: Core does not serve them.)* |
+| Dashboard | *(Not active yet: Core does not serve it.)* |
+| Cancelling a motion, deleting a building | *(Not active yet: Core does not serve them.)* |
+| Bylaws, Proposals, Chat and Search | Screens on the demo store, waiting for their Core routes, and hidden on the live stack until then |
+| Demo mode | `USE_MOCK_DATA=true` shows the whole product on a store shaped like Core |
+
 ## Modules
 
 *To be completed when the team agrees the module list: each module with its points, why it was chosen, how it was built and who built it.*
@@ -528,6 +551,14 @@ agora/
 ## Individual contributions
 
 *To be completed by each member: what they built and the challenges they met.*
+
+### Oleksandr
+
+Frontend and BFF: every screen above, the session handling, the languages, and the tests that hold the BFF to Core's contract.
+
+**Challenges.**
+- A write can succeed even when its answer never arrives. Telling someone their ballot failed could be false, and resending it could overwrite a co-owner's newer ballot. So the BFF never replays a write, and the screens say plainly when the outcome is unknown.
+- One server process answers many people at once, so a language cannot be a shared constant. Every screen reads its dictionary from the request, and form errors follow a change of language.
 
 ---
 
