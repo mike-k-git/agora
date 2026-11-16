@@ -376,9 +376,9 @@ action() {
 }
 
 path_probe() {
-  local method="$1" path="$2" field="$3"
+  local method="$1" path="$2" field="$3" value="${4:-$sample}"
   next_marker PTH
-  send "$marker" "$method" "$path" "application/json" "$(jq -nc --arg k "$field" --arg f "$sample" '{($k): $f}')" >/dev/null
+  send "$marker" "$method" "$path" "application/json" "$(jq -nc --arg k "$field" --arg f "$value" '{($k): $f}')" >/dev/null
 }
 
 route_probes() {
@@ -397,11 +397,21 @@ route_probes() {
 }
 
 paths() {
-  local n=0 marker controls="" denied expected
+  local n=0 marker controls="" denied expected attack="<script>alert(1)</script>"
   route_probes POST "/api/motions" description pass
   route_probes PATCH "/api/motions/$uuid" description pass
   route_probes PATCH "/api/core/organization-requests/$uuid" rejectionReason control
   route_probes POST "/api/motions/$uuid/cancel" reason pass
+
+  path_probe POST "/api/motions" description "$attack"
+  controls="$controls $marker"
+  path_probe POST "/api/motions" title "$attack"
+  controls="$controls $marker"
+  path_probe PATCH "/api/core/organization-requests/$uuid" rejectionReason "$attack"
+  controls="$controls $marker"
+  path_probe POST "/api/motions/$uuid/cancel" reason "$attack"
+  controls="$controls $marker"
+
   denied=$(denied_markers PTH)
   expected=$(printf '%s\n' "$controls" | tr ' ' '\n' | grep -v '^$' | sort -u)
   [ "$denied" = "$expected" ] || fail "denied_markers PTH" "${denied:-none}"
@@ -431,7 +441,7 @@ flows() {
   done
 
   local draft title de ru
-  title="Select the roofer from three offers"
+  title="The old system (1998) is not safe. Vote Yes = install a heat pump."
   de="Dachsanierung Haus 3 – Größe 120 m², Angebote prüfen"
   ru="Выбрать кровельщика из трёх предложений"
 
@@ -501,7 +511,7 @@ ca_file=${CURL_CA:-infra/certs/cert.pem}
 sentinel="S${run_id}x"
 browser_ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:157.0) Gecko/20100101 Firefox/157.0"
 uuid="00000000-0000-4000-8000-000000000001"
-sample="It's time to select a new roof from the offers"
+sample="The old system (1998) is not safe. Vote Yes = install a heat pump."
 deny_ids="949110 959100 1012 200002 200003 200004 200005 200007"
 cookies="session=${sentinel}; back=/a/../b"
 tmp_body=$(mktemp)

@@ -515,13 +515,16 @@ to the app:
   function".
 - Rule 1012 rejects a method outside the list of CRS with 403. Rule 911100
   of CRS compares only a substring and lets `OST` pass.
-- Rules 1020 to 1022 remove the SQL rules 942200 and 942260 from fields of
-  free text: the title and the description of a motion draft (1020), the
-  reason of a rejected organization request (1021) and the reason of a
-  cancelled motion (1022). Every other CRS rule still inspects these fields.
+- Rule 1020 applies to the title and the description of a motion draft. Rule
+  1021 applies to the reason of a rejected organization request. Rule 1022
+  applies to the reason of a cancelled motion. Each of them removes every level
+  2 rule of CRS from its fields. It also removes 933160 and 932235, two level 1
+  rules that match ordinary text. Other level 1 rules still inspect these
+  fields.
 
-A new field of free text that gets 403 needs a rule like 1020, with the rule
-ids of its audit record.
+A new field of free text that gets 403 needs a rule like 1020, with the text and
+the rule id of its audit record. A new level 1 match on ordinary text needs its
+id in rules 1020 to 1022.
 
 Both nginx confs send `Referrer-Policy: strict-origin`. The browser then
 sends only the origin in `Referer`, not the path or the query of the page.
@@ -541,8 +544,9 @@ compare `Referrer-Policy` with `strict-origin`. The `flows` mode sends each
 request of the browser flows without a session: the public pages and their
 chunks, the app pages, the BFF, the 13 Server Actions, the superuser PATCH
 and one RSC request. The WAF must not reject them. The mode also sends the
-path forms of rules 1020 to 1022, such as `//` or a final slash.
-`make test-smoke` runs it as check 16.
+path forms of rules 1020 to 1022, such as `//` or a final slash. A script
+tag in each field of rules 1020 to 1022 must get 403. `make test-smoke`
+runs it as check 16.
 
 **A `429 Too Many Requests` on login or register**
 
