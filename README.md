@@ -545,8 +545,8 @@ request of the browser flows without a session: the public pages and their
 chunks, the app pages, the BFF, the 13 Server Actions, the superuser PATCH
 and one RSC request. The WAF must not reject them. The mode also sends the
 path forms of rules 1020 to 1022, such as `//` or a final slash. A script
-tag in the description of a motion draft must get 403.
-`make test-smoke` runs it as check 16.
+tag in each field of rules 1020 to 1022 must get 403. `make test-smoke`
+runs it as check 16.
 
 **A `429 Too Many Requests` on login or register**
 

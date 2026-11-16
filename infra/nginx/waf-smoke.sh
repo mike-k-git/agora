@@ -397,13 +397,21 @@ route_probes() {
 }
 
 paths() {
-  local n=0 marker controls="" denied expected
+  local n=0 marker controls="" denied expected attack="<script>alert(1)</script>"
   route_probes POST "/api/motions" description pass
   route_probes PATCH "/api/motions/$uuid" description pass
   route_probes PATCH "/api/core/organization-requests/$uuid" rejectionReason control
   route_probes POST "/api/motions/$uuid/cancel" reason pass
-  path_probe POST "/api/motions" description "<script>alert(1)</script>"
+
+  path_probe POST "/api/motions" description "$attack"
   controls="$controls $marker"
+  path_probe POST "/api/motions" title "$attack"
+  controls="$controls $marker"
+  path_probe PATCH "/api/core/organization-requests/$uuid" rejectionReason "$attack"
+  controls="$controls $marker"
+  path_probe POST "/api/motions/$uuid/cancel" reason "$attack"
+  controls="$controls $marker"
+
   denied=$(denied_markers PTH)
   expected=$(printf '%s\n' "$controls" | tr ' ' '\n' | grep -v '^$' | sort -u)
   [ "$denied" = "$expected" ] || fail "denied_markers PTH" "${denied:-none}"
