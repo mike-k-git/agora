@@ -515,7 +515,328 @@ agora/
 
 ## Database schema
 
-*To be completed when the data model is final.*
+Agora keeps its data in two PostgreSQL 18 databases. Core owns `core-db`. The VMS owns `vms-db`. Each service reads only its own database. The VMS holds Core ids by value: motion ids, unit ids and user ids. Each foreign key joins two tables of one database.
+
+A diagram shows the keys and the main fields of each table. `core/backend/prisma/schema.prisma` (26 tables) and `vms/app/models.py` (6 tables) hold the full definitions.
+
+### Core: accounts and buildings
+
+```mermaid
+erDiagram
+    users ||--o{ refresh_tokens : has
+    organizations |o--o{ units : contains
+    organizations |o--o{ memberships : has
+    units |o--o{ memberships : has
+    users |o--o{ memberships : holds
+    users |o--o{ organization_admins: administers
+    organizations |o--o{ organization_admins: has
+    organizations ||--o{ invites : sends
+    units ||--o{ invites : targets
+    users |o--o{ invites : claims
+    users ||--o{ organization_requests : requests
+    super_user |o--o{ organization_requests : reviews
+    memberships |o--o{ notifications : receives
+    motion_status_transitions |o--o{ notifications : announces
+    organizations |o--o{ proposals : has
+    proposals |o--o{ proposal_reactions : has
+    users {
+        uuid id PK
+        varchar email UK
+        varchar password_hash
+        timestamptz anonymized_at "the time of the account erasure"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    refresh_tokens {
+        uuid id PK
+        uuid user_id FK
+        uuid family_id "Core revokes the family on a replay"
+        varchar token_hash UK "a hash of the token"
+        timestamptz revoked_at
+    }
+    organizations {
+        uuid id PK
+        varchar name
+        varchar address
+        timestamptz created_at
+    }
+    units {
+        uuid id PK
+        uuid organization_id FK
+        varchar number "unique within its organization"
+        varchar name
+    }
+    memberships {
+        uuid id PK
+        uuid user_id FK
+        uuid organization_id FK
+        uuid unit_id FK "a unit of the same organization"
+        enum type "OWNER or TENANT"
+        timestamptz valid_from
+        timestamptz valid_to "the end of the membership"
+    }
+    organization_admins {
+        uuid id PK
+        uuid user_id FK
+        uuid organization_id FK
+        timestamptz created_at
+    }
+    invites {
+        uuid id PK
+        uuid organization_id FK
+        uuid unit_id FK
+        uuid claimed_by_user_id FK "the user who claimed the invite"
+        varchar email "the invited address"
+        enum role "OWNER or TENANT"
+        varchar token_hash UK "a hash of the token"
+        enum status "PENDING, CLAIMED or REVOKED"
+        timestamptz expires_at
+    }
+    super_user {
+        uuid id PK "the user id of an operator"
+    }
+    organization_requests {
+        uuid id PK
+        uuid requester_user_id FK
+        uuid reviewed_by_user_id FK
+        varchar organization_name
+        enum status "PENDING, APPROVED or REJECTED"
+        timestamptz reviewed_at
+    }
+    notifications {
+        uuid id PK
+        uuid recipient_membership_id FK
+        bigint publication_transition_id FK "with publication_motion_id, one transition"
+        uuid publication_motion_id FK
+        varchar type
+        timestamptz read_at
+    }
+    proposals {
+        uuid id PK "Core does not use it yet"
+        uuid organization_id FK
+    }
+    proposal_reactions {
+        uuid id PK "Core does not use it yet"
+        uuid proposal_id FK
+    }
+```
+
+A user joins a building through a membership. The membership names one unit and the role `OWNER` or `TENANT`. When a membership ends, Core sets `valid_to` and keeps the row. Invites and refresh tokens hold only a hash of the token. An account erasure empties the personal fields of `users` and sets `anonymized_at`. Core keeps the row as a key for the history.
+
+Core does not use four tables yet: `proposals`, `proposal_reactions`, `clauses` and `attachments`. The proposals and bylaws screens show only demo data (`core/frontend/src/lib/demo-only.ts`).
+
+### Core: motions and delivery
+
+```mermaid
+erDiagram
+    organizations |o--o{ motions : holds
+    users |o--o{ motions : creates
+    users |o--o{ motions : cancels
+    clauses |o--o{ motions : "changed by"
+    attachments |o--o{ motions : "attached to"
+    motions ||--o{ motion_status_transitions : records
+    users |o--o{ motion_status_transitions : changes
+    motions ||--o| motion_roster_snapshots : freezes
+    organizations ||--o{ motion_roster_snapshots : owns
+    motion_roster_snapshots ||--o{ motion_roster_units : lists
+    units ||--o{ motion_roster_units : "counted as"
+    motion_roster_units ||--o{ motion_roster_authorizations : authorizes
+    users ||--o{ motion_roster_authorizations : "may vote for"
+    motions ||--o{ motion_commands : queues
+    motions ||--o| motion_decision_aggregates : "results in"
+    motion_commands ||--o| motion_decision_aggregates : seals
+    motions ||--o| motion_cancellation_requests : "cancelled by"
+    organizations |o--o{ clauses : has
+    users ||--o| account_erasure_events : "erased as"
+    account_erasure_events ||--o| account_erasure_deliveries : "delivered by"
+    motion_commands |o--o{ delivery_attempts : tries
+    account_erasure_deliveries |o--o{ delivery_attempts : tries
+    motion_commands |o--o{ delivery_recovery_requests : requeues
+    account_erasure_deliveries |o--o{ delivery_recovery_requests : requeues
+    motions {
+        uuid id PK
+        uuid organization_id FK
+        uuid created_by_user_id FK
+        uuid cancelled_by_user_id FK
+        uuid clause_id FK
+        uuid attachment_id FK
+        enum status "10 states"
+        enum vote_type "OWNER_VOTING or TENANT_VOTING"
+        numeric quorum_threshold
+        numeric passing_threshold
+        timestamptz opens_at
+        timestamptz closes_at
+    }
+    motion_status_transitions {
+        bigint id PK "append-only, one row per status change"
+        uuid motion_id FK
+        uuid actor_user_id FK
+        enum previous_status
+        enum new_status
+        timestamptz changed_at
+    }
+    motion_roster_snapshots {
+        uuid motion_id PK, FK "one snapshot per motion"
+        uuid organization_id FK
+        enum quorum_basis "headcount"
+        numeric quorum_threshold
+        numeric passing_threshold
+        timestamptz frozen_at
+    }
+    motion_roster_units {
+        uuid id PK
+        uuid motion_id FK "unique together with unit_id"
+        uuid unit_id FK
+        numeric weight "the vote weight of the unit"
+    }
+    motion_roster_authorizations {
+        uuid id PK
+        uuid roster_unit_id FK "unique together with user_id"
+        uuid user_id FK "a user who may vote for the unit"
+    }
+    motion_commands {
+        uuid id PK
+        uuid motion_id FK "unique together with type"
+        enum type "open, seal or cancel"
+        enum status "pending, delivered or blocked"
+        int attempt_count
+        timestamptz next_attempt_at
+        timestamptz lease_expires_at "one worker holds a command at a time"
+        varchar provider_tx_hash "the transaction hash that the VMS returned"
+    }
+    motion_decision_aggregates {
+        uuid motion_id PK, FK "also the key of the roster snapshot"
+        uuid seal_command_id FK, UK
+        varchar outcome
+        text tally_yes "the exact string from the VMS"
+        text tally_no
+        bool quorum_met
+        varchar sealed_root "the Merkle root of the ballots"
+        varchar anchored_tx "the SEAL transaction"
+        varchar decision_digest
+        varchar signature "the VMS signature over the digest"
+        timestamptz verified_at "when Core read the anchor on the chain"
+    }
+    motion_cancellation_requests {
+        uuid id PK
+        uuid motion_id FK, UK
+        varchar reason_code
+        varchar route "local or remote"
+        int actor_uid "the Unix user of the recovery command"
+        timestamptz created_at
+    }
+    clauses {
+        uuid id PK "Core does not use it yet"
+        uuid organization_id FK
+    }
+    attachments {
+        uuid id PK "Core does not use it yet"
+    }
+    account_erasure_events {
+        uuid id PK
+        uuid subject_id FK, UK "the erased user, at most one event"
+        varchar type
+        int schema_version
+        timestamptz erased_at
+    }
+    account_erasure_deliveries {
+        uuid event_id PK, FK
+        enum status "pending, delivered, duplicate or blocked"
+        int attempt_count
+        timestamptz next_attempt_at
+        timestamptz lease_expires_at
+    }
+    delivery_attempts {
+        uuid id PK
+        uuid motion_command_id FK "either this field or erasure_event_id"
+        uuid erasure_event_id FK
+        enum state "claimed, dispatching, unresolved or responded"
+        varchar outcome
+        timestamptz observed_at
+    }
+    delivery_recovery_requests {
+        uuid id PK
+        uuid motion_command_id FK "either this field or erasure_event_id"
+        uuid erasure_event_id FK
+        varchar action
+        varchar reason_code
+        int actor_uid "the Unix user of the recovery command"
+        timestamptz created_at
+    }
+```
+
+A database trigger writes one `motion_status_transitions` row for each status change of a motion. A second trigger rejects every update and delete on that table. The history is append-only. When a motion opens, Core freezes its roster in three tables. They hold the units, their weights and the users who may vote for each unit.
+
+Core queues each open and seal call to the VMS as a row of `motion_commands`. A worker leases the row and sends the call. Core logs each try in `delivery_attempts`. Core sends erasure messages to the VMS the same way, through `account_erasure_deliveries`. An operator command can write a cancel row. A worker does not send it yet.
+
+`motion_decision_aggregates` holds the sealed result. Core writes the row only after it reads the anchor on the chain. On Fuji, Core reads at a finalized block. On Anvil, it reads at the latest block.
+
+### VMS
+
+```mermaid
+erDiagram
+    motion ||--o{ roster_entry : lists
+    motion ||--o| roster_commitment : "committed as"
+    motion ||--o{ ballot_event : receives
+    motion ||--o| decision : "sealed as"
+    roster_commitment ||--o{ decision : "counted against"
+    motion {
+        uuid id PK "the Core motion id"
+        enum motion_status "anchoring, open, sealing, sealed or cancelled"
+        enum quorum_basis "weight or headcount"
+        numeric threshold
+        numeric quorum_threshold
+    }
+    roster_entry {
+        uuid id PK
+        uuid motion_id FK "unique together with user_id and unit_id"
+        uuid unit_id "the Core unit id"
+        uuid user_id "the Core user id, null after an erasure"
+        numeric weight
+    }
+    roster_commitment {
+        uuid id PK
+        uuid motion_id FK, UK
+        varchar merkle_root "the roster root that OPEN anchors"
+        varchar anchored_tx "the OPEN transaction"
+        varchar signature
+        timestamptz frozen_at
+    }
+    ballot_event {
+        uuid id PK
+        uuid motion_id FK
+        uuid unit_id "the Core unit id"
+        enum choice "yes, no or withdrawn"
+        numeric weight
+        varchar leaf_hash "the Merkle leaf of this ballot"
+        bigint seq "the order of the ballot events"
+        timestamptz cast_at
+    }
+    decision {
+        uuid id PK
+        uuid motion_id FK, UK
+        uuid roster_commitment_id FK
+        enum outcome "passed, failed or no_quorum"
+        numeric tally_yes
+        numeric tally_no
+        bool quorum_met
+        varchar sealed_root "the ballot root, inside the anchored digest"
+        varchar anchored_tx "the SEAL transaction"
+        varchar signature
+        timestamptz sealed_at
+    }
+    erased_subject {
+        uuid subject_id PK "the Core user id of an erased account"
+        uuid event_id UK "the Core erasure event"
+        varchar type
+        int schema_version
+        varchar erased_at "the timestamp string from Core"
+    }
+```
+
+The VMS does not hold names or email addresses. It keys each ballot by unit. `roster_entry.user_id` holds the Core user id until an account erasure sets it to null. `erased_subject` records the erasure. At OPEN, the VMS anchors the Merkle root of the roster on the chain. At SEAL, it anchors the decision digest, which covers the ballot root, the tallies and the outcome.
+
+The runtime role of the VMS has `SELECT` and `INSERT` on the six tables. It has `UPDATE` only on two columns: `motion.motion_status` and `roster_entry.user_id`. It does not have `DELETE`. The database therefore rejects any change to a stored ballot, commitment or decision (`vms/alembic/versions/138d8abe4251_grant_the_runtime_role_only_what_vms_.py`).
 
 ## Features list
 
