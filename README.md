@@ -913,6 +913,17 @@ Frontend and BFF: every screen above, the session handling, the languages, and t
 - A write can succeed even when its answer never arrives. Telling someone their ballot failed could be false, and resending it could overwrite a co-owner's newer ballot. So the BFF never replays a write, and the screens say plainly when the outcome is unknown.
 - One server process answers many people at once, so a language cannot be a shared constant. Every screen reads its dictionary from the request, and form errors follow a change of language.
 
+### Mikhail
+
+VMS, blockchain and infrastructure: the features of the last two tables above, the Core–VMS contract in `vms/API.md`, and the tests of the VMS.
+
+**Challenges.**
+- A ballot that arrived during the seal could get 201 and still be absent from the sealed root. Cast, withdraw and seal now take the same row lock on the motion. A ballot is therefore in the count, or the VMS rejects it (#54).
+- Anvil is not Fuji. Anvil mines a block for each transaction at once and accepts a log search over any range of blocks. The public Fuji RPC limits a log search to 100 blocks. A Fuji block also becomes final only some seconds after it appears. After a lost receipt, the VMS now finds the anchor transaction by a binary search over the blocks (#290). It returns that transaction only after its block is final (#283).
+- Paranoia level 2 blocks more attacks (#363). It also rejects plain English. CRS rule 942131 rejected the motion description "This is not a test vote". Rules for each field now remove the level 2 rules only from the fields of ordinary text (#378, #379).
+- nginx merges `//` and resolves `/./` before it forwards a path. ModSecurity reads the path without that step. In a review, an SQL-like password sent to `/api/core//auth/login` missed its exclusion and went into the audit log. A space or a tab before `;` in a JSON `Content-Type` had the same effect. Each route exclusion now reads the normalized path. Each JSON exclusion accepts that space or tab (#130).
+- On the school computers, a rootless Docker daemon cannot publish a port below 1024. The school login rewrites the Docker config and adds a registry mirror of the school. Image pulls through that mirror timed out. I removed the mirror from the config. The network share `sgoinfre` rejects the uid of the Vault container. #356 let the env files set the ports and named a local disk for the clone in the README.
+
 ---
 
 ## Troubleshooting
