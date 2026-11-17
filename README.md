@@ -899,7 +899,120 @@ Built by Mikhail.
 
 ## Modules
 
-*To be completed when the team agrees the module list: each module with its points, why it was chosen, how it was built and who built it.*
+The team claims 20 points: 7 major modules (2 points each) and 6 minor modules (1 point each).
+
+| Module | Type | Points | Built by |
+| --- | --- | --- | --- |
+| Use a framework for both the frontend and backend | Major | 2 | Oleksandr, Matthias, Mikhail |
+| Use an ORM for the database | Minor | 1 | Matthias, Mikhail |
+| Backend as microservices | Major | 2 | Mikhail, Matthias |
+| WAF/ModSecurity (hardened) + HashiCorp Vault | Major | 2 | Mikhail, Eduardo |
+| Infrastructure for log management using ELK | Major | 2 | Eduardo |
+| Support for multiple languages | Minor | 1 | Oleksandr |
+| Server-Side Rendering (SSR) | Minor | 1 | Oleksandr |
+| Custom-made design system | Minor | 1 | Oleksandr |
+| Support for additional browsers | Minor | 1 | Oleksandr |
+| GDPR compliance features | Minor | 1 | Matthias, Oleksandr, Mikhail, Eduardo |
+| An organization system | Major | 2 | Matthias, Oleksandr |
+| Store tournament scores on the Blockchain | Major | 2 | Mikhail, Matthias |
+| Modules of choice: verifiable vote receipts | Major | 2 | Mikhail, Matthias |
+| **Total** | | **20** | |
+
+### Use a framework for both the frontend and backend (Major, 2)
+
+**Why.** Each part of Agora uses a framework that fits its job. Next.js serves the pages and a server-side layer (BFF) that keeps the tokens out of the browser. Fastify gives Core plugins, request schemas and OpenAPI. FastAPI gives the VMS validated request models.
+
+**How.** The pages and the BFF routes are in `core/frontend/src/app`. Core builds its app in `core/backend/src/app.ts`. `core/backend/src/index.ts` adds the voting and export routes. The VMS app starts in `vms/app/main.py`.
+
+### Use an ORM for the database (Minor, 1)
+
+**Why.** A typed model and versioned migrations keep each schema in one place.
+
+**How.** Core uses Prisma 7 (`core/backend/prisma/schema.prisma` and its migrations). The VMS uses SQLAlchemy 2.1 with Alembic (`vms/app/models.py`, `vms/alembic/versions/`). Core adds reviewed SQL for its triggers and row locks. The VMS takes its locks through SQLAlchemy.
+
+### Backend as microservices (Major, 2)
+
+**Why.** Each service owns one job and one database. Core knows who people are. The VMS keeps the ballots, keyed by unit, in its own database.
+
+**How.** Core calls the VMS over REST. Core signs each call with an ES256 token. The VMS holds only the public keys of Core. It cannot mint a token. Each capability has its own key pair: user, service and erasure. `CONTRACTS.md`, `vms/API.md` and the shared fixtures in `contracts/` hold the contract between the two services.
+
+### WAF/ModSecurity (hardened) + HashiCorp Vault (Major, 2)
+
+**Why.** Every request passes a firewall before it reaches a service. The repository and the Compose files do not hold any secret.
+
+**How.** nginx runs ModSecurity with the OWASP Core Rule Set. It blocks at paranoia level 2 (`infra/nginx/modsec/`). `infra/nginx/waf-smoke.sh` sends attacks that must fail and app requests that must pass.
+
+Vault gives each service its own AppRole and its own secret path (`infra/vault/`). A Vault agent renders the secrets of each service into a file inside its container. `make test-vault` checks that a service cannot read the path of another.
+
+### Infrastructure for log management using ELK (Major, 2)
+
+**Why.** One place holds the logs of every service, the decisions of the WAF among them.
+
+**How.** Filebeat sends the container logs to Logstash. Logstash parses them into Elasticsearch. Kibana shows them with a saved search of the WAF rejections.
+
+An index lifecycle policy deletes the logs after 7 days. A snapshot policy archives them every night and keeps each snapshot for 6 days (`infra/elk/elasticsearch/policies/`). Elasticsearch, Logstash and Kibana each need their own password from Vault. Prod publishes Kibana only on `127.0.0.1`.
+
+### Support for multiple languages (Minor, 1)
+
+**Why.** One building can have residents with different languages.
+
+**How.** The frontend has an i18n system with typed dictionaries for English, German and Russian (`core/frontend/src/lib/i18n/`). A switcher is in the header, the footer and the settings. The language comes from the saved choice, then the browser, then English.
+
+### Server-Side Rendering (SSR) (Minor, 1)
+
+*To be completed by Oleksandr (#335).*
+
+### Custom-made design system (Minor, 1)
+
+*To be completed by Oleksandr (#369).*
+
+### Support for additional browsers (Minor, 1)
+
+*To be completed by Oleksandr (#333, #367).*
+
+### GDPR compliance features (Minor, 1)
+
+**Why.** Agora holds the personal data of residents. The GDPR gives each resident rights over that data.
+
+**How.** In the settings, a user downloads their data as a readable JSON file (`POST /auth/account-export`). On the same page, the user deletes the account after a password confirmation. Core sends a confirmation mail after an export and after an erasure. When `ERASURE_DELIVERY_ENABLED=true`, the VMS then removes the link between the person and their ballots. The Privacy Policy says what stays and why (`core/frontend/content/legal/`).
+
+### An organization system (Major, 2)
+
+**Why.** A building is the organization of Agora. Its admin manages the units and the residents.
+
+**How.** A user requests a building (`POST /organizations/requests`). A superuser approves it. An admin edits the name and the address, adds units, invites owners and tenants, and ends memberships. Every member can read the building and its published motions. Only the admins can read the drafts. *(Deleting a building is not active yet: Core does not serve `DELETE /organizations/:id`.)*
+
+### Store tournament scores on the Blockchain (Major, 2)
+
+**Why.** Agora does not have tournaments. The result of a vote takes the place of the tournament score. The chain gives a public timestamp and a slot that the VMS cannot rewrite. Anyone can then compare a published result with the chain, without the servers of the team.
+
+**How.** The Solidity contract `Anchors` (`infra/anvil/src/Anchors.sol`) runs on Avalanche Fuji, chain 43113, at `0x44B93c194EEa884bf963f19298f5E7F939DCc1B9`. Snowtrace shows its verified source. At OPEN, the VMS commits the Merkle root of the frozen roster. At SEAL, it commits the decision digest, which covers the ballot root, the tallies and the outcome. On Fuji, the VMS returns the anchor transaction of OPEN and SEAL only after its block is final. In development, a local Anvil node runs the same contract.
+
+**Record, manage, retrieve.** `commit()` records one value for each motion and kind. Only the writer that the deployment sets can commit. A slot accepts a value only once. It never accepts a zero value. The public getter `commitments(subjectId, kind)` and the `Committed` event return the values. Before Core accepts a result, it reads both slots: at a finalized block on Fuji, at the latest block on Anvil.
+
+**Integrity and immutability.** The contract does not have a function that updates or deletes a value. `writer` is `immutable`. The SEAL slot holds a digest over the whole decision. A change to any figure therefore gives a different digest.
+
+**Limits.** The contract holds only two hashes for each motion. It does not hold any vote or personal data. The chain does not give ballot secrecy or a recount. It does not prove what the VMS did before the seal.
+
+### Modules of choice: verifiable vote receipts (Major, 2)
+
+**Why we chose it.** A secret ballot hides each vote. A resident therefore cannot see their own vote in the published result. A receipt gives the resident evidence without a list of ballots. It lets a resident find the latest ballot of their unit in a result that cannot change after the seal.
+
+**Technical challenges.**
+
+- The ballots form a SHA-256 Merkle tree with the domain prefixes of RFC 6962. A leaf hash therefore never passes as a node hash.
+- One signed digest binds the outcome, the tallies, the quorum, the ballot root, the roster root and the motion parameters.
+- A ballot can change until the close. A row lock orders each ballot change against the seal.
+- Three programs build the same bytes: the VMS, `vms/verifier.py` and the `/verify` page. Shared byte vectors in `contracts/` keep the three equal.
+- The `/verify` page accepts the contract of a receipt only from its own trusted list. `vms/verifier.py` takes the address from its `--contract` option.
+
+**Value for the project.** A resident verifies three facts without the servers of Agora. The latest ballot of their unit is in the sealed tree. The published figures rebuild the signed digest. The digest equals the value on the chain. A receipt stays valid after an account erasure, because the VMS keys each ballot by unit.
+
+**Why it is Major.** The module covers the VMS, Core, the frontend and the contract. It needed its own hash format, a seal protocol and three independent verifiers. The main claim of Agora depends on it.
+
+**How.** At SEAL, the VMS builds the ballot tree and signs the decision. Core serves the receipt of a unit only to a user who may vote for that unit (#325, #327). The resident downloads it from the motion page. The resident then verifies it on `/verify` or with `vms/verifier.py`.
+
+**Limits.** A receipt does not publish every ballot. It does not prove that the tallies match the ballots. It is therefore not a recount (`vms/verifier.py`, module docstring).
 
 ## Individual contributions
 
