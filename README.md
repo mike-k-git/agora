@@ -460,7 +460,7 @@ agora/
 | Member | 42 login | Role(s) | Responsibilities |
 | --- | --- | --- | --- |
 | Eduardo | edugonza | Product Owner, Infrastructure | product scope and priorities; infrastructure (Vault, ELK, nginx/WAF), mail service, end-to-end flow tests |
-| Mikhail | mkugan | Technical Lead, VMS / Voting Engine | VMS architecture and the Core–VMS contract; VMS (ballots, seal, Merkle commitment, receipts and inclusion proofs, erasure endpoint); the `Anchors` smart contract and chain anchoring; the offline verifier `vms/verifier.py`; VMS production images |
+| Mikhail | mkugan | Technical Lead, VMS / Voting Engine, Infrastructure | VMS architecture and the Core–VMS contract; VMS (ballots, OPEN and SEAL, anchor finality and recovery, receipts and inclusion proofs, erasure and export, database roles); the `Anchors` smart contract; the offline verifier `vms/verifier.py`, the `/verify` page and the result view; HTTPS, the WAF and its rules, secrets out of the logs, persistent Vault, rootless Docker |
 | Matthias | mmillhof | Core Backend, Auth, User Management | Core API and data model; accounts, authentication and sessions; organisations, invitations and memberships; motion authoring/publication and lifecycle integration; erasure delivery, concurrency safeguards and provider/consumer contract tests |
 | Oleksandr | akuzmin | Frontend, Search, Proposals | Next.js application, its server-side API layer (BFF), screens and forms |
 
