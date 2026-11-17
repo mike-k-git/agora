@@ -865,6 +865,38 @@ Built by Oleksandr. Each feature works against Core on the evaluated build, unle
 | Bylaws, Proposals, Chat and Search | Screens on the demo store, waiting for their Core routes, and hidden on the live stack until then |
 | Demo mode | `USE_MOCK_DATA=true` shows the whole product on a store shaped like Core |
 
+### Voting engine and blockchain
+
+Built by Mikhail.
+
+| Feature | What it does |
+|---|---|
+| Ballots | Cast, change and withdraw for each unit until the close, with only the latest ballot in the count (#22, #54, #311) |
+| OPEN | The VMS freezes the roster and anchors its Merkle root on the chain (#22, #68) |
+| SEAL | The VMS compares the roster with its anchor, counts the ballots, signs the decision digest and anchors it (#22, #101, #120, #269) |
+| Finality on Fuji | The VMS returns the anchor transaction of OPEN and SEAL only after its block is final (#283) |
+| Anchor recovery | On a retry, the VMS reads its slot on the chain. A binary search over the blocks then finds the anchor transaction (#290) |
+| Anchors contract | A Solidity contract on Avalanche Fuji that accepts a commit only from its writer (#22, #58, #100) |
+| Receipts | A receipt for each unit whose latest ballot is yes or no, with a Merkle inclusion proof that `vms/verifier.py` verifies offline (#22, #120) |
+| Receipt check page | The public page `/verify` verifies a receipt in the browser (#301) |
+| Result view | The sealed result and the receipt buttons on the motion page (#337) |
+| Erasure in the VMS | The VMS sets the user id of an erased account to null in every roster (#93, #144, #149) |
+| Ballots for the export | The VMS returns the ballots of a subject for the account export (#331) |
+| Database roles | A runtime role that inserts rows and updates only two columns, and an owner role without superuser rights (#174, #373) |
+| Cancel | The VMS records a cancelled motion and rejects a cancel after SEAL starts (#122). *(Not active yet: Core does not send it.)* |
+
+### Infrastructure
+
+Built by Mikhail.
+
+| Feature | What it does |
+|---|---|
+| HTTPS | Every external connection uses HTTPS (#129) |
+| Web application firewall | ModSecurity with the OWASP Core Rule Set blocks at paranoia level 2. It does not apply the level 2 rules to fields of ordinary text (#130, #363, #378, #379) |
+| Secrets out of the logs | The WAF audit log does not hold passwords or invite tokens. The nginx log does not hold invite tokens (#130, #215, #372) |
+| Vault | Persistent Vault with one AppRole for each service (#141) |
+| Rootless Docker | The dev and prod stacks start under rootless Docker on the school computers (#356) |
+
 ## Modules
 
 *To be completed when the team agrees the module list: each module with its points, why it was chosen, how it was built and who built it.*
