@@ -9,7 +9,8 @@ DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file
 DC_PROD         = BUILDX_GIT_LABELS=0 VMS_REVISION=$$(vms/scripts/revision.sh describe vms) docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
 EXEC_FLAGS      ?=
 NGINX_URL       = https://localhost:8443
-CURL_TLS        = curl --cacert infra/certs/cert.pem
+CURL            = curl --connect-timeout 5 --max-time 30
+CURL_TLS        = $(CURL) --cacert infra/certs/cert.pem
 CERT_SAN        ?= DNS:localhost,IP:127.0.0.1
 PROD_URL        = https://localhost$(addprefix :,$(filter-out 443,$(HTTPS_PORT)))
 SUPERUSER_PORT  = https://127.0.0.1:9443
@@ -540,7 +541,7 @@ test-smoke:
 		|| (echo "\033[31m  FAIL — not every container reaches Elasticsearch\033[0m" && exit 1)
 
 	@echo "\n\033[33m[8/16] Plaintext redirect...\033[0m"
-	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(NGINX_URL)/" ] \
+	@[ "$$($(CURL) -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(NGINX_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port $(HTTP_PORT) does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
 
@@ -599,7 +600,7 @@ test-smoke-prod:
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
 	@echo "\n\033[33m[2/14] Plaintext redirect...\033[0m"
-	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(PROD_URL)/" ] \
+	@[ "$$($(CURL) -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(PROD_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port $(HTTP_PORT) does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
 

@@ -9,6 +9,11 @@
 # the minute before.
 set -euo pipefail
 
+# Each request stops after 5 s without a connection and after 30 s in total (#245).
+curl() {
+  command curl --connect-timeout 5 --max-time 30 "$@"
+}
+
 usage() {
   echo "usage: $0 <base-url>" >&2
   exit 2
@@ -30,8 +35,8 @@ pass() {
 action_id() {
   local path="$1" name="$2" chunk id
   : >"$tmp/js"
-  for chunk in $(curl --cacert "$ca_file" -sf "$base_url$path" | grep -o '/_next/static/[^"]*\.js' | sort -u); do
-    curl --cacert "$ca_file" -sf "$base_url$chunk" >>"$tmp/js"
+  for chunk in $(curl --cacert "$ca_file" -sSf "$base_url$path" | grep -o '/_next/static/[^"]*\.js' | sort -u); do
+    curl --cacert "$ca_file" -sSf "$base_url$chunk" >>"$tmp/js"
   done
   id=$(sh infra/nginx/action-id.sh "$name" "$tmp/js") ||
     fail "$path: no id for the Server Action $name in its JS (error above)"

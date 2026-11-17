@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Each request stops after 5 s without a connection and after 30 s in total (#245).
+curl() {
+  command curl --connect-timeout 5 --max-time 30 "$@"
+}
+
 usage() {
   echo "usage: $0 <passwords|leaks|methods|paranoia|flows> <base-url> <run-id> [container]" >&2
   exit 2
