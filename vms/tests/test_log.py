@@ -1,5 +1,6 @@
 import json
 import logging
+import subprocess
 import sys
 import types
 from typing import cast
@@ -7,6 +8,7 @@ from typing import cast
 import pytest
 
 from app.log import JsonFormatter
+from tests.shell import VMS_ROOT
 
 
 def record(
@@ -88,3 +90,37 @@ def test_newline_stays_on_one_line():
     out = parse(formatted)
     assert out["msg"] == "Exception in ASGI application\n"
     assert out["err"].endswith("ValueError: boom")
+
+
+SCRIPT = """
+import json
+import logging
+from logging.config import dictConfig
+from pathlib import Path
+
+third = logging.getLogger("asyncio")
+dictConfig(json.loads(Path("app/log_config.json").read_text()))
+logging.getLogger("app.lifecycle").info("motion %s opened", 42)
+logging.getLogger("uvicorn.error").info("Started server process [%d]", 1)
+third.warning("third party warning")
+third.info("third party info")
+try:
+    raise ValueError("boom")
+except ValueError:
+    logging.getLogger("app.lifecycle").exception("anchoring failed")
+"""
+
+
+def test_config_writes_one_json_line_per_record():
+    result = subprocess.run(
+        [sys.executable, "-c", SCRIPT], cwd=VMS_ROOT, capture_output=True, text=True
+    )
+    assert result.returncode == 0
+    lines = [parse(line) for line in result.stderr.splitlines()]
+    assert [(line["logger"], line["level"]) for line in lines] == [
+        ("app.lifecycle", "INFO"),
+        ("uvicorn.error", "INFO"),
+        ("asyncio", "WARNING"),
+        ("app.lifecycle", "ERROR"),
+    ]
+    assert lines[-1]["err"].endswith("ValueError: boom")
