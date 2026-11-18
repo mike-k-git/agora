@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check on a running stack that the logs reach Elasticsearch. Step 7 of
+# Check on a running stack that the logs reach Elasticsearch. Step 8 of
 # `make test-smoke`. See infra/elk/README.md, section "Tests".
 #
 # Two things must hold:

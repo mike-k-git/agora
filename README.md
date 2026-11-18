@@ -537,15 +537,15 @@ sends only the origin in `Referer`, not the path or the query of the page.
 
 A new credential field in Core, in a Server Action or in a form post needs an
 exclusion there before it merges. `infra/nginx/waf-smoke.sh` proves the
-exclusions. `make test-smoke` runs it as checks 13 and 14. `make test-smoke-prod`
+exclusions. `make test-smoke` runs it as checks 14 and 15. `make test-smoke-prod`
 runs its leak check as check 10.
 
 The `methods` mode of the script sends PATCH, PUT and DELETE through the WAF
 and checks that the WAF rejects PROPFIND. `make test-smoke` runs it as
-check 15, and `make test-smoke-prod` runs it as check 11.
+check 16, and `make test-smoke-prod` runs it as check 11.
 
 The `paranoia` mode sends `?q=0x41414141` and checks that level 2 rejects it
-with 942450: check 11, and check 8 in prod. Check 12, and check 9 in prod,
+with 942450: check 12, and check 8 in prod. Check 13, and check 9 in prod,
 compare `Referrer-Policy` with `strict-origin`.
 
 The `flows` mode sends each request of the browser flows without a session:
@@ -555,7 +555,7 @@ them. The mode also sends the path forms of rules 1020 to 1025, such as `//`
 or a final slash. A script tag gets 403 in each field of rules 1020 to 1022,
 in the building address and in the organization request address. The sample
 in `orgId`, a field outside the rules, also gets 403. `make test-smoke` runs
-it as check 16.
+it as check 17.
 
 **A `429 Too Many Requests` on login or register**
 

@@ -11,6 +11,8 @@ EXEC_FLAGS      ?=
 NGINX_URL       = https://localhost:8443
 CURL            = curl --connect-timeout 5 --max-time 30
 CURL_TLS        = $(CURL) --cacert infra/certs/cert.pem
+READY           = infra/smoke/ready.sh
+READY_S         = 120
 CERT_SAN        ?= DNS:localhost,IP:127.0.0.1
 PROD_URL        = https://localhost$(addprefix :,$(filter-out 443,$(HTTPS_PORT)))
 SUPERUSER_PORT  = https://127.0.0.1:9443
@@ -500,85 +502,90 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/16] Core backend readiness...\033[0m"
-	@$(CURL_TLS) -sf $(NGINX_URL)/api/core/ready > /dev/null \
+	@echo "\n\033[33m[1/17] Core backend readiness...\033[0m"
+	@$(READY) "core-backend" $(READY_S) $(CURL_TLS) -sf $(NGINX_URL)/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/16] VMS health...\033[0m"
-	@$(CURL_TLS) -sf $(NGINX_URL)/api/vms/health > /dev/null \
+	@echo "\n\033[33m[2/17] VMS health...\033[0m"
+	@$(READY) "vms" $(READY_S) $(CURL_TLS) -sf $(NGINX_URL)/api/vms/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/16] Elasticsearch cluster health...\033[0m"
-	@sh infra/elk/curl-dev.sh -sf http://localhost:9200/_cluster/health > /dev/null \
+	@echo "\n\033[33m[3/17] Core frontend...\033[0m"
+	@$(READY) "core-frontend" $(READY_S) $(CURL_TLS) -sf -o /dev/null $(NGINX_URL)/login \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — core frontend unreachable\033[0m" && exit 1)
+
+	@echo "\n\033[33m[4/17] Elasticsearch cluster health...\033[0m"
+	@$(READY) "elasticsearch" $(READY_S) sh infra/elk/curl-dev.sh -sf http://localhost:9200/_cluster/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — elasticsearch unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/16] Kibana status...\033[0m"
-	@sh infra/elk/curl-dev.sh -sf --cacert infra/certs/cert.pem https://localhost:5601/api/status > /dev/null \
+	@echo "\n\033[33m[5/17] Kibana status...\033[0m"
+	@$(READY) "kibana" $(READY_S) sh infra/elk/curl-dev.sh -sf --cacert infra/certs/cert.pem https://localhost:5601/api/status > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — kibana unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/16] Core DB connection...\033[0m"
-	@docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
+	@echo "\n\033[33m[6/17] Core DB connection...\033[0m"
+	@$(READY) "core-db" $(READY_S) docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[6/16] VMS DB connection...\033[0m"
-	@docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
+	@echo "\n\033[33m[7/17] VMS DB connection...\033[0m"
+	@$(READY) "vms-db" $(READY_S) docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[7/16] Shipped logs in Elasticsearch...\033[0m"
+	@echo "\n\033[33m[8/17] Shipped logs in Elasticsearch...\033[0m"
 	@result=$$(sh infra/elk/tests/shipped.sh) \
 		&& echo "\033[32m  PASS — $$result\033[0m" \
 		|| (echo "\033[31m  FAIL — not every container reaches Elasticsearch\033[0m" && exit 1)
 
-	@echo "\n\033[33m[8/16] Plaintext redirect...\033[0m"
+	@echo "\n\033[33m[9/17] Plaintext redirect...\033[0m"
 	@[ "$$($(CURL) -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(NGINX_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port $(HTTP_PORT) does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
 
-	@echo "\n\033[33m[9/16] Vault unsealed...\033[0m"
-	@docker exec -e VAULT_CLIENT_TIMEOUT=3s agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
+	@echo "\n\033[33m[10/17] Vault unsealed...\033[0m"
+	@$(READY) "vault" $(READY_S) sh -c 'docker exec -e VAULT_CLIENT_TIMEOUT=3s agora-vault-1 vault status -format=json | jq -e ".sealed == false"' > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[10/16] SQL injection blocked...\033[0m"
+	@echo "\n\033[33m[11/17] SQL injection blocked...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' "$(NGINX_URL)/?id=1%27%20OR%20%271%27%3D%271"); \
 		[ "$$code" = "403" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
-	@echo "\n\033[33m[11/16] Paranoia level 2 enforced...\033[0m"
+	@echo "\n\033[33m[12/17] Paranoia level 2 enforced...\033[0m"
 	@infra/nginx/waf-smoke.sh paranoia $(NGINX_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
-	@echo "\n\033[33m[12/16] Referrer-Policy header...\033[0m"
+	@echo "\n\033[33m[13/17] Referrer-Policy header...\033[0m"
 	@$(CURL_TLS) -s -o /dev/null -D - $(NGINX_URL)/ \
 		| tr -d '\r' \
 		| grep -qix "referrer-policy: strict-origin" \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — no Referrer-Policy strict-origin header\033[0m" && exit 1)
 
-	@echo "\n\033[33m[13/16] Credentials pass the WAF...\033[0m"
+	@echo "\n\033[33m[14/17] Credentials pass the WAF...\033[0m"
 	@infra/nginx/waf-smoke.sh passwords $(NGINX_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
-	@echo "\n\033[33m[14/16] Credentials do not leak...\033[0m"
+	@echo "\n\033[33m[15/17] Credentials do not leak...\033[0m"
 	@infra/nginx/waf-smoke.sh leaks $(NGINX_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
-	@echo "\n\033[33m[15/16] Methods pass the WAF...\033[0m"
+	@echo "\n\033[33m[16/17] Methods pass the WAF...\033[0m"
 	@infra/nginx/waf-smoke.sh methods $(NGINX_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
-	@echo "\n\033[33m[16/16] Browser flows pass the WAF...\033[0m"
+	@echo "\n\033[33m[17/17] Browser flows pass the WAF...\033[0m"
 	@infra/nginx/waf-smoke.sh flows $(NGINX_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
@@ -589,10 +596,9 @@ test-smoke-prod:
 	@echo "\033[33m\n-- RUNNING PROD SMOKE TESTS --\033[0m"
 
 	@echo "\n\033[33m[1/14] Frontend over HTTPS...\033[0m"
-	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/); \
-		[ "$$code" = 200 ] \
+	@$(READY) "core-frontend" $(READY_S) sh -c '[ $$($(CURL_TLS) -s -o /dev/null -w "%{http_code}" $(PROD_URL)/) = 200 ]' \
 		&& echo "\033[32m  PASS\033[0m" \
-		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
+		|| (echo "\033[31m  FAIL — frontend over HTTPS unreachable\033[0m" && exit 1)
 
 	@echo "\n\033[33m[2/14] Plaintext redirect...\033[0m"
 	@[ "$$($(CURL) -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(PROD_URL)/" ] \
