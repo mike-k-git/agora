@@ -31,6 +31,9 @@ LOCK_NOT_AVAILABLE = "55P03"
 TOMBSTONE_LOCK = 5990916393468212997
 
 
+class LockUnavailable(Exception): ...
+
+
 @contextmanager
 def translate_lock_timeout():
     try:
@@ -38,9 +41,7 @@ def translate_lock_timeout():
     except DBAPIError as e:
         if getattr(e.orig, "sqlstate", None) != LOCK_NOT_AVAILABLE:
             raise
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, detail="lock is not available"
-        ) from e
+        raise LockUnavailable from e
 
 
 async def latest_ballot(

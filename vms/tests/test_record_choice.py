@@ -12,6 +12,7 @@ from app.config import JWT_LEEWAY
 from app.fixtures import FIXTURE_ROSTER
 from app.merkle import ballot_leaf, commitment
 from app.models import BallotEvent, Choice, Motion, MotionStatus
+from app.queries import LockUnavailable
 from app.schemas import RosterRow
 from tests.conftest import MakeMotion
 
@@ -230,4 +231,19 @@ async def test_the_clock_is_read_after_the_lock(
         await competitor.commit()
     with pytest.raises(TokenExpired):
         await task
+    assert await rows(db_session, motion, A.unit_id) == []
+
+
+async def test_a_held_motion_lock_raises(
+    db_session: AsyncSession,
+    make_motion: MakeMotion,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    motion = await make_motion()
+    async with sessionmaker_factory() as competitor:
+        _ = await competitor.get(Motion, motion.id, with_for_update=True)
+        with pytest.raises(LockUnavailable):
+            _ = await record(db_session, motion, choice=Choice.yes)
+    await db_session.rollback()
+    await db_session.refresh(motion)
     assert await rows(db_session, motion, A.unit_id) == []

@@ -34,6 +34,7 @@ from app.lifecycle import (
     WrongChain,
 )
 from app.proof import ProofError
+from app.queries import LockUnavailable
 from app.routers import erasure, motion, subjects
 
 
@@ -253,6 +254,13 @@ async def anchor_error(_request: Request, exc: AnchorError) -> JSONResponse:
             )
         case _:
             raise exc
+
+
+@app.exception_handler(LockUnavailable)
+async def lock_unavailable(_request: Request, _exc: LockUnavailable) -> JSONResponse:
+    return JSONResponse(
+        {"detail": "lock is not available"}, status.HTTP_503_SERVICE_UNAVAILABLE
+    )
 
 
 @app.get("/health")
