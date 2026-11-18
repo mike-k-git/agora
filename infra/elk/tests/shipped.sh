@@ -24,6 +24,9 @@
 #                         that is on its way            (default: 30)
 set -eu
 
+err=$(mktemp)
+trap 'rm -f "$err"' EXIT
+
 project=${COMPOSE_PROJECT_NAME:-agora}
 es=${ELASTICSEARCH_URL:-http://localhost:9200}
 window=${SMOKE_LOG_WINDOW:-5m}
@@ -37,9 +40,9 @@ command -v curl >/dev/null 2>&1 || fail "curl is required"
 # count <query as JSON>: the number of documents in agora-logs-* that match
 count() {
   count_reply=$(sh "$(dirname "$0")/../curl-dev.sh" -sf -H 'Content-Type: application/json' -d "{\"query\":$1}" "$es/agora-logs-*/_count") \
-    || fail "Elasticsearch at $es did not answer the query; is the stack up, and is SMOKE_LOG_WINDOW ($window) a time like 5m or 30s?"
+    || { echo "Elasticsearch at $es did not answer the query; is the stack up, and is SMOKE_LOG_WINDOW ($window) a time like 5m or 30s?" > "$err"; return 1; }
   count_value=$(printf '%s' "$count_reply" | sed -n 's/.*"count":\([0-9][0-9]*\).*/\1/p')
-  [ -n "$count_value" ] || fail "no count in the answer of Elasticsearch: $count_reply"
+  [ -n "$count_value" ] || { echo "no count in the answer of Elasticsearch: $count_reply" > "$err"; return 1; }
   echo "$count_value"
 }
 
@@ -65,19 +68,20 @@ missing() {
   for entry in $expected; do
     entry_name=${entry%%=*}
     entry_started=${entry#*=}
-    entry_count=$(count "{\"bool\":{\"filter\":[{\"term\":{\"container.name.keyword\":\"$entry_name\"}},{\"range\":{\"@timestamp\":{\"gte\":\"$entry_started\"}}}]}}")
+    entry_count=$(count "{\"bool\":{\"filter\":[{\"term\":{\"container.name.keyword\":\"$entry_name\"}},{\"range\":{\"@timestamp\":{\"gte\":\"$entry_started\"}}}]}}") || return 1;
     [ "$entry_count" -gt 0 ] || printf ' %s' "$entry_name"
   done
 }
 
 # A line that was printed a moment ago can still be on its way.
-waited=0
-absent=$(missing)
-while [ -n "$absent" ] && [ "$waited" -lt "$wait_max" ]; do
+deadline=$(($(date +%s) + $wait_max))
+if absent=$(missing); then failed=0; else failed=1; fi
+while ( [ "$failed" = 1 ] || [ -n "$absent" ]; ) && [ "$(date +%s)" -lt "$deadline" ]; do
   sleep 3
-  waited=$((waited + 3))
-  absent=$(missing)
+  if absent=$(missing); then failed=0; else failed=1; fi
 done
+
+if [ "$failed" = 1 ]; then fail "$(cat "$err")"; fi
 
 if [ -n "$absent" ]; then
   for name in $absent; do
