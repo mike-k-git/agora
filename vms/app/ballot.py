@@ -24,6 +24,9 @@ class TokenExpired(BallotError): ...
 class MotionNotOpen(BallotError): ...
 
 
+class NotOnRoster(BallotError): ...
+
+
 class Recorded(NamedTuple):
     ballot: BallotEvent | None
     created: bool
@@ -44,6 +47,8 @@ async def record_choice(
     clock: Callable[[], datetime] = utc_now,
 ) -> Recorded:
     entries = await get_voter_entries(motion_id, user_id, session)
+    if not entries:
+        raise NotOnRoster
     entry = entries.get(unit_id)
     if entry is None:
         raise UnitNotHeld

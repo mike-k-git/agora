@@ -15,7 +15,13 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from app.ballot import BallotError, MotionNotOpen, TokenExpired, UnitNotHeld
+from app.ballot import (
+    BallotError,
+    MotionNotOpen,
+    NotOnRoster,
+    TokenExpired,
+    UnitNotHeld,
+)
 from app.chain import connect, verify, writer_address
 from app.config import settings
 from app.deps import CHALLENGE_INVALID_TOKEN, AppState, SessionDep, set_app_state
@@ -178,6 +184,10 @@ async def ballot_error(_request: Request, exc: BallotError) -> JSONResponse:
             return JSONResponse(
                 {"detail": "motion is not open"},
                 status.HTTP_409_CONFLICT,
+            )
+        case NotOnRoster():
+            return JSONResponse(
+                {"detail": "voter is not authorized"}, status.HTTP_403_FORBIDDEN
             )
         case _:
             raise exc

@@ -74,9 +74,6 @@ async def get_voter_entries(
             )
         ).all()
 
-    if not entries_result:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="voter is not authorized")
-
     return {e.unit_id: e for e in entries_result}
 
 
