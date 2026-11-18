@@ -37,15 +37,8 @@ jobs:
       - name: Start the full dev environment
         run: make dev-detach
 
-      - name: Wait for services to report healthy
-        run: |
-          for i in $(seq 1 30); do
-            make test-smoke && exit 0
-            echo "Not ready yet, retrying ($i/30)..."
-            sleep 10
-          done
-          echo "Services never became healthy"
-          exit 1
+      - name: Run the smoke tests
+        run: make test-smoke
 
       - name: Keep the Vault key while the Vault volume is in use
         run: |
@@ -196,20 +189,13 @@ jobs:
           done
 
       - name: Start core-backend and core-frontend
-        run: $DC_PROD up -d core-backend core-frontend
+        run: $DC_PROD up -d --wait --wait-timeout 120 core-backend core-frontend
 
       - name: Start nginx without vms dependency
         run: $DC_PROD up -d --no-deps nginx
 
-      - name: Wait for services to report healthy
-        run: |
-          for i in $(seq 1 30); do
-            make test-smoke-prod && exit 0
-            echo "Not ready yet, retrying ($i/30)..."
-            sleep 10
-          done
-          echo "Services never became healthy"
-          exit 1
+      - name: Run the prod smoke tests
+        run: make test-smoke-prod
 
       - name: Show logs on failure
         if: failure()
