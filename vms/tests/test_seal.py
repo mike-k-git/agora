@@ -1522,9 +1522,8 @@ async def test_seal_refuses_provider_error(
 
 async def test_seal_anchor_read_does_not_hold_motion_lock(
     client: AsyncClient,
-    contract: AsyncContract,
-    monkeypatch: pytest.MonkeyPatch,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
+    faults: Faults,
 ):
     motion = uuid.uuid4()
     await _open(client=client, motion_id=motion)
@@ -1532,16 +1531,11 @@ async def test_seal_anchor_read_does_not_hold_motion_lock(
     started = asyncio.Event()
     release = asyncio.Event()
 
-    on_chain_roster_anchor = await real_chain.read_roster_anchor(contract, motion)
-
-    async def slow_read_roster_anchor(*args: object, **kwargs: object):
-        _ = args
-        _ = kwargs
+    async def pause(_motion_id: uuid.UUID) -> None:
         started.set()
         _ = await release.wait()
-        return on_chain_roster_anchor
 
-    monkeypatch.setattr(real_chain, "read_roster_anchor", slow_read_roster_anchor)
+    faults.before_read(pause, kind=real_chain.Kind.ROSTER_ROOT)
 
     seal_task = asyncio.create_task(
         client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
@@ -1569,17 +1563,15 @@ async def test_seal_anchor_read_does_not_hold_motion_lock(
 async def test_seal_returns_503_when_anchor_read_exceeds_timeout(
     client: AsyncClient,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
+    faults: Faults,
 ):
     motion = uuid.uuid4()
     await _open(client=client, motion_id=motion)
 
-    async def hanging_read_roster_anchor(*args: object, **kwargs: object):
-        _ = args
-        _ = kwargs
-        _ = await asyncio.sleep(ANCHOR_READ_TIMEOUT_SECONDS + 2)
+    async def sleep(_motion_id: uuid.UUID) -> None:
+        await asyncio.sleep(ANCHOR_READ_TIMEOUT_SECONDS + 2)
 
-    monkeypatch.setattr(real_chain, "read_roster_anchor", hanging_read_roster_anchor)
+    faults.before_read(sleep, kind=real_chain.Kind.ROSTER_ROOT)
 
     start = time.monotonic()
     r = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
@@ -1837,11 +1829,11 @@ async def test_post_open_edit_to_motion_policy_is_rejected(
 
 async def test_the_read_on_the_anchor_path_fails(
     client: AsyncClient,
-    contract: AsyncContract,
     chain: AsyncWeb3[AsyncHTTPProvider],
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     dead_url: str,
     monkeypatch: pytest.MonkeyPatch,
+    faults: Faults,
 ) -> None:
     motion = uuid.uuid4()
 
@@ -1855,16 +1847,10 @@ async def test_the_read_on_the_anchor_path_fails(
 
     await _open(client=client, motion_id=motion, roster=roster)
 
-    roster_anchor = await real_chain.read_roster_anchor(contract, motion_id=motion)
+    async def cut(_motion_id: uuid.UUID) -> None:
+        monkeypatch.setattr(chain.provider, "endpoint_uri", dead_url)
 
-    async def read_roster_anchor_stub(*args: object, **kwargs: object) -> bytes:
-        _ = args
-        _ = kwargs
-        return roster_anchor
-
-    monkeypatch.setattr(real_chain, "read_roster_anchor", read_roster_anchor_stub)
-
-    monkeypatch.setattr(chain.provider, "endpoint_uri", dead_url)
+    faults.before_read(cut, kind=real_chain.Kind.SEALED_ROOT)
 
     r = await asyncio.wait_for(
         client.post(f"/motions/{motion}/seal", headers=bearer(service_token())), 10

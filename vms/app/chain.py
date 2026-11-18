@@ -329,18 +329,6 @@ def connect(
     return w3, contract
 
 
-async def read_roster_anchor(contract: AsyncContract, motion_id: uuid.UUID) -> bytes:
-    try:
-        return cast(
-            bytes,
-            await contract.functions.commitments(
-                to_subject_id(motion_id), Kind.ROSTER_ROOT
-            ).call(),
-        )
-    except READ_FAILURES as exc:
-        raise ChainUnavailableError("roster anchor unreadable") from exc
-
-
 # `forge inspect Anchors storageLayout` puts `commitments` at this slot.
 # A state variable added before it in Anchors.sol moves it.
 COMMITMENTS_SLOT = 0

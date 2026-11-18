@@ -19,7 +19,6 @@ from app.chain import (
     ChainUnavailableError,
     Kind,
     connect,
-    read_roster_anchor,
     wait_until_final,
 )
 from app.config import ANCHOR_READ_TIMEOUT_SECONDS, settings
@@ -75,10 +74,15 @@ async def bad_gateway() -> AsyncGenerator[tuple[str, list[bytes]]]:
 async def test_a_node_that_does_not_answer_ends_the_call_within_the_bound(
     silent_url: str,
 ) -> None:
-    async with provider_of(silent_url) as (_, contract):
+    async with provider_of(silent_url) as (w3, contract):
         start = time.monotonic()
         with pytest.raises(ChainUnavailableError):
-            _ = await asyncio.wait_for(read_roster_anchor(contract, uuid.uuid4()), 10)
+            _ = await asyncio.wait_for(
+                get_chain(w3, contract, asyncio.Lock()).slot(
+                    uuid.uuid4(), Kind.ROSTER_ROOT
+                ),
+                10,
+            )
         elapsed = time.monotonic() - start
         assert elapsed < ANCHOR_READ_TIMEOUT_SECONDS + 1.0
 
@@ -87,9 +91,11 @@ async def test_a_failed_call_goes_to_the_node_once(
     bad_gateway: tuple[str, list[bytes]],
 ) -> None:
     rpc_url, requests = bad_gateway
-    async with provider_of(rpc_url) as (_, contract):
+    async with provider_of(rpc_url) as (w3, contract):
         with pytest.raises(ChainUnavailableError):
-            _ = await read_roster_anchor(contract, uuid.uuid4())
+            _ = await get_chain(w3, contract, asyncio.Lock()).slot(
+                uuid.uuid4(), Kind.ROSTER_ROOT
+            )
         assert len(requests) == 1
 
 
