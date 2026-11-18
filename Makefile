@@ -46,22 +46,17 @@ check_vault_key = \
 	|| { echo "\033[31m >> infra/vault/operator.pw is missing: this dev Vault was set up before the operator login existed. Run 'make vault-reset', then 'make vault-init'\033[0m"; exit 1; }
 
 wait_vault_status = \
-	$(1) exec -T vault sh -c 'set -e; \
-		i=0; \
-		until vault status >/dev/null 2>&1; [ $$? -ne 1 ]; do \
-			i=$$((i + 1)); \
-			[ $$i -ge 30 ] && echo "Vault listener did not become available" >&2 && exit 1; \
-			sleep 1; \
-		done;'
+	$(1) exec -T -e VAULT_CLIENT_TIMEOUT=3s vault \
+		timeout 30 sh -c 'set -e; \
+		until vault status >/dev/null 2>&1; [ $$? -ne 1 ]; do sleep 1; done' 2>/dev/null \
+		|| { echo "Vault listener did not become available within 30 s" >&2 && exit 1; }
 
 # Waits until Vault answers unsealed (vault status exits 0)
 wait_vault_unsealed = \
-	i=0; \
-	until $(1) exec -T vault vault status >/dev/null 2>&1; do \
-		i=$$((i + 1)); \
-		[ $$i -ge 30 ] && { echo "Vault is not unsealed after 30 s" >&2; exit 1; }; \
-		sleep 1; \
-	done
+	$(1) exec -T -e VAULT_CLIENT_TIMEOUT=3s vault \
+		timeout 30 sh -c 'set -e; \
+		until vault status >/dev/null 2>&1; do sleep 1; done' 2>/dev/null \
+		|| { echo "Vault is not unsealed after 30 s" >&2 && exit 1; }
 
 # Writes the services' secrets into Vault and issues each agent a fresh,
 # single-use login (infra/vault/operator.sh). Runs after the images are built:
@@ -86,7 +81,7 @@ vault_recreate = \
 vault_dev_ready = \
 	$(DC_DEV) up -d vault vault-unseal; \
 	$(call wait_vault_status,$(DC_DEV)); \
-	$(DC_DEV) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null \
+	$(DC_DEV) exec -T -e VAULT_CLIENT_TIMEOUT=3s vault vault status -format=json | jq -e '.initialized' >/dev/null \
 		|| { echo "Vault is not initialized. Run make vault-init" >&2; exit 1; }; \
 	$(call wait_vault_unsealed,$(DC_DEV)); \
 	$(call vault_operator,$(DC_DEV),dev)
@@ -546,7 +541,7 @@ test-smoke:
 		|| (echo "\033[31m  FAIL — port $(HTTP_PORT) does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
 
 	@echo "\n\033[33m[9/16] Vault unsealed...\033[0m"
-	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
+	@docker exec -e VAULT_CLIENT_TIMEOUT=3s agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 
@@ -624,7 +619,7 @@ test-smoke-prod:
 		esac
 
 	@echo "\n\033[33m[6/14] Vault unsealed...\033[0m"
-	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
+	@docker exec -e VAULT_CLIENT_TIMEOUT=3s agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 

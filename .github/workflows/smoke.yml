@@ -128,13 +128,10 @@ jobs:
       - name: Initialize, recreate and unseal Vault
         run: |
           wait_vault_status() {
-            $DC_PROD exec -T vault sh -c 'set -e;
-              i=0;
-              until vault status >/dev/null 2>&1; [ $? -ne 1 ]; do
-                i=$((i + 1));
-                [ $i -ge 30 ] && echo "Vault listener did not become available" >&2 && exit 1;
-                sleep 1;
-              done;'
+            $DC_PROD exec -T -e VAULT_CLIENT_TIMEOUT=3s vault \
+            timeout 30 sh -c 'set -e; \
+              until vault status >/dev/null 2>&1; [ $? -ne 1 ]; do sleep 1; done' 2>/dev/null \
+              || { echo "Vault listener did not become available within 30 s" >&2 && exit 1; }
           }
           $DC_PROD up -d vault
           wait_vault_status
