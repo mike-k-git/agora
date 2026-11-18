@@ -2019,3 +2019,21 @@ async def test_sealed_replay_keeps_its_hash_after_a_weight_edit(
     )
     assert replay.status_code == status.HTTP_200_OK
     assert response.json()["tx_hash"] == replay.json()["tx_hash"]
+
+
+async def test_seal_answers_503_on_a_json_rpc_error(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    rpc_error_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    motion_id = uuid.uuid4()
+    await _open(client=client, motion_id=motion_id)
+    monkeypatch.setattr(chain.provider, "endpoint_uri", rpc_error_url)
+    r = await client.post(f"/motions/{motion_id}/seal", headers=bearer(service_token()))
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "chain_unavailable"
+    await _assert_still_open(sessionmaker_factory, motion_id)
+    assert "header not found" in caplog.text

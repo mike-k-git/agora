@@ -1163,3 +1163,30 @@ async def test_open_a_node_error_in_the_search_returns_503(
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert r.json()["detail"] == "chain_unavailable"
     assert f"storage read failed read for motion {motion_id} at block " in caplog.text
+
+
+async def test_open_answers_503_on_a_json_rpc_error(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    rpc_error_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    monkeypatch.setattr(chain.provider, "endpoint_uri", rpc_error_url)
+    motion_id = uuid.uuid4()
+    payload = open_motion_payload(
+        motion_id,
+        users=(uuid.uuid4(), uuid.uuid4()),
+        units=(uuid.uuid4(), uuid.uuid4()),
+    )
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "chain_unavailable"
+    motion_status = await db_session.scalar(
+        select(Motion.motion_status).where(Motion.id == motion_id)
+    )
+    assert motion_status == MotionStatus.anchoring
+    assert "header not found" in caplog.text

@@ -15,8 +15,15 @@ from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 
 from app import main as app_main
-from app.chain import ChainUnavailableError, connect, read_roster_anchor
+from app.chain import (
+    ChainUnavailableError,
+    Kind,
+    connect,
+    read_roster_anchor,
+    wait_until_final,
+)
 from app.config import ANCHOR_READ_TIMEOUT_SECONDS, settings
+from app.deps import get_chain
 
 
 @pytest.fixture
@@ -84,3 +91,18 @@ async def test_a_failed_call_goes_to_the_node_once(
         with pytest.raises(ChainUnavailableError):
             _ = await read_roster_anchor(contract, uuid.uuid4())
         assert len(requests) == 1
+
+
+async def test_a_json_rpc_error_on_the_slot_read(rpc_error_url: str):
+    async with provider_of(rpc_error_url) as (w3, contract):
+        anchors = get_chain(w3, contract, asyncio.Lock())
+        with pytest.raises(ChainUnavailableError):
+            _ = await anchors.slot(uuid.uuid4(), Kind.SEALED_ROOT)
+
+
+async def test_a_json_rpc_error_on_the_finality_read(rpc_error_url: str):
+    async with provider_of(rpc_error_url) as (_, contract):
+        with pytest.raises(ChainUnavailableError):
+            _ = await wait_until_final(
+                contract, uuid.uuid4(), Kind.SEALED_ROOT, bytes(32)
+            )

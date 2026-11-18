@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import socket
 import uuid
@@ -273,6 +274,41 @@ def dead_url() -> str:
         s.bind(("127.0.0.1", 0))
         port = cast(int, s.getsockname()[1])
     return f"http://127.0.0.1:{port}"
+
+
+@pytest_asyncio.fixture
+async def rpc_error_url() -> AsyncIterator[str]:
+    async def handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        head = await reader.readuntil(b"\r\n\r\n")
+        length = 0
+        for line in head.split(b"\r\n"):
+            if line.lower().startswith(b"content-length:"):
+                length = int(line.partition(b":")[2])
+        body = cast(
+            dict[str, object],
+            json.loads(await reader.readexactly(length)),
+        )
+        if body["method"] == "eth_blockNumber":
+            answer = {"jsonrpc": "2.0", "id": body["id"], "result": "0x1"}
+        else:
+            answer = {
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "error": {"code": -32000, "message": "header not found"},
+            }
+        payload = json.dumps(answer).encode()
+        status_head = (
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+            + f"{len(payload)}\r\nConnection: close\r\n\r\n"
+        )
+        writer.write(status_head.encode() + payload)
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handler, "127.0.0.1", 0)
+    port = cast(int, server.sockets[0].getsockname()[1])
+    async with server:
+        yield f"http://127.0.0.1:{port}"
 
 
 type LogRanges = list[tuple[BlockIdentifier, BlockIdentifier]]

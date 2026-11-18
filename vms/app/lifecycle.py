@@ -78,6 +78,7 @@ async def anchor_and_record(
             "chain unavailable during anchoring, motion %s is in '%s'",
             motion_id,
             motion.motion_status.value,
+            exc_info=exc,
         )
         raise ChainUnavailable from exc
 

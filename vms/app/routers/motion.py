@@ -369,6 +369,9 @@ async def seal(
             timeout=ANCHOR_READ_TIMEOUT_SECONDS,
         )
     except (chain.ChainUnavailableError, asyncio.TimeoutError) as exc:
+        logger.warning(
+            "roster anchor read failed for motion %s", motion_id, exc_info=True
+        )
         raise ChainUnavailable from exc
 
     if motion.motion_status not in (
