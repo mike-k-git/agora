@@ -9,7 +9,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
-from typing import NoReturn, cast
+from typing import cast
 
 import httpx
 import pytest
@@ -1474,21 +1474,17 @@ async def test_seal_refuses_missing_anchor_on_chain(
     await _assert_still_open(sessionmaker_factory, motion.id)
 
 
-@pytest.mark.usefixtures("chain")
 async def test_seal_refuses_unreachable_node(
     client: AsyncClient,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    dead_url: str,
 ):
     motion = uuid.uuid4()
     await _open(client=client, motion_id=motion)
 
-    async def unavailable_chain(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
-        raise real_chain.ChainUnavailableError("roster anchor unreadable")
-
-    monkeypatch.setattr(real_chain, "read_roster_anchor", unavailable_chain)
+    monkeypatch.setattr(chain.provider, "endpoint_uri", dead_url)
 
     seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
     assert seal.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
@@ -1595,10 +1591,11 @@ async def test_seal_returns_503_when_anchor_read_exceeds_timeout(
     await _assert_still_open(sessionmaker_factory, motion)
 
 
-@pytest.mark.usefixtures("chain")
 async def test_seal_replay_answers_503_when_chain_unreachable(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    dead_url: str,
 ):
     motion = uuid.uuid4()
     await _open(client=client, motion_id=motion)
@@ -1606,12 +1603,7 @@ async def test_seal_replay_answers_503_when_chain_unreachable(
     seal = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
     assert seal.status_code == status.HTTP_200_OK
 
-    async def unavailable_chain(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
-        raise real_chain.ChainUnavailableError("roster anchor unreadable")
-
-    monkeypatch.setattr(real_chain, "read_roster_anchor", unavailable_chain)
+    monkeypatch.setattr(chain.provider, "endpoint_uri", dead_url)
 
     r = await client.post(f"/motions/{motion}/seal", headers=bearer(service_token()))
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
