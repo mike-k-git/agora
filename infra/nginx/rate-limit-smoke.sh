@@ -141,6 +141,7 @@ start=$SECONDS
 flood_passed=0
 for i in $(seq 1 200); do
   code=$(attempt / "$(openssl rand -hex 4000)" '[]' flood)
+  [ "$code" != 000 ] || fail "made-up action id $i: no answer"
   [ "$code" = 429 ] || flood_passed=$((flood_passed + 1))
 done
 allowed=$((31 + SECONDS - start + 1))
@@ -200,7 +201,8 @@ done
 pass "the flood does not reset the login count: $passed of 11 logins passed ${elapsed} s after the first burst"
 
 for i in $(seq 1 12); do
-  code=$(curl --cacert "$ca_file" -s -o /dev/null -w '%{http_code}' -X POST --data x "$base_url/")
+  code=$(curl --cacert "$ca_file" -s -o /dev/null -w '%{http_code}' -X POST --data x "$base_url/" || true)
+  [ "$code" != 000 ] || fail "POST / attempt $i: no answer"
   [ "$code" != 429 ] || fail "POST / attempt $i got 429; a POST without a Next-Action header may not be limited"
 done
 pass "12 POSTs to / without a Next-Action header are not limited"
