@@ -48,18 +48,19 @@ export function ClaimInviteForm() {
       const token = inviteFromHash(window.location.hash);
       if (!token) return;
       setValue("token", token);
-      window.history.replaceState(
-        window.history.state,
-        "",
-        window.location.pathname + window.location.search,
-      );
+      // Through the router, not `history.replaceState`: the router keeps its
+      // own copy of the address, and its next `refresh()` (the language
+      // switcher) would write the fragment back.
+      router.replace(window.location.pathname + window.location.search, {
+        scroll: false,
+      });
     }
 
     takeFromLink();
     // A second link opened in the same tab changes only the fragment.
     window.addEventListener("hashchange", takeFromLink);
     return () => window.removeEventListener("hashchange", takeFromLink);
-  }, [setValue]);
+  }, [router, setValue]);
 
   async function onSubmit(values: ClaimInviteInput) {
     setFormError(null);
