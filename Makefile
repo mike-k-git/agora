@@ -817,6 +817,7 @@ constraints-vms:
 
 test-ci:
 	@echo "\033[33m\n-- RUNNING ALL TESTS (CI MODE) --\033[0m"
+	@$(MAKE) --no-print-directory test-waf-standalone
 	@$(MAKE) --no-print-directory test-smoke
 	@$(MAKE) --no-print-directory test-core
 	@$(MAKE) --no-print-directory test-contracts
@@ -831,7 +832,7 @@ test-ci:
 	@$(MAKE) --no-print-directory test-vault
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check receipt-fixture-check test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault test-elk-access
+test: test-waf-standalone test-smoke test-core test-contracts abi-check receipt-fixture-check test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault test-elk-access
 
 ############## TEST TARGETS ##############
 
