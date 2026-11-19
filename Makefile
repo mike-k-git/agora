@@ -731,6 +731,15 @@ test-rate-limit:
 	@infra/nginx/rate-limit-smoke.sh $(NGINX_URL)
 	@echo "\033[32m\n ----- Rate limit test complete! -----\033[0m"
 
+# Declared here, not in the list at the end: other branches add to that list.
+.PHONY: test-waf-standalone
+
+test-waf-standalone:
+	@echo "\033[33m\n-- RUNNING THE WAF CHECKS IN A STANDALONE CONTAINER --\033[0m"
+	@infra/nginx/waf-standalone.sh dev
+	@infra/nginx/waf-standalone.sh prod
+	@echo "\033[32m\n ----- Standalone WAF checks complete! -----\033[0m"
+
 test-mail:
 	@echo "\033[33m\n-- RUNNING THE MAIL SERVICE TEST --\033[0m"
 	@sh infra/mail/tests/mail-smoke.sh "$(DC_DEV)" $(NGINX_URL)
@@ -914,6 +923,7 @@ help:
 	@echo "  \033[32mtest-mail\033[0m         Send one mail of each kind to Mailpit and check links and logs"
 	@echo "  \033[32mtest-vault\033[0m        Check the prod operator steps in throwaway Vaults, and on the running dev stack that every secret comes from Vault only"
 	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
+	@echo "  \033[32mtest-waf-standalone\033[0m  Run the WAF checks on nginx alone, without the stack"
 	@echo "  \033[32mtest-superuser\033[0m    Test the superuser session: the password prompt never shows it, no request hangs"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"

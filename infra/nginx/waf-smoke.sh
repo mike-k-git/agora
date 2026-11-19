@@ -7,7 +7,7 @@ curl() {
 }
 
 usage() {
-  echo "usage: $0 <passwords|leaks|methods|paranoia|flows> <base-url> <run-id> [container]" >&2
+  echo "usage: $0 <passwords|leaks|methods|paranoia|flows|standalone> <base-url> <run-id> [container]" >&2
   exit 2
 }
 
@@ -525,6 +525,10 @@ flows() {
   paths
 }
 
+standalone() {
+  paranoia
+}
+
 [ $# -ge 3 ] || usage
 
 base_url="$2"
@@ -559,5 +563,6 @@ leaks) leaks ;;
 methods) methods ;;
 paranoia) paranoia ;;
 flows) flows ;;
+standalone) standalone ;;
 *) usage ;;
 esac
