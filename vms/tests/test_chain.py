@@ -2,32 +2,13 @@ import uuid
 from typing import cast
 
 import pytest
-from fastapi import status
-from httpx import AsyncClient
 from web3 import AsyncWeb3
 from web3.contract import AsyncContract
 from web3.providers import AsyncHTTPProvider
 from web3.types import RPCEndpoint
 
 from app import chain as real_chain
-from tests.auth_helpers import bearer, service_token
-from tests.payloads import open_motion_payload
-
-
-async def _open(client: AsyncClient) -> uuid.UUID:
-    motion_id = uuid.uuid4()
-    payload = open_motion_payload(
-        motion_id,
-        users=(uuid.uuid4(), uuid.uuid4()),
-        units=(uuid.uuid4(), uuid.uuid4()),
-    )
-    r = await client.post(
-        "/motions/open",
-        json=payload,
-        headers=bearer(service_token()),
-    )
-    assert r.status_code == status.HTTP_200_OK
-    return motion_id
+from tests.driver import Driver
 
 
 async def _anchored_block(
@@ -39,11 +20,12 @@ async def _anchored_block(
 
 
 async def test_the_slot_read_equals_the_contract_read(
-    client: AsyncClient,
+    api: Driver,
     chain: AsyncWeb3[AsyncHTTPProvider],
     contract: AsyncContract,
 ):
-    motion_id = await _open(client)
+    motion_id = uuid.uuid4()
+    _ = await api.open(motion_id)
     head = await chain.eth.get_block_number()
     value = await real_chain.read_commitment(
         chain, contract, motion_id, real_chain.Kind.ROSTER_ROOT, head
@@ -58,11 +40,12 @@ async def test_the_slot_read_equals_the_contract_read(
 
 
 async def test_the_search_starts_below_the_contract(
-    client: AsyncClient,
+    api: Driver,
     chain: AsyncWeb3[AsyncHTTPProvider],
     contract: AsyncContract,
 ):
-    motion_id = await _open(client)
+    motion_id = uuid.uuid4()
+    _ = await api.open(motion_id)
     head = await chain.eth.get_block_number()
     assert await real_chain.first_block_with(
         chain, contract, motion_id, real_chain.Kind.ROSTER_ROOT, 0, head
@@ -73,11 +56,12 @@ async def test_the_search_starts_below_the_contract(
 
 
 async def test_the_search_finds_a_write_at_the_lower_bound(
-    client: AsyncClient,
+    api: Driver,
     chain: AsyncWeb3[AsyncHTTPProvider],
     contract: AsyncContract,
 ):
-    motion_id = await _open(client)
+    motion_id = uuid.uuid4()
+    _ = await api.open(motion_id)
     write = await _anchored_block(contract, motion_id, real_chain.Kind.ROSTER_ROOT)
     _ = await chain.provider.make_request(RPCEndpoint("anvil_mine"), [3])
     head = await chain.eth.get_block_number()

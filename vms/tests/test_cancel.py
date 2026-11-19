@@ -17,6 +17,7 @@ from app.main import app
 from app.models import Motion, MotionStatus, QuorumBasis, RosterCommitment, RosterEntry
 from tests.auth_helpers import bearer, service_token, user_token
 from tests.conftest import LogRanges, MakeMotion
+from tests.driver import COOWNER_A, ROSTER
 from tests.fault_chain import Faults
 from tests.payloads import (
     DEFAULT_QUORUM_THRESHOLD,
@@ -25,44 +26,6 @@ from tests.payloads import (
     MotionStateResponseBody,
     RosterEntryPayload,
 )
-
-SHARED_UNIT = uuid.UUID("d189490f-4895-4926-8422-16e958ef681c")
-COOWNER_A = uuid.UUID("8aa0c58e-3f4d-4488-a178-68a855dd17fc")
-COOWNER_B = uuid.UUID("4c97a9dc-6b29-4e79-9a6e-b4c03adb1045")
-SINGLE_UNIT_C = uuid.UUID("1136c45e-d1d8-4ab5-8c67-70b51639e48b")
-USER_C = uuid.UUID("fafea134-f720-4834-9855-35a9c2b8cc75")
-SINGLE_UNIT_D = uuid.UUID("b0bc05df-fa78-41b1-a923-0cc13bf1d0f7")
-USER_D = uuid.UUID("57496bfd-e18a-44b5-b6a8-b42c7dbe0b0a")
-SILENT_UNIT = uuid.UUID("79dfa874-b2ef-4bfa-aa96-ee2504d5023d")
-SILENT_USER = uuid.UUID("5642877f-1a37-4a2c-a9ba-5c3c6502eefa")
-
-ROSTER: list[RosterEntryPayload] = [
-    {
-        "user_id": str(COOWNER_A),
-        "unit_id": str(SHARED_UNIT),
-        "weight": "2.5",
-    },
-    {
-        "user_id": str(COOWNER_B),
-        "unit_id": str(SHARED_UNIT),
-        "weight": "2.5",
-    },
-    {
-        "user_id": str(USER_C),
-        "unit_id": str(SINGLE_UNIT_C),
-        "weight": "1.0",
-    },
-    {
-        "user_id": str(USER_D),
-        "unit_id": str(SINGLE_UNIT_D),
-        "weight": "1.0",
-    },
-    {
-        "user_id": str(SILENT_USER),
-        "unit_id": str(SILENT_UNIT),
-        "weight": "1.0",
-    },
-]
 
 
 async def _open(
