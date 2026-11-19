@@ -56,7 +56,7 @@ esac
 
 mounts+=( -v "$root/infra/certs:/etc/nginx/certs:ro")
 sh infra/certs/check-certs.sh
-docker rm -f "$name" >/dev/null
+docker rm -f "$name" >/dev/null 2>&1
 docker build -q --target runtime -t "$image" infra/nginx >/dev/null
 docker run --rm "${mounts[@]}" "$image" nginx -t >/dev/null
 
