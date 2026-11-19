@@ -19,7 +19,7 @@ on_exit() {
     docker rm -f "$name" >/dev/null
   else
     if docker inspect "$name" >/dev/null 2>&1; then
-      docker logs "$name" --tail 20 >&2
+      if [ "$checks_started" = 0 ]; then docker logs "$name" --tail 20 >&2; fi
       echo "Kept container: $name" >&2
     fi
   fi
@@ -45,6 +45,7 @@ cd "$root"
 image="agora-waf-standalone"
 name=""
 conf=""
+checks_started=0
 mounts=()
 
 case "$1" in
@@ -55,7 +56,7 @@ esac
 
 mounts+=( -v "$root/infra/certs:/etc/nginx/certs:ro")
 sh infra/certs/check-certs.sh
-docker rm -f "$name"
+docker rm -f "$name" >/dev/null
 docker build -q --target runtime -t "$image" infra/nginx >/dev/null
 docker run --rm "${mounts[@]}" "$image" nginx -t >/dev/null
 
@@ -67,4 +68,5 @@ port=$(docker port "$name" 443/tcp | sed -n '1s/.*://p')
 infra/smoke/ready.sh "waf standalone $conf" 30 \
   curl --connect-timeout 5 --max-time 30 --cacert infra/certs/cert.pem -s -o /dev/null \
   "https://localhost:${port}"/
+checks_started=1
 infra/nginx/waf-smoke.sh standalone "https://localhost:${port}" "$(date +%s)" "$name"
