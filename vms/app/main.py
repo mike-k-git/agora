@@ -39,7 +39,7 @@ from app.lifecycle import (
     Reverted,
     WrongChain,
 )
-from app.proof import ProofError
+from app.proof import ProofError, RosterDiverged, RosterNotAnchored
 from app.queries import LockUnavailable
 from app.routers import erasure, motion, subjects
 
@@ -161,9 +161,13 @@ app.include_router(subjects.router)
 
 @app.exception_handler(ProofError)
 async def proof_error(_request: Request, exc: ProofError) -> JSONResponse:
-    return JSONResponse(
-        {"detail": exc.detail}, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
-    )
+    match exc:
+        case RosterNotAnchored() | RosterDiverged():
+            code = status.HTTP_409_CONFLICT
+        case _:
+            code = status.HTTP_500_INTERNAL_SERVER_ERROR
+
+    return JSONResponse({"detail": exc.detail}, status_code=code)
 
 
 @app.exception_handler(BallotError)

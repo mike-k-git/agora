@@ -1,8 +1,7 @@
 import uuid
+from collections.abc import Sequence
 from contextlib import contextmanager
-from decimal import Decimal
 
-from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import DBAPIError
@@ -15,11 +14,9 @@ from app.models import (
     Choice,
     ErasedSubject,
     Motion,
-    QuorumBasis,
     RosterCommitment,
     RosterEntry,
 )
-from app.proof import roster_tree
 
 LATEST_FIRST = (BallotEvent.seq.desc(),)
 
@@ -134,58 +131,6 @@ async def lock_motion(motion_id: uuid.UUID, session: AsyncSession) -> Motion:
     return motion
 
 
-async def verify_seal(
-    motion_id: uuid.UUID,
-    threshold: Decimal,
-    quorum_basis: QuorumBasis,
-    quorum_threshold: Decimal,
-    roster_anchor: bytes,
-    session: AsyncSession,
-) -> tuple[uuid.UUID, dict[uuid.UUID, Decimal]]:
-    roster_commitment = await session.scalar(
-        select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
-    )
-
-    # first, the on-chain check, 409: the motion is not opened
-    # second, a database check, 500: the data is tampered
-    # third, a database check, 500: the local anchor and the on-chain anchor disagree
-    if roster_anchor == bytes(32):
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="no_roster_commitment")
-
-    if roster_commitment is None:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail="no_roster_row"
-        )
-
-    if bytes.fromhex(roster_commitment.merkle_root) != roster_anchor:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="stored_anchor_disagrees",
-        )
-
-    roster_entries = (
-        await session.scalars(
-            select(RosterEntry).where(RosterEntry.motion_id == motion_id)
-        )
-    ).all()
-
-    units, root = roster_tree(
-        motion_id,
-        ((e.unit_id, e.weight) for e in roster_entries),
-        threshold,
-        quorum_basis,
-        quorum_threshold,
-    )
-
-    if root != roster_anchor:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            detail="roster_diverged_from_anchor",
-        )
-
-    return roster_commitment.id, units
-
-
 async def tombstoned_subjects(
     user_ids: list[uuid.UUID], session: AsyncSession
 ) -> set[uuid.UUID]:
@@ -206,3 +151,17 @@ async def lock_tombstones(session: AsyncSession, *, exclusive: bool) -> None:
     )
     with translate_lock_timeout():
         _ = await session.execute(select(lock(TOMBSTONE_LOCK)))
+
+
+async def roster_proof(
+    motion_id: uuid.UUID, session: AsyncSession
+) -> tuple[RosterCommitment | None, Sequence[RosterEntry]]:
+    stored = await session.scalar(
+        select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
+    )
+    entries = (
+        await session.scalars(
+            select(RosterEntry).where(RosterEntry.motion_id == motion_id)
+        )
+    ).all()
+    return stored, entries

@@ -8,13 +8,21 @@ import pytest
 from app import chain
 from app.config import settings
 from app.merkle import merkle_root, policy_leaf, roster_leaf
-from app.models import Decision, Motion, Outcome, QuorumBasis
-from app.proof import ProofError, roster_tree, verify_decision
+from app.models import Decision, Motion, Outcome, QuorumBasis, RosterCommitment
+from app.proof import (
+    ProofError,
+    RosterDiverged,
+    RosterNotAnchored,
+    roster_tree,
+    verify_decision,
+    verify_seal,
+)
 from app.signing import PREIMAGE_VERSION, decision_digest, sign
 
 MOTION = uuid.UUID("c3b02446-0e17-4250-892e-60bd6f484f3d")
 UNIT_A = uuid.UUID("2d0773fe-c8f4-47ff-a755-b35ea5110f1e")
 UNIT_B = uuid.UUID("6bad8dd6-b358-4665-a6a8-42418809a21f")
+TWO_UNITS = [(UNIT_A, Decimal("1.0000")), (UNIT_B, Decimal("1.0000"))]
 POLICY = (Decimal("0.5000"), QuorumBasis.weight, Decimal("0.5000"))
 LEAVES = [sha256(b"a").digest(), sha256(b"b").digest()]
 ROSTER_ROOT = sha256(b"roster").hexdigest()
@@ -24,6 +32,12 @@ ANOTHER_SIGNATURE = sign(bytes(32), settings.anchor_wallet_private_key).hex()
 
 def tree(entries: Iterable[tuple[uuid.UUID, Decimal]]):
     return roster_tree(MOTION, entries, *POLICY)
+
+
+_, ANCHOR = tree(TWO_UNITS)
+STORED = RosterCommitment(
+    id=uuid.UUID("c9b7f1ac-a936-4ac2-9187-b302dc111ae9"), merkle_root=ANCHOR.hex()
+)
 
 
 def sealed() -> tuple[Motion, Decision, bytes]:
@@ -109,3 +123,67 @@ def test_verify_decision_rejects_another_signature():
     with pytest.raises(ProofError) as caught:
         _ = verify_decision(motion, decision, ROSTER_ROOT, LEAVES)
     assert caught.value.detail == "could not verify decision digest signature"
+
+
+def test_verify_seal_returns_the_units():
+    assert verify_seal(MOTION, *POLICY, ANCHOR, STORED, TWO_UNITS) == (
+        STORED.id,
+        dict(TWO_UNITS),
+    )
+
+
+@pytest.mark.parametrize(
+    ("anchor", "stored", "entries", "cls", "detail"),
+    [
+        (
+            bytes(32),
+            None,
+            TWO_UNITS,
+            RosterNotAnchored,
+            "no_roster_commitment",
+        ),
+        (
+            ANCHOR,
+            None,
+            TWO_UNITS,
+            ProofError,
+            "no_roster_row",
+        ),
+        (
+            ANCHOR,
+            RosterCommitment(
+                id=uuid.UUID("75cf1fa6-70c6-4e53-8157-c31c24b97b80"),
+                merkle_root=ANOTHER_ROOT,
+            ),
+            TWO_UNITS,
+            ProofError,
+            "stored_anchor_disagrees",
+        ),
+        (
+            ANCHOR,
+            STORED,
+            [(UNIT_A, Decimal("1.0000")), (UNIT_A, Decimal("2.0000"))],
+            ProofError,
+            "roster_weights_disagree",
+        ),
+        (
+            ANCHOR,
+            STORED,
+            [(UNIT_A, Decimal("1.0000"))],
+            RosterDiverged,
+            "roster_diverged_from_anchor",
+        ),
+    ],
+    ids=["no_anchor", "no_row", "stored", "weights", "diverged"],
+)
+def test_verify_seal_rejects(
+    anchor: bytes,
+    stored: RosterCommitment | None,
+    entries: Iterable[tuple[uuid.UUID, Decimal]],
+    cls: type[ProofError],
+    detail: str,
+):
+    with pytest.raises(ProofError) as caught:
+        _ = verify_seal(MOTION, *POLICY, anchor, stored, entries)
+    assert caught.type is cls
+    assert caught.value.detail == detail

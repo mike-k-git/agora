@@ -36,14 +36,14 @@ from app.models import (
     RosterEntry,
 )
 from app.outcome import collapse, decide, quorum, tally
-from app.proof import roster_tree, verify_decision
+from app.proof import roster_tree, verify_decision, verify_seal
 from app.queries import (
     get_live_ballots,
     leaf_of,
     lock_motion,
     lock_tombstones,
+    roster_proof,
     tombstoned_subjects,
-    verify_seal,
 )
 from app.schemas import (
     BallotCreate,
@@ -385,8 +385,15 @@ async def seal(
         motion.quorum_basis,
         motion.quorum_threshold,
     )
-    roster_commitment_id, collapsed_units = await verify_seal(
-        motion_id, threshold, quorum_basis, quorum_threshold, roster_anchor, session
+    stored, entries = await roster_proof(motion_id, session)
+    roster_commitment_id, collapsed_units = verify_seal(
+        motion_id,
+        threshold,
+        quorum_basis,
+        quorum_threshold,
+        roster_anchor,
+        stored,
+        ((e.unit_id, e.weight) for e in entries),
     )
 
     motion = await lock_motion(motion_id=motion_id, session=session)
