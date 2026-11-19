@@ -1,11 +1,13 @@
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Literal
 
+from fastapi import status
 from httpx import AsyncClient, Response
 
 from app.models import QuorumBasis
-from tests.auth_helpers import bearer, service_token
+from tests.auth_helpers import bearer, service_token, user_token
 from tests.payloads import (
     DEFAULT_QUORUM_THRESHOLD,
     DEFAULT_THRESHOLD,
@@ -71,7 +73,7 @@ class Driver:
         quorum_basis: QuorumBasis = QuorumBasis.headcount,
         quorum_threshold: Decimal | str = DEFAULT_QUORUM_THRESHOLD,
         threshold: Decimal | str = DEFAULT_THRESHOLD,
-        expect: int = 200,
+        expect: int = status.HTTP_200_OK,
     ) -> Response:
         payload: MotionPayload = {
             "id": str(motion_id),
@@ -82,5 +84,82 @@ class Driver:
         }
         response = await self.client.post(
             "/motions/open", json=payload, headers=bearer(service_token())
+        )
+        return _checked(response, expect)
+
+    async def cancel(
+        self, motion_id: uuid.UUID, *, expect: int = status.HTTP_204_NO_CONTENT
+    ) -> Response:
+        response = await self.client.post(
+            f"/motions/{motion_id}/cancel", headers=bearer(service_token())
+        )
+        return _checked(response, expect)
+
+    async def state(
+        self, motion_id: uuid.UUID, *, expect: int = status.HTTP_200_OK
+    ) -> Response:
+        response = await self.client.get(
+            f"/motions/{motion_id}", headers=bearer(service_token())
+        )
+        return _checked(response, expect)
+
+    async def seal(
+        self, motion_id: uuid.UUID, *, expect: int = status.HTTP_200_OK
+    ) -> Response:
+        response = await self.client.post(
+            f"/motions/{motion_id}/seal", headers=bearer(service_token())
+        )
+        return _checked(response, expect)
+
+    async def tally(
+        self, motion_id: uuid.UUID, *, expect: int = status.HTTP_200_OK
+    ) -> Response:
+        response = await self.client.get(
+            f"/motions/{motion_id}/tally", headers=bearer(service_token())
+        )
+        return _checked(response, expect)
+
+    async def roster(
+        self, motion_id: uuid.UUID, *, expect: int = status.HTTP_200_OK
+    ) -> Response:
+        response = await self.client.get(
+            f"/motions/{motion_id}/roster", headers=bearer(service_token())
+        )
+        return _checked(response, expect)
+
+    async def receipt(
+        self, motion_id: uuid.UUID, unit: uuid.UUID, *, expect: int = status.HTTP_200_OK
+    ) -> Response:
+        response = await self.client.get(
+            f"/motions/{motion_id}/receipt/{unit}", headers=bearer(service_token())
+        )
+        return _checked(response, expect)
+
+    async def cast(
+        self,
+        motion_id: uuid.UUID,
+        *,
+        user: uuid.UUID,
+        unit: uuid.UUID,
+        choice: Literal["yes", "no"],
+        expect: int = status.HTTP_201_CREATED,
+    ) -> Response:
+        response = await self.client.post(
+            f"/motions/{motion_id}/ballots",
+            json={"choice": choice, "unit_id": str(unit)},
+            headers=bearer(user_token(user)),
+        )
+        return _checked(response, expect)
+
+    async def withdraw(
+        self,
+        motion_id: uuid.UUID,
+        *,
+        user: uuid.UUID,
+        unit: uuid.UUID,
+        expect: int = status.HTTP_204_NO_CONTENT,
+    ) -> Response:
+        response = await self.client.delete(
+            f"/motions/{motion_id}/ballots/{unit}", headers=bearer(user_token(user))
         )
         return _checked(response, expect)
