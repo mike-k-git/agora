@@ -38,12 +38,13 @@ rather than a dashboard.
 | `secondary`, `muted` | `#EEEAE0` | `#1B2620` | Quiet surfaces: tabs, subtle cards |
 | `muted-foreground` | `#5E6C63` | `#93A398` | Secondary text, hints, dates |
 | `accent` | `#E6F0E9` | `#1A2B22` | An item that needs attention: an unread notice, the active menu entry |
-| `destructive` | `#B23A2E` | `#E1584A` | Deleting, errors |
+| `destructive` | `#B23A2E` | `#E36255` | Deleting, errors |
 | `warning` | `#9A6410` | `#D79733` | A state to watch: a vote closing soon |
+| `warning-foreground` | `#FFFFFF` | `#0E1512` | Text on `warning` |
 | `border`, `input` | `#E1DED2` | `#243128` | Lines and field borders |
 | `ring` | `#1E7A4E` | `#34A66C` | The focus ring |
 
-Contrast, by the WCAG 2.1 formula. Every pair passes AA for normal text (4.5:1):
+Contrast, by the WCAG 2.1 formula. Every pair in this table passes AA for normal text (4.5:1):
 
 | Pair | Light | Dark |
 |---|---|---|
@@ -53,7 +54,8 @@ Contrast, by the WCAG 2.1 formula. Every pair passes AA for normal text (4.5:1):
 | `muted-foreground` on `muted` | 4.6 | 5.9 |
 | `primary-foreground` on `primary` | 5.3 | 6.0 |
 | `primary` on `background` | 4.9 | 6.0 |
-| `destructive` on `background` | 5.5 | 5.0 |
+| `destructive` on `background` | 5.5 | 5.4 |
+| `destructive` on `card` | 5.9 | 4.8 |
 | `warning-foreground` on `warning` | 5.0 | 7.4 |
 
 ## Type
@@ -74,7 +76,7 @@ text that can hold long words uses `wrap-anywhere`.
 
 ## Icons
 
-One set: Lucide (`lucide-react`). About 60 icons across 46 files. Rules:
+One set: Lucide (`lucide-react`). 66 icons across 46 files. Rules:
 
 - An icon next to a label is decoration and carries `aria-hidden`.
 - An icon alone in a button gets an `aria-label` on the button.
