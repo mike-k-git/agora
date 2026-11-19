@@ -462,7 +462,7 @@ agora/
 | Eduardo | edugonza | Product Owner, Infrastructure | product scope and priorities; infrastructure (Vault, ELK, nginx/WAF), mail service, end-to-end flow tests |
 | Mikhail | mkugan | Technical Lead, VMS / Voting Engine, Infrastructure | VMS architecture and the Core–VMS contract; VMS (ballots, OPEN and SEAL, anchor finality and recovery, receipts and inclusion proofs, erasure and export, database roles); the `Anchors` smart contract; the offline verifier `vms/verifier.py`, the `/verify` page and the result view; HTTPS, the WAF and its rules, secrets out of the logs, persistent Vault, rootless Docker |
 | Matthias | mmillhof | Core Backend, Auth, User Management | Core API and data model; accounts, authentication and sessions; organisations, invitations and memberships; motion authoring/publication and lifecycle integration; erasure delivery, concurrency safeguards and provider/consumer contract tests |
-| Oleksandr | akuzmin | Frontend, Search, Proposals | Next.js application, its server-side API layer (BFF), screens and forms |
+| Oleksandr | akuzmin | Frontend, BFF | Next.js application, its server-side API layer (BFF), screens and forms, server-side rendering, languages, design system, browser support |
 
 ## Project management
 
@@ -511,7 +511,7 @@ agora/
 - Eduardo: Claude (Claude Code) as an assistant for reading and reviewing pull requests, drafting test plans and controls, writing infrastructure scripts and documentation (Vault, ELK, CI), checking claims against the code.
 - Mikhail: I used Claude (Claude Code) as a pair engineer for the VMS: design review, PR plans, review of diffs and of other members' PRs, drafts of issue and PR texts, and checks of written claims against the code. Claude did not write implementation code. I made every commit myself.
 - Matthias: Codex assisted with reading and reviewing code and PRs, developing Core services and integration wiring, drafting tests and negative controls, diagnosing failures, reconciling branches and preparing documentation. Changes were checked against the source, type checks, builds, API tests and real-database tests; relevant browser flows were also exercised. AI output and passing component tests are not treated as proof of deployed or production acceptance.
-- Oleksandr: Claude (Claude Code) for reviewing frontend and BFF code, running browser checks and test scenarios, consolidating information from the code, issues and pull requests, and drafting pull request text. I made every commit myself.
+- Oleksandr: Claude (Claude Code) for reviewing frontend and BFF code, running browser checks and test scenarios, consolidating information from the code, issues and pull requests, drafting pull request text and, under my review, implementing parts of the frontend, including the translations. I made every commit myself.
 
 ## Database schema
 
@@ -854,11 +854,12 @@ Built by Oleksandr. Each feature works against Core on the evaluated build, unle
 | Building administration | Building name and address, units, inviting owners and tenants, managing residents |
 | Account deletion | Password confirmation, with an honest message when the outcome is unknown (#309) |
 | Account export | Downloads the account's data as a JSON file (#360) |
-| Notifications | List and mark as read (#360, #365) |
+| Notifications | A bell with the unread count, a list read in pages, marked read in batches (#360, #365) |
 | Motions | Drafts: create, edit, publish and list (#308, #315) |
 | Ballots | Cast, change and withdraw until the close (#312, #335) |
-| Results and receipts | The sealed result of a motion and the receipt of each unit |
 | Languages | English, German and Russian, chosen by the saved choice, then the browser, then English; a switcher in the header, the footer and settings (#324) |
+| Public pages | Landing, sign-in, Privacy, Terms and `/verify` rendered on the server, with `robots.txt`, a sitemap and link previews (#335) |
+| Write protection | The BFF refuses every write that comes from another site (#332) |
 | Building requests | Asking for a new building. *(Status and withdrawal of a request not active yet: Core does not serve them.)* |
 | Dashboard | *(Not active yet: Core does not serve it.)* |
 | Cancelling a motion, deleting a building | *(Not active yet: Core does not serve them.)* |
@@ -960,15 +961,21 @@ An index lifecycle policy deletes the logs after 7 days. A snapshot policy archi
 
 ### Server-Side Rendering (SSR) (Minor, 1)
 
-*To be completed by Oleksandr (#335).*
+**Why.** A public page and the text of a motion must be readable before any script runs. A link to them must show a preview in a chat app or a search result.
+
+**How.** Next.js renders the public pages on the server, in the language of the request: `/`, `/login`, `/register`, `/privacy`, `/terms` and `/verify`. Each page carries its title, description and Open Graph data. `robots.txt` and `sitemap.xml` are generated. The motion page reads the motion on the server and sends it with the first HTML, so it opens without a loading state (#335). `core/frontend/docs/SSR.md` lists each page and how to show it with JavaScript switched off.
 
 ### Custom-made design system (Minor, 1)
 
-*To be completed by Oleksandr (#369).*
+**Why.** One set of parts keeps every screen consistent in two themes and three languages.
+
+**How.** Colour and type tokens for light and dark in `core/frontend/src/app/globals.css`, with the contrast of the main text pairs against WCAG AA. Four typefaces, one for Cyrillic, one icon set (Lucide) with rules for its use, and the components of `core/frontend/src/components/ui/` with their variants. More than 20 further components are written for Agora: the form fields, the page frame, the record cards, the loading, empty and error states, the badges and the date components. `core/frontend/docs/DESIGN-SYSTEM.md` describes them (#369).
 
 ### Support for additional browsers (Minor, 1)
 
-*To be completed by Oleksandr (#333, #367).*
+**Why.** Residents use the browser they already have.
+
+**How.** Firefox and Brave are checked beside Chrome with the same steps, accounts and data. `core/frontend/docs/BROWSERS.md` records the versions, the steps and the known differences of controls that a browser draws itself. `core/frontend/docs/MANUAL-BROWSER-TEST.md` is the procedure to add a browser: 17 steps, each with a "Works" and a "Looks" mark against Chrome (#367). Safari and Edge are not checked yet.
 
 ### GDPR compliance features (Minor, 1)
 
@@ -1020,11 +1027,13 @@ An index lifecycle policy deletes the logs after 7 days. A snapshot policy archi
 
 ### Oleksandr
 
-Frontend and BFF: every screen above, the session handling, the languages, and the tests that hold the BFF to Core's contract.
+Frontend and BFF: every screen above, the session handling, the languages, server-side rendering, the design system, the browser checks, and the tests that hold the BFF to Core's contract.
 
 **Challenges.**
 - A write can succeed even when its answer never arrives. Telling someone their ballot failed could be false, and resending it could overwrite a co-owner's newer ballot. So the BFF never replays a write, and the screens say plainly when the outcome is unknown.
 - One server process answers many people at once, so a language cannot be a shared constant. Every screen reads its dictionary from the request, and form errors follow a change of language.
+- Core rotates the refresh credential on every use. Two requests that arrive together would each spend it, and the second would sign the person out. The BFF gives the late request the successor for one minute, and forgets it at sign-out, so an old cookie cannot bring a session back.
+- An invitation link carried its token in the query, so the token reached the nginx log. The link now keeps it in the fragment, which the browser never sends. The token survives a sign-in on the way, and the form takes it out of the address once it has read it (#368).
 
 ### Mikhail
 
