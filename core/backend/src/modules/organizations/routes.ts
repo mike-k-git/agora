@@ -308,4 +308,41 @@ export const organizationsRoutes: FastifyPluginAsyncZod<
       return reply.code(204).send(null);
     },
   );
+
+  app.delete(
+    "/organizations/:organizationId",
+    {
+      preHandler: authenticate,
+      schema: {
+        operationId: "deleteCoreOrganization",
+        summary: "Delete an organization",
+        description:
+          "Deletes an organization with its draft motions, invites, units and administrator assignments. Refused with 409 when a motion went past draft, or when the organization has memberships, proposals or clauses. The user must be an administrator.",
+        tags: ["Organizations"],
+        security: [{ CoreAccessToken: [] }],
+        params: z.object({ organizationId: organizationIdSchema }).strict(),
+        response: {
+          204: z.null(),
+          400: detailErrorSchema,
+          401: detailErrorSchema,
+          404: detailErrorSchema,
+          409: detailErrorSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      if (request.authentication === null) {
+        throw new Error(
+          "Authentication pre-handler did not set request identity",
+        );
+      }
+
+      await organizations.deleteOrganization(
+        request.authentication.userId,
+        request.params.organizationId,
+      );
+
+      return reply.code(204).send(null);
+    },
+  );
 };

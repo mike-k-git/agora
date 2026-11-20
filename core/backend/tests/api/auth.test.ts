@@ -81,6 +81,9 @@ const unusedOrganizations: OrganizationsService = {
   async deleteUnit() {
     throw new Error("Organizations should not be used by auth tests");
   },
+  async deleteOrganization() {
+    throw new Error("Organizations should not be used by auth tests");
+  },
 };
 
 const unusedOrganizationRequests: OrganizationRequestsService = {

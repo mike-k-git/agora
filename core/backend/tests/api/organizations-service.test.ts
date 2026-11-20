@@ -27,6 +27,7 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
   readonly organizations = new Map<string, StoredOrganization>();
   readonly units = new Map<string, StoredUnit>();
   readonly referencedUnitIds = new Set<string>();
+  readonly blockedOrganizationIds = new Set<string>();
 
   seedOrganization(
     id: string,
@@ -212,6 +213,14 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
     }
 
     return this.units.delete(unitId) ? "deleted" : "not-found";
+  }
+
+  async deleteOrganization(_actorUserId: string, organizationId: string) {
+    if (this.blockedOrganizationIds.has(organizationId)) {
+      return "blocked";
+    }
+
+    return this.organizations.delete(organizationId) ? "deleted" : "not-found";
   }
 }
 
