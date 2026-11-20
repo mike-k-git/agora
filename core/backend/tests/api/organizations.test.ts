@@ -591,7 +591,7 @@ test("duplicate unit numbers conflict and referenced units cannot be deleted", a
   });
 });
 
-test("only an admin can delete an organization, and a blocked one answers 409", async () => {
+test("2.10-A: only an admin can delete an organization, and a blocked one answers 409", async () => {
   await withTestApp(async ({ app, repository }) => {
     const adminId = randomUUID();
     const memberId = randomUUID();

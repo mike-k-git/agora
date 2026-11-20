@@ -124,7 +124,7 @@ async function purge(
     .catch(() => undefined);
 }
 
-test("deleting an empty shell removes it with its draft motion, invite, unit and admin, and only it", async () => {
+test("2.10-A: deleting an empty shell removes it with its draft motion, invite, unit and admin, and only it", async () => {
   const database = createDatabaseClient(databaseUrl);
   const repository = createOrganizationsRepository(database.prisma);
   const adminId = await seedUser(database);
@@ -153,7 +153,7 @@ test("deleting an empty shell removes it with its draft motion, invite, unit and
   }
 });
 
-test("a motion past draft blocks the deletion and nothing is removed", async () => {
+test("2.12-A: a motion past draft blocks the deletion and nothing is removed", async () => {
   const database = createDatabaseClient(databaseUrl);
   const repository = createOrganizationsRepository(database.prisma);
   const adminId = await seedUser(database);
@@ -206,7 +206,7 @@ test("a motion past draft blocks the deletion and nothing is removed", async () 
   }
 });
 
-test("any membership, even an ended one, blocks the deletion", async () => {
+test("2.11-A: any membership, even an ended one, blocks the deletion", async () => {
   const database = createDatabaseClient(databaseUrl);
   const repository = createOrganizationsRepository(database.prisma);
   const adminId = await seedUser(database);
