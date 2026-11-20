@@ -54,6 +54,15 @@ ROSTER: list[RosterEntryPayload] = [
 ]
 
 
+def pair_roster(
+    *, users: tuple[uuid.UUID, uuid.UUID], units: tuple[uuid.UUID, uuid.UUID]
+) -> list[RosterEntryPayload]:
+    return [
+        {"user_id": str(users[0]), "unit_id": str(units[0]), "weight": "2.5"},
+        {"user_id": str(users[1]), "unit_id": str(units[1]), "weight": "1.0000"},
+    ]
+
+
 def _checked(response: Response, expect: int) -> Response:
     assert response.status_code == expect, (
         f"{response.status_code} != {expect}: {response.text}"
