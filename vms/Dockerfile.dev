@@ -4,7 +4,7 @@ FROM python:3.14-slim
 
 LABEL "org.opencontainers.image.revision"="dev"
 
-ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 UVICORN_LOG_CONFIG=/app/app/log_config.json
 
 WORKDIR /app
 
