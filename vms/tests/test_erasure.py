@@ -36,8 +36,9 @@ from tests.auth_helpers import (
 )
 from tests.conftest import MakeTombstone
 from tests.contract.loader import load_token, sign
+from tests.driver import Driver, pair_roster
 from tests.fault_chain import Faults
-from tests.payloads import MotionPayload, RosterEntryPayload, open_motion_payload
+from tests.payloads import RosterEntryPayload, open_motion_payload
 
 _ERASURE_TEMPLATE = load_token("erasure")
 
@@ -178,7 +179,9 @@ async def test_record_erasure_auth_checked_first(put_erasure: PutErasure):
 
 
 @pytest.mark.usefixtures("chain")
-async def test_erasure_token_is_not_valid_for_motion_open_and_seal(client: AsyncClient):
+async def test_erasure_token_is_not_valid_for_motion_open_and_seal(
+    client: AsyncClient, api: Driver
+):
     motion_id = uuid.uuid4()
     payload = open_motion_payload(
         motion_id,
@@ -197,10 +200,7 @@ async def test_erasure_token_is_not_valid_for_motion_open_and_seal(client: Async
         + 'error_description="The access token is invalid"'
     )
 
-    r2 = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert r2.status_code == status.HTTP_200_OK
+    _ = await api.open(motion_id, roster=payload["roster"])
 
     r3 = await client.post(
         f"/motions/{motion_id}/seal", headers=bearer(erasure_token())
@@ -332,152 +332,85 @@ async def test_new_event_id_for_tombstoned_subject_returns_409(
 
 @pytest.mark.usefixtures("chain")
 async def test_erasure_touches_only_roster_user_id(
-    client: AsyncClient,
+    api: Driver,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     put_erasure: PutErasure,
 ):
-    motion_1 = uuid.uuid4()
-    motion_2 = uuid.uuid4()
-    user_1 = uuid.uuid4()
-    user_2 = uuid.uuid4()
-    unit_1 = uuid.uuid4()
-    unit_2 = uuid.uuid4()
-
-    # open and seal the first motion, user_1 casts
-    payload_1 = open_motion_payload(
-        motion_1, users=(user_1, user_2), units=(unit_1, unit_2)
-    )
-
-    open_motion_1 = await client.post(
-        "/motions/open", json=payload_1, headers=bearer(service_token())
-    )
-    assert open_motion_1.status_code == status.HTTP_200_OK
-
-    cast = await client.post(
-        f"/motions/{motion_1}/ballots",
-        json={"choice": "yes", "unit_id": str(unit_1)},
-        headers=bearer(user_token(user_1)),
-    )
-    assert cast.status_code == status.HTTP_201_CREATED
-
-    seal_motion_1 = await client.post(
-        f"/motions/{motion_1}/seal", headers=bearer(service_token())
-    )
-    assert seal_motion_1.status_code == status.HTTP_200_OK
-
-    # open the second_motion
-    payload_2 = open_motion_payload(
-        motion_2, users=(user_1, user_2), units=(unit_1, unit_2)
-    )
-
-    open_motion_2 = await client.post(
-        "/motions/open", json=payload_2, headers=bearer(service_token())
-    )
-    assert open_motion_2.status_code == status.HTTP_200_OK
-
-    roster_1_before_erasure = await client.get(
-        f"/motions/{motion_1}/roster", headers=bearer(service_token())
-    )
-    assert roster_1_before_erasure.status_code == status.HTTP_200_OK
-
-    roster_2_before_erasure = await client.get(
-        f"/motions/{motion_2}/roster", headers=bearer(service_token())
-    )
-    assert roster_2_before_erasure.status_code == status.HTTP_200_OK
-
-    motion_1_tally_before = await client.get(
-        f"/motions/{motion_1}/tally", headers=bearer(service_token())
-    )
-    assert motion_1_tally_before.status_code == status.HTTP_200_OK
-
-    motion_1_user_1_receipt_before = await client.get(
-        f"/motions/{motion_1}/receipt/{payload_1['roster'][0]['unit_id']}",
-        headers=bearer(service_token()),
-    )
-    assert motion_1_user_1_receipt_before.status_code == status.HTTP_200_OK
-
+    motion_1, motion_2 = uuid.uuid4(), uuid.uuid4()
+    user_1, user_2 = uuid.uuid4(), uuid.uuid4()
+    unit_1, unit_2 = uuid.uuid4(), uuid.uuid4()
+    roster_1 = pair_roster(users=(user_1, user_2), units=(unit_1, unit_2))
+    _ = await api.open(motion_1, roster=roster_1)
+    _ = await api.cast(motion_1, user=user_1, unit=unit_1, choice="yes")
+    _ = await api.seal(motion_1)
+    roster_2 = pair_roster(users=(user_1, user_2), units=(unit_1, unit_2))
+    _ = await api.open(motion_2, roster=roster_2)
+    roster_1_before_erasure = await api.roster(motion_1)
+    roster_2_before_erasure = await api.roster(motion_2)
+    motion_1_tally_before = await api.tally(motion_1)
+    motion_1_user_1_receipt_before = await api.receipt(motion_1, unit_1)
     erase_user_1 = await put_erasure(subject_id=user_1)
     assert erase_user_1.status_code == status.HTTP_204_NO_CONTENT
-
-    roster_1_after_erasure = await client.get(
-        f"/motions/{motion_1}/roster", headers=bearer(service_token())
-    )
-
-    roster_2_after_erasure = await client.get(
-        f"/motions/{motion_2}/roster", headers=bearer(service_token())
-    )
-
-    motion_1_tally_after = await client.get(
-        f"/motions/{motion_1}/tally", headers=bearer(service_token())
-    )
-
-    motion_1_user_1_receipt_after = await client.get(
-        f"/motions/{motion_1}/receipt/{payload_1['roster'][0]['unit_id']}",
-        headers=bearer(service_token()),
-    )
-
+    roster_1_after_erasure = await api.roster(motion_1)
+    roster_2_after_erasure = await api.roster(motion_2)
+    motion_1_tally_after = await api.tally(motion_1)
+    motion_1_user_1_receipt_after = await api.receipt(motion_1, unit_1)
     assert motion_1_user_1_receipt_after.json() == motion_1_user_1_receipt_before.json()
     assert motion_1_tally_after.json() == motion_1_tally_before.json()
     assert roster_1_after_erasure.json() == roster_1_before_erasure.json()
     assert roster_2_after_erasure.json() == roster_2_before_erasure.json()
-
     async with sessionmaker_factory() as s:
         erased_user_motion_1_rows = (
             await s.scalars(
                 select(RosterEntry).where(
                     RosterEntry.motion_id == motion_1,
-                    RosterEntry.unit_id == uuid.UUID(payload_1["roster"][0]["unit_id"]),
+                    RosterEntry.unit_id == unit_1,
                 )
             )
         ).all()
         assert len(erased_user_motion_1_rows) == 1
         assert erased_user_motion_1_rows[0].user_id is None
         assert erased_user_motion_1_rows[0].weight == Decimal(
-            payload_1["roster"][0]["weight"]
+            roster_1[0]["weight"]
         ).quantize(DECIMAL_QUANT)
-
         erased_user_motion_2_rows = (
             await s.scalars(
                 select(RosterEntry).where(
                     RosterEntry.motion_id == motion_2,
-                    RosterEntry.unit_id == uuid.UUID(payload_2["roster"][0]["unit_id"]),
+                    RosterEntry.unit_id == unit_1,
                 )
             )
         ).all()
         assert len(erased_user_motion_2_rows) == 1
         assert erased_user_motion_2_rows[0].user_id is None
         assert erased_user_motion_2_rows[0].weight == Decimal(
-            payload_2["roster"][0]["weight"]
+            roster_2[0]["weight"]
         ).quantize(DECIMAL_QUANT)
-
         kept_user_motion_1_rows = (
             await s.scalars(
                 select(RosterEntry).where(
                     RosterEntry.motion_id == motion_1,
-                    RosterEntry.unit_id == uuid.UUID(payload_1["roster"][1]["unit_id"]),
+                    RosterEntry.unit_id == unit_2,
                 )
             )
         ).all()
-
         assert len(kept_user_motion_1_rows) == 1
         assert kept_user_motion_1_rows[0].user_id == user_2
         assert kept_user_motion_1_rows[0].weight == Decimal(
-            payload_1["roster"][1]["weight"]
+            roster_1[1]["weight"]
         ).quantize(DECIMAL_QUANT)
-
         kept_user_motion_2_rows = (
             await s.scalars(
                 select(RosterEntry).where(
                     RosterEntry.motion_id == motion_2,
-                    RosterEntry.unit_id == uuid.UUID(payload_2["roster"][1]["unit_id"]),
+                    RosterEntry.unit_id == unit_2,
                 )
             )
         ).all()
-
         assert len(kept_user_motion_2_rows) == 1
         assert kept_user_motion_2_rows[0].user_id == user_2
         assert kept_user_motion_2_rows[0].weight == Decimal(
-            payload_2["roster"][1]["weight"]
+            roster_2[1]["weight"]
         ).quantize(DECIMAL_QUANT)
 
 
@@ -593,7 +526,7 @@ class BlockByErasure(Protocol):
 
 @pytest_asyncio.fixture
 async def blocked_by_erasure(
-    client: AsyncClient,
+    api: Driver,
     chain: AsyncWeb3[AsyncHTTPProvider],
     sessionmaker_factory: async_sessionmaker[AsyncSession],
 ) -> BlockByErasure:
@@ -608,24 +541,14 @@ async def blocked_by_erasure(
         request: Callable[[], Coroutine[object, object, Response]],
         cast: bool = False,
     ):
-        payload = open_motion_payload(
-            motion_id, users=(user_id, uuid.uuid4()), units=(unit_id, uuid.uuid4())
+        _ = await api.open(
+            motion_id,
+            roster=pair_roster(
+                users=(user_id, uuid.uuid4()), units=(unit_id, uuid.uuid4())
+            ),
         )
-
-        open_motion = await client.post(
-            "/motions/open", json=payload, headers=bearer(service_token())
-        )
-        assert open_motion.status_code == status.HTTP_200_OK
-
         if cast:
-            assert (
-                await client.post(
-                    f"/motions/{motion_id}/ballots",
-                    json={"choice": "yes", "unit_id": str(unit_id)},
-                    headers=bearer(user_token(user_id)),
-                )
-            ).status_code == status.HTTP_201_CREATED
-
+            _ = await api.cast(motion_id, user=user_id, unit=unit_id, choice="yes")
         async with sessionmaker_factory() as competitor:
             _ = await competitor.execute(
                 update(RosterEntry)
@@ -635,33 +558,30 @@ async def blocked_by_erasure(
             task = asyncio.create_task(request())
             await asyncio.sleep(0.2)
             await competitor.commit()
-            return await task, uuid.UUID(payload["roster"][0]["unit_id"])
+            return await task, unit_id
 
     return _block
 
 
 async def test_cast_blocked_by_erasure_answers_403(
-    client: AsyncClient,
+    api: Driver,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     blocked_by_erasure: BlockByErasure,
 ):
-    motion_id = uuid.uuid4()
-    user_id = uuid.uuid4()
-    unit_id = uuid.uuid4()
-
+    motion_id, user_id, unit_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     r, unit_id = await blocked_by_erasure(
         motion_id=motion_id,
         user_id=user_id,
         unit_id=unit_id,
-        request=lambda: client.post(
-            f"/motions/{motion_id}/ballots",
-            json={"choice": "yes", "unit_id": str(unit_id)},
-            headers=bearer(user_token(user_id)),
+        request=lambda: api.cast(
+            motion_id,
+            user=user_id,
+            unit=unit_id,
+            choice="yes",
+            expect=status.HTTP_403_FORBIDDEN,
         ),
     )
-    assert r.status_code == status.HTTP_403_FORBIDDEN
     assert r.json()["detail"] == "voter is not authorized"
-
     async with sessionmaker_factory() as checker:
         ballots = (
             await checker.scalars(
@@ -672,27 +592,21 @@ async def test_cast_blocked_by_erasure_answers_403(
 
 
 async def test_withdraw_blocked_by_erasure_answers_403(
-    client: AsyncClient,
+    api: Driver,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     blocked_by_erasure: BlockByErasure,
 ):
-    motion_id = uuid.uuid4()
-    user_id = uuid.uuid4()
-    unit_id = uuid.uuid4()
-
+    motion_id, user_id, unit_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     r, unit_id = await blocked_by_erasure(
         motion_id=motion_id,
         user_id=user_id,
         unit_id=unit_id,
-        request=lambda: client.delete(
-            f"/motions/{motion_id}/ballots/{unit_id}",
-            headers=bearer(user_token(user_id)),
+        request=lambda: api.withdraw(
+            motion_id, user=user_id, unit=unit_id, expect=status.HTTP_403_FORBIDDEN
         ),
         cast=True,
     )
-    assert r.status_code == status.HTTP_403_FORBIDDEN
     assert r.json()["detail"] == "voter is not authorized"
-
     async with sessionmaker_factory() as checker:
         ballots = (
             await checker.scalars(
@@ -705,21 +619,16 @@ async def test_withdraw_blocked_by_erasure_answers_403(
 
 @pytest.mark.usefixtures("chain")
 async def test_erasure_that_never_commits_times_cast_out_with_503(
-    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
+    api: Driver,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
-    motion_id = uuid.uuid4()
-    user_id = uuid.uuid4()
-    unit_id = uuid.uuid4()
-
-    payload = open_motion_payload(
-        motion_id, users=(user_id, uuid.uuid4()), units=(unit_id, uuid.uuid4())
+    motion_id, user_id, unit_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    _ = await api.open(
+        motion_id,
+        roster=pair_roster(
+            users=(user_id, uuid.uuid4()), units=(unit_id, uuid.uuid4())
+        ),
     )
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
-
     async with sessionmaker_factory() as competitor:
         _ = await competitor.execute(
             update(RosterEntry)
@@ -727,23 +636,20 @@ async def test_erasure_that_never_commits_times_cast_out_with_503(
             .values(user_id=None)
         )
         task = asyncio.create_task(
-            client.post(
-                f"/motions/{motion_id}/ballots",
-                json={"choice": "yes", "unit_id": str(unit_id)},
-                headers=bearer(user_token(user_id)),
+            api.cast(
+                motion_id,
+                user=user_id,
+                unit=unit_id,
+                choice="yes",
+                expect=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         )
-
         r = await asyncio.wait_for(task, 5)
-        assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
         assert r.json()["detail"] == "lock is not available"
-
     async with sessionmaker_factory() as checker:
         ballots = (
             await checker.scalars(
-                select(BallotEvent).where(
-                    BallotEvent.unit_id == uuid.UUID(payload["roster"][0]["unit_id"])
-                )
+                select(BallotEvent).where(BallotEvent.unit_id == unit_id)
             )
         ).all()
         assert ballots == []
@@ -751,58 +657,43 @@ async def test_erasure_that_never_commits_times_cast_out_with_503(
 
 @pytest.mark.usefixtures("chain")
 async def test_open_stores_null_for_tombstoned_subject(
-    client: AsyncClient,
+    api: Driver,
     put_erasure: PutErasure,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     caplog: pytest.LogCaptureFixture,
 ):
-    user_id_1 = uuid.uuid4()
-    unit_id_1 = uuid.uuid4()
+    user_id_1, unit_id_1 = uuid.uuid4(), uuid.uuid4()
     erase_user_1 = await put_erasure(subject_id=user_id_1)
     assert erase_user_1.status_code == status.HTTP_204_NO_CONTENT
-
-    user_id_2 = uuid.uuid4()
-    unit_id_2 = uuid.uuid4()
+    user_id_2, unit_id_2 = uuid.uuid4(), uuid.uuid4()
     motion_id = uuid.uuid4()
-
-    payload = open_motion_payload(
-        motion_id=motion_id, users=(user_id_1, user_id_2), units=(unit_id_1, unit_id_2)
-    )
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
-
+    roster = pair_roster(users=(user_id_1, user_id_2), units=(unit_id_1, unit_id_2))
+    _ = await api.open(motion_id, roster=roster)
     async with sessionmaker_factory() as checker:
         tombstoned_row = (
             await checker.scalars(
                 select(RosterEntry).where(
-                    RosterEntry.motion_id == motion_id,
-                    RosterEntry.unit_id == uuid.UUID(payload["roster"][0]["unit_id"]),
+                    RosterEntry.motion_id == motion_id, RosterEntry.unit_id == unit_id_1
                 )
             )
         ).all()
         assert len(tombstoned_row) == 1
         assert tombstoned_row[0].user_id is None
-        assert tombstoned_row[0].weight == Decimal(
-            payload["roster"][0]["weight"]
-        ).quantize(DECIMAL_QUANT)
-
+        assert tombstoned_row[0].weight == Decimal(roster[0]["weight"]).quantize(
+            DECIMAL_QUANT
+        )
         active_row = (
             await checker.scalars(
                 select(RosterEntry).where(
-                    RosterEntry.motion_id == motion_id,
-                    RosterEntry.unit_id == uuid.UUID(payload["roster"][1]["unit_id"]),
+                    RosterEntry.motion_id == motion_id, RosterEntry.unit_id == unit_id_2
                 )
             )
         ).all()
         assert len(active_row) == 1
         assert active_row[0].user_id == user_id_2
-        assert active_row[0].weight == Decimal(payload["roster"][1]["weight"]).quantize(
+        assert active_row[0].weight == Decimal(roster[1]["weight"]).quantize(
             DECIMAL_QUANT
         )
-
     assert (
         f"open command for motion {motion_id} named 1 tombstoned subjects"
         in caplog.text
@@ -812,105 +703,52 @@ async def test_open_stores_null_for_tombstoned_subject(
 
 @pytest.mark.usefixtures("chain")
 async def test_open_replay_with_tombstoned_user_returns_200(
-    client: AsyncClient, put_erasure: PutErasure
+    api: Driver, put_erasure: PutErasure
 ):
-    user_id_1 = uuid.uuid4()
-    user_id_2 = uuid.uuid4()
-    unit_id_1 = uuid.uuid4()
-    unit_id_2 = uuid.uuid4()
+    user_id_1, user_id_2 = uuid.uuid4(), uuid.uuid4()
+    unit_id_1, unit_id_2 = uuid.uuid4(), uuid.uuid4()
     motion_id = uuid.uuid4()
-
-    payload = open_motion_payload(
-        motion_id=motion_id, users=(user_id_1, user_id_2), units=(unit_id_1, unit_id_2)
-    )
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
-
+    roster = pair_roster(users=(user_id_1, user_id_2), units=(unit_id_1, unit_id_2))
+    open_motion = await api.open(motion_id, roster=roster)
     erase_user_1 = await put_erasure(subject_id=user_id_1)
     assert erase_user_1.status_code == status.HTTP_204_NO_CONTENT
-
-    open_motion_replay = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion_replay.status_code == status.HTTP_200_OK
-
+    open_motion_replay = await api.open(motion_id, roster=roster)
     assert open_motion.json() == open_motion_replay.json()
 
 
 @pytest.mark.usefixtures("chain")
 async def test_open_replay_with_modified_tombstoned_user_weight_returns_409(
-    client: AsyncClient, put_erasure: PutErasure
+    api: Driver, put_erasure: PutErasure
 ):
-    user_id_1 = uuid.uuid4()
-    user_id_2 = uuid.uuid4()
-    unit_id_1 = uuid.uuid4()
-    unit_id_2 = uuid.uuid4()
+    user_id_1, user_id_2 = uuid.uuid4(), uuid.uuid4()
+    unit_id_1, unit_id_2 = uuid.uuid4(), uuid.uuid4()
     motion_id = uuid.uuid4()
-
-    payload = open_motion_payload(
-        motion_id=motion_id, users=(user_id_1, user_id_2), units=(unit_id_1, unit_id_2)
-    )
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
-
+    roster = pair_roster(users=(user_id_1, user_id_2), units=(unit_id_1, unit_id_2))
+    _ = await api.open(motion_id, roster=roster)
     erase_user_1 = await put_erasure(subject_id=user_id_1)
     assert erase_user_1.status_code == status.HTTP_204_NO_CONTENT
-
-    payload["roster"][0]["weight"] = "5.0000"
-
-    open_motion_replay = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
+    roster[0]["weight"] = "5.0000"
+    open_motion_replay = await api.open(
+        motion_id, roster=roster, expect=status.HTTP_409_CONFLICT
     )
-    assert open_motion_replay.status_code == status.HTTP_409_CONFLICT
-
     assert open_motion_replay.json()["detail"] == "motion exists with different roster"
 
 
 @pytest.mark.usefixtures("chain")
 async def test_erasure_of_already_frozen_motion_does_not_change_quorum_denominator(
-    client: AsyncClient,
+    api: Driver,
     put_erasure: PutErasure,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
-    user_id_1 = uuid.uuid4()
-    user_id_2 = uuid.uuid4()
-    unit_id_1 = uuid.uuid4()
-    unit_id_2 = uuid.uuid4()
+    user_id_1, user_id_2 = uuid.uuid4(), uuid.uuid4()
+    unit_id_1, unit_id_2 = uuid.uuid4(), uuid.uuid4()
     motion_id = uuid.uuid4()
-
-    payload = open_motion_payload(
-        motion_id=motion_id,
-        users=(user_id_1, user_id_2),
-        units=(unit_id_1, unit_id_2),
-        quorum_threshold=Decimal("0.75"),
-    )
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
-
+    roster = pair_roster(users=(user_id_1, user_id_2), units=(unit_id_1, unit_id_2))
+    _ = await api.open(motion_id, roster=roster, quorum_threshold=Decimal("0.75"))
     erase_user_1 = await put_erasure(subject_id=user_id_1)
     assert erase_user_1.status_code == status.HTTP_204_NO_CONTENT
-
-    user_2_cast = await client.post(
-        f"/motions/{motion_id}/ballots",
-        json={"choice": "yes", "unit_id": str(unit_id_2)},
-        headers=bearer(user_token(user_id_2)),
-    )
-    assert user_2_cast.status_code == status.HTTP_201_CREATED
-
-    seal_motion = await client.post(
-        f"/motions/{motion_id}/seal", headers=bearer(service_token())
-    )
-    assert seal_motion.status_code == status.HTTP_200_OK
-
+    _ = await api.cast(motion_id, user=user_id_2, unit=unit_id_2, choice="yes")
+    _ = await api.seal(motion_id)
     async with sessionmaker_factory() as checker:
         decisions = (
             await checker.scalars(
@@ -923,46 +761,30 @@ async def test_erasure_of_already_frozen_motion_does_not_change_quorum_denominat
 
 @pytest.mark.usefixtures("chain")
 async def test_erasure_waits_for_in_flight_cast_and_returns_204(
-    client: AsyncClient,
+    api: Driver,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     put_erasure: PutErasure,
 ):
-    motion_id = uuid.uuid4()
-    user_id = uuid.uuid4()
-    unit_id = uuid.uuid4()
-
-    payload = open_motion_payload(
-        motion_id=motion_id,
-        users=(user_id, uuid.uuid4()),
-        units=(unit_id, uuid.uuid4()),
+    motion_id, user_id, unit_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    payload_roster = pair_roster(
+        users=(user_id, uuid.uuid4()), units=(unit_id, uuid.uuid4())
     )
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
-
+    _ = await api.open(motion_id, roster=payload_roster)
     async with sessionmaker_factory() as competitor:
         _ = await competitor.execute(
             select(Motion).where(Motion.id == motion_id).with_for_update(read=True)
         )
         cast = asyncio.create_task(
-            client.post(
-                f"/motions/{motion_id}/ballots",
-                json={"choice": "yes", "unit_id": str(unit_id)},
-                headers=bearer(user_token(user_id)),
-            )
+            api.cast(motion_id, user=user_id, unit=unit_id, choice="yes")
         )
         await asyncio.sleep(0.2)
         erase = asyncio.create_task(put_erasure(subject_id=user_id))
         await asyncio.sleep(0.2)
         assert not erase.done()
         await competitor.commit()
-        cast_response = await cast
+        _ = await cast
         erase_response = await erase
-        assert cast_response.status_code == status.HTTP_201_CREATED
         assert erase_response.status_code == status.HTTP_204_NO_CONTENT
-
     async with sessionmaker_factory() as checker:
         ballots = (
             await checker.scalars(
@@ -970,12 +792,11 @@ async def test_erasure_waits_for_in_flight_cast_and_returns_204(
             )
         ).all()
         assert len(ballots) == 1
-
         roster = (
             await checker.scalars(
                 select(RosterEntry).where(
                     RosterEntry.motion_id == motion_id,
-                    RosterEntry.unit_id == uuid.UUID(payload["roster"][0]["unit_id"]),
+                    RosterEntry.unit_id == unit_id,
                 )
             )
         ).all()
@@ -995,53 +816,35 @@ async def test_reject_additional_fields(put_erasure: PutErasure):
 
 @pytest.mark.usefixtures("chain")
 async def test_cast_from_tombstoned_subject_returns_403(
-    client: AsyncClient,
+    api: Driver,
     make_tombstone: MakeTombstone,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
-    erased, kept, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    erased, kept, motion_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     unit_id_1, unit_id_2 = uuid.uuid4(), uuid.uuid4()
-    payload = open_motion_payload(
-        motion_id=motion, users=(erased, kept), units=(unit_id_1, unit_id_2)
-    )
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
-
+    payload_roster = pair_roster(users=(erased, kept), units=(unit_id_1, unit_id_2))
+    _ = await api.open(motion_id, roster=payload_roster)
     await make_tombstone(event_id=uuid.uuid4(), subject_id=erased)
-
-    cast_erased = await client.post(
-        f"/motions/{motion}/ballots",
-        json={"choice": "yes", "unit_id": str(unit_id_1)},
-        headers=bearer(user_token(erased)),
+    cast_erased = await api.cast(
+        motion_id,
+        user=erased,
+        unit=unit_id_1,
+        choice="yes",
+        expect=status.HTTP_403_FORBIDDEN,
     )
-    assert cast_erased.status_code == status.HTTP_403_FORBIDDEN
     assert cast_erased.json()["detail"] == "voter is not authorized"
-
-    cast_kept = await client.post(
-        f"/motions/{motion}/ballots",
-        json={"choice": "yes", "unit_id": str(unit_id_2)},
-        headers=bearer(user_token(kept)),
-    )
-    assert cast_kept.status_code == status.HTTP_201_CREATED
-
+    _ = await api.cast(motion_id, user=kept, unit=unit_id_2, choice="yes")
     async with sessionmaker_factory() as checker:
         ballots = (
             await checker.scalars(
-                select(BallotEvent).where(BallotEvent.motion_id == motion)
+                select(BallotEvent).where(BallotEvent.motion_id == motion_id)
             )
         ).all()
-
         assert len(ballots) == 1
-        assert ballots[0].unit_id == uuid.UUID(payload["roster"][1]["unit_id"])
-
+        assert ballots[0].unit_id == unit_id_2
         roster = (
             await checker.scalars(
-                select(RosterEntry).where(
-                    RosterEntry.unit_id == uuid.UUID(payload["roster"][0]["unit_id"])
-                )
+                select(RosterEntry).where(RosterEntry.unit_id == unit_id_1)
             )
         ).all()
         assert len(roster) == 1
@@ -1050,71 +853,47 @@ async def test_cast_from_tombstoned_subject_returns_403(
 
 @pytest.mark.usefixtures("chain")
 async def test_withdraw_from_tombstoned_subject_returns_403(
-    client: AsyncClient,
+    api: Driver,
     make_tombstone: MakeTombstone,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
-    erased, kept, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    erased, kept, motion_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     unit_id_1, unit_id_2 = uuid.uuid4(), uuid.uuid4()
-    payload = open_motion_payload(
-        motion_id=motion, users=(erased, kept), units=(unit_id_1, unit_id_2)
+    _ = await api.open(
+        motion_id,
+        roster=pair_roster(users=(erased, kept), units=(unit_id_1, unit_id_2)),
     )
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
-
-    cast_erased = await client.post(
-        f"/motions/{motion}/ballots",
-        json={"choice": "yes", "unit_id": str(unit_id_1)},
-        headers=bearer(user_token(erased)),
-    )
-    assert cast_erased.status_code == status.HTTP_201_CREATED
-
+    _ = await api.cast(motion_id, user=erased, unit=unit_id_1, choice="yes")
     await make_tombstone(event_id=uuid.uuid4(), subject_id=erased)
-
-    withdraw_erased = await client.delete(
-        f"/motions/{motion}/ballots/{unit_id_1}",
-        headers=bearer(user_token(erased)),
+    _ = await api.withdraw(
+        motion_id, user=erased, unit=unit_id_1, expect=status.HTTP_403_FORBIDDEN
     )
-    assert withdraw_erased.status_code == status.HTTP_403_FORBIDDEN
-
     async with sessionmaker_factory() as checker:
         ballots = (
             await checker.scalars(
                 select(BallotEvent).where(
-                    BallotEvent.motion_id == motion,
-                    BallotEvent.unit_id == uuid.UUID(payload["roster"][0]["unit_id"]),
+                    BallotEvent.motion_id == motion_id,
+                    BallotEvent.unit_id == unit_id_1,
                 )
             )
         ).all()
-
         assert len(ballots) == 1
         assert ballots[0].choice == Choice.yes
 
 
 @pytest.mark.usefixtures("chain")
 async def test_erasure_blocked_past_the_bound_returns_503(
-    client: AsyncClient,
+    api: Driver,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     put_erasure: PutErasure,
 ):
-    motion_id = uuid.uuid4()
-    user_id = uuid.uuid4()
-    unit_id = uuid.uuid4()
-
-    open_motion = await client.post(
-        "/motions/open",
-        json=open_motion_payload(
-            motion_id=motion_id,
-            users=(user_id, uuid.uuid4()),
-            units=(unit_id, uuid.uuid4()),
+    motion_id, user_id, unit_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    _ = await api.open(
+        motion_id,
+        roster=pair_roster(
+            users=(user_id, uuid.uuid4()), units=(unit_id, uuid.uuid4())
         ),
-        headers=bearer(service_token()),
     )
-    assert open_motion.status_code == status.HTTP_200_OK
-
     async with sessionmaker_factory() as competitor:
         _ = await competitor.execute(
             select(RosterEntry)
@@ -1125,9 +904,7 @@ async def test_erasure_blocked_past_the_bound_returns_503(
         assert erase.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
         assert erase.json()["detail"] == "lock is not available"
         assert f"{user_id}" not in erase.text
-
         await competitor.rollback()
-
     async with sessionmaker_factory() as checker:
         assert (
             await checker.scalar(
@@ -1138,42 +915,27 @@ async def test_erasure_blocked_past_the_bound_returns_503(
 
 @pytest.mark.usefixtures("chain")
 async def test_open_replay_after_raced_erasure_returns_200(
-    client: AsyncClient,
+    api: Driver,
     make_tombstone: MakeTombstone,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     caplog: pytest.LogCaptureFixture,
 ):
-    erased, kept, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    erased, kept, motion_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     unit_id_1, unit_id_2 = uuid.uuid4(), uuid.uuid4()
-    payload = open_motion_payload(
-        motion_id=motion, users=(erased, kept), units=(unit_id_1, unit_id_2)
-    )
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
-
+    payload_roster = pair_roster(users=(erased, kept), units=(unit_id_1, unit_id_2))
+    open_motion = await api.open(motion_id, roster=payload_roster)
     await make_tombstone(event_id=uuid.uuid4(), subject_id=erased)
-
-    open_replay = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_replay.status_code == status.HTTP_200_OK
+    open_replay = await api.open(motion_id, roster=payload_roster)
     assert open_motion.json()["tx_hash"] == open_replay.json()["tx_hash"]
-
     assert (
-        f"motion {motion} carries 1 erased subjects in roster_entry.user_id"
+        f"motion {motion_id} carries 1 erased subjects in roster_entry.user_id"
         in caplog.text
     )
     assert f"{erased}" not in caplog.text
-
     async with sessionmaker_factory() as checker:
         roster = (
             await checker.scalars(
-                select(RosterEntry).where(
-                    RosterEntry.unit_id == uuid.UUID(payload["roster"][0]["unit_id"])
-                )
+                select(RosterEntry).where(RosterEntry.unit_id == unit_id_1)
             )
         ).all()
         assert len(roster) == 1
@@ -1182,7 +944,7 @@ async def test_open_replay_after_raced_erasure_returns_200(
 
 @pytest.mark.usefixtures("chain")
 async def test_erasure_replay_clears_a_raced_roster_row(
-    client: AsyncClient,
+    api: Driver,
     make_tombstone: MakeTombstone,
     put_erasure: PutErasure,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
@@ -1190,52 +952,38 @@ async def test_erasure_replay_clears_a_raced_roster_row(
     erased, kept = uuid.uuid4(), uuid.uuid4()
     motion_id, event_id = uuid.uuid4(), uuid.uuid4()
     unit_id_1, unit_id_2 = uuid.uuid4(), uuid.uuid4()
-    payload = open_motion_payload(
-        motion_id=motion_id, users=(erased, kept), units=(unit_id_1, unit_id_2)
-    )
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
-
+    roster = pair_roster(users=(erased, kept), units=(unit_id_1, unit_id_2))
+    _ = await api.open(motion_id, roster=roster)
     await make_tombstone(event_id=event_id, subject_id=erased)
-
     async with sessionmaker_factory() as checker:
         raced_row = (
             await checker.scalars(
                 select(RosterEntry).where(
-                    RosterEntry.motion_id == motion_id,
-                    RosterEntry.unit_id == uuid.UUID(payload["roster"][0]["unit_id"]),
+                    RosterEntry.motion_id == motion_id, RosterEntry.unit_id == unit_id_1
                 )
             )
         ).all()
         assert len(raced_row) == 1
         assert raced_row[0].user_id == erased
-
     replay = await put_erasure(subject_id=erased, event_id=event_id)
     assert replay.status_code == status.HTTP_204_NO_CONTENT
-
     async with sessionmaker_factory() as checker:
         repaired_row = (
             await checker.scalars(
                 select(RosterEntry).where(
-                    RosterEntry.motion_id == motion_id,
-                    RosterEntry.unit_id == uuid.UUID(payload["roster"][0]["unit_id"]),
+                    RosterEntry.motion_id == motion_id, RosterEntry.unit_id == unit_id_1
                 )
             )
         ).all()
         assert len(repaired_row) == 1
         assert repaired_row[0].user_id is None
-        assert repaired_row[0].weight == Decimal(
-            payload["roster"][0]["weight"]
-        ).quantize(DECIMAL_QUANT)
-
+        assert repaired_row[0].weight == Decimal(roster[0]["weight"]).quantize(
+            DECIMAL_QUANT
+        )
         active_row = (
             await checker.scalars(
                 select(RosterEntry).where(
-                    RosterEntry.motion_id == motion_id,
-                    RosterEntry.unit_id == uuid.UUID(payload["roster"][1]["unit_id"]),
+                    RosterEntry.motion_id == motion_id, RosterEntry.unit_id == unit_id_2
                 )
             )
         ).all()
@@ -1245,7 +993,7 @@ async def test_erasure_replay_clears_a_raced_roster_row(
 
 @pytest.mark.usefixtures("chain")
 async def test_event_id_conflict_leaves_a_raced_roster_row(
-    client: AsyncClient,
+    api: Driver,
     make_tombstone: MakeTombstone,
     put_erasure: PutErasure,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
@@ -1253,29 +1001,21 @@ async def test_event_id_conflict_leaves_a_raced_roster_row(
     erased, kept = uuid.uuid4(), uuid.uuid4()
     motion_id, event_id = uuid.uuid4(), uuid.uuid4()
     unit_id_1, unit_id_2 = uuid.uuid4(), uuid.uuid4()
-    payload = open_motion_payload(
-        motion_id=motion_id, users=(erased, kept), units=(unit_id_1, unit_id_2)
+    _ = await api.open(
+        motion_id,
+        roster=pair_roster(users=(erased, kept), units=(unit_id_1, unit_id_2)),
     )
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
-
     await make_tombstone(event_id=event_id, subject_id=erased)
-
     conflict = await put_erasure(
         subject_id=erased, event_id=event_id, erased_at="2026-08-11T10:00:01.000Z"
     )
     assert conflict.status_code == status.HTTP_409_CONFLICT
     assert conflict.json()["detail"] == "event_id_conflict"
-
     async with sessionmaker_factory() as checker:
         raced_row = (
             await checker.scalars(
                 select(RosterEntry).where(
-                    RosterEntry.motion_id == motion_id,
-                    RosterEntry.unit_id == uuid.UUID(payload["roster"][0]["unit_id"]),
+                    RosterEntry.motion_id == motion_id, RosterEntry.unit_id == unit_id_1
                 )
             )
         ).all()
@@ -1285,28 +1025,21 @@ async def test_event_id_conflict_leaves_a_raced_roster_row(
 
 @pytest.mark.usefixtures("chain")
 async def test_open_422s_on_duplicate_pair_for_erased_subject(
-    client: AsyncClient,
+    api: Driver,
     put_erasure: PutErasure,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
     motion_id, user, unit = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-
     erase = await put_erasure(subject_id=user, event_id=uuid.uuid4())
     assert erase.status_code == status.HTTP_204_NO_CONTENT
-
-    payload = open_motion_payload(
-        motion_id, users=(user, uuid.uuid4()), units=(unit, uuid.uuid4())
-    )
-    payload["roster"].append(
+    roster = pair_roster(users=(user, uuid.uuid4()), units=(unit, uuid.uuid4()))
+    roster.append(
         RosterEntryPayload(user_id=str(user), unit_id=str(unit), weight="2.5")
     )
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
+    open_motion = await api.open(
+        motion_id, roster=roster, expect=status.HTTP_422_UNPROCESSABLE_CONTENT
     )
-    assert open_motion.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
     assert open_motion.json()["detail"] == "duplicate user-unit in roster"
-
     async with sessionmaker_factory() as checker:
         rows = (
             await checker.scalars(
@@ -1318,19 +1051,13 @@ async def test_open_422s_on_duplicate_pair_for_erased_subject(
 
 @pytest.mark.usefixtures("chain")
 async def test_reopen_422s_on_duplicate_pair_for_erased_subject(
-    client: AsyncClient,
+    api: Driver,
     put_erasure: PutErasure,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
     motion_id, user, unit = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-
-    payload = open_motion_payload(
-        motion_id, users=(user, uuid.uuid4()), units=(unit, uuid.uuid4())
-    )
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
+    roster = pair_roster(users=(user, uuid.uuid4()), units=(unit, uuid.uuid4()))
+    _ = await api.open(motion_id, roster=roster)
     async with sessionmaker_factory() as s:
         rows = (
             await s.scalars(
@@ -1346,20 +1073,16 @@ async def test_reopen_422s_on_duplicate_pair_for_erased_subject(
             before_commit.merkle_root,
             before_commit.anchored_tx,
         )
-
     erase = await put_erasure(subject_id=user, event_id=uuid.uuid4())
     assert erase.status_code == status.HTTP_204_NO_CONTENT
-
-    replay = deepcopy(payload)
-    replay["roster"].append(
+    replay = deepcopy(roster)
+    replay.append(
         RosterEntryPayload(user_id=str(user), unit_id=str(unit), weight="2.5")
     )
-    replay_motion = await client.post(
-        "/motions/open", json=replay, headers=bearer(service_token())
+    replay_motion = await api.open(
+        motion_id, roster=replay, expect=status.HTTP_422_UNPROCESSABLE_CONTENT
     )
-    assert replay_motion.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
     assert replay_motion.json()["detail"] == "duplicate user-unit in roster"
-
     async with sessionmaker_factory() as s:
         rows = (
             await s.scalars(
@@ -1377,7 +1100,8 @@ async def test_reopen_422s_on_duplicate_pair_for_erased_subject(
 
 
 class ErasedCoowners(NamedTuple):
-    payload: MotionPayload
+    motion_id: uuid.UUID
+    roster: list[RosterEntryPayload]
     tx_hash: str
     coowner_b: uuid.UUID
     unit_shared: uuid.UUID
@@ -1385,31 +1109,21 @@ class ErasedCoowners(NamedTuple):
 
 @pytest_asyncio.fixture
 async def erased_coowners(
-    chain: AsyncWeb3[AsyncHTTPProvider], client: AsyncClient, put_erasure: PutErasure
+    chain: AsyncWeb3[AsyncHTTPProvider], api: Driver, put_erasure: PutErasure
 ) -> ErasedCoowners:
     _ = chain
     motion_id = uuid.uuid4()
     unit_shared, unit_other = uuid.uuid4(), uuid.uuid4()
     a, b, c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-
-    payload = open_motion_payload(
-        motion_id, users=(a, c), units=(unit_shared, unit_other)
-    )
-    payload["roster"].append(
-        RosterEntryPayload(user_id=str(b), unit_id=str(unit_shared), weight="2.5")
-    )
-
-    first = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert first.status_code == status.HTTP_200_OK
-
+    roster = pair_roster(users=(a, c), units=(unit_shared, unit_other))
+    roster.append({"user_id": str(b), "unit_id": str(unit_shared), "weight": "2.5"})
+    first = await api.open(motion_id, roster=roster)
     for subject in (a, b):
         erase = await put_erasure(subject_id=subject, event_id=uuid.uuid4())
         assert erase.status_code == status.HTTP_204_NO_CONTENT
-
     return ErasedCoowners(
-        payload=payload,
+        motion_id=motion_id,
+        roster=roster,
         tx_hash=first.json()["tx_hash"],
         coowner_b=b,
         unit_shared=unit_shared,
@@ -1417,56 +1131,46 @@ async def erased_coowners(
 
 
 async def test_reopen_dropping_an_erased_coowner_is_409(
-    erased_coowners: ErasedCoowners, client: AsyncClient
+    erased_coowners: ErasedCoowners, api: Driver
 ):
-    payload, _tx_hash, coowner_b, _unit_shared = erased_coowners
-    replay = deepcopy(payload)
-    replay["roster"] = [r for r in replay["roster"] if r["user_id"] != str(coowner_b)]
-
-    r = await client.post("/motions/open", json=replay, headers=bearer(service_token()))
-    assert r.status_code == status.HTTP_409_CONFLICT
+    motion_id, roster, _tx_hash, coowner_b, _unit_shared = erased_coowners
+    replay = deepcopy(roster)
+    replay = [r for r in replay if r["user_id"] != str(coowner_b)]
+    r = await api.open(motion_id, roster=replay, expect=status.HTTP_409_CONFLICT)
     assert r.json()["detail"] == "motion exists with different roster"
 
 
 async def test_reopen_adding_an_erased_coowner_is_409(
-    erased_coowners: ErasedCoowners, client: AsyncClient, put_erasure: PutErasure
+    erased_coowners: ErasedCoowners, api: Driver, put_erasure: PutErasure
 ):
     d = uuid.uuid4()
     erase = await put_erasure(subject_id=d, event_id=uuid.uuid4())
     assert erase.status_code == status.HTTP_204_NO_CONTENT
-
-    payload, _tx_hash, _coowner_b, unit_shared = erased_coowners
-
-    replay = deepcopy(payload)
-    replay["roster"].append(
+    motion_id, roster, _tx_hash, _coowner_b, unit_shared = erased_coowners
+    replay = deepcopy(roster)
+    replay.append(
         RosterEntryPayload(user_id=str(d), unit_id=str(unit_shared), weight="2.5")
     )
-
-    r = await client.post("/motions/open", json=replay, headers=bearer(service_token()))
-    assert r.status_code == status.HTTP_409_CONFLICT
+    r = await api.open(motion_id, roster=replay, expect=status.HTTP_409_CONFLICT)
     assert r.json()["detail"] == "motion exists with different roster"
 
 
 async def test_faithful_reopen_with_erased_coowners_is_idempotent(
-    erased_coowners: ErasedCoowners, client: AsyncClient
+    erased_coowners: ErasedCoowners, api: Driver
 ):
-    payload, tx_hash, _coowner_b, _unit_shared = erased_coowners
-
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert r.status_code == status.HTTP_200_OK
+    motion_id, roster, tx_hash, _coowner_b, _unit_shared = erased_coowners
+    r = await api.open(motion_id, roster=roster)
     assert r.json()["tx_hash"] == tx_hash
 
 
 @pytest.mark.usefixtures("chain")
 async def test_erasure_after_the_tombstone_read_clears_the_new_rows(
+    api: Driver,
     put_erasure: PutErasure,
     monkeypatch: pytest.MonkeyPatch,
-    client: AsyncClient,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
-    subject_1, subject_2, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    subject_1, subject_2, motion_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     erasures: list[asyncio.Task[Response]] = []
 
     async def read_then_erase(
@@ -1482,7 +1186,6 @@ async def test_erasure_after_the_tombstone_read_clears_the_new_rows(
                     )
                 )
             )
-
         async with asyncio.timeout(5):
             # Postgres sets the lock wait, so an asyncio.Event cannot signal it.
             while (  # noqa: ASYNC110
@@ -1494,27 +1197,21 @@ async def test_erasure_after_the_tombstone_read_clears_the_new_rows(
         return found
 
     monkeypatch.setattr("app.routers.motion.tombstoned_subjects", read_then_erase)
-
-    payload = open_motion_payload(
-        motion,
-        users=(subject_1, subject_2),
-        units=(uuid.uuid4(), uuid.uuid4()),
+    _ = await api.open(
+        motion_id,
+        roster=pair_roster(
+            users=(subject_1, subject_2), units=(uuid.uuid4(), uuid.uuid4())
+        ),
     )
-    r_open = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert r_open.status_code == status.HTTP_200_OK
-
     r_erasures = await asyncio.gather(*erasures)
     assert [r.status_code for r in r_erasures] == [
         status.HTTP_204_NO_CONTENT,
         status.HTTP_204_NO_CONTENT,
     ]
-
     async with sessionmaker_factory() as checker:
         rows = (
             await checker.scalars(
-                select(RosterEntry).where(RosterEntry.motion_id == motion)
+                select(RosterEntry).where(RosterEntry.motion_id == motion_id)
             )
         ).all()
         assert [row.user_id for row in rows] == [None, None]
@@ -1522,18 +1219,10 @@ async def test_erasure_after_the_tombstone_read_clears_the_new_rows(
 
 @pytest.mark.usefixtures("chain")
 async def test_open_waits_for_an_erasure_in_progress_and_stores_null(
+    api: Driver,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
-    client: AsyncClient,
 ):
-    subject_id = uuid.uuid4()
-    subject_unit = uuid.uuid4()
-
-    payload = open_motion_payload(
-        uuid.uuid4(),
-        users=(subject_id, uuid.uuid4()),
-        units=(subject_unit, uuid.uuid4()),
-    )
-
+    subject_id, subject_unit = uuid.uuid4(), uuid.uuid4()
     async with sessionmaker_factory() as competitor:
         await lock_tombstones(competitor, exclusive=True)
         competitor.add(
@@ -1548,18 +1237,19 @@ async def test_open_waits_for_an_erasure_in_progress_and_stores_null(
         await competitor.flush()
 
         open_task = asyncio.create_task(
-            client.post("/motions/open", json=payload, headers=bearer(service_token()))
+            api.open(
+                uuid.uuid4(),
+                roster=pair_roster(
+                    users=(subject_id, uuid.uuid4()), units=(subject_unit, uuid.uuid4())
+                ),
+            )
         )
         async with asyncio.timeout(5):
             # Postgres sets the lock wait, so an asyncio.Event cannot signal it.
             while await lock_waits(sessionmaker_factory) != 1:  # noqa: ASYNC110
                 await asyncio.sleep(0.01)
-
         await competitor.commit()
-
-    r = await open_task
-    assert r.status_code == status.HTTP_200_OK
-
+    _ = await open_task
     async with sessionmaker_factory() as checker:
         subject_in_roster = (
             await checker.execute(
@@ -1571,56 +1261,49 @@ async def test_open_waits_for_an_erasure_in_progress_and_stores_null(
 
 @pytest.mark.usefixtures("chain")
 async def test_open_does_not_wait_for_another_open(
+    api: Driver,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
-    client: AsyncClient,
 ):
-    payload = open_motion_payload(
-        uuid.uuid4(),
-        users=(uuid.uuid4(), uuid.uuid4()),
-        units=(uuid.uuid4(), uuid.uuid4()),
-    )
-
     async with sessionmaker_factory() as competitor:
         await lock_tombstones(competitor, exclusive=False)
-        r = await asyncio.wait_for(
-            client.post("/motions/open", json=payload, headers=bearer(service_token())),
+        _ = await asyncio.wait_for(
+            api.open(
+                uuid.uuid4(),
+                roster=pair_roster(
+                    users=(uuid.uuid4(), uuid.uuid4()),
+                    units=(uuid.uuid4(), uuid.uuid4()),
+                ),
+            ),
             2,
         )
-        assert r.status_code == status.HTTP_200_OK
 
 
 @pytest.mark.usefixtures("chain")
 async def test_open_blocked_by_an_erasure_returns_503_and_a_retry_succeeds(
+    api: Driver,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
-    client: AsyncClient,
 ):
-    motion = uuid.uuid4()
-    payload = open_motion_payload(
-        motion,
-        users=(uuid.uuid4(), uuid.uuid4()),
-        units=(uuid.uuid4(), uuid.uuid4()),
+    motion_id = uuid.uuid4()
+    roster = pair_roster(
+        users=(uuid.uuid4(), uuid.uuid4()), units=(uuid.uuid4(), uuid.uuid4())
     )
-
     async with sessionmaker_factory() as competitor:
         await lock_tombstones(competitor, exclusive=True)
         r = await asyncio.wait_for(
-            client.post("/motions/open", json=payload, headers=bearer(service_token())),
+            api.open(
+                motion_id, roster=roster, expect=status.HTTP_503_SERVICE_UNAVAILABLE
+            ),
             5,
         )
-        assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
         assert r.json()["detail"] == "lock is not available"
-
-        motion_row = await competitor.scalar(select(Motion).where(Motion.id == motion))
+        motion_row = await competitor.scalar(
+            select(Motion).where(Motion.id == motion_id)
+        )
         assert motion_row is None
-
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert r.status_code == status.HTTP_200_OK
-
+    _ = await api.open(motion_id, roster=roster)
     async with sessionmaker_factory() as checker:
         motion_row = (
-            await checker.execute(select(Motion).where(Motion.id == motion))
+            await checker.execute(select(Motion).where(Motion.id == motion_id))
         ).scalar_one()
 
 
@@ -1646,50 +1329,39 @@ async def test_erasure_blocked_by_an_open_past_the_bound_returns_503(
 
 @pytest.mark.usefixtures("chain")
 async def test_open_waits_for_the_tombstone_lock_without_the_motion_row(
-    client: AsyncClient,
+    api: Driver,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
-    motion = uuid.uuid4()
-    payload = open_motion_payload(
-        motion,
-        users=(uuid.uuid4(), uuid.uuid4()),
-        units=(uuid.uuid4(), uuid.uuid4()),
+    motion_id = uuid.uuid4()
+    roster = pair_roster(
+        users=(uuid.uuid4(), uuid.uuid4()), units=(uuid.uuid4(), uuid.uuid4())
     )
-
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert r.status_code == status.HTTP_200_OK
-
+    r = await api.open(motion_id, roster=roster)
     async with sessionmaker_factory() as competitor:
         await lock_tombstones(competitor, exclusive=True)
-        replay_task = asyncio.create_task(
-            client.post("/motions/open", json=payload, headers=bearer(service_token()))
-        )
-
+        replay_task = asyncio.create_task(api.open(motion_id, roster=roster))
         async with asyncio.timeout(5):
             # Postgres sets the lock wait, so an asyncio.Event cannot signal it.
             while await lock_waits(sessionmaker_factory) != 1:  # noqa: ASYNC110
                 await asyncio.sleep(0.01)
-
         async with sessionmaker_factory() as probe:
             _ = await probe.execute(
-                select(Motion).where(Motion.id == motion).with_for_update(nowait=True)
+                select(Motion)
+                .where(Motion.id == motion_id)
+                .with_for_update(nowait=True)
             )
-
     r2 = await replay_task
-    assert r2.status_code == status.HTTP_200_OK
     assert r.json()["tx_hash"] == r2.json()["tx_hash"]
 
 
 @pytest.mark.usefixtures("chain")
 async def test_erasure_during_anchoring_returns_204(
+    api: Driver,
     put_erasure: PutErasure,
-    client: AsyncClient,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     faults: Faults,
 ):
-    subject, subject_unit, motion = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    subject, subject_unit, motion_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 
     async def erase(_motion_id: uuid.UUID) -> None:
         r = await asyncio.wait_for(
@@ -1698,18 +1370,12 @@ async def test_erasure_during_anchoring_returns_204(
         assert r.status_code == status.HTTP_204_NO_CONTENT
 
     faults.before(erase)
-
-    payload = open_motion_payload(
-        motion,
-        users=(subject, uuid.uuid4()),
-        units=(subject_unit, uuid.uuid4()),
+    _ = await api.open(
+        motion_id,
+        roster=pair_roster(
+            users=(subject, uuid.uuid4()), units=(subject_unit, uuid.uuid4())
+        ),
     )
-
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert r.status_code == status.HTTP_200_OK
-
     async with sessionmaker_factory() as checker:
         roster_row_id = (
             await checker.execute(
@@ -1721,28 +1387,21 @@ async def test_erasure_during_anchoring_returns_204(
 
 @pytest.mark.usefixtures("chain")
 async def test_cast_and_erasure_of_a_co_owner_do_not_deadlock(
+    api: Driver,
     client: AsyncClient,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     put_erasure: PutErasure,
 ):
-    subject, motion = uuid.uuid4(), uuid.uuid4()
+    subject, motion_id = uuid.uuid4(), uuid.uuid4()
     unit_a, unit_b = sorted([uuid.uuid4(), uuid.uuid4()])
-    payload = open_motion_payload(
-        motion_id=motion,
-        users=(subject, subject),
-        units=(unit_b, unit_a),
+    _ = await api.open(
+        motion_id, roster=pair_roster(users=(subject, subject), units=(unit_b, unit_a))
     )
-
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert r.status_code == status.HTTP_200_OK
-
     async with sessionmaker_factory() as competitor:
         _ = await competitor.execute(
             select(RosterEntry)
             .where(
-                RosterEntry.motion_id == motion,
+                RosterEntry.motion_id == motion_id,
                 RosterEntry.user_id == subject,
                 RosterEntry.unit_id == unit_a,
             )
@@ -1751,26 +1410,21 @@ async def test_cast_and_erasure_of_a_co_owner_do_not_deadlock(
 
         cast_task = asyncio.create_task(
             client.post(
-                f"/motions/{motion}/ballots",
+                f"/motions/{motion_id}/ballots",
                 json={"unit_id": str(unit_a), "choice": "yes"},
                 headers=bearer(user_token(subject)),
             )
         )
-
         async with asyncio.timeout(5):
             # Postgres sets the lock wait, so an asyncio.Event cannot signal it.
             while await lock_waits(sessionmaker_factory) != 1:  # noqa: ASYNC110
                 await asyncio.sleep(0.01)
-
         erasure_task = asyncio.create_task(put_erasure(subject_id=subject))
-
         async with asyncio.timeout(5):
             # Postgres sets the lock wait, so an asyncio.Event cannot signal it.
             while await lock_waits(sessionmaker_factory) != 2:  # noqa: ASYNC110
                 await asyncio.sleep(0.01)
-
     r_cast = await cast_task
     assert r_cast.status_code in {status.HTTP_201_CREATED, status.HTTP_403_FORBIDDEN}
-
     r_erasure = await erasure_task
     assert r_erasure.status_code == status.HTTP_204_NO_CONTENT

@@ -41,6 +41,7 @@ from tests.auth_helpers import (
     USER_PRIVATE_KEY,
     public_key,
 )
+from tests.driver import Driver
 from tests.fault_chain import FaultChain, Faults
 from tests.payloads import DEFAULT_QUORUM_THRESHOLD, DEFAULT_THRESHOLD
 from tests.shell import run_alembic
@@ -137,6 +138,11 @@ async def client(
         app.state.service_key = ""
         app.state.erasure_key = ""
         await runtime_engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def api(client: AsyncClient) -> Driver:
+    return Driver(client)
 
 
 @pytest_asyncio.fixture
