@@ -2,12 +2,41 @@
 // test, so report.mjs can match case IDs ("2.5-A") in test names and list the
 // tests that failed. It is the run's only reporter: a test's console output and
 // an error's message, expected and actual values never leave the container
-// (they may quote a token or a password). A failure keeps only fields that hold
-// no values: where it failed, how (failure type), the error's class and the
-// assertion's operator.
+// (they may quote a token or a password). A failure keeps the location and
+// failure type, plus an error name and assertion operator when allowlisted.
 //
 //   tsx --test --test-reporter=./e2e/level-a-reporter.mjs tests/api/*.test.ts
 import { relative } from "node:path";
+
+const errorNames = new Set([
+  "AggregateError",
+  "AssertionError",
+  "Error",
+  "EvalError",
+  "RangeError",
+  "ReferenceError",
+  "SyntaxError",
+  "TypeError",
+  "URIError",
+]);
+
+const assertionOperators = new Set([
+  "==",
+  "!=",
+  "deepEqual",
+  "deepStrictEqual",
+  "doesNotMatch",
+  "doesNotReject",
+  "doesNotThrow",
+  "fail",
+  "match",
+  "notDeepEqual",
+  "notDeepStrictEqual",
+  "notStrictEqual",
+  "rejects",
+  "strictEqual",
+  "throws",
+]);
 
 // "<path>:<line>:<column>" from the first stack frame inside the test's file.
 function where(stack, file) {
@@ -25,12 +54,14 @@ function where(stack, file) {
 function failure(data) {
   const error = data.details?.error ?? {};
   const cause = error.cause instanceof Error ? error.cause : null;
+  const name = cause?.name;
+  const operator = cause?.operator;
   const file = data.file ? relative(process.cwd(), data.file.replace(/^file:\/\//, "")) : null;
   return {
     at: where(cause?.stack, data.file) ?? (file && data.line ? `${file}:${data.line} (test start)` : null),
     failureType: typeof error.failureType === "string" ? error.failureType : null,
-    error: cause?.name ?? null,
-    operator: typeof cause?.operator === "string" ? cause.operator : null,
+    error: errorNames.has(name) ? name : null,
+    operator: assertionOperators.has(operator) ? operator : null,
   };
 }
 
