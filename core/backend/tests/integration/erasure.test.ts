@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createPrivateKey, randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { SignJWT } from "jose";
 import { Pool } from "pg";
@@ -24,6 +25,7 @@ import { createMotionDeliveryRepository } from "../../src/modules/motions/delive
 import { createOpenDeliveryService } from "../../src/modules/motions/open-delivery";
 import { serializeMotionOpen } from "../../src/modules/motions/open-payload";
 import { createMotionsRepository } from "../../src/modules/motions/repository";
+import { createMotionPublicationRepository } from "../../src/modules/motions/publication-repository";
 import { createVmsOpenClient } from "../../src/modules/motions/vms-open-client";
 import { createOrganizationRequestsRepository } from "../../src/modules/organization-requests/repository";
 import { createOrganizationRequestsService } from "../../src/modules/organization-requests/service";
@@ -131,12 +133,29 @@ test("live Core/VMS erasure preserves frozen artifacts across exact replay and a
       await database.prisma.unit.create({ data: { id: unitId, organizationId, number: `I${index}` } });
       await database.prisma.membership.create({ data: { id: randomUUID(), userId: subjectId, organizationId, unitId, type: "OWNER" } });
     }
+    const administrator = await database.prisma.user.create({ data: { id: randomUUID() } });
+    await database.prisma.organizationAdmin.create({
+      data: { id: randomUUID(), userId: administrator.id, organizationId },
+    });
+    const publication = createMotionPublicationRepository(database.prisma);
     const motionIds = [randomUUID(), randomUUID(), randomUUID()];
+    const now = new Date();
+    const opensAt = new Date(now.getTime() + 8_000);
+    const closesAt = new Date(opensAt.getTime() + 1_800_000);
+    for (const motionId of motionIds) {
+      await database.prisma.motion.create({ data: {
+        id: motionId, organizationId, status: "DRAFT",
+        title: "Erasure integration fixture",
+        description: "YES approves the fixture. NO keeps the current arrangement.",
+        voteType: "OWNER_VOTING", passingThreshold: "0.5000", quorumThreshold: "0.5000",
+        opensAt, closesAt, createdByUserId: administrator.id, createdAt: now, updatedAt: now,
+      } });
+      assert.equal((await publication.publish(administrator.id, motionId))?.status, "PUBLISHED");
+    }
+    await delay(Math.max(0, opensAt.getTime() + 100 - Date.now()));
     const freeze = createMotionsRepository(database.prisma);
-    const frozenAt = Date.now();
     for (const [index, motionId] of motionIds.entries()) {
-      await database.prisma.motion.create({ data: { id: motionId, organizationId, status: "PUBLISHED", voteType: "OWNER_VOTING", passingThreshold: "0.5000", quorumThreshold: "0.5000" } });
-      await freeze.freezeRosterAndEnqueueOpen({ motionId, frozenAt: new Date(frozenAt + index) });
+      await freeze.freezeRosterAndEnqueueOpen({ motionId, frozenAt: new Date(opensAt.getTime() + index) });
     }
     const commandIds = await Promise.all(motionIds.map(async (motionId) =>
       (await database.prisma.motionCommand.findFirstOrThrow({ where: { motionId, type: "OPEN" } })).id));
