@@ -3,8 +3,8 @@
 Use this after repairing the cause of a stuck Core-to-VMS delivery. Recovery
 puts an existing job back in line for its normal worker. The #210 `cancel-motion`
 action can instead complete a proven no-dispatch motion cancellation locally, or
-queue CANCEL intent. It sends nothing itself. The OPEN/CANCEL delivery workers
-remain inactive; this is not deployment or end-to-end cancellation acceptance.
+queue CANCEL intent. The recovery command itself sends nothing. The OPEN and
+SEAL workers run on deployments with opt-in voting enabled.
 
 ## Who runs this
 
@@ -278,11 +278,10 @@ collects the evidence below, and hands it to the owner of the failing part: the 
 owner for Core's records and deliveries, the VMS owner for VMS and the chain. The
 operator repairs only infrastructure: the anchor wallet's funds and the chain node.
 
-**Not active yet:** Core does not send SEAL in this release, so only `PUBLISHED` and
-`OPEN` rows can appear today. Core's SEAL sender, its retries and its SEAL error
-codes are planned (#265); until they are merged, Core keeps no SEAL record to
-inspect, this recovery tool cannot list or requeue SEAL work, and VMS's log is the
-only SEAL evidence.
+With `CORE_VOTING_ENABLED=true`, Core's governance routine schedules OPEN,
+close and SEAL work. Inspect Core and VMS evidence for the same motion. The
+recovery CLI does not list or requeue SEAL jobs. Give blocked SEAL delivery
+or finalization to the Core owner for investigation.
 
 **When:** before every demo, and once a day while a server runs.
 
@@ -307,36 +306,45 @@ finished well. For each row:
 
 | Status | What it shows | Action |
 | --- | --- | --- |
-| `PUBLISHED` | Core has accepted no votable OPEN. It does not prove that VMS never opened: Core keeps a late VMS receipt without promoting the motion (#210) | Hand to the Core owner with the motion id. Do not cancel on status alone: cancelling needs inspected evidence that OPEN was never dispatched, or VMS's answer to CANCEL. The audited `cancel-motion` command is implemented in #210 but not on main |
+| `PUBLISHED` | Core has accepted no votable OPEN. It does not prove that VMS never opened: Core keeps a late VMS receipt without promoting the motion (#210) | Hand to the Core owner with the motion id. Do not cancel on status alone: cancelling needs inspected evidence that OPEN was never dispatched, or VMS's answer to CANCEL. Use the audited `cancel-motion` procedure above |
 | `OPEN` | Core has not recorded the closing request | Check that `core-backend` runs and read `dc logs --tail 100 core-backend`; hand to the Core owner |
 | `SEAL_IN_PROGRESS` | Core decided to close. It does not prove that SEAL was sent, is retrying, or will finish | Read VMS's answers to SEAL for this motion (below) and act only on a confirmed answer; otherwise hand to the Core owner |
 | `SEAL_FAILED` | Finalization failed | Hand to the Core and VMS owners; nothing to retry |
 
-**VMS's answers to SEAL.** The answers below are VMS's behaviour on main; every
-"retry" in them is Core's planned SEAL sender (#265, not active yet). VMS logs under
-Core's motion id. Read a whole day, not the tail: the healthcheck writes a line
-every 10 s, so `--tail 100` covers about 17 minutes.
+**Retryable RPC reads.** An RPC read can fail through a connection error, a
+timeout, an HTTP error or a JSON-RPC error returned by the node. VMS returns
+`503 chain_unavailable` for a failed SEAL roster-anchor read and for a failed
+OPEN or SEAL finality read on Fuji. Core schedules these responses for retry
+when voting is enabled. A finality-read failure can follow a successful chain
+write. Let the normal retry check the existing commitment before taking any
+operator action. HTTP 500 still sends the delivery to operator handling.
+
+**VMS's answers to SEAL.** VMS logs under Core's motion id. Read a whole day
+because health checks can push the relevant lines out of the log tail.
 
 ```sh
 dc logs -t --since 24h vms | grep <motion id>
 ```
 
 Every SEAL leaves an access line `POST /motions/<motion id>/seal ... <status>`. Some
-causes also write an app line naming the motion:
+causes also write an app line naming the motion. Chain-read diagnostics end
+with a category such as `timeout`, `connection_error`, `http_error` or `rpc_error`.
+Use the motion ID and category when correlating those records.
 
 | VMS log | Cause | Who acts | Action |
 | --- | --- | --- | --- |
 | 503 with `anchor wallet has insufficient funds, motion <id> is in 'sealing'` | The anchor wallet cannot pay | Operator | Fund the anchor wallet; its address is the contract's `writer()`. The next retry sends again, without a restart |
 | 503 with `anchoring did not complete, motion <id> is in 'sealing'` | The write, or the 30 s receipt wait, failed | Operator | Check the node at `BLOCKCHAIN_RPC_URL`. If the write still reaches the chain, the next retry finds and adopts it |
-| 503 with `chain unavailable during anchoring, motion <id> is in 'sealing'` | A chain read before or after the write failed (`chain_unavailable`: no connection, no answer, or an HTTP error). The write can still reach the chain | Operator | Check the node at `BLOCKCHAIN_RPC_URL`. The next retry reads the chain again and adopts an anchor that it finds |
-| 503 with no app line | The node did not answer the roster anchor read (`chain_unavailable`: no connection, no answer in 3 s, or an HTTP error), or SEAL waited more than 3 s for the motion's lock | Operator | Check the node. A lock wait needs nothing: a retry takes the lock after the holder commits |
+| 503 with `chain unavailable during anchoring, motion <id> is in 'sealing': <category>` | A chain read before or after the write failed, including a JSON-RPC error on the finality read. The write may already be on-chain | Operator | Check the node at `BLOCKCHAIN_RPC_URL`. The normal retry can adopt an existing anchor |
+| 503 with `roster anchor read failed for motion <id>: <category>` | The SEAL roster-anchor read failed or timed out before SEAL proceeded | Operator | Check the node and let Core retry |
+| 503 with no app line | SEAL timed out waiting for the motion lock | Core worker | Let the normal retry acquire the lock after the holder finishes |
 | 409 | `motion is not open`: Core and VMS disagree on the motion's state. Any other 409 is an integrity conflict | Core owner (`motion is not open`); Core and VMS owners (any other 409) | Stop. Reconciliation or an integrity check, never a retry |
 | 500 | Any cause, for example the anchor transaction reverted, roster or ballot weights disagree, or a proof row conflict. Some causes write an app line | VMS and Core owners | Stop. Core will record every 500 as `http_500`, so do not read a cause from Core |
 
-Only the five 503s are "repair and wait for the retry". A VMS restart repairs none
-of them: VMS keeps no retry state, and it does not start while the node does not
-answer, which also stops ballots and reads. VMS refuses CANCEL on a `sealing` motion
-with 409.
+For the 503 responses above, let Core schedule the retry. If a retryable
+error persists, share the motion ID, HTTP status and fixed error code with the
+service owner. Keep endpoint URLs, credentials and raw provider errors out of
+incident notes. VMS refuses CANCEL on a `sealing` motion with 409.
 
 Never cancel, re-seal or change a motion's status by hand: being stuck grants no
 extra power, and every change goes through the audited, fenced commands of this
