@@ -1126,7 +1126,7 @@ test("GET /auth/me rejects a valid token after account anonymization", async () 
   });
 });
 
-test("POST /auth/account-erasure pseudonymizes the account and invalidates credentials", async () => {
+test("10.5-A: POST /auth/account-erasure pseudonymizes the account and invalidates credentials", async () => {
   await withTestApp(async ({ app, repository }) => {
     const registrationResponse = await app.inject({
       method: "POST",
@@ -1188,10 +1188,17 @@ test("POST /auth/account-erasure pseudonymizes the account and invalidates crede
       detail: "Refresh credential is invalid.",
     });
     assert.equal(refreshResponse.headers["www-authenticate"], undefined);
+
+    const retryLogin = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: user.email, password: "password-123" },
+    });
+    assert.equal(retryLogin.statusCode, 401);
   });
 });
 
-test("account erasure uses a generic authorization failure without a bearer challenge", async () => {
+test("10.4-A: account erasure uses a generic authorization failure without a bearer challenge", async () => {
   await withTestApp(async ({ app, repository }) => {
     const registrationResponse = await app.inject({
       method: "POST",
