@@ -14,7 +14,7 @@ import pytest
 import pytest_asyncio
 from eth_typing import BlockIdentifier
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import URL, make_url, text
+from sqlalchemy import URL, event, make_url, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -116,11 +116,19 @@ async def sessionmaker_factory(
 
 
 @pytest_asyncio.fixture
-async def client(
+async def runtime_engine(
     db_engine: AsyncEngine, runtime_url: URL
-) -> AsyncIterator[AsyncClient]:
+) -> AsyncIterator[AsyncEngine]:
     _ = db_engine
-    runtime_engine = create_async_engine(runtime_url, **ENGINE_ARGS)
+    engine = create_async_engine(runtime_url, **ENGINE_ARGS)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def client(runtime_engine: AsyncEngine) -> AsyncIterator[AsyncClient]:
     maker = async_sessionmaker(runtime_engine, expire_on_commit=False)
 
     async def override_get_session():
@@ -140,7 +148,24 @@ async def client(
         app.state.user_key = ""
         app.state.service_key = ""
         app.state.erasure_key = ""
-        await runtime_engine.dispose()
+
+
+@pytest.fixture
+def statements(runtime_engine: AsyncEngine) -> list[str]:
+    seen: list[str] = []
+
+    def record(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: object,
+    ) -> None:
+        seen.append(statement)
+
+    event.listen(runtime_engine.sync_engine, "before_cursor_execute", record)
+    return seen
 
 
 @pytest_asyncio.fixture

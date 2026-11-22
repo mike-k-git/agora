@@ -1272,6 +1272,86 @@ async def test_seal_refuses_disagreeing_stored_anchor(
     await _assert_still_open(sessionmaker_factory, motion)
 
 
+async def _rejected_motion(
+    case: str,
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    make_motion: MakeMotion,
+) -> uuid.UUID:
+    match case:
+        case "no_anchor":
+            motion = await make_motion()
+            motion_id = motion.id
+        case "no_row":
+            motion_id = uuid.uuid4()
+            await _open(client=client, motion_id=motion_id)
+            async with sessionmaker_factory() as editor:
+                _ = await editor.execute(
+                    delete(RosterCommitment).where(
+                        RosterCommitment.motion_id == motion_id
+                    )
+                )
+                await editor.commit()
+        case "stored":
+            motion_id = uuid.uuid4()
+            await _open(client=client, motion_id=motion_id)
+            async with sessionmaker_factory() as editor:
+                _ = await editor.execute(
+                    update(RosterCommitment)
+                    .where(RosterCommitment.motion_id == motion_id)
+                    .values(merkle_root=secrets.token_hex(32))
+                )
+                await editor.commit()
+        case _:
+            raise AssertionError
+    return motion_id
+
+
+@pytest.mark.usefixtures("chain")
+@pytest.mark.parametrize(
+    ("case", "code", "detail"),
+    [
+        ("no_anchor", status.HTTP_409_CONFLICT, "no_roster_commitment"),
+        ("no_row", status.HTTP_500_INTERNAL_SERVER_ERROR, "no_roster_row"),
+        ("stored", status.HTTP_500_INTERNAL_SERVER_ERROR, "stored_anchor_disagrees"),
+    ],
+    ids=["no_anchor", "no_row", "stored"],
+)
+async def test_seal_rejects_before_the_roster_read(
+    client: AsyncClient,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+    make_motion: MakeMotion,
+    statements: list[str],
+    case: str,
+    code: int,
+    detail: str,
+) -> None:
+    motion_id = await _rejected_motion(case, client, sessionmaker_factory, make_motion)
+    statements.clear()
+    seal = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert seal.status_code == code
+    assert seal.json()["detail"] == detail
+    reads = [s for s in statements if "roster_entry" in s]
+    assert reads == []
+
+
+@pytest.mark.usefixtures("chain")
+async def test_seal_reads_the_roster_rows_once(
+    client: AsyncClient, statements: list[str]
+) -> None:
+    motion_id = uuid.uuid4()
+    await _open(client=client, motion_id=motion_id)
+    statements.clear()
+    seal = await client.post(
+        f"/motions/{motion_id}/seal", headers=bearer(service_token())
+    )
+    assert seal.status_code == status.HTTP_200_OK
+    reads = [s for s in statements if "roster_entry" in s]
+    assert len(reads) == 1
+
+
 @pytest.mark.usefixtures("chain")
 async def test_a_bumped_preimage_version_no_longer_verifies(
     client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]

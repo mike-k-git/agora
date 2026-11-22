@@ -153,15 +153,19 @@ async def lock_tombstones(session: AsyncSession, *, exclusive: bool) -> None:
         _ = await session.execute(select(lock(TOMBSTONE_LOCK)))
 
 
-async def roster_proof(
+async def get_roster_commitment(
     motion_id: uuid.UUID, session: AsyncSession
-) -> tuple[RosterCommitment | None, Sequence[RosterEntry]]:
-    stored = await session.scalar(
+) -> RosterCommitment | None:
+    return await session.scalar(
         select(RosterCommitment).where(RosterCommitment.motion_id == motion_id)
     )
-    entries = (
+
+
+async def get_roster_entries(
+    motion_id: uuid.UUID, session: AsyncSession
+) -> Sequence[RosterEntry]:
+    return (
         await session.scalars(
             select(RosterEntry).where(RosterEntry.motion_id == motion_id)
         )
     ).all()
-    return stored, entries

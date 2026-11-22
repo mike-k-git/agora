@@ -14,8 +14,9 @@ from app.proof import (
     RosterDiverged,
     RosterNotAnchored,
     roster_tree,
+    verify_commitment,
     verify_decision,
-    verify_seal,
+    verify_roster,
 )
 from app.signing import PREIMAGE_VERSION, decision_digest, sign
 
@@ -125,27 +126,26 @@ def test_verify_decision_rejects_another_signature():
     assert caught.value.detail == "could not verify decision digest signature"
 
 
-def test_verify_seal_returns_the_units():
-    assert verify_seal(MOTION, *POLICY, ANCHOR, STORED, TWO_UNITS) == (
-        STORED.id,
-        dict(TWO_UNITS),
-    )
+def test_verify_commitment_returns_the_id():
+    assert verify_commitment(ANCHOR, STORED) == STORED.id
+
+
+def test_verify_roster_returns_the_units():
+    assert verify_roster(MOTION, *POLICY, ANCHOR, TWO_UNITS) == dict(TWO_UNITS)
 
 
 @pytest.mark.parametrize(
-    ("anchor", "stored", "entries", "cls", "detail"),
+    ("anchor", "stored", "cls", "detail"),
     [
         (
             bytes(32),
             None,
-            TWO_UNITS,
             RosterNotAnchored,
             "no_roster_commitment",
         ),
         (
             ANCHOR,
             None,
-            TWO_UNITS,
             ProofError,
             "no_roster_row",
         ),
@@ -155,35 +155,43 @@ def test_verify_seal_returns_the_units():
                 id=uuid.UUID("75cf1fa6-70c6-4e53-8157-c31c24b97b80"),
                 merkle_root=ANOTHER_ROOT,
             ),
-            TWO_UNITS,
             ProofError,
             "stored_anchor_disagrees",
         ),
+    ],
+    ids=["no_anchor", "no_row", "stored"],
+)
+def test_verify_commitment_rejects(
+    anchor: bytes, stored: RosterCommitment | None, cls: type[ProofError], detail: str
+):
+    with pytest.raises(ProofError) as caught:
+        _ = verify_commitment(anchor, stored)
+    assert caught.type is cls
+    assert caught.value.detail == detail
+
+
+@pytest.mark.parametrize(
+    ("entries", "cls", "detail"),
+    [
         (
-            ANCHOR,
-            STORED,
             [(UNIT_A, Decimal("1.0000")), (UNIT_A, Decimal("2.0000"))],
             ProofError,
             "roster_weights_disagree",
         ),
         (
-            ANCHOR,
-            STORED,
             [(UNIT_A, Decimal("1.0000"))],
             RosterDiverged,
             "roster_diverged_from_anchor",
         ),
     ],
-    ids=["no_anchor", "no_row", "stored", "weights", "diverged"],
+    ids=["weights", "diverged"],
 )
-def test_verify_seal_rejects(
-    anchor: bytes,
-    stored: RosterCommitment | None,
+def test_verify_roster_rejects(
     entries: Iterable[tuple[uuid.UUID, Decimal]],
     cls: type[ProofError],
     detail: str,
 ):
     with pytest.raises(ProofError) as caught:
-        _ = verify_seal(MOTION, *POLICY, anchor, stored, entries)
+        _ = verify_roster(MOTION, *POLICY, ANCHOR, entries)
     assert caught.type is cls
     assert caught.value.detail == detail
