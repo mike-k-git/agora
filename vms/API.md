@@ -101,7 +101,8 @@ that an operator must examine the motion.
 
 The engine sends each chain call to the node once, and each call ends after 3 s. The wait for
 the receipt of a write ends after 30 s. An RPC failure is a chain call that ends without an
-answer, gets no connection, or gets an HTTP error status.
+answer, gets no connection, or gets an HTTP error status. A chain read that gets a JSON-RPC
+error from the node also fails with an RPC failure.
 
 On every chain except Anvil (31337), the engine waits until the contract holds the commitment at
 the `finalized` block. The engine writes the proof row and returns 200 only after that wait. The
@@ -948,6 +949,11 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Version history
 
+- **0.5.0** (amended by #382) – A chain read that gets a JSON-RPC error from the node fails with
+  an RPC failure. `seal` returns `503 chain_unavailable` for it on the roster read. Previously it
+  returned 500. On every chain except Anvil, `open` and `seal` also return `503 chain_unavailable`
+  for it on the finality read. Previously they returned 500. The paths, the bodies and the other
+  statuses do not change.
 - **0.5.0** (amended by #331) – The engine adds `GET /internal/v1/subjects/{subject_id}/ballots`
   for the data export of Core. The other paths, bodies and statuses do not change.
 - **0.5.0** (amended by #299) – After an RPC failure of a chain read before or after the write,

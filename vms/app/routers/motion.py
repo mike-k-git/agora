@@ -5,7 +5,6 @@ from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select, update
@@ -16,7 +15,6 @@ from app.ballot import record_choice
 from app.config import ANCHOR_READ_TIMEOUT_SECONDS, settings
 from app.deps import (
     ChainDep,
-    ContractDep,
     CurrentUserDep,
     MotionDep,
     SessionDep,
@@ -359,16 +357,20 @@ async def withdraw(
 async def seal(
     motion_id: uuid.UUID,
     session: SessionDep,
-    contract: ContractDep,
     motion: MotionDep,
     anchors: ChainDep,
 ):
     try:
-        roster_anchor = await asyncio.wait_for(
-            chain.read_roster_anchor(contract, motion_id),
+        _, roster_anchor = await asyncio.wait_for(
+            anchors.slot(motion_id, chain.Kind.ROSTER_ROOT),
             timeout=ANCHOR_READ_TIMEOUT_SECONDS,
         )
     except (chain.ChainUnavailableError, asyncio.TimeoutError) as exc:
+        logger.warning(
+            "roster anchor read failed for motion %s: %s",
+            motion_id,
+            chain.failure_category(exc),
+        )
         raise ChainUnavailable from exc
 
     if motion.motion_status not in (
@@ -714,7 +716,7 @@ async def motion_state(
     motion_id: uuid.UUID,
     motion: MotionDep,
     session: SessionDep,
-    contract: ContractDep,
+    anchors: ChainDep,
 ):
     if motion.motion_status in (MotionStatus.sealing, MotionStatus.sealed):
         anchored_tx = await session.scalar(
@@ -735,14 +737,13 @@ async def motion_state(
             else chain.Kind.SEALED_ROOT
         )
         try:
-            root = cast(
-                bytes,
-                await contract.functions.commitments(
-                    chain.to_subject_id(motion_id), kind
-                ).call(),
+            _, root = await anchors.slot(motion_id, kind)
+        except Exception as exc:
+            logger.warning(
+                "chain read failed for motion %s: %s",
+                motion_id,
+                chain.failure_category(exc),
             )
-        except Exception:
-            logger.warning("chain read failed for motion %s", motion_id, exc_info=True)
         else:
             on_chain = root != b"\x00" * 32
 

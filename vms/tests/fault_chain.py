@@ -22,9 +22,12 @@ class Faults:
     _sessions: async_sessionmaker[AsyncSession]
     commits: list[bytes] = field(default_factory=list)
     _steps: deque[Step] = field(default_factory=deque)
+    _reads: deque[tuple[chain.Kind | None, Hook]] = field(default_factory=deque)
     _not_final: int = 0
 
-    def broadcast_fails(self, *, before: Hook | None = None) -> None:
+    def broadcast_fails(
+        self, *, before: Hook | None = None, error: Exception | None = None
+    ) -> None:
         async def step(
             _inner: chain.Web3Chain,
             motion_id: uuid.UUID,
@@ -33,6 +36,8 @@ class Faults:
         ) -> str:
             if before is not None:
                 await before(motion_id)
+            if error is not None:
+                raise error
             raise RuntimeError("broadcast fails")
 
         self._steps.append(step)
@@ -127,6 +132,16 @@ class Faults:
         self._not_final -= 1
         return True
 
+    def before_read(self, hook: Hook, *, kind: chain.Kind | None = None) -> None:
+        self._reads.append((kind, hook))
+
+    def next_read(self, kind: chain.Kind) -> Hook | None:
+        for i, (k, h) in enumerate(self._reads):
+            if k is None or k == kind:
+                del self._reads[i]
+                return h
+        return None
+
 
 @dataclass(frozen=True)
 class FaultChain(chain.Chain):
@@ -137,6 +152,9 @@ class FaultChain(chain.Chain):
     async def slot(
         self, motion_id: uuid.UUID, kind: chain.Kind
     ) -> tuple[BlockNumber, bytes]:
+        hook = self.faults.next_read(kind)
+        if hook is not None:
+            await hook(motion_id)
         return await self.inner.slot(motion_id, kind)
 
     @override

@@ -1,8 +1,9 @@
 import asyncio
+import json
 import logging
 import secrets
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import NoReturn, cast
 
 import pytest
@@ -21,7 +22,7 @@ from app.config import settings
 from app.deps import get_contract
 from app.main import app
 from app.models import Decision, Motion, MotionStatus, RosterCommitment
-from tests.conftest import DeadContract
+from tests.conftest import LEAK_MARKERS, DeadContract
 from tests.driver import Driver
 from tests.fault_chain import Faults
 
@@ -448,3 +449,27 @@ async def test_seal_a_failed_finality_read_returns_503(
         select(Decision).where(Decision.motion_id == motion_id)
     )
     assert decision is None
+
+
+async def test_state_logs_the_category_of_a_failed_chain_read(
+    api: Driver,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    leaky_node: tuple[str, str],
+    json_lines: Callable[[], list[dict[str, str]]],
+    caplog: pytest.LogCaptureFixture,
+):
+    url, category = leaky_node
+    monkeypatch.setattr(chain.provider, "endpoint_uri", url)
+    motion_id = uuid.uuid4()
+    _ = await api.open(motion_id, expect=status.HTTP_503_SERVICE_UNAVAILABLE)
+    caplog.clear()
+    r = await api.state(motion_id)
+    assert r.json()["on_chain"] is None
+    lines = json_lines()
+    matches = filter(lambda log: log["msg"].startswith("chain read failed"), lines)
+    [line] = matches
+    assert line["msg"] == f"chain read failed for motion {motion_id}: {category}"
+    assert "err" not in line
+    found = [m for m in LEAK_MARKERS if m in json.dumps(lines)]
+    assert found == []
