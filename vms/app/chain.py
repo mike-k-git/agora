@@ -77,6 +77,23 @@ class ChainUnavailableError(RuntimeError): ...
 class WrongChainError(RuntimeError): ...
 
 
+def failure_category(exc: BaseException) -> str:
+    subject = exc
+    if isinstance(exc, ChainUnavailableError) and exc.__cause__ is not None:
+        subject = exc.__cause__
+    match subject:
+        case TimeoutError():
+            return "timeout"
+        case aiohttp.ClientResponseError():
+            return "http_error"
+        case aiohttp.ClientError():
+            return "connection_error"
+        case Web3RPCError():
+            return "rpc_error"
+        case _:
+            return type(subject).__name__
+
+
 class Chain(Protocol):
     async def slot(
         self, motion_id: uuid.UUID, kind: Kind
@@ -365,9 +382,12 @@ async def first_block_with(
         mid = (low + high) // 2
         try:
             slot = await read_commitment(w3, contract, motion_id, kind, mid)
-        except Exception:
-            logger.exception(
-                "storage read failed read for motion %s at block %d", motion_id, mid
+        except Exception as exc:
+            logger.error(
+                "storage read failed read for motion %s at block %d: %s",
+                motion_id,
+                mid,
+                failure_category(exc),
             )
             raise
         if slot != bytes(32):

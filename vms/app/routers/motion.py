@@ -367,7 +367,9 @@ async def seal(
         )
     except (chain.ChainUnavailableError, asyncio.TimeoutError) as exc:
         logger.warning(
-            "roster anchor read failed for motion %s", motion_id, exc_info=True
+            "roster anchor read failed for motion %s: %s",
+            motion_id,
+            chain.failure_category(exc),
         )
         raise ChainUnavailable from exc
 
@@ -736,8 +738,12 @@ async def motion_state(
         )
         try:
             _, root = await anchors.slot(motion_id, kind)
-        except Exception:
-            logger.warning("chain read failed for motion %s", motion_id, exc_info=True)
+        except Exception as exc:
+            logger.warning(
+                "chain read failed for motion %s: %s",
+                motion_id,
+                chain.failure_category(exc),
+            )
         else:
             on_chain = root != b"\x00" * 32
 

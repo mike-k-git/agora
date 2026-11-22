@@ -8,6 +8,7 @@ from functools import partial
 from pathlib import Path
 from typing import cast
 
+import aiohttp
 import pytest
 import pytest_asyncio
 from web3 import AsyncWeb3
@@ -19,6 +20,7 @@ from app.chain import (
     ChainUnavailableError,
     Kind,
     connect,
+    failure_category,
     wait_until_final,
 )
 from app.config import ANCHOR_READ_TIMEOUT_SECONDS, settings
@@ -76,7 +78,7 @@ async def test_a_node_that_does_not_answer_ends_the_call_within_the_bound(
 ) -> None:
     async with provider_of(silent_url) as (w3, contract):
         start = time.monotonic()
-        with pytest.raises(ChainUnavailableError):
+        with pytest.raises(ChainUnavailableError) as failure:
             _ = await asyncio.wait_for(
                 get_chain(w3, contract, asyncio.Lock()).slot(
                     uuid.uuid4(), Kind.ROSTER_ROOT
@@ -85,6 +87,7 @@ async def test_a_node_that_does_not_answer_ends_the_call_within_the_bound(
             )
         elapsed = time.monotonic() - start
         assert elapsed < ANCHOR_READ_TIMEOUT_SECONDS + 1.0
+        assert failure_category(failure.value) == "timeout"
 
 
 async def test_a_failed_call_goes_to_the_node_once(
@@ -92,18 +95,20 @@ async def test_a_failed_call_goes_to_the_node_once(
 ) -> None:
     rpc_url, requests = bad_gateway
     async with provider_of(rpc_url) as (w3, contract):
-        with pytest.raises(ChainUnavailableError):
+        with pytest.raises(ChainUnavailableError) as failure:
             _ = await get_chain(w3, contract, asyncio.Lock()).slot(
                 uuid.uuid4(), Kind.ROSTER_ROOT
             )
+        assert failure_category(failure.value) == "http_error"
         assert len(requests) == 1
 
 
 async def test_a_json_rpc_error_on_the_slot_read(rpc_error_url: str):
     async with provider_of(rpc_error_url) as (w3, contract):
         anchors = get_chain(w3, contract, asyncio.Lock())
-        with pytest.raises(ChainUnavailableError):
+        with pytest.raises(ChainUnavailableError) as failure:
             _ = await anchors.slot(uuid.uuid4(), Kind.SEALED_ROOT)
+        assert failure_category(failure.value) == "rpc_error"
 
 
 async def test_a_json_rpc_error_on_the_finality_read(rpc_error_url: str):
@@ -112,3 +117,25 @@ async def test_a_json_rpc_error_on_the_finality_read(rpc_error_url: str):
             _ = await wait_until_final(
                 contract, uuid.uuid4(), Kind.SEALED_ROOT, bytes(32)
             )
+
+
+async def test_a_closed_port_on_the_slot_read(dead_url: str):
+    async with provider_of(dead_url) as (w3, contract):
+        with pytest.raises(ChainUnavailableError) as failure:
+            _ = await get_chain(w3, contract, asyncio.Lock()).slot(
+                uuid.uuid4(), Kind.ROSTER_ROOT
+            )
+    assert failure_category(failure.value) == "connection_error"
+
+
+@pytest.mark.parametrize(
+    ("exc", "category"),
+    [
+        (ValueError("x"), "ValueError"),
+        (ChainUnavailableError("x"), "ChainUnavailableError"),
+        (aiohttp.ServerTimeoutError(""), "timeout"),
+    ],
+    ids=["other_class", "no_cause", "both_classes"],
+)
+def test_failure_category_without_a_chain_cause(exc: Exception, category: str) -> None:
+    assert failure_category(exc) == category

@@ -25,7 +25,9 @@ class Faults:
     _reads: deque[tuple[chain.Kind | None, Hook]] = field(default_factory=deque)
     _not_final: int = 0
 
-    def broadcast_fails(self, *, before: Hook | None = None) -> None:
+    def broadcast_fails(
+        self, *, before: Hook | None = None, error: Exception | None = None
+    ) -> None:
         async def step(
             _inner: chain.Web3Chain,
             motion_id: uuid.UUID,
@@ -34,6 +36,8 @@ class Faults:
         ) -> str:
             if before is not None:
                 await before(motion_id)
+            if error is not None:
+                raise error
             raise RuntimeError("broadcast fails")
 
         self._steps.append(step)

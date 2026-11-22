@@ -6,6 +6,7 @@ import re
 import secrets
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -45,7 +46,7 @@ from app.queries import get_live_ballots, lock_motion
 from app.schemas import CastChoice
 from app.signing import decision_digest, sign
 from tests.auth_helpers import bearer, service_token, user_token
-from tests.conftest import LogRanges, MakeMotion
+from tests.conftest import LEAK_MARKERS, LogRanges, MakeMotion
 from tests.fault_chain import Faults
 from tests.merkle_helpers import (
     rebuild_policy_leaf,
@@ -2005,7 +2006,6 @@ async def test_seal_answers_503_on_a_json_rpc_error(
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     rpc_error_url: str,
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
 ):
     motion_id = uuid.uuid4()
     await _open(client=client, motion_id=motion_id)
@@ -2014,4 +2014,30 @@ async def test_seal_answers_503_on_a_json_rpc_error(
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert r.json()["detail"] == "chain_unavailable"
     await _assert_still_open(sessionmaker_factory, motion_id)
-    assert "header not found" in caplog.text
+
+
+async def test_seal_logs_the_category_of_a_failed_roster_read(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    leaky_node: tuple[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    json_lines: Callable[[], list[dict[str, str]]],
+):
+    url, category = leaky_node
+    motion_id = uuid.uuid4()
+    await _open(client=client, motion_id=motion_id)
+    monkeypatch.setattr(chain.provider, "endpoint_uri", url)
+    r = await client.post(f"/motions/{motion_id}/seal", headers=bearer(service_token()))
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "chain_unavailable"
+    lines = json_lines()
+    matches = filter(
+        lambda log: log["msg"].startswith("roster anchor read failed"), lines
+    )
+    [line] = matches
+    assert (
+        line["msg"] == f"roster anchor read failed for motion {motion_id}: {category}"
+    )
+    assert "err" not in line
+    found = [m for m in LEAK_MARKERS if m in json.dumps(lines)]
+    assert found == []

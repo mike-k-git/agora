@@ -3,8 +3,9 @@ import json
 import os
 import socket
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Mapping
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import NoReturn, Protocol, cast, final
 
@@ -33,6 +34,7 @@ from app.config import settings
 from app.db import ENGINE_ARGS
 from app.deps import ContractDep, NonceLockDep, W3Dep, get_chain, get_session
 from app.fixtures import FIXTURE_ROSTER
+from app.log import JsonFormatter
 from app.main import app
 from app.models import ErasedSubject, Motion, MotionStatus, QuorumBasis, RosterEntry
 from app.schemas import RosterRow
@@ -276,39 +278,100 @@ def dead_url() -> str:
     return f"http://127.0.0.1:{port}"
 
 
+async def read_body(
+    reader: asyncio.StreamReader,
+) -> dict[str, object]:
+    head = await reader.readuntil(b"\r\n\r\n")
+    length = 0
+    for line in head.split(b"\r\n"):
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.partition(b":")[2])
+    body = cast(
+        dict[str, object],
+        json.loads(await reader.readexactly(length)),
+    )
+    return body
+
+
+async def answer_bad_gateway(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+) -> None:
+    _ = await read_body(reader)
+    status_head = (
+        "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )
+    writer.write(status_head.encode())
+    await writer.drain()
+    writer.close()
+
+
+async def answer_rpc_error(
+    error: Mapping[str, object],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    body = await read_body(reader)
+    if body["method"] == "eth_blockNumber":
+        answer = {"jsonrpc": "2.0", "id": body["id"], "result": "0x1"}
+    else:
+        answer = {
+            "jsonrpc": "2.0",
+            "id": body["id"],
+            "error": error,
+        }
+    payload = json.dumps(answer).encode()
+    status_head = (
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+        + f"{len(payload)}\r\nConnection: close\r\n\r\n"
+    )
+    writer.write(status_head.encode() + payload)
+    await writer.drain()
+    writer.close()
+
+
 @pytest_asyncio.fixture
 async def rpc_error_url() -> AsyncIterator[str]:
-    async def handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
-        head = await reader.readuntil(b"\r\n\r\n")
-        length = 0
-        for line in head.split(b"\r\n"):
-            if line.lower().startswith(b"content-length:"):
-                length = int(line.partition(b":")[2])
-        body = cast(
-            dict[str, object],
-            json.loads(await reader.readexactly(length)),
-        )
-        if body["method"] == "eth_blockNumber":
-            answer = {"jsonrpc": "2.0", "id": body["id"], "result": "0x1"}
-        else:
-            answer = {
-                "jsonrpc": "2.0",
-                "id": body["id"],
-                "error": {"code": -32000, "message": "header not found"},
-            }
-        payload = json.dumps(answer).encode()
-        status_head = (
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
-            + f"{len(payload)}\r\nConnection: close\r\n\r\n"
-        )
-        writer.write(status_head.encode() + payload)
-        await writer.drain()
-        writer.close()
-
-    server = await asyncio.start_server(handler, "127.0.0.1", 0)
+    error = {"code": -32000, "message": "header not found"}
+    server = await asyncio.start_server(
+        partial(answer_rpc_error, error), "127.0.0.1", 0
+    )
     port = cast(int, server.sockets[0].getsockname()[1])
     async with server:
         yield f"http://127.0.0.1:{port}"
+
+
+PATH_MARKER = "pathmarker7f3a"
+QUERY_MARKER = "querymarker91c2"
+MESSAGE_MARKER = "messagemarker55d0"
+DATA_MARKER = "datamarker0e77aa"
+
+LEAK_MARKERS = [PATH_MARKER, QUERY_MARKER, MESSAGE_MARKER, DATA_MARKER]
+
+
+@pytest_asyncio.fixture(params=["http_error", "rpc_error"])
+async def leaky_node(request: pytest.FixtureRequest) -> AsyncIterator[tuple[str, str]]:
+    category = cast(str, request.param)
+    if category == "http_error":
+        handler = answer_bad_gateway
+        suffix = "/" + PATH_MARKER + "?key=" + QUERY_MARKER
+    else:
+        handler = partial(
+            answer_rpc_error,
+            {"code": -32000, "message": MESSAGE_MARKER, "data": [DATA_MARKER]},
+        )
+        suffix = ""
+    server = await asyncio.start_server(handler, "127.0.0.1", 0)
+    port = cast(int, server.sockets[0].getsockname()[1])
+    async with server:
+        yield f"http://127.0.0.1:{port}{suffix}", category
+
+
+@pytest.fixture
+def json_lines(caplog: pytest.LogCaptureFixture) -> Callable[[], list[dict[str, str]]]:
+    def lines() -> list[dict[str, str]]:
+        return [json.loads(JsonFormatter().format(r)) for r in caplog.records]
+
+    return lines
 
 
 type LogRanges = list[tuple[BlockIdentifier, BlockIdentifier]]
