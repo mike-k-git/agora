@@ -313,11 +313,14 @@ finished well. For each row:
 
 **Retryable RPC reads.** An RPC read can fail through a connection error, a
 timeout, an HTTP error or a JSON-RPC error returned by the node. VMS returns
-`503 chain_unavailable` for a failed SEAL roster-anchor read and for a failed
-OPEN or SEAL finality read on Fuji. Core schedules these responses for retry
-when voting is enabled. A finality-read failure can follow a successful chain
-write. Let the normal retry check the existing commitment before taking any
-operator action. HTTP 500 still sends the delivery to operator handling.
+`503 chain_unavailable` when the SEAL roster-anchor read fails, or when an
+anchor read fails before or after the write during OPEN or SEAL. It also
+returns `503 chain_unavailable` when a finality read fails. VMS skips finality
+checks only on Anvil (chain ID `31337`). If the 15-second finality wait expires,
+VMS returns 503 with `anchoring did not complete`. Core schedules these
+responses for retry when voting is enabled. The write may already be on-chain.
+Let the normal retry check the existing commitment before taking any operator
+action. HTTP 500 still sends the delivery to operator handling.
 
 **VMS's answers to SEAL.** VMS logs under Core's motion id. Read a whole day
 because health checks can push the relevant lines out of the log tail.
@@ -335,6 +338,7 @@ Use the motion ID and category when correlating those records.
 | --- | --- | --- | --- |
 | 503 with `anchor wallet has insufficient funds, motion <id> is in 'sealing'` | The anchor wallet cannot pay | Operator | Fund the anchor wallet; its address is the contract's `writer()`. The next retry sends again, without a restart |
 | 503 with `anchoring did not complete, motion <id> is in 'sealing'` | The write, or the 30 s receipt wait, failed | Operator | Check the node at `BLOCKCHAIN_RPC_URL`. If the write still reaches the chain, the next retry finds and adopts it |
+| 503 with `anchor of motion <id> not final after 15 s` | The finality wait expired | Core worker | Let the normal retry check the existing anchor and wait for finality again |
 | 503 with `chain unavailable during anchoring, motion <id> is in 'sealing': <category>` | A chain read before or after the write failed, including a JSON-RPC error on the finality read. The write may already be on-chain | Operator | Check the node at `BLOCKCHAIN_RPC_URL`. The normal retry can adopt an existing anchor |
 | 503 with `roster anchor read failed for motion <id>: <category>` | The SEAL roster-anchor read failed or timed out before SEAL proceeded | Operator | Check the node and let Core retry |
 | 503 with no app line | SEAL timed out waiting for the motion lock | Core worker | Let the normal retry acquire the lock after the holder finishes |
@@ -344,7 +348,9 @@ Use the motion ID and category when correlating those records.
 For the 503 responses above, let Core schedule the retry. If a retryable
 error persists, share the motion ID, HTTP status and fixed error code with the
 service owner. Keep endpoint URLs, credentials and raw provider errors out of
-incident notes. VMS refuses CANCEL on a `sealing` motion with 409.
+incident notes. A VMS restart does not resolve these errors. Startup verifies
+the chain and fails while the node is unreachable, which can take ballots and
+reads offline. VMS refuses CANCEL on a `sealing` motion with 409.
 
 Never cancel, re-seal or change a motion's status by hand: being stuck grants no
 extra power, and every change goes through the audited, fenced commands of this
