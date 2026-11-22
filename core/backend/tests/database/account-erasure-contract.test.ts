@@ -512,7 +512,7 @@ test("10.6-A: account erasure atomically pseudonymizes Core and queues one immut
   }
 });
 
-test("an erasure event cannot commit without durable delivery state", async () => {
+test("10.6-A: an erasure event cannot commit without durable delivery state", async () => {
   const database = await createPublicationTestDatabase();
   const createdAt = new Date("2026-08-12T12:45:00.000Z");
   const fixture = await createFixture(database, createdAt);
@@ -604,7 +604,7 @@ test("delivery claims lease pending events and makes a second worker skip the le
   }
 });
 
-test("account erasure rolls back when immutable enqueue fails", async () => {
+test("10.6-A: account erasure rolls back when immutable enqueue fails", async () => {
   const database = await createPublicationTestDatabase();
   const createdAt = new Date("2026-08-12T13:00:00.000Z");
   const fixture = await createFixture(database, createdAt);
