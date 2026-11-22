@@ -60,6 +60,18 @@ test("a clean level A run passes", () => {
   assert.equal(report([pass, { level: "A", run: 0 }]).code, 0);
 });
 
+test("Step 10 shows mapped Core results and keeps unrun stack and browser checks NOT_RUN", () => {
+  const exportTest = { ...pass, name: "10.1-A: exports the authenticated account" };
+  const r = report([exportTest, { level: "A", run: 0 }]);
+  assert.equal(r.code, 0);
+  assert.match(r.md, /^\| 9\.[^\n]+\n\| 10\. Account export and erasure [^\n]+\n\| 11\. Deploy /m);
+  const step10 = r.md.split("## Cases by level")[1].split("## Journey")[0]
+    .split("\n").filter((line) => /^\| 10\.\d+ \|/.test(line));
+  assert.match(step10.find((row) => row.startsWith("| 10.1 |")), /\| PASS \(1 test\) \|/);
+  assert.match(step10.find((row) => row.startsWith("| 10.6 |")), /NOT_RUN: cited in core\/backend\/tests\/database, not run here/);
+  for (const row of step10) assert.match(row, /\| NOT_RUN \| NOT_RUN: no mapped test \| F10 \|$/);
+});
+
 test("a failed level A test without a case ID fails the run; unmapped cells stay NOT_RUN", () => {
   const r = report([pass, unmappedFail, { level: "A", run: 1 }]);
   assert.equal(r.code, 3);

@@ -58,6 +58,28 @@ Each row is one rule the application must keep, with a stable ID. A test at any 
 | 3.7 | A resident cannot read the member list or change units | BC §2.1, §3.3 | F03 |
 | 3.8 | The admin's invite list shows each invite's status (PENDING → CLAIMED) | BC §2.1 | F03 |
 
-## Steps 4–13 — no cases yet
+## Steps 4–9 — no cases yet
 
-The PR that builds a step adds its cases here and its level B checks in `tests/e2e/steps/` (epic DoDs). #267 aliases: 4 draft F04, 5 publish/open F05, 6 voting F06 (V01–V06), 7 closing/results F07 (V07–V09, O01–O05), 8 verify F08, 9 notices/history F09, 10 privacy F10; fault cases R01–R20 attach to the step they break. Steps 11–13 (deploy, monitoring, clean clone) are NOT_IN_SCOPE for this catalogue.
+The PR that builds a step adds its cases here and its level B checks in `tests/e2e/steps/` (epic DoDs). #267 aliases: 4 draft F04, 5 publish/open F05, 6 voting F06 (V01–V06), 7 closing/results F07 (V07–V09, O01–O05), 8 verify F08, 9 notices/history F09. Fault cases R01–R20 attach to the step they break.
+
+## Step 10 — Account export and erasure (#195 · #267 F10)
+
+| ID | Rule | Source | #267 |
+| --- | --- | --- | --- |
+| 10.1 | A signed-in resident gets a readable, private JSON export with their ended tenures and unit ballots. Core requests a completion notice after preparing the export. | #124, #195 | F10 |
+| 10.2 | Export requires authentication and rejects caller-supplied account selectors. An erasure that commits during the export prevents release of the file and the notice. | #124, Core account export contract | F10 |
+| 10.3 | When VMS cannot supply the ballot data, export returns a retryable 503 without an attachment or a completion notice. | #124, Core account export contract | F10 |
+| 10.4 | Deletion with the wrong password returns a generic 401 and leaves the account and its session usable. | RFC D11, #195 | F10 |
+| 10.5 | Deletion with the current password returns an empty 204 with `no-store`. The old login, access token and refresh credential are refused after deletion. | RFC D11, #195 | F10 |
+| 10.6 | Core commits pseudonymization, removal of credentials and live standing, and one immutable erasure event with durable delivery state together. It retains ended tenure and clears personal notice read timing. | RFC D11 | F10 |
+| 10.7 | The deletion notice is sent after commit, outside the user transaction, and contains no confirmation link. | RFC D11, #195 | F10 |
+| 10.8 | A stalled or failed SMTP send leaves deletion committed and the HTTP 204 unchanged. | #195 | F10 |
+| 10.9 | The running Core worker delivers the original erasure event to VMS. Exact replay leaves one matching tombstone, and delayed or replayed OPEN cannot restore erased roster links or change frozen units and weights. | RFC D11, #151, #195 | F10 |
+| 10.10 | After erasure, the retained tally, unit receipt and proof still verify. A ballot cast before erasure keeps its original choice and weight when sealed afterward. | RFC D11, #193, #195 | F10 |
+| 10.11 | Core deletion and notice diagnostics exclude the synthetic email, password and access token. Real-stack logs and browser evidence also keep synthetic personal data and credentials out of the report. | DATA_RETENTION.md, #195, #197 | F10 |
+
+Level A source mappings identify existing Core tests. The default flow runner runs API tests only, so database-only mappings stay `NOT_RUN` in that run. The [disposable erasure run](https://github.com/mike-k-git/agora/issues/195#issuecomment-7070797660) covers replay, delayed OPEN and proof preservation with an in-process Core and live VMS. Its result is separate from the level columns. Level B and C are `NOT_RUN`. Deployed erasure acceptance under #195 and evaluation activation remain pending.
+
+## Steps 11–13 — out of scope
+
+Deploy, monitoring and clean clone are `NOT_IN_SCOPE` for this catalogue.

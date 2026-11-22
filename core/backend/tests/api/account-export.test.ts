@@ -130,7 +130,7 @@ async function fixture(t: TestContext, options: {
   return { app, exportAccount, authReads, providerReads, mailed, reserved };
 }
 
-test("exports only the authenticated account with a readable private JSON attachment and a notice", async (t) => {
+test("10.1-A: exports only the authenticated account with a readable private JSON attachment and a notice", async (t) => {
   const f = await fixture(t, { mailFails: true });
   const response = await f.exportAccount();
   assert.equal(response.statusCode, 200, response.body);
@@ -156,7 +156,7 @@ test("exports only the authenticated account with a readable private JSON attach
   assert.deepEqual(f.mailed, ["export-done"]);
 });
 
-test("refuses anonymous requests and rejects caller-supplied account selectors", async (t) => {
+test("10.2-A: refuses anonymous requests and rejects caller-supplied account selectors", async (t) => {
   const f = await fixture(t);
   const unauthenticated = await f.app.inject({ method: "POST", url: "/auth/account-export" });
   assert.equal(unauthenticated.statusCode, 401, unauthenticated.body);
@@ -177,7 +177,7 @@ test("refuses anonymous requests and rejects caller-supplied account selectors",
 });
 
 for (const failure of ["returns HTTP 500", "is not configured"] as const) {
-  test(`returns no attachment or confirmation when VMS ${failure}`, async (t) => {
+  test(`10.3-A: returns no attachment or confirmation when VMS ${failure}`, async (t) => {
     const upstreamRequests: string[] = [];
     const f = await fixture(t, failure === "returns HTTP 500" ? {
       providerFetch: async (input) => {
@@ -199,7 +199,7 @@ for (const failure of ["returns HTTP 500", "is not configured"] as const) {
   });
 }
 
-test("refuses to release an export when erasure commits during the VMS read", async (t) => {
+test("10.2-A: refuses to release an export when erasure commits during the VMS read", async (t) => {
   const f = await fixture(t, { eraseDuringRead: true });
   const response = await f.exportAccount();
   assert.equal(response.statusCode, 401);

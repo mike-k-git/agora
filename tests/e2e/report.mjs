@@ -13,6 +13,7 @@ const STEPS = {
   1: "Accounts: sign up, log in, profile",
   2: "Organisation requested and approved; units and invites",
   3: "Invitee joins a unit",
+  10: "Account export and erasure",
 };
 
 // Steps without cases yet: the PR that builds a step adds them (epic DoDs).
@@ -23,7 +24,6 @@ const LATER = [
   [7, "Seal, cancel, results, receipt", "BLOCKED", "contract: BACKEND-CONTRACT.md §2.2, VMS, #264–#266, #268"],
   [8, "Verify a result", "BLOCKED", "contract: VMS receipt + verifier.py, #193"],
   [9, "Notifications, dashboard, search", "BLOCKED", "contract: BACKEND-CONTRACT.md §2.3, §2.5"],
-  [10, "Export and delete data", "BLOCKED", "contract: RFC D11 (erasure built; export and organisation delete: none)"],
   [11, "Deploy", "NOT_IN_SCOPE", "not an API flow"],
   [12, "Monitoring", "NOT_IN_SCOPE", "not an API flow"],
   [13, "Clean clone", "NOT_IN_SCOPE", "not an API flow"],
@@ -72,7 +72,7 @@ function levelACell(id) {
 const lines = [
   `# Flow report — ${new Date().toISOString()} — ${source}`,
   "",
-  "Level A: Core's own API tests (`core/backend/tests/api`) in the stack's tools image. Level B: Core's API through nginx on a throwaway stack. Case IDs, rules and levels: `tests/CASES.md`.",
+  "Level A: Core's in-process tests. The default flow runner runs `core/backend/tests/api` in the stack's tools image. Level B: Core's API through nginx on a throwaway stack. Level C: the browser and BFF. Case IDs, rules and levels: `tests/CASES.md`.",
 ];
 if (aRun) {
   const n = (outcome) => aTests.filter((t) => t.outcome === outcome).length;
@@ -80,13 +80,17 @@ if (aRun) {
 }
 
 lines.push("", "## Summary", "", "| Step | PASS | FAIL | BLOCKED | NOT_RUN |", "| --- | --- | --- | --- | --- |");
+const summaryRows = new Map();
 for (const [step, title] of Object.entries(STEPS)) {
   const ids = [...cases.keys()].filter((id) => stepOf(id) === Number(step));
   const count = (result) => ids.filter((id) => resultOf(id) === result).length;
-  lines.push(`| ${step}. ${title} | ${["PASS", "FAIL", "BLOCKED", "NOT_RUN"].map(count).join(" | ")} |`);
+  summaryRows.set(Number(step), `| ${step}. ${title} | ${["PASS", "FAIL", "BLOCKED", "NOT_RUN"].map(count).join(" | ")} |`);
 }
 for (const [step, title, result, detail] of LATER) {
-  lines.push(`| ${step}. ${title} | ${result}: ${cell(detail)} | | | |`);
+  summaryRows.set(step, `| ${step}. ${title} | ${result}: ${cell(detail)} | | | |`);
+}
+for (const step of [...summaryRows.keys()].sort((a, b) => a - b)) {
+  lines.push(summaryRows.get(step));
 }
 const journeyCount = (result) => journey.filter((r) => r.result === result).length;
 lines.push(`| Journey, steps 1–3 | ${["PASS", "FAIL", "BLOCKED"].map(journeyCount).join(" | ")} | ${journey.length ? 0 : 1} |`);

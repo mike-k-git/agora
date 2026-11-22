@@ -356,7 +356,7 @@ async function createNoticeFixture(database: DatabaseClient, fixture: Fixture) {
     journal: await database.prisma.motionStatusTransition.findMany({ orderBy: { id: "asc" } }) };
 }
 
-test("account erasure atomically pseudonymizes Core and queues one immutable event", async () => {
+test("10.6-A: account erasure atomically pseudonymizes Core and queues one immutable event", async () => {
   const database = await createPublicationTestDatabase();
   const createdAt = new Date("2026-08-12T12:00:00.000Z");
   const erasedAt = new Date("2026-08-12T12:30:00.123Z");
