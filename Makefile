@@ -707,6 +707,7 @@ test-init:
 	@echo "\033[33m\n-- RUNNING SETUP AND START-CHECK TESTS --\033[0m"
 	@sh infra/keys/tests/run.sh
 	@sh infra/vault/tests/wait.sh
+	@sh infra/smoke/tests/healthy.sh
 	@echo "\033[32m\n ----- Setup tests complete! -----\033[0m"
 
 test-superuser:
@@ -909,7 +910,7 @@ help:
 	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
 	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
 	@echo "  \033[32mtest-elk-access\033[0m   Check who can reach Elasticsearch, Logstash and Kibana (running dev stack)"
-	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate, Vault wait)"
+	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate, Vault wait, health wait)"
 	@echo "  \033[32mtest-mail\033[0m         Send one mail of each kind to Mailpit and check links and logs"
 	@echo "  \033[32mtest-vault\033[0m        Check the prod operator steps in throwaway Vaults, and on the running dev stack that every secret comes from Vault only"
 	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
