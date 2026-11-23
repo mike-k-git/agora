@@ -17,6 +17,8 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MARKER = "PRIVATE_REPORT_CONTROL_20261102";
+const ERROR_NAME_MARKER = "PRIVATE_REPORT_ERROR_NAME";
+const OPERATOR_MARKER = "PRIVATE_REPORT_OPERATOR";
 
 const pass = { level: "A", name: "passes", file: "tests/api/a.test.ts", outcome: "pass" };
 const unmappedFail = {
@@ -108,6 +110,8 @@ test("level A failures leave their values out of every channel", () => {
         `test("throws", () => { throw new TypeError("${MARKER}"); });`,
         `test("logs", () => { console.log("${MARKER}"); console.error("${MARKER}"); assert.fail("${MARKER}"); });`,
         'test("hangs", { timeout: 100 }, () => new Promise(() => {}));',
+        `test("custom error name", () => { const error = new Error("failure"); error.name = "${ERROR_NAME_MARKER}"; throw error; });`,
+        `test("custom operator", () => { throw new assert.AssertionError({ operator: "${OPERATOR_MARKER}" }); });`,
         "",
       ].join("\n"),
     );
@@ -119,18 +123,28 @@ test("level A failures leave their values out of every channel", () => {
       { cwd: dir, encoding: "utf8", timeout: 30000, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "NODE_TEST_CONTEXT")) },
     );
     assert.notEqual(run.status, 0);
-    assert.ok(!run.stdout.includes(MARKER), "marker on the reporter's stdout");
-    assert.ok(!run.stderr.includes(MARKER), "marker on stderr");
+    for (const marker of [MARKER, ERROR_NAME_MARKER, OPERATOR_MARKER]) {
+      assert.ok(!run.stdout.includes(marker), "marker in the reporter's JSONL");
+      assert.ok(!run.stderr.includes(marker), "marker on reporter stderr");
+    }
     const records = run.stdout
       .split("\n")
       .filter((line) => line.startsWith('{"level":"A",'))
       .map((line) => JSON.parse(line));
-    assert.equal(records.filter((r) => r.outcome === "fail").length, 4);
+    assert.equal(records.filter((r) => r.outcome === "fail").length, 6);
     assert.ok(records.every((r) => r.failure?.at && r.failure.failureType));
+    assert.equal(records.find((r) => r.name === "custom error name").failure.error, null);
+    const customOperator = records.find((r) => r.name === "custom operator").failure;
+    assert.equal(customOperator.error, "AssertionError");
+    assert.equal(customOperator.operator, null);
 
     const r = report([...records, { level: "A", run: run.status }]);
     assert.equal(r.code, 3);
-    for (const channel of [r.md, r.stdout, r.stderr]) assert.ok(!channel.includes(MARKER), "marker in the report");
+    for (const marker of [MARKER, ERROR_NAME_MARKER, OPERATOR_MARKER]) {
+      for (const channel of [r.md, r.stdout, r.stderr]) {
+        assert.ok(!channel.includes(marker), "marker in report output");
+      }
+    }
     assert.match(r.md, /\| asserts \| marker\.test\.mjs:3:\d+ \| testCodeFailure, AssertionError, operator == \|/);
     assert.match(r.md, /\| hangs \| marker\.test\.mjs:6 \(test start\) \| testTimeoutFailure \|/);
   });
