@@ -188,8 +188,14 @@ jobs:
             test -s "infra/keys/prod/${k}_pub.pem" || { echo "infra/keys/prod/${k}_pub.pem was not written" >&2; exit 1; }
           done
 
+      - name: Test the health wait
+        run: sh infra/smoke/tests/healthy.sh
+
       - name: Start core-backend and core-frontend
-        run: $DC_PROD up -d --wait --wait-timeout 120 core-backend core-frontend
+        run: $DC_PROD up -d core-backend core-frontend
+
+      - name: Wait for a healthy core-backend
+        run: infra/smoke/healthy.sh agora-core-backend-1 120
 
       - name: Start nginx without vms dependency
         run: $DC_PROD up -d --no-deps nginx
