@@ -23,7 +23,7 @@ deadline=$((SECONDS + seconds))
 shift 2
 
 pid=""
-trap '[ -n "$pid" ] && kill -- -"$pid" 2>/dev/null || true' EXIT
+trap '{ [ -n "$pid" ] && kill -- -"$pid" || true; } 2>/dev/null' EXIT
 
 report() {
   echo "$name did not answer within $seconds s" >&2
