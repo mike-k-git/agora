@@ -15,7 +15,13 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from app.ballot import BallotError, MotionNotOpen, TokenExpired, UnitNotHeld
+from app.ballot import (
+    BallotError,
+    MotionNotOpen,
+    NotOnRoster,
+    TokenExpired,
+    UnitNotHeld,
+)
 from app.chain import connect, verify, writer_address
 from app.config import settings
 from app.deps import CHALLENGE_INVALID_TOKEN, AppState, SessionDep, set_app_state
@@ -33,7 +39,8 @@ from app.lifecycle import (
     Reverted,
     WrongChain,
 )
-from app.proof import ProofError
+from app.proof import ProofError, RosterDiverged, RosterNotAnchored
+from app.queries import LockUnavailable
 from app.routers import erasure, motion, subjects
 
 
@@ -154,9 +161,13 @@ app.include_router(subjects.router)
 
 @app.exception_handler(ProofError)
 async def proof_error(_request: Request, exc: ProofError) -> JSONResponse:
-    return JSONResponse(
-        {"detail": exc.detail}, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
-    )
+    match exc:
+        case RosterNotAnchored() | RosterDiverged():
+            code = status.HTTP_409_CONFLICT
+        case _:
+            code = status.HTTP_500_INTERNAL_SERVER_ERROR
+
+    return JSONResponse({"detail": exc.detail}, status_code=code)
 
 
 @app.exception_handler(BallotError)
@@ -177,6 +188,10 @@ async def ballot_error(_request: Request, exc: BallotError) -> JSONResponse:
             return JSONResponse(
                 {"detail": "motion is not open"},
                 status.HTTP_409_CONFLICT,
+            )
+        case NotOnRoster():
+            return JSONResponse(
+                {"detail": "voter is not authorized"}, status.HTTP_403_FORBIDDEN
             )
         case _:
             raise exc
@@ -253,6 +268,13 @@ async def anchor_error(_request: Request, exc: AnchorError) -> JSONResponse:
             )
         case _:
             raise exc
+
+
+@app.exception_handler(LockUnavailable)
+async def lock_unavailable(_request: Request, _exc: LockUnavailable) -> JSONResponse:
+    return JSONResponse(
+        {"detail": "lock is not available"}, status.HTTP_503_SERVICE_UNAVAILABLE
+    )
 
 
 @app.get("/health")

@@ -5,7 +5,7 @@ from decimal import Decimal
 from app import chain
 from app.config import settings
 from app.merkle import merkle_root, policy_leaf, roster_leaf
-from app.models import Decision, Motion, QuorumBasis
+from app.models import Decision, Motion, QuorumBasis, RosterCommitment
 from app.outcome import collapse
 from app.signing import decision_digest
 from app.verify import verify_root, verify_signature
@@ -17,6 +17,44 @@ class ProofError(Exception):
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
         self.detail = detail
+
+
+class RosterNotAnchored(ProofError): ...
+
+
+class RosterDiverged(ProofError): ...
+
+
+def verify_commitment(
+    roster_anchor: bytes, stored: RosterCommitment | None
+) -> uuid.UUID:
+    if roster_anchor == bytes(32):
+        raise RosterNotAnchored("no_roster_commitment")
+    if stored is None:
+        raise ProofError("no_roster_row")
+    if bytes.fromhex(stored.merkle_root) != roster_anchor:
+        raise ProofError("stored_anchor_disagrees")
+    return stored.id
+
+
+def verify_roster(
+    motion_id: uuid.UUID,
+    threshold: Decimal,
+    quorum_basis: QuorumBasis,
+    quorum_threshold: Decimal,
+    roster_anchor: bytes,
+    entries: Iterable[tuple[uuid.UUID, Decimal]],
+) -> dict[uuid.UUID, Decimal]:
+    units, root = roster_tree(
+        motion_id,
+        entries,
+        threshold,
+        quorum_basis,
+        quorum_threshold,
+    )
+    if root != roster_anchor:
+        raise RosterDiverged("roster_diverged_from_anchor")
+    return units
 
 
 def roster_tree(

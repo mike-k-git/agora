@@ -29,6 +29,7 @@ from app.lifecycle import (
 )
 from app.main import app
 from app.models import Motion, MotionStatus, RosterCommitment
+from app.queries import LockUnavailable
 from tests.conftest import MakeMotion
 from tests.fault_chain import FaultChain, Faults
 
@@ -410,3 +411,23 @@ async def test_a_missing_log(
             late,
             value=value,
         )
+
+
+async def test_a_held_motion_lock(
+    db_session: AsyncSession,
+    make_motion: MakeMotion,
+    script: tuple[Faults, FaultChain],
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    faults, fault_chain = script
+    motion = await make_motion(motion_status=MotionStatus.anchoring)
+    value = secrets.token_bytes(32)
+    async with sessionmaker_factory() as competitor:
+        _ = await competitor.get(Motion, motion.id, with_for_update=True)
+        with pytest.raises(LockUnavailable):
+            _ = await anchor(db_session, motion, fault_chain, value=value)
+    await db_session.rollback()
+    await db_session.refresh(motion)
+    assert faults.commits == [value]
+    assert await proof(db_session, motion.id) is None
+    assert motion.motion_status == MotionStatus.anchoring

@@ -7,13 +7,21 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.ballot import MotionNotOpen, Recorded, TokenExpired, UnitNotHeld, record_choice
+from app.ballot import (
+    MotionNotOpen,
+    NotOnRoster,
+    Recorded,
+    TokenExpired,
+    UnitNotHeld,
+    record_choice,
+)
 from app.config import JWT_LEEWAY
 from app.fixtures import FIXTURE_ROSTER
 from app.merkle import ballot_leaf, commitment
 from app.models import BallotEvent, Choice, Motion, MotionStatus
+from app.queries import LockUnavailable
 from app.schemas import RosterRow
-from tests.conftest import MakeMotion
+from tests.conftest import MakeMotion, MakeTombstone
 
 EXP = datetime(2026, 1, 1, tzinfo=UTC)
 A = FIXTURE_ROSTER[0]
@@ -230,4 +238,39 @@ async def test_the_clock_is_read_after_the_lock(
         await competitor.commit()
     with pytest.raises(TokenExpired):
         await task
+    assert await rows(db_session, motion, A.unit_id) == []
+
+
+async def test_a_held_motion_lock_raises(
+    db_session: AsyncSession,
+    make_motion: MakeMotion,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
+):
+    motion = await make_motion()
+    async with sessionmaker_factory() as competitor:
+        _ = await competitor.get(Motion, motion.id, with_for_update=True)
+        with pytest.raises(LockUnavailable):
+            _ = await record(db_session, motion, choice=Choice.yes)
+    await db_session.rollback()
+    await db_session.refresh(motion)
+    assert await rows(db_session, motion, A.unit_id) == []
+
+
+async def test_a_caller_without_a_roster_row_raises(
+    db_session: AsyncSession, make_motion: MakeMotion
+):
+    motion = await make_motion()
+    caller = RosterRow(user_id=uuid.uuid4(), unit_id=A.unit_id, weight=A.weight)
+    with pytest.raises(NotOnRoster):
+        _ = await record(db_session, motion, choice=Choice.yes, unit=caller)
+    assert await rows(db_session, motion, A.unit_id) == []
+
+
+async def test_an_erased_caller_raises(
+    db_session: AsyncSession, make_motion: MakeMotion, make_tombstone: MakeTombstone
+):
+    motion = await make_motion()
+    await make_tombstone(event_id=uuid.uuid4(), subject_id=A.user_id)
+    with pytest.raises(NotOnRoster):
+        _ = await record(db_session, motion, choice=Choice.yes)
     assert await rows(db_session, motion, A.unit_id) == []
