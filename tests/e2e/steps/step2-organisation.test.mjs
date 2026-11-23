@@ -157,3 +157,48 @@ check(
     }
   },
 );
+
+check(
+  "2.10",
+  () => ({
+    ...organisation({ "1A": {} }),
+    invites: { invite: { organization: "org", unit: "1A", email: email("invitee"), role: "OWNER" } },
+  }),
+  async ({ users, organizations }) => {
+    const path = `/organizations/${organizations.org.id}`;
+    const refused = await core("DELETE", path, { token: users.outsider.token });
+    assert.equal(refused.status, 404, `outsider: ${refused.text}`);
+    const still = await core("GET", path, { token: users.admin.token });
+    assert.equal(still.status, 200, `after the outsider's attempt: ${still.text}`);
+    const deleted = await core("DELETE", path, { token: users.admin.token });
+    assert.equal(deleted.status, 204, deleted.text);
+    const gone = await core("GET", path, { token: users.admin.token });
+    assert.equal(gone.status, 404, `after the delete: ${gone.text}`);
+    const me = await core("GET", "/auth/me", { token: users.admin.token });
+    assert.equal(me.status, 200, me.text);
+    assert.equal(
+      me.body.organizations.find((o) => o.organizationName === ORGANISATION),
+      undefined,
+      `the admin's /auth/me still lists the organisation: ${me.text}`,
+    );
+    const again = await core("DELETE", path, { token: users.admin.token });
+    assert.equal(again.status, 404, `second delete: ${again.text}`);
+  },
+);
+
+check(
+  "2.11",
+  () => ({
+    ...organisation({ "1A": {} }),
+    users: { admin: { email: email("admin") }, tenant: { email: email("tenant") } },
+    memberships: [{ user: "tenant", organization: "org", unit: "1A", type: "TENANT" }],
+  }),
+  async ({ users, organizations }) => {
+    const path = `/organizations/${organizations.org.id}`;
+    const refused = await core("DELETE", path, { token: users.admin.token });
+    assert.equal(refused.status, 409, refused.text);
+    const read = await core("GET", path, { token: users.admin.token });
+    assert.equal(read.status, 200, `after the refusal: ${read.text}`);
+    assert.equal(read.body.units.length, 1, `the unit is gone: ${read.text}`);
+  },
+);

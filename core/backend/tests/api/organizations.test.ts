@@ -37,6 +37,7 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
   readonly organizations = new Map<string, StoredOrganization>();
   readonly units = new Map<string, StoredUnit>();
   readonly referencedUnitIds = new Set<string>();
+  readonly blockedOrganizationIds = new Set<string>();
 
   seedOrganization(
     id: string,
@@ -227,6 +228,20 @@ throw new UnitNumberExistsError();
 
     return this.units.delete(unitId) ? "deleted" : "not-found";
   }
+
+  async deleteOrganization(_actorUserId: string, organizationId: string) {
+    if (this.blockedOrganizationIds.has(organizationId)) {
+      return "blocked";
+    }
+
+    for (const unit of [...this.units.values()]) {
+      if (unit.organizationId === organizationId) {
+        this.units.delete(unit.id);
+      }
+    }
+
+    return this.organizations.delete(organizationId) ? "deleted" : "not-found";
+  }
 }
 
 const unusedInvitations: InvitationsService = {
@@ -334,6 +349,7 @@ test("organization endpoints require a bearer token", async () => {
       { method: "POST", url: `/organizations/${randomUUID()}/units`, payload: { number: "1A" } },
       { method: "PATCH", url: `/units/${randomUUID()}`, payload: { number: "1A" } },
       { method: "DELETE", url: `/units/${randomUUID()}` },
+      { method: "DELETE", url: `/organizations/${randomUUID()}` },
     ];
 
     for (const request of requests) {
@@ -575,6 +591,60 @@ test("duplicate unit numbers conflict and referenced units cannot be deleted", a
   });
 });
 
+test("2.10-A: only an admin can delete an organization, and a blocked one answers 409", async () => {
+  await withTestApp(async ({ app, repository }) => {
+    const adminId = randomUUID();
+    const memberId = randomUUID();
+    const strangerId = randomUUID();
+    const organizationId = randomUUID();
+    const organization = repository.seedOrganization(organizationId, "Atlas Tower", [
+      adminId,
+    ]);
+    organization.memberships.set(memberId, null);
+    const unitId = randomUUID();
+    repository.seedUnit(unitId, organizationId, "3B", null);
+    const otherId = randomUUID();
+    repository.seedOrganization(otherId, "Beta Court", [adminId]);
+
+    const remove = (userId: string, id: string) =>
+      app.inject({
+        method: "DELETE",
+        url: `/organizations/${id}`,
+        headers: { authorization: `Bearer ${userId}` },
+      });
+
+    for (const userId of [memberId, strangerId]) {
+      const refused = await remove(userId, organizationId);
+      assert.equal(refused.statusCode, 404);
+      assert.equal(refused.json().detail, "The organization was not found.");
+    }
+    assert.equal(repository.organizations.has(organizationId), true);
+
+    const invalid = await remove(adminId, "not-a-uuid");
+    assert.equal(invalid.statusCode, 400);
+
+    repository.blockedOrganizationIds.add(organizationId);
+    const blocked = await remove(adminId, organizationId);
+    assert.equal(blocked.statusCode, 409);
+    assert.equal(
+      blocked.json().detail,
+      "The organization cannot be deleted because a motion went past draft, or it has memberships, proposals or clauses.",
+    );
+    assert.equal(repository.organizations.has(organizationId), true);
+    assert.equal(repository.units.has(unitId), true);
+
+    repository.blockedOrganizationIds.delete(organizationId);
+    const deleted = await remove(adminId, organizationId);
+    assert.equal(deleted.statusCode, 204);
+    assert.equal(repository.organizations.has(organizationId), false);
+    assert.equal(repository.units.has(unitId), false);
+    assert.equal(repository.organizations.has(otherId), true);
+
+    const again = await remove(adminId, organizationId);
+    assert.equal(again.statusCode, 404);
+  });
+});
+
 test("OpenAPI documents the organization surface and bearer protection", async () => {
   await withTestApp(
     async ({ app }) => {
@@ -584,6 +654,7 @@ test("OpenAPI documents the organization surface and bearer protection", async (
       assert.ok(schema.paths?.["/organizations"]?.get);
       assert.ok(schema.paths?.["/organizations/{organizationId}"]?.get);
       assert.ok(schema.paths?.["/organizations/{organizationId}"]?.patch);
+      assert.ok(schema.paths?.["/organizations/{organizationId}"]?.delete);
       assert.ok(schema.paths?.["/organizations/{organizationId}/units"]?.post);
       assert.ok(schema.paths?.["/units/{unitId}"]?.patch);
       assert.ok(schema.paths?.["/units/{unitId}"]?.delete);

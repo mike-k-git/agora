@@ -103,6 +103,9 @@ const unusedOrganizations: OrganizationsService = {
   async deleteUnit() {
     throw new Error("Organizations should not be used by health tests");
   },
+  async deleteOrganization() {
+    throw new Error("Organizations should not be used by health tests");
+  },
 };
 
 async function withTestApp(

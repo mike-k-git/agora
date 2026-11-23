@@ -38,6 +38,9 @@ const unusedOrganizations: OrganizationsService = {
   async deleteUnit() {
     throw new Error("Organizations should not be used by organization-requests tests");
   },
+  async deleteOrganization() {
+    throw new Error("Organizations should not be used by organization-requests tests");
+  },
 };
 
 const unusedInvitations: InvitationsService = {
