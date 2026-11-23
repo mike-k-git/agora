@@ -7,6 +7,9 @@
 #      report "health-test did not answer within 4 s".
 #   2. Docker reports the container as unhealthy, and the check passes
 #      later: the wait must still run after 3 s, then exit 0.
+#   3. The docker command does not return: the wait must exit 1 after
+#      2 to 4 s, report "health-test did not answer within 2 s" and
+#      not leave the command.
 #
 # Needs docker. Run with `make test-init`.
 set -eu
@@ -35,6 +38,9 @@ work=$(mktemp -d)
 
 cleanup() {
   docker rm -f "$name" >/dev/null 2>&1 || true
+  if [ -f "$work/stub.pid" ]; then
+    kill "$(cat "$work/stub.pid")" 2>/dev/null || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -92,6 +98,42 @@ else
     else
       bad "the wait did not pass after an unhealthy container recovers: rc $rc, stderr $(cat "$work/err")"
     fi
+  fi
+fi
+
+# ---- 3. The stuck inspect: docker does not return
+
+mkdir "$work/bin"
+cat >"$work/bin/docker" <<EOF
+echo "\$$" > "$work/stub.pid"
+exec sleep 30
+EOF
+chmod +x "$work/bin/docker"
+t0=$(date +%s)
+if PATH="$work/bin:$PATH" "$root/infra/smoke/healthy.sh" "$name" 2 >"$work/out" 2>"$work/err"; then
+  rc=0
+else
+  rc="$?"
+fi
+elapsed=$(($(date +%s) - t0))
+if [ ! -f "$work/stub.pid" ]; then
+  bad "the stand-in did not run"
+else
+  pid=$(cat "$work/stub.pid")
+  left=yes
+  i=0
+  while [ "$i" -lt 20 ]; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      left=no
+      break
+    fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ "$rc" -eq 1 ] && [ "$(cat "$work/err")" = "health-test did not answer within 2 s" ] && [ "$elapsed" -ge 2 ] && [ "$elapsed" -le 4 ] && [ "$left" = no ]; then
+    pass "the wait stops at its deadline when the stand-in did not answer"
+  else
+    bad "the wait did not stop at its deadline when the stand-in did not answer: rc $rc, $elapsed s, stderr $(cat "$work/err"), left $left"
   fi
 fi
 
