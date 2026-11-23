@@ -334,8 +334,34 @@ export function createOrganizationsRepository(
               return "blocked" as const;
             }
 
+            // RFC.md I1: a draft's attachment goes with the draft, unless
+            // another motion still uses it. Read the ids first, delete the
+            // drafts, then delete only the attachments no motion references
+            // any more (an attachment shared with a surviving motion, in this
+            // or another organization, stays). Only the row goes: no code
+            // stores a file under `storage_key` yet; the feature that uploads
+            // files must also delete them here.
+            const draftAttachments = await transaction.motion.findMany({
+              where: {
+                organizationId,
+                status: "DRAFT",
+                attachmentId: { not: null },
+              },
+              select: { attachmentId: true },
+            });
+            const attachmentIds = [
+              ...new Set(
+                draftAttachments.flatMap(({ attachmentId }) =>
+                  attachmentId === null ? [] : [attachmentId],
+                ),
+              ),
+            ];
+
             await transaction.motion.deleteMany({
               where: { organizationId, status: "DRAFT" },
+            });
+            await transaction.attachment.deleteMany({
+              where: { id: { in: attachmentIds }, motions: { none: {} } },
             });
             await transaction.invite.deleteMany({ where });
             await transaction.unit.deleteMany({ where });

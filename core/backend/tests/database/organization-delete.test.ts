@@ -81,6 +81,49 @@ async function seedShell(
   return { organizationId, unitId, inviteId, draftMotionId };
 }
 
+async function seedAttachment(database: DatabaseClient): Promise<string> {
+  const id = randomUUID();
+  await database.prisma.attachment.create({
+    data: {
+      id,
+      filename: "minutes.pdf",
+      mimeType: "application/pdf",
+      storageKey: `test/${id}`,
+      createdAt: NOW,
+    },
+  });
+  return id;
+}
+
+async function seedDraft(
+  database: DatabaseClient,
+  organizationId: string,
+  createdByUserId: string,
+  attachmentId: string | null,
+): Promise<string> {
+  const id = randomUUID();
+  await database.prisma.motion.create({
+    data: {
+      id,
+      organizationId,
+      title: "Garden",
+      status: "DRAFT",
+      attachmentId,
+      createdByUserId,
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+  });
+  return id;
+}
+
+async function attachmentExists(
+  database: DatabaseClient,
+  id: string,
+): Promise<boolean> {
+  return (await database.prisma.attachment.count({ where: { id } })) === 1;
+}
+
 async function counts(database: DatabaseClient, shell: Shell) {
   const { organizationId, unitId, inviteId, draftMotionId } = shell;
   return {
@@ -103,6 +146,7 @@ async function purge(
   database: DatabaseClient,
   shells: Shell[],
   userIds: string[],
+  attachmentIds: string[] = [],
 ): Promise<void> {
   for (const { organizationId } of shells) {
     // Status transitions are append-only, so a published motion stays behind.
@@ -119,6 +163,9 @@ async function purge(
       .deleteMany({ where: { id: organizationId } })
       .catch(() => undefined);
   }
+  await database.prisma.attachment
+    .deleteMany({ where: { id: { in: attachmentIds } } })
+    .catch(() => undefined);
   await database.prisma.user
     .deleteMany({ where: { id: { in: userIds } } })
     .catch(() => undefined);
@@ -159,6 +206,11 @@ test("2.12-A: a motion past draft blocks the deletion and nothing is removed", a
   const adminId = await seedUser(database);
   const shell = await seedShell(database, adminId);
   const publishedId = randomUUID();
+  const attachmentId = await seedAttachment(database);
+  await database.prisma.motion.update({
+    where: { id: shell.draftMotionId },
+    data: { attachmentId },
+  });
 
   try {
     await database.prisma.motion.create({
@@ -200,29 +252,38 @@ test("2.12-A: a motion past draft blocks the deletion and nothing is removed", a
       await database.prisma.motion.count({ where: { id: publishedId } }),
       1,
     );
+    // A refused delete leaves the draft's attachment too.
+    assert.equal(await attachmentExists(database, attachmentId), true);
   } finally {
-    await purge(database, [shell], [adminId]);
+    await purge(database, [shell], [adminId], [attachmentId]);
     await database.disconnect();
   }
 });
 
-test("2.11-A: any membership, even an ended one, blocks the deletion", async () => {
+test("2.11-A: any membership, even an ended one, blocks the deletion and stays intact", async () => {
   const database = createDatabaseClient(databaseUrl);
   const repository = createOrganizationsRepository(database.prisma);
   const adminId = await seedUser(database);
   const tenantId = await seedUser(database);
   const shell = await seedShell(database, adminId);
+  const membershipId = randomUUID();
+  const validTo = new Date("2025-06-01T00:00:00.000Z");
+  const attachmentId = await seedAttachment(database);
+  await database.prisma.motion.update({
+    where: { id: shell.draftMotionId },
+    data: { attachmentId },
+  });
 
   try {
     await database.prisma.membership.create({
       data: {
-        id: randomUUID(),
+        id: membershipId,
         userId: tenantId,
         organizationId: shell.organizationId,
         unitId: shell.unitId,
         type: "TENANT",
         validFrom: new Date("2025-01-01T00:00:00.000Z"),
-        validTo: new Date("2025-06-01T00:00:00.000Z"),
+        validTo,
       },
     });
 
@@ -230,9 +291,125 @@ test("2.11-A: any membership, even an ended one, blocks the deletion", async () 
       await repository.deleteOrganization(adminId, shell.organizationId),
       "blocked",
     );
+
+    // Atomic: the shell, the draft and its attachment all survive.
     assert.deepEqual(await counts(database, shell), ALL_PRESENT);
+    assert.equal(await attachmentExists(database, attachmentId), true);
+
+    // Tenure history is preserved: the ended membership keeps its links and
+    // its end date (RFC D10).
+    const membership = await database.prisma.membership.findUniqueOrThrow({
+      where: { id: membershipId },
+    });
+    assert.equal(membership.organizationId, shell.organizationId);
+    assert.equal(membership.unitId, shell.unitId);
+    assert.equal(membership.userId, tenantId);
+    assert.equal(membership.validTo?.toISOString(), validTo.toISOString());
   } finally {
-    await purge(database, [shell], [adminId, tenantId]);
+    await purge(database, [shell], [adminId, tenantId], [attachmentId]);
+    await database.disconnect();
+  }
+});
+
+test("2.13-A: deleting an organization deletes the attachments of its drafts, and only those", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createOrganizationsRepository(database.prisma);
+  const adminId = await seedUser(database);
+  const target = await seedShell(database, adminId);
+  const neighbour = await seedShell(database, adminId);
+  const own = await seedAttachment(database);
+  const sharedByTwoDrafts = await seedAttachment(database);
+  const neighbours = await seedAttachment(database);
+
+  try {
+    await database.prisma.motion.update({
+      where: { id: target.draftMotionId },
+      data: { attachmentId: own },
+    });
+    // Two drafts of the same organization use one attachment: no surviving
+    // motion uses it, so it goes.
+    const second = await seedDraft(
+      database,
+      target.organizationId,
+      adminId,
+      sharedByTwoDrafts,
+    );
+    const third = await seedDraft(
+      database,
+      target.organizationId,
+      adminId,
+      sharedByTwoDrafts,
+    );
+    // A draft with no attachment must not break the cleanup.
+    await seedDraft(database, target.organizationId, adminId, null);
+    await database.prisma.motion.update({
+      where: { id: neighbour.draftMotionId },
+      data: { attachmentId: neighbours },
+    });
+
+    assert.equal(
+      await repository.deleteOrganization(adminId, target.organizationId),
+      "deleted",
+    );
+
+    assert.deepEqual(await counts(database, target), ALL_GONE);
+    assert.equal(await attachmentExists(database, own), false);
+    assert.equal(await attachmentExists(database, sharedByTwoDrafts), false);
+    assert.equal(
+      await database.prisma.motion.count({ where: { id: { in: [second, third] } } }),
+      0,
+    );
+    // Scoped: the other organization keeps its draft and its attachment.
+    assert.deepEqual(await counts(database, neighbour), ALL_PRESENT);
+    assert.equal(await attachmentExists(database, neighbours), true);
+  } finally {
+    await purge(database, [target, neighbour], [adminId], [
+      own,
+      sharedByTwoDrafts,
+      neighbours,
+    ]);
+    await database.disconnect();
+  }
+});
+
+test("2.13-A: an attachment a surviving motion still uses is kept, in another organization too", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createOrganizationsRepository(database.prisma);
+  const adminId = await seedUser(database);
+  const target = await seedShell(database, adminId);
+  const neighbour = await seedShell(database, adminId);
+  const shared = await seedAttachment(database);
+  const draftOnly = await seedAttachment(database);
+
+  try {
+    // The target's draft and the neighbour's draft use the same attachment.
+    await database.prisma.motion.update({
+      where: { id: target.draftMotionId },
+      data: { attachmentId: shared },
+    });
+    await database.prisma.motion.update({
+      where: { id: neighbour.draftMotionId },
+      data: { attachmentId: shared },
+    });
+    await seedDraft(database, target.organizationId, adminId, draftOnly);
+
+    assert.equal(
+      await repository.deleteOrganization(adminId, target.organizationId),
+      "deleted",
+    );
+
+    assert.deepEqual(await counts(database, target), ALL_GONE);
+    // Control inside the test: the draft-only attachment of the same
+    // organization did go, so the shared one stayed because it is shared.
+    assert.equal(await attachmentExists(database, draftOnly), false);
+    assert.equal(await attachmentExists(database, shared), true);
+    assert.deepEqual(await counts(database, neighbour), ALL_PRESENT);
+    const surviving = await database.prisma.motion.findUniqueOrThrow({
+      where: { id: neighbour.draftMotionId },
+    });
+    assert.equal(surviving.attachmentId, shared);
+  } finally {
+    await purge(database, [target, neighbour], [adminId], [shared, draftOnly]);
     await database.disconnect();
   }
 });

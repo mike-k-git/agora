@@ -47,6 +47,7 @@ Each row is one rule the application must keep, with a stable ID. A test at any 
 | 2.10 | The admin deletes an organisation that is an empty shell; its units, invites and admin assignments go with it, and anyone else gets 404 and nothing changes | RFC "Organization deletion" (19/10) | — |
 | 2.11 | An organisation with any membership, even an ended one, is not deleted: 409 and nothing is removed | RFC "Units" (memberships are never deleted) | — |
 | 2.12 | An organisation with a motion past DRAFT is not deleted: 409 and nothing is removed | RFC "Organization deletion" (19/10) | — |
+| 2.13 | Deleting an organisation also deletes the attachments of its draft motions, except an attachment another motion still uses, which stays | RFC I1 | — |
 
 ## Step 3 — Invitee joins a unit (#187 · #267 F03)
 
