@@ -30,13 +30,14 @@ from app.models import (
 )
 from app.queries import get_live_ballots, lock_motion
 from app.schemas import RosterRow
-from tests.auth_helpers import bearer, service_token, user_token
+from tests.auth_helpers import bearer, user_token
 from tests.conftest import MakeMotion
+from tests.driver import Driver
 from tests.merkle_helpers import rebuild_policy_leaf, rebuild_roster_leaf
 from tests.payloads import (
     BallotReceiptResponseBody,
-    MotionPayload,
     ReceiptResponseBody,
+    RosterEntryPayload,
     TallyResponseBody,
 )
 from verifier import fold_path, rebuild_leaf
@@ -73,17 +74,15 @@ async def test_cast_ballot_with_unreadable_token(
     )
 
 
-async def test_cast_ballot_user_not_on_roster(
-    client: AsyncClient, make_motion: MakeMotion
-):
+async def test_cast_ballot_user_not_on_roster(api: Driver, make_motion: MakeMotion):
     motion = await make_motion()
-    r = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "yes", "unit_id": str(FIXTURE_ROSTER[0].unit_id)},
-        headers=bearer(user_token("a9ebc986-de7f-4a73-8915-c03ab41c0d46")),
+    r = await api.cast(
+        motion.id,
+        user=uuid.UUID("a9ebc986-de7f-4a73-8915-c03ab41c0d46"),
+        unit=FIXTURE_ROSTER[0].unit_id,
+        choice="yes",
+        expect=status.HTTP_403_FORBIDDEN,
     )
-
-    assert r.status_code == status.HTTP_403_FORBIDDEN
     assert r.json()["detail"] == "voter is not authorized"
 
 
@@ -98,7 +97,7 @@ async def test_cast_ballot_auth_checked_first(client: AsyncClient):
 
 
 async def test_shared_unit_override(
-    client: AsyncClient, make_motion: MakeMotion, db_session: AsyncSession
+    api: Driver, make_motion: MakeMotion, db_session: AsyncSession
 ):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -112,23 +111,8 @@ async def test_shared_unit_override(
         RosterRow(user_id=user_c, unit_id=another_unit, weight=Decimal("1.0000")),
     ]
     motion = await make_motion(roster=roster)
-
-    r_a1 = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "yes", "unit_id": str(shared_unit)},
-        headers=bearer(user_token(user_a)),
-    )
-
-    assert r_a1.status_code == status.HTTP_201_CREATED
-
-    r_b1 = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "no", "unit_id": str(shared_unit)},
-        headers=bearer(user_token(user_b)),
-    )
-
-    assert r_b1.status_code == status.HTTP_201_CREATED
-
+    _ = await api.cast(motion.id, user=user_a, unit=shared_unit, choice="yes")
+    _ = await api.cast(motion.id, user=user_b, unit=shared_unit, choice="no")
     live_ballot_events = await get_live_ballots(motion.id, db_session)
 
     assert len(live_ballot_events) == 1
@@ -153,14 +137,7 @@ async def test_shared_unit_override(
         == Decimal("2.5000")
     )
 
-    r_a2 = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "yes", "unit_id": str(shared_unit)},
-        headers=bearer(user_token(user_a)),
-    )
-
-    assert r_a2.status_code == status.HTTP_201_CREATED
-
+    r_a2 = await api.cast(motion.id, user=user_a, unit=shared_unit, choice="yes")
     live_ballot_events = await get_live_ballots(motion.id, db_session)
 
     assert len(live_ballot_events) == 1
@@ -178,9 +155,7 @@ async def test_shared_unit_override(
     assert r_a2.json()["leaf_hash"] == live_ballot_events[0].leaf_hash
 
 
-async def test_receipt_does_not_identify_caster(
-    client: AsyncClient, make_motion: MakeMotion
-):
+async def test_receipt_does_not_identify_caster(api: Driver, make_motion: MakeMotion):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
 
@@ -188,15 +163,7 @@ async def test_receipt_does_not_identify_caster(
         RosterRow(user_id=user, unit_id=unit, weight=Decimal("1.0000")),
     ]
     motion = await make_motion(roster=roster)
-
-    r = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "yes", "unit_id": str(unit)},
-        headers=bearer(user_token(user)),
-    )
-
-    assert r.status_code == status.HTTP_201_CREATED
-
+    r = await api.cast(motion.id, user=user, unit=unit, choice="yes")
     receipt = cast(BallotReceiptResponseBody, r.json())
     assert receipt.keys() == {"motion_id", "unit_id", "choice", "salt", "leaf_hash"}
     assert receipt["motion_id"] == str(motion.id)
@@ -207,7 +174,7 @@ async def test_receipt_does_not_identify_caster(
 
 
 async def test_concurring_cast_is_noop(
-    client: AsyncClient, make_motion: MakeMotion, db_session: AsyncSession
+    api: Driver, make_motion: MakeMotion, db_session: AsyncSession
 ):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -218,25 +185,16 @@ async def test_concurring_cast_is_noop(
         RosterRow(user_id=user_b, unit_id=shared_unit, weight=Decimal("2.5000")),
     ]
     motion = await make_motion(roster=roster)
-
-    r_a = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "yes", "unit_id": str(shared_unit)},
-        headers=bearer(user_token(user_a)),
-    )
-
-    assert r_a.status_code == status.HTTP_201_CREATED
-
+    r_a = await api.cast(motion.id, user=user_a, unit=shared_unit, choice="yes")
     receipt_a = cast(BallotReceiptResponseBody, r_a.json())
 
-    r_b = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "yes", "unit_id": str(shared_unit)},
-        headers=bearer(user_token(user_b)),
+    r_b = await api.cast(
+        motion.id,
+        user=user_b,
+        unit=shared_unit,
+        choice="yes",
+        expect=status.HTTP_200_OK,
     )
-
-    assert r_b.status_code == status.HTTP_200_OK
-
     receipt_b = cast(BallotReceiptResponseBody, r_b.json())
 
     assert receipt_a["salt"] == receipt_b["salt"]
@@ -254,7 +212,7 @@ async def test_concurring_cast_is_noop(
 
 
 async def test_coowner_can_override_with_withdrawal(
-    client: AsyncClient, make_motion: MakeMotion, db_session: AsyncSession
+    api: Driver, make_motion: MakeMotion, db_session: AsyncSession
 ):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -266,25 +224,13 @@ async def test_coowner_can_override_with_withdrawal(
     ]
     motion = await make_motion(roster=roster)
 
-    a_casts_yes = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "yes", "unit_id": str(shared_unit)},
-        headers=bearer(user_token(user_a)),
-    )
-
-    assert a_casts_yes.status_code == status.HTTP_201_CREATED
-
+    _ = await api.cast(motion.id, user=user_a, unit=shared_unit, choice="yes")
     live_ballot_events_before_withdrawal = await get_live_ballots(motion.id, db_session)
 
     assert len(live_ballot_events_before_withdrawal) == 1
     assert live_ballot_events_before_withdrawal[0].choice == Choice.yes
 
-    b_withdraws = await client.delete(
-        f"/motions/{motion.id}/ballots/{shared_unit}",
-        headers=bearer(user_token(user_b)),
-    )
-
-    assert b_withdraws.status_code == status.HTTP_204_NO_CONTENT
+    _ = await api.withdraw(motion.id, user=user_b, unit=shared_unit)
 
     live_ballot_events_after_withdrawal = await get_live_ballots(motion.id, db_session)
 
@@ -306,7 +252,7 @@ async def test_coowner_can_override_with_withdrawal(
 
 
 async def test_withdrawing_without_prior_ballot_is_noop(
-    client: AsyncClient, make_motion: MakeMotion, db_session: AsyncSession
+    api: Driver, make_motion: MakeMotion, db_session: AsyncSession
 ):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -316,13 +262,7 @@ async def test_withdrawing_without_prior_ballot_is_noop(
     ]
     motion = await make_motion(roster=roster)
 
-    withdraws = await client.delete(
-        f"/motions/{motion.id}/ballots/{unit}",
-        headers=bearer(user_token(user)),
-    )
-
-    assert withdraws.status_code == status.HTTP_204_NO_CONTENT
-
+    _ = await api.withdraw(motion.id, user=user, unit=unit)
     live_ballot_events_after_withdrawal = await get_live_ballots(motion.id, db_session)
 
     assert len(live_ballot_events_after_withdrawal) == 0
@@ -339,7 +279,7 @@ async def test_withdrawing_without_prior_ballot_is_noop(
 
 
 async def test_withdrawing_twice(
-    client: AsyncClient, make_motion: MakeMotion, db_session: AsyncSession
+    api: Driver, make_motion: MakeMotion, db_session: AsyncSession
 ):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -349,26 +289,13 @@ async def test_withdrawing_twice(
     ]
     motion = await make_motion(roster=roster)
 
-    casts_yes = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "yes", "unit_id": str(unit)},
-        headers=bearer(user_token(user)),
-    )
-
-    assert casts_yes.status_code == status.HTTP_201_CREATED
-
+    _ = await api.cast(motion.id, user=user, unit=unit, choice="yes")
     live_ballot_events_before_withdrawal = await get_live_ballots(motion.id, db_session)
 
     assert len(live_ballot_events_before_withdrawal) == 1
     assert live_ballot_events_before_withdrawal[0].choice == Choice.yes
 
-    withdraws = await client.delete(
-        f"/motions/{motion.id}/ballots/{unit}",
-        headers=bearer(user_token(user)),
-    )
-
-    assert withdraws.status_code == status.HTTP_204_NO_CONTENT
-
+    _ = await api.withdraw(motion.id, user=user, unit=unit)
     live_ballot_events_after_withdrawal = await get_live_ballots(motion.id, db_session)
 
     assert len(live_ballot_events_after_withdrawal) == 0
@@ -383,13 +310,7 @@ async def test_withdrawing_twice(
 
     assert len(all_ballot_events) == 2
 
-    withdraws_again = await client.delete(
-        f"/motions/{motion.id}/ballots/{unit}",
-        headers=bearer(user_token(user)),
-    )
-
-    assert withdraws_again.status_code == status.HTTP_204_NO_CONTENT
-
+    _ = await api.withdraw(motion.id, user=user, unit=unit)
     live_ballot_events_after_withdrawal = await get_live_ballots(motion.id, db_session)
 
     assert len(live_ballot_events_after_withdrawal) == 0
@@ -406,7 +327,7 @@ async def test_withdrawing_twice(
 
 
 async def test_reentry_after_withdrawal(
-    client: AsyncClient, make_motion: MakeMotion, db_session: AsyncSession
+    api: Driver, make_motion: MakeMotion, db_session: AsyncSession
 ):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -416,26 +337,13 @@ async def test_reentry_after_withdrawal(
     ]
     motion = await make_motion(roster=roster)
 
-    casts_yes = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "yes", "unit_id": str(unit)},
-        headers=bearer(user_token(user)),
-    )
-
-    assert casts_yes.status_code == status.HTTP_201_CREATED
-
+    _ = await api.cast(motion.id, user=user, unit=unit, choice="yes")
     live_ballot_events_before_withdrawal = await get_live_ballots(motion.id, db_session)
 
     assert len(live_ballot_events_before_withdrawal) == 1
     assert live_ballot_events_before_withdrawal[0].choice == Choice.yes
 
-    withdraws = await client.delete(
-        f"/motions/{motion.id}/ballots/{unit}",
-        headers=bearer(user_token(user)),
-    )
-
-    assert withdraws.status_code == status.HTTP_204_NO_CONTENT
-
+    _ = await api.withdraw(motion.id, user=user, unit=unit)
     live_ballot_events_after_withdrawal = await get_live_ballots(motion.id, db_session)
 
     assert len(live_ballot_events_after_withdrawal) == 0
@@ -450,14 +358,7 @@ async def test_reentry_after_withdrawal(
 
     assert len(all_ballot_events) == 2
 
-    casts_no = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "no", "unit_id": str(unit)},
-        headers=bearer(user_token(user)),
-    )
-
-    assert casts_no.status_code == status.HTTP_201_CREATED
-
+    _ = await api.cast(motion.id, user=user, unit=unit, choice="no")
     live_ballot_events_after_reentry = await get_live_ballots(motion.id, db_session)
 
     assert len(live_ballot_events_after_reentry) == 1
@@ -475,7 +376,7 @@ async def test_reentry_after_withdrawal(
 
 
 async def test_withdrawal_without_header(
-    client: AsyncClient, make_motion: MakeMotion, db_session: AsyncSession
+    client: AsyncClient, api: Driver, make_motion: MakeMotion, db_session: AsyncSession
 ):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -485,14 +386,7 @@ async def test_withdrawal_without_header(
     ]
     motion = await make_motion(roster=roster)
 
-    casts_yes = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "yes", "unit_id": str(unit)},
-        headers=bearer(user_token(user)),
-    )
-
-    assert casts_yes.status_code == status.HTTP_201_CREATED
-
+    _ = await api.cast(motion.id, user=user, unit=unit, choice="yes")
     live_ballot_events_before_withdrawal = await get_live_ballots(motion.id, db_session)
 
     assert len(live_ballot_events_before_withdrawal) == 1
@@ -592,7 +486,9 @@ async def test_user_id_in_body_is_ignored(
     ],
 )
 async def test_cast_and_withdraw_against_not_open_motion(
-    make_motion: MakeMotion, motion_status: MotionStatus, client: AsyncClient
+    api: Driver,
+    make_motion: MakeMotion,
+    motion_status: MotionStatus,
 ):
     unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -602,20 +498,12 @@ async def test_cast_and_withdraw_against_not_open_motion(
     ]
     motion = await make_motion(roster=roster, motion_status=motion_status)
 
-    casts_against_not_open_motion = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "yes", "unit_id": str(unit)},
-        headers=bearer(user_token(user)),
+    _ = await api.cast(
+        motion.id, user=user, unit=unit, choice="yes", expect=status.HTTP_409_CONFLICT
     )
-
-    assert casts_against_not_open_motion.status_code == status.HTTP_409_CONFLICT
-
-    withdraws_against_not_open_motion = await client.delete(
-        f"/motions/{motion.id}/ballots/{unit}",
-        headers=bearer(user_token(user)),
+    _ = await api.withdraw(
+        motion.id, user=user, unit=unit, expect=status.HTTP_409_CONFLICT
     )
-
-    assert withdraws_against_not_open_motion.status_code == status.HTTP_409_CONFLICT
 
 
 async def test_seq_breaks_cast_at_tie(
@@ -666,7 +554,7 @@ async def test_seq_breaks_cast_at_tie(
 
 
 async def test_cast_on_tie(
-    make_motion: MakeMotion, db_session: AsyncSession, client: AsyncClient
+    api: Driver, make_motion: MakeMotion, db_session: AsyncSession
 ):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -705,14 +593,9 @@ async def test_cast_on_tie(
 
     await db_session.commit()
 
-    cast_a = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "no", "unit_id": str(shared_unit)},
-        headers=bearer(user_token(user_a)),
+    _ = await api.cast(
+        motion.id, user=user_a, unit=shared_unit, choice="no", expect=status.HTTP_200_OK
     )
-
-    assert cast_a.status_code == status.HTTP_200_OK
-
     all_ballot_events = (
         await db_session.scalars(
             select(BallotEvent).where(
@@ -725,7 +608,7 @@ async def test_cast_on_tie(
 
 
 async def test_withdraw_on_tie(
-    make_motion: MakeMotion, db_session: AsyncSession, client: AsyncClient
+    api: Driver, make_motion: MakeMotion, db_session: AsyncSession
 ):
     shared_unit = uuid.UUID("fd7c651c-498a-4abc-b4d2-1034cc229188")
     user_a = uuid.UUID("c343f904-d666-40aa-93cf-35a439a8bd0d")
@@ -764,13 +647,7 @@ async def test_withdraw_on_tie(
 
     await db_session.commit()
 
-    delete_a = await client.delete(
-        f"/motions/{motion.id}/ballots/{shared_unit}",
-        headers=bearer(user_token(user_a)),
-    )
-
-    assert delete_a.status_code == status.HTTP_204_NO_CONTENT
-
+    _ = await api.withdraw(motion.id, user=user_a, unit=shared_unit)
     live = await get_live_ballots(motion.id, db_session)
 
     assert len(live) == 0
@@ -805,7 +682,7 @@ class ExpiredUnderLock(Protocol):
 
 @pytest_asyncio.fixture
 async def expired_under_lock(
-    client: AsyncClient,
+    api: Driver,
     sessionmaker_factory: async_sessionmaker[AsyncSession],
     make_motion: MakeMotion,
 ) -> ExpiredUnderLock:
@@ -818,12 +695,9 @@ async def expired_under_lock(
         user = FIXTURE_ROSTER[0].user_id
 
         if precast:
-            precast_response = await client.post(
-                f"/motions/{motion.id}/ballots",
-                json={"choice": "yes", "unit_id": str(FIXTURE_ROSTER[0].unit_id)},
-                headers=bearer(user_token(user)),
+            _ = await api.cast(
+                motion.id, user=user, unit=FIXTURE_ROSTER[0].unit_id, choice="yes"
             )
-            assert precast_response.status_code == status.HTTP_201_CREATED
 
         async with sessionmaker_factory() as competitor:
             _ = await competitor.execute(
@@ -916,16 +790,11 @@ async def test_a_first_cast_in_the_final_window(
 
 
 async def test_a_withdrawal_in_the_final_window(
-    client: AsyncClient, make_motion: MakeMotion
+    client: AsyncClient, api: Driver, make_motion: MakeMotion
 ):
     motion = await make_motion()
     unit = FIXTURE_ROSTER[0]
-    precast = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": Choice.yes, "unit_id": str(unit.unit_id)},
-        headers=bearer(user_token(unit.user_id)),
-    )
-    assert precast.status_code == status.HTTP_201_CREATED
+    _ = await api.cast(motion.id, user=unit.user_id, unit=unit.unit_id, choice="yes")
     token = user_token(unit.user_id, exp_delta=timedelta(seconds=-25))
     response = await client.delete(
         f"/motions/{motion.id}/ballots/{unit.unit_id}", headers=bearer(token)
@@ -934,7 +803,7 @@ async def test_a_withdrawal_in_the_final_window(
 
 
 async def test_cast_403s_for_unit_the_caller_does_not_hold(
-    client: AsyncClient, make_motion: MakeMotion
+    api: Driver, make_motion: MakeMotion
 ):
     user = uuid.uuid4()
     held_unit = uuid.uuid4()
@@ -946,17 +815,18 @@ async def test_cast_403s_for_unit_the_caller_does_not_hold(
     ]
     motion = await make_motion(roster=roster)
 
-    r = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": "yes", "unit_id": str(other_unit)},
-        headers=bearer(user_token(user)),
+    r = await api.cast(
+        motion.id,
+        user=user,
+        unit=other_unit,
+        choice="yes",
+        expect=status.HTTP_403_FORBIDDEN,
     )
-    assert r.status_code == status.HTTP_403_FORBIDDEN
     assert r.json()["detail"] == "voter is not authorized for this unit"
 
 
 async def test_withdraw_403s_for_unit_the_caller_does_not_hold(
-    client: AsyncClient, make_motion: MakeMotion
+    api: Driver, make_motion: MakeMotion
 ):
     user = uuid.uuid4()
     held_unit = uuid.uuid4()
@@ -968,72 +838,37 @@ async def test_withdraw_403s_for_unit_the_caller_does_not_hold(
     ]
     motion = await make_motion(roster=roster)
 
-    r = await client.delete(
-        f"/motions/{motion.id}/ballots/{other_unit}",
-        headers=bearer(user_token(user)),
+    r = await api.withdraw(
+        motion.id, user=user, unit=other_unit, expect=status.HTTP_403_FORBIDDEN
     )
-    assert r.status_code == status.HTTP_403_FORBIDDEN
     assert r.json()["detail"] == "voter is not authorized for this unit"
 
 
 @pytest.mark.usefixtures("chain")
-async def test_two_unit_owner_casts_differently_and_both_leaves_seal(
-    client: AsyncClient,
-):
+async def test_two_unit_owner_casts_differently_and_both_leaves_seal(api: Driver):
 
     motion_id = uuid.uuid4()
     owner = uuid.uuid4()
     unit_a = uuid.uuid4()
     unit_b = uuid.uuid4()
-
-    payload: MotionPayload = {
-        "id": f"{motion_id}",
-        "quorum_basis": QuorumBasis.headcount,
-        "quorum_threshold": "0.5",
-        "threshold": "0.5",
-        "roster": [
-            {
-                "user_id": str(owner),
-                "unit_id": str(unit_a),
-                "weight": "1.0000",
-            },
-            {
-                "user_id": str(owner),
-                "unit_id": str(unit_b),
-                "weight": "1.0000",
-            },
-        ],
-    }
-
-    open_motion = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert open_motion.status_code == status.HTTP_200_OK
-
-    cast_a = await client.post(
-        f"/motions/{motion_id}/ballots",
-        json={"choice": "yes", "unit_id": str(unit_a)},
-        headers=bearer(user_token(owner)),
-    )
-    assert cast_a.status_code == status.HTTP_201_CREATED
-
-    cast_a = await client.post(
-        f"/motions/{motion_id}/ballots",
-        json={"choice": "no", "unit_id": str(unit_b)},
-        headers=bearer(user_token(owner)),
-    )
-    assert cast_a.status_code == status.HTTP_201_CREATED
-
-    seal = await client.post(
-        f"/motions/{motion_id}/seal", headers=bearer(service_token())
-    )
-    assert seal.status_code == status.HTTP_200_OK
-
+    roster: list[RosterEntryPayload] = [
+        {
+            "user_id": str(owner),
+            "unit_id": str(unit_a),
+            "weight": "1.0000",
+        },
+        {
+            "user_id": str(owner),
+            "unit_id": str(unit_b),
+            "weight": "1.0000",
+        },
+    ]
+    _ = await api.open(motion_id, roster=roster)
+    _ = await api.cast(motion_id, user=owner, unit=unit_a, choice="yes")
+    _ = await api.cast(motion_id, user=owner, unit=unit_b, choice="no")
+    _ = await api.seal(motion_id)
     for unit, expected_choice in ((unit_a, "yes"), (unit_b, "no")):
-        receipt = await client.get(
-            f"/motions/{motion_id}/receipt/{unit}", headers=bearer(service_token())
-        )
-        assert receipt.status_code == status.HTTP_200_OK
+        receipt = await api.receipt(motion_id, unit)
         data = cast(ReceiptResponseBody, receipt.json())
         assert data["choice"] == expected_choice
 
@@ -1049,27 +884,17 @@ async def test_two_unit_owner_casts_differently_and_both_leaves_seal(
 
 @pytest.mark.usefixtures("chain")
 async def test_single_unit_roster_root_and_tally_unaffected_by_multi_unit_support(
-    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
+    api: Driver,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
     motion_id = uuid.uuid4()
     voter = uuid.uuid4()
     unit = uuid.uuid4()
     weight = Decimal("1.0000")
-
-    payload: MotionPayload = {
-        "id": str(motion_id),
-        "quorum_basis": QuorumBasis.headcount,
-        "quorum_threshold": "0.5",
-        "threshold": "0.5",
-        "roster": [
-            {"user_id": str(voter), "unit_id": str(unit), "weight": str(weight)}
-        ],
-    }
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
-    )
-    assert r.status_code == status.HTTP_200_OK
-
+    roster: list[RosterEntryPayload] = [
+        {"user_id": str(voter), "unit_id": str(unit), "weight": str(weight)}
+    ]
+    _ = await api.open(motion_id, roster=roster)
     expected_root = merkle_root(
         [
             rebuild_roster_leaf(str(motion_id), str(unit), str(weight)),
@@ -1089,22 +914,9 @@ async def test_single_unit_roster_root_and_tally_unaffected_by_multi_unit_suppor
         assert commitment is not None
         assert bytes.fromhex(commitment.merkle_root) == expected_root
 
-    vote = await client.post(
-        f"/motions/{motion_id}/ballots",
-        json={"choice": "yes", "unit_id": str(unit)},
-        headers=bearer(user_token(voter)),
-    )
-    assert vote.status_code == status.HTTP_201_CREATED
-
-    seal = await client.post(
-        f"/motions/{motion_id}/seal", headers=bearer(service_token())
-    )
-    assert seal.status_code == status.HTTP_200_OK
-
-    tally = await client.get(
-        f"/motions/{motion_id}/tally", headers=bearer(service_token())
-    )
-    assert tally.status_code == status.HTTP_200_OK
+    _ = await api.cast(motion_id, user=voter, unit=unit, choice="yes")
+    _ = await api.seal(motion_id)
+    tally = await api.tally(motion_id)
     data = cast(TallyResponseBody, tally.json())
     assert data["tally_yes"] == "1.0000"
     assert data["tally_no"] == "0.0000"
@@ -1114,26 +926,21 @@ async def test_single_unit_roster_root_and_tally_unaffected_by_multi_unit_suppor
 
 @pytest.mark.usefixtures("chain")
 async def test_open_422s_on_duplicate_user_unit_pair(
-    client: AsyncClient, sessionmaker_factory: async_sessionmaker[AsyncSession]
+    api: Driver,
+    sessionmaker_factory: async_sessionmaker[AsyncSession],
 ):
     motion_id = uuid.uuid4()
     user = uuid.uuid4()
     unit = uuid.uuid4()
-
-    payload: MotionPayload = {
-        "id": str(motion_id),
-        "quorum_basis": QuorumBasis.headcount,
-        "quorum_threshold": "0.5",
-        "threshold": "0.5",
-        "roster": [
-            {"user_id": str(user), "unit_id": str(unit), "weight": "1.0000"},
-            {"user_id": str(user), "unit_id": str(unit), "weight": "1.0000"},
-        ],
-    }
-    r = await client.post(
-        "/motions/open", json=payload, headers=bearer(service_token())
+    roster: list[RosterEntryPayload] = [
+        {"user_id": str(user), "unit_id": str(unit), "weight": "1.0000"},
+        {"user_id": str(user), "unit_id": str(unit), "weight": "1.0000"},
+    ]
+    r = await api.open(
+        motion_id,
+        roster=roster,
+        expect=status.HTTP_422_UNPROCESSABLE_CONTENT,
     )
-    assert r.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
     assert r.json()["detail"] == "duplicate user-unit in roster"
 
     async with sessionmaker_factory() as checker:
