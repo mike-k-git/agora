@@ -17,6 +17,8 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MARKER = "PRIVATE_REPORT_CONTROL_20261102";
+const ERROR_NAME_MARKER = "PRIVATE_REPORT_ERROR_NAME";
+const OPERATOR_MARKER = "PRIVATE_REPORT_OPERATOR";
 
 const pass = { level: "A", name: "passes", file: "tests/api/a.test.ts", outcome: "pass" };
 const unmappedFail = {
@@ -60,6 +62,18 @@ test("a clean level A run passes", () => {
   assert.equal(report([pass, { level: "A", run: 0 }]).code, 0);
 });
 
+test("Step 10 shows mapped Core results and keeps unrun stack and browser checks NOT_RUN", () => {
+  const exportTest = { ...pass, name: "10.1-A: exports the authenticated account" };
+  const r = report([exportTest, { level: "A", run: 0 }]);
+  assert.equal(r.code, 0);
+  assert.match(r.md, /^\| 9\.[^\n]+\n\| 10\. Account export and erasure [^\n]+\n\| 11\. Deploy /m);
+  const step10 = r.md.split("## Cases by level")[1].split("## Journey")[0]
+    .split("\n").filter((line) => /^\| 10\.\d+ \|/.test(line));
+  assert.match(step10.find((row) => row.startsWith("| 10.1 |")), /\| PASS \(1 test\) \|/);
+  assert.match(step10.find((row) => row.startsWith("| 10.6 |")), /NOT_RUN: cited in core\/backend\/tests\/database, not run here/);
+  for (const row of step10) assert.match(row, /\| NOT_RUN \| NOT_RUN: no mapped test \| F10 \|$/);
+});
+
 test("a failed level A test without a case ID fails the run; unmapped cells stay NOT_RUN", () => {
   const r = report([pass, unmappedFail, { level: "A", run: 1 }]);
   assert.equal(r.code, 3);
@@ -96,6 +110,8 @@ test("level A failures leave their values out of every channel", () => {
         `test("throws", () => { throw new TypeError("${MARKER}"); });`,
         `test("logs", () => { console.log("${MARKER}"); console.error("${MARKER}"); assert.fail("${MARKER}"); });`,
         'test("hangs", { timeout: 100 }, () => new Promise(() => {}));',
+        `test("custom error name", () => { const error = new Error("failure"); error.name = "${ERROR_NAME_MARKER}"; throw error; });`,
+        `test("custom operator", () => { throw new assert.AssertionError({ operator: "${OPERATOR_MARKER}" }); });`,
         "",
       ].join("\n"),
     );
@@ -107,18 +123,28 @@ test("level A failures leave their values out of every channel", () => {
       { cwd: dir, encoding: "utf8", timeout: 30000, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "NODE_TEST_CONTEXT")) },
     );
     assert.notEqual(run.status, 0);
-    assert.ok(!run.stdout.includes(MARKER), "marker on the reporter's stdout");
-    assert.ok(!run.stderr.includes(MARKER), "marker on stderr");
+    for (const marker of [MARKER, ERROR_NAME_MARKER, OPERATOR_MARKER]) {
+      assert.ok(!run.stdout.includes(marker), "marker in the reporter's JSONL");
+      assert.ok(!run.stderr.includes(marker), "marker on reporter stderr");
+    }
     const records = run.stdout
       .split("\n")
       .filter((line) => line.startsWith('{"level":"A",'))
       .map((line) => JSON.parse(line));
-    assert.equal(records.filter((r) => r.outcome === "fail").length, 4);
+    assert.equal(records.filter((r) => r.outcome === "fail").length, 6);
     assert.ok(records.every((r) => r.failure?.at && r.failure.failureType));
+    assert.equal(records.find((r) => r.name === "custom error name").failure.error, null);
+    const customOperator = records.find((r) => r.name === "custom operator").failure;
+    assert.equal(customOperator.error, "AssertionError");
+    assert.equal(customOperator.operator, null);
 
     const r = report([...records, { level: "A", run: run.status }]);
     assert.equal(r.code, 3);
-    for (const channel of [r.md, r.stdout, r.stderr]) assert.ok(!channel.includes(MARKER), "marker in the report");
+    for (const marker of [MARKER, ERROR_NAME_MARKER, OPERATOR_MARKER]) {
+      for (const channel of [r.md, r.stdout, r.stderr]) {
+        assert.ok(!channel.includes(marker), "marker in report output");
+      }
+    }
     assert.match(r.md, /\| asserts \| marker\.test\.mjs:3:\d+ \| testCodeFailure, AssertionError, operator == \|/);
     assert.match(r.md, /\| hangs \| marker\.test\.mjs:6 \(test start\) \| testTimeoutFailure \|/);
   });

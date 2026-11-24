@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 CHAINS_WITHOUT_FINALITY = {31337}
 RPC_FAILURES = (aiohttp.ClientError, TimeoutError)
+READ_FAILURES = (*RPC_FAILURES, Web3RPCError)
 
 
 class Kind(enum.IntEnum):
@@ -74,6 +75,23 @@ class ChainUnavailableError(RuntimeError): ...
 
 
 class WrongChainError(RuntimeError): ...
+
+
+def failure_category(exc: BaseException) -> str:
+    subject = exc
+    if isinstance(exc, ChainUnavailableError) and exc.__cause__ is not None:
+        subject = exc.__cause__
+    match subject:
+        case TimeoutError():
+            return "timeout"
+        case aiohttp.ClientResponseError():
+            return "http_error"
+        case aiohttp.ClientError():
+            return "connection_error"
+        case Web3RPCError():
+            return "rpc_error"
+        case _:
+            return type(subject).__name__
 
 
 class Chain(Protocol):
@@ -108,7 +126,7 @@ class Web3Chain(Chain):
                     to_subject_id(motion_id), kind
                 ).call(block_identifier=head),
             )
-        except (*RPC_FAILURES, Web3RPCError) as exc:
+        except READ_FAILURES as exc:
             raise ChainUnavailableError("anchor read failed") from exc
         return head, value
 
@@ -123,7 +141,7 @@ class Web3Chain(Chain):
             logs = await committed_logs(
                 self.contract, motion_id, from_block=block, to_block=block
             )
-        except (*RPC_FAILURES, Web3RPCError) as exc:
+        except READ_FAILURES as exc:
             raise ChainUnavailableError("anchor read failed") from exc
         anchored = [log for log in logs if log["args"]["kind"] == kind]
         return anchored[-1]["transactionHash"].hex() if anchored else None
@@ -177,7 +195,7 @@ async def wait_until_final(
                 if slot == commitment:
                     return True
                 await asyncio.sleep(FINALITY_POLL_SECONDS)
-    except RPC_FAILURES as exc:
+    except READ_FAILURES as exc:
         if limit.expired():
             logger.warning(
                 "anchor of motion %s not final after %d s",
@@ -328,18 +346,6 @@ def connect(
     return w3, contract
 
 
-async def read_roster_anchor(contract: AsyncContract, motion_id: uuid.UUID) -> bytes:
-    try:
-        return cast(
-            bytes,
-            await contract.functions.commitments(
-                to_subject_id(motion_id), Kind.ROSTER_ROOT
-            ).call(),
-        )
-    except RPC_FAILURES as exc:
-        raise ChainUnavailableError("roster anchor unreadable") from exc
-
-
 # `forge inspect Anchors storageLayout` puts `commitments` at this slot.
 # A state variable added before it in Anchors.sol moves it.
 COMMITMENTS_SLOT = 0
@@ -376,9 +382,12 @@ async def first_block_with(
         mid = (low + high) // 2
         try:
             slot = await read_commitment(w3, contract, motion_id, kind, mid)
-        except Exception:
-            logger.exception(
-                "storage read failed read for motion %s at block %d", motion_id, mid
+        except Exception as exc:
+            logger.error(
+                "storage read failed read for motion %s at block %d: %s",
+                motion_id,
+                mid,
+                failure_category(exc),
             )
             raise
         if slot != bytes(32):

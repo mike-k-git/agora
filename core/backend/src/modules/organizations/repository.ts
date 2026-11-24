@@ -40,6 +40,8 @@ export interface UpdateUnitInput {
 
 export type DeleteUnitResult = "deleted" | "not-found" | "referenced";
 
+export type DeleteOrganizationResult = "deleted" | "not-found" | "blocked";
+
 export class UnitNumberExistsError extends Error {
   constructor(options?: ErrorOptions) {
     super("A unit with this number already exists in the organization", options);
@@ -71,6 +73,10 @@ export interface OrganizationsRepository {
     input: UpdateUnitInput,
   ): Promise<UnitSummary | null>;
   deleteUnit(actorUserId: string, unitId: string): Promise<DeleteUnitResult>;
+  deleteOrganization(
+    actorUserId: string,
+    organizationId: string,
+  ): Promise<DeleteOrganizationResult>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -299,6 +305,90 @@ export function createOrganizationsRepository(
         },
         lifecycleTimeouts,
       );
+    },
+    // RFC.md "Organization deletion": only while no motion went past DRAFT.
+    // Memberships are never deleted (RFC.md "Units"), and proposals and
+    // clauses are records of the organization's life, so any of them blocks
+    // the deletion. What is left is an empty shell: draft motions, invites,
+    // units and admin assignments go with the organization, in one
+    // transaction.
+    async deleteOrganization(actorUserId, organizationId) {
+      try {
+        return await withActiveUserLifecycle(
+          prisma,
+          actorUserId,
+          async (transaction) => {
+            const where = { organizationId };
+            const blockers =
+              (await transaction.motion.count({
+                where: {
+                  organizationId,
+                  OR: [{ status: null }, { status: { not: "DRAFT" } }],
+                },
+              })) +
+              (await transaction.membership.count({ where })) +
+              (await transaction.proposal.count({ where })) +
+              (await transaction.clause.count({ where }));
+
+            if (blockers > 0) {
+              return "blocked" as const;
+            }
+
+            // RFC.md I1: a draft's attachment goes with the draft, unless
+            // another motion still uses it. Read the ids first, delete the
+            // drafts, then delete only the attachments no motion references
+            // any more (an attachment shared with a surviving motion, in this
+            // or another organization, stays). Only the row goes: no code
+            // stores a file under `storage_key` yet; the feature that uploads
+            // files must also delete them here.
+            const draftAttachments = await transaction.motion.findMany({
+              where: {
+                organizationId,
+                status: "DRAFT",
+                attachmentId: { not: null },
+              },
+              select: { attachmentId: true },
+            });
+            const attachmentIds = [
+              ...new Set(
+                draftAttachments.flatMap(({ attachmentId }) =>
+                  attachmentId === null ? [] : [attachmentId],
+                ),
+              ),
+            ];
+
+            await transaction.motion.deleteMany({
+              where: { organizationId, status: "DRAFT" },
+            });
+            await transaction.attachment.deleteMany({
+              where: { id: { in: attachmentIds }, motions: { none: {} } },
+            });
+            await transaction.invite.deleteMany({ where });
+            await transaction.unit.deleteMany({ where });
+            await transaction.organizationAdmin.deleteMany({ where });
+
+            const deleted = await transaction.organization.deleteMany({
+              where: { id: organizationId },
+            });
+
+            return deleted.count === 1
+              ? ("deleted" as const)
+              : ("not-found" as const);
+          },
+          lifecycleTimeouts,
+        );
+      } catch (error) {
+        // A draft published between the count and the delete leaves a motion
+        // the delete cannot remove; the transaction has rolled back.
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2003"
+        ) {
+          return "blocked";
+        }
+
+        throw error;
+      }
     },
   };
 }

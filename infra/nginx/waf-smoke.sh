@@ -375,10 +375,17 @@ action() {
   flow POST "$page" "text/plain;charset=UTF-8" "$args_json" "Next-Action: $id"$'\n'"Accept: text/x-component"
 }
 
-path_probe() {
-  local method="$1" path="$2" field="$3"
+action_probe() {
+  local page="$1" name="$2" args_json="$3" id
+  id=$(sh infra/nginx/action-id.sh "$name" "$tmp_js") || fail "action id" "$name"
   next_marker PTH
-  send "$marker" "$method" "$path" "application/json" "$(jq -nc --arg k "$field" --arg f "$sample" '{($k): $f}')" >/dev/null
+  send "$marker" POST "$page" "text/plain;charset=UTF-8" "$args_json" "Next-Action: $id"$'\n'"Accept: text/x-component" >/dev/null
+}
+
+path_probe() {
+  local method="$1" path="$2" field="$3" value="${4:-$sample}"
+  next_marker PTH
+  send "$marker" "$method" "$path" "application/json" "$(jq -nc --arg k "$field" --arg f "$value" '{($k): $f}')" >/dev/null
 }
 
 route_probes() {
@@ -397,11 +404,30 @@ route_probes() {
 }
 
 paths() {
-  local n=0 marker controls="" denied expected
+  local n=0 marker controls="" denied expected attack="<script>alert(1)</script>"
   route_probes POST "/api/motions" description pass
   route_probes PATCH "/api/motions/$uuid" description pass
   route_probes PATCH "/api/core/organization-requests/$uuid" rejectionReason control
   route_probes POST "/api/motions/$uuid/cancel" reason pass
+  route_probes PATCH "/api/settings" firstName pass
+  route_probes POST "/api/units" name pass
+  route_probes PATCH "/api/estate" address pass
+
+  path_probe POST "/api/motions" description "$attack"
+  controls="$controls $marker"
+  path_probe POST "/api/motions" title "$attack"
+  controls="$controls $marker"
+  path_probe PATCH "/api/core/organization-requests/$uuid" rejectionReason "$attack"
+  controls="$controls $marker"
+  path_probe POST "/api/motions/$uuid/cancel" reason "$attack"
+  controls="$controls $marker"
+  path_probe PATCH "/api/estate" orgId
+  controls="$controls $marker"
+  path_probe PATCH "/api/estate" address "$attack"
+  controls="$controls $marker"
+  action_probe "/settings" requestOrganization "$(jq -nc --arg n "WEG" --arg a "$attack" '[{name: $n, address: $a}]')"
+  controls="$controls $marker"
+
   denied=$(denied_markers PTH)
   expected=$(printf '%s\n' "$controls" | tr ' ' '\n' | grep -v '^$' | sort -u)
   [ "$denied" = "$expected" ] || fail "denied_markers PTH" "${denied:-none}"
@@ -430,9 +456,8 @@ flows() {
     esac
   done
 
-  local draft title de ru
-  title="Select the roofer from three offers"
-  de="Dachsanierung Haus 3 – Größe 120 m², Angebote prüfen"
+  local draft title ru
+  title="The old system (1998) is not safe. Vote Yes = install a heat pump."
   ru="Выбрать кровельщика из трёх предложений"
 
   for page in /dashboard /motions /motions/new "/motions/$uuid" "/motions/$uuid/edit" /organization-settings /settings /units "/units/$uuid"; do
@@ -453,10 +478,10 @@ flows() {
   flow POST "/api/motions/$uuid/ballots/pass" "application/json" "{}"
   flow POST "/api/motions/$uuid/ballots" "application/json" "$(jq -nc --arg u "$uuid" --arg c "yes" '{unitId: $u, choice: $c}')"
   flow POST "/api/motions/$uuid/ballots/withdrawal" "application/json" "$(jq -nc --arg u "$uuid" '{unitId: $u}')"
-  flow PATCH "/api/settings" "application/json" "$(jq -nc --arg f "Jörg" --arg l "Иванова-Шмидт" '{firstName: $f, lastName: $l}')"
+  flow PATCH "/api/settings" "application/json" "$(jq -nc --arg f "$sample" --arg l "$sample" '{firstName: $f, lastName: $l}')"
   flow POST "/api/account/export"
-  flow PATCH "/api/estate" "application/json" "$(jq -nc --arg o "$uuid" --arg n "$de" --arg a "Hauptstraße 12, 10115 Berlin" '{orgId: $o, name: $n, address: $a}')"
-  flow POST "/api/units" "application/json" "$(jq -nc --arg o "$uuid" --arg n "3.2" --arg na "Dachgeschoss links" '{orgId: $o, number: $n, name: $na}')"
+  flow PATCH "/api/estate" "application/json" "$(jq -nc --arg o "$uuid" --arg n "$sample" --arg a "$sample" '{orgId: $o, name: $n, address: $a}')"
+  flow POST "/api/units" "application/json" "$(jq -nc --arg o "$uuid" --arg n "$sample" --arg na "$sample" '{orgId: $o, number: $n, name: $na}')"
   flow POST "/api/units/$uuid" "application/json" "$(jq -nc --arg e "owner-3.2@example.com" --arg r "owner" '{email: $e, role: $r}')"
   flow DELETE "/api/units/$uuid"
   flow DELETE "/api/units/$uuid/memberships/$uuid"
@@ -472,7 +497,8 @@ flows() {
   action /login login "$(jq -nc --arg e "owner-3.2@example.com" --arg p "$pw" '[{email: $e, password: $p}]')"
   action /register register "$(jq -nc --arg e "owner-3.2@example.com" --arg p "$pw" --arg pc "$pw" '[{email: $e, password: $p, passwordConfirmation: $pc}]')"
   action /join claimInvite "$(jq -nc --arg t "$qtoken" '[{token: $t}]')"
-  action /welcome requestOrganization "$(jq -nc --arg n "WEG Hauptstraße 12" --arg a "Hauptstraße 12, 10115 Berlin" '[{name: $n, address: $a}]')"
+  action /welcome requestOrganization "$(jq -nc --arg n "$sample" --arg a "$sample" '[{name: $n, address: $a}]')"
+  action /settings requestOrganization "$(jq -nc --arg n "$sample" --arg a "$sample" '[{name: $n, address: $a}]')"
   action /welcome listOrganizationRequests "$(jq -nc '[]')"
   action /welcome withdrawOrganizationRequest "$(jq -nc --arg uuid "$uuid" '[$uuid]')"
   action /welcome refreshAccess "$(jq -nc '[]')"
@@ -501,7 +527,7 @@ ca_file=${CURL_CA:-infra/certs/cert.pem}
 sentinel="S${run_id}x"
 browser_ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:157.0) Gecko/20100101 Firefox/157.0"
 uuid="00000000-0000-4000-8000-000000000001"
-sample="It's time to select a new roof from the offers"
+sample="The old system (1998) is not safe. Vote Yes = install a heat pump."
 deny_ids="949110 959100 1012 200002 200003 200004 200005 200007"
 cookies="session=${sentinel}; back=/a/../b"
 tmp_body=$(mktemp)

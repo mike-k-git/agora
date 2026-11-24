@@ -218,6 +218,9 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
   async deleteUnit(): Promise<DeleteUnitResult> {
     return "not-found";
   }
+  async deleteOrganization(): Promise<"not-found"> {
+    return "not-found";
+  }
 }
 
 function createFixture() {

@@ -103,6 +103,9 @@ make logs-vms-db    # follow the vms-db logs
 make migrate-vms    # alembic upgrade head, against the development database
 ```
 
+`make logs-vms` shows each log record as one JSON object, with the keys that `infra/elk/README.md`
+names under "Format".
+
 The `vms-migrate` compose service runs a database upgrade before `vms` starts. It connects as the
 owner of the schema. Compose sets `APP_DB_USER` in that service to `VMS_APP_DB_USER`, the name of
 the runtime role. The migration `138d8abe4251` grants that role its privileges. It stops when

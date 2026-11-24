@@ -1,10 +1,13 @@
 import asyncio
+import json
 import re
 import uuid
+from collections.abc import Callable
 from copy import deepcopy
 from decimal import Decimal
 from typing import NoReturn, cast
 
+import aiohttp
 import pytest
 from eth_typing import BlockIdentifier
 from eth_utils.address import to_checksum_address
@@ -25,7 +28,7 @@ from app.main import app
 from app.models import Motion, MotionStatus, QuorumBasis, RosterCommitment, RosterEntry
 from app.signing import sign
 from tests.auth_helpers import bearer, service_token
-from tests.conftest import LogRanges
+from tests.conftest import LEAK_MARKERS, PATH_MARKER, LogRanges
 from tests.fault_chain import Faults
 from tests.merkle_helpers import rebuild_policy_leaf, rebuild_roster_leaf
 from tests.payloads import (
@@ -967,10 +970,10 @@ async def test_a_node_on_another_chain(
     failed = [
         rec
         for rec in caplog.records
-        if rec.exc_info and rec.exc_info[0] is real_chain.WrongChainError
+        if rec.getMessage()
+        == f"anchoring failed for motion {motion_id}: WrongChainError"
     ]
     assert len(failed) == 1
-    assert f"anchoring failed for motion {motion_id}" in failed[0].getMessage()
 
 
 @pytest.mark.usefixtures("chain")
@@ -1163,3 +1166,87 @@ async def test_open_a_node_error_in_the_search_returns_503(
     assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert r.json()["detail"] == "chain_unavailable"
     assert f"storage read failed read for motion {motion_id} at block " in caplog.text
+
+
+async def test_open_answers_503_on_a_json_rpc_error(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    rpc_error_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(chain.provider, "endpoint_uri", rpc_error_url)
+    motion_id = uuid.uuid4()
+    payload = open_motion_payload(
+        motion_id,
+        users=(uuid.uuid4(), uuid.uuid4()),
+        units=(uuid.uuid4(), uuid.uuid4()),
+    )
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "chain_unavailable"
+    motion_status = await db_session.scalar(
+        select(Motion.motion_status).where(Motion.id == motion_id)
+    )
+    assert motion_status == MotionStatus.anchoring
+
+
+async def test_open_logs_the_category_of_a_failed_chain_read(
+    client: AsyncClient,
+    chain: AsyncWeb3[AsyncHTTPProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    leaky_node: tuple[str, str],
+    json_lines: Callable[[], list[dict[str, str]]],
+):
+    url, category = leaky_node
+    monkeypatch.setattr(chain.provider, "endpoint_uri", url)
+    motion_id = uuid.uuid4()
+    payload = open_motion_payload(
+        motion_id,
+        users=(uuid.uuid4(), uuid.uuid4()),
+        units=(uuid.uuid4(), uuid.uuid4()),
+    )
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "chain_unavailable"
+    lines = json_lines()
+    matches = filter(
+        lambda log: log["msg"].startswith("chain unavailable during anchoring"), lines
+    )
+    [line] = matches
+    assert line["msg"].endswith(f"motion {motion_id} is in 'anchoring': {category}")
+    assert "err" not in line
+    found = [m for m in LEAK_MARKERS if m in json.dumps(lines)]
+    assert found == []
+
+
+async def test_open_logs_the_category_of_a_failed_send(
+    client: AsyncClient,
+    faults: Faults,
+    json_lines: Callable[[], list[dict[str, str]]],
+):
+    faults.broadcast_fails(error=aiohttp.ClientConnectionError(PATH_MARKER))
+    motion_id = uuid.uuid4()
+    payload = open_motion_payload(
+        motion_id,
+        users=(uuid.uuid4(), uuid.uuid4()),
+        units=(uuid.uuid4(), uuid.uuid4()),
+    )
+    r = await client.post(
+        "/motions/open", json=payload, headers=bearer(service_token())
+    )
+    assert r.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert r.json()["detail"] == "anchoring did not complete, motion is in 'anchoring'"
+    lines = json_lines()
+    matches = filter(
+        lambda log: log["msg"].startswith("anchoring failed for motion"), lines
+    )
+    [line] = matches
+    assert line["msg"] == f"anchoring failed for motion {motion_id}: connection_error"
+    assert "err" not in line
+    found = [m for m in LEAK_MARKERS if m in json.dumps(lines)]
+    assert found == []

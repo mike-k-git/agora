@@ -7,9 +7,17 @@ import { I18nProvider } from "@/lib/i18n/provider";
 import { getLocale, getSavedLocale, getT } from "@/lib/i18n/server";
 import { openGraph, siteOrigin } from "@/lib/metadata";
 
+/*
+ * No face is preloaded (#375). In the production build the preload hints reach the
+ * browser only in the RSC payload, after the stylesheet has asked for the fonts, so
+ * Firefox reports each of them as "preloaded but not used". Source Serif 4 and Geist
+ * Mono are not used on most pages at all. The stylesheet loads every face that a page
+ * draws, and `display: swap` (the default) shows the text in the fallback meanwhile.
+ */
 const jakartaSans = Plus_Jakarta_Sans({
   variable: "--font-sans",
   subsets: ["latin"],
+  preload: false,
   // Its fallback is the system's Arial, which has Cyrillic and would catch Russian first.
   adjustFontFallback: false,
 });
@@ -27,11 +35,13 @@ const cyrillicSans = Manrope({
 const sourceSerif = Source_Serif_4({
   variable: "--font-doc",
   subsets: ["latin", "cyrillic"],
+  preload: false,
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  preload: false,
 });
 
 export async function generateMetadata(): Promise<Metadata> {

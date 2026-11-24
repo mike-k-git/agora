@@ -97,7 +97,7 @@ async function erasedState(f: Fixture) {
   assert.equal(JSON.stringify(events).includes(f.email), false, "notice recipient must not be persisted in the erasure event");
 }
 
-test("erasure HTTP notice observes committed pseudonymization/event and holds no user transaction lock during SMTP", async () => {
+test("10.7-A, 10.11-A: erasure HTTP notice observes committed pseudonymization/event and holds no user transaction lock during SMTP", async () => {
   await fixture(async (f) => {
     const checked = Promise.withResolvers<void>();
     f.setSend(async (message) => {
@@ -118,7 +118,7 @@ test("erasure HTTP notice observes committed pseudonymization/event and holds no
   });
 });
 
-test("erasure HTTP does not wait for SMTP after commit and preserves 204 while the transport is stalled", async () => {
+test("10.8-A: erasure HTTP does not wait for SMTP after commit and preserves 204 while the transport is stalled", async () => {
   await fixture(async (f) => {
     const release = Promise.withResolvers<MailSendOutcome>();
     f.setSend(() => release.promise);
@@ -195,7 +195,7 @@ test("erasure HTTP mail limit cannot prevent the committed action", async () => 
 
 for (const outcome of [{ kind: "retryable", reason: "connection-failed" }, { kind: "unknown", reason: "no-final-reply" },
   { kind: "operator-required", reason: "smtp-rejected" }] as const) {
-  test(`erasure HTTP ${outcome.kind} mail result preserves committed 204 without caller replay`, async () => {
+  test(`10.8-A: erasure HTTP ${outcome.kind} mail result preserves committed 204 without caller replay`, async () => {
     await fixture(async (f) => {
       f.setSend(async () => outcome); assert.equal((await f.erase()).statusCode, 204); await f.entered; await turn();
       assert.equal(f.messages.length, 1); await erasedState(f);

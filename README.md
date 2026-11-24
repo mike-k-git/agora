@@ -1102,7 +1102,7 @@ the `;` of `application/json`, as Core does.
 
 The WAF blocks at paranoia level 2 of CRS (`infra/nginx/modsec/main.conf`).
 Level 2 adds rules that match more attacks. Some of them also match ordinary
-text. Rules 1010 to 1012 and 1020 to 1022 in the exclusion file fit level 2
+text. Rules 1010 to 1012 and 1020 to 1026 in the exclusion file fit level 2
 to the app:
 
 - Rule 1010 removes 950100 on every route. With it, each 5xx page of nginx
@@ -1112,13 +1112,22 @@ to the app:
   function".
 - Rule 1012 rejects a method outside the list of CRS with 403. Rule 911100
   of CRS compares only a substring and lets `OST` pass.
-- Rules 1020 to 1022 remove the SQL rules 942200 and 942260 from fields of
-  free text: the title and the description of a motion draft (1020), the
-  reason of a rejected organization request (1021) and the reason of a
-  cancelled motion (1022). Every other CRS rule still inspects these fields.
+- Rule 1020 applies to the title and the description of a motion draft. Rule
+  1021 applies to the reason of a rejected organization request. Rule 1022
+  applies to the reason of a cancelled motion. Each of them removes every level
+  2 rule of CRS from its fields. It also removes 933160 and 932235, two level 1
+  rules that match ordinary text. Other level 1 rules still inspect these
+  fields.
+- Rules 1023 to 1026 remove the same rules as 1020 to 1022. Rule 1023 applies
+  to the first and the last name of the account. Rule 1024 applies to the
+  number and the name of a new unit. Rule 1025 applies to the name and the
+  address of the building. Rule 1026 applies to the name and the address of an
+  organization request. Next runs a Server Action on any page, so rule 1026
+  applies on every page outside `/api/`.
 
-A new field of free text that gets 403 needs a rule like 1020, with the rule
-ids of its audit record.
+A new field of ordinary text that gets 403 needs a rule like 1020, with the
+text and the rule id of its audit record. A new level 1 match on ordinary text
+needs its id in rules 1020 to 1026.
 
 Both nginx confs send `Referrer-Policy: strict-origin`. The browser then
 sends only the origin in `Referer`, not the path or the query of the page.
@@ -1134,12 +1143,16 @@ check 15, and `make test-smoke-prod` runs it as check 11.
 
 The `paranoia` mode sends `?q=0x41414141` and checks that level 2 rejects it
 with 942450: check 11, and check 8 in prod. Check 12, and check 9 in prod,
-compare `Referrer-Policy` with `strict-origin`. The `flows` mode sends each
-request of the browser flows without a session: the public pages and their
-chunks, the app pages, the BFF, the 13 Server Actions, the superuser PATCH
-and one RSC request. The WAF must not reject them. The mode also sends the
-path forms of rules 1020 to 1022, such as `//` or a final slash.
-`make test-smoke` runs it as check 16.
+compare `Referrer-Policy` with `strict-origin`.
+
+The `flows` mode sends each request of the browser flows without a session:
+the public pages and their chunks, the app pages, the BFF, the 13 Server
+Actions, the superuser PATCH and one RSC request. The WAF must not reject
+them. The mode also sends the path forms of rules 1020 to 1025, such as `//`
+or a final slash. A script tag gets 403 in each field of rules 1020 to 1022,
+in the building address and in the organization request address. The sample
+in `orgId`, a field outside the rules, also gets 403. `make test-smoke` runs
+it as check 16.
 
 **A `429 Too Many Requests` on login or register**
 

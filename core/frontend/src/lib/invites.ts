@@ -15,9 +15,5 @@ export function claimUrl(token: string): string {
 /** The token of an invitation link, read from `location.hash`, or null. */
 export function inviteFromHash(hash: string): string | null {
   if (!hash.startsWith("#")) return null;
-  try {
-    return new URLSearchParams(hash.slice(1)).get("invite") || null;
-  } catch {
-    return null;
-  }
+  return new URLSearchParams(hash.slice(1)).get("invite") || null;
 }

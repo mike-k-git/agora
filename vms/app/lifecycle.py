@@ -75,9 +75,10 @@ async def anchor_and_record(
 
     def unavailable(exc: Exception) -> NoReturn:
         logger.error(
-            "chain unavailable during anchoring, motion %s is in '%s'",
+            "chain unavailable during anchoring, motion %s is in '%s': %s",
             motion_id,
             motion.motion_status.value,
+            chain_mod.failure_category(exc),
         )
         raise ChainUnavailable from exc
 
@@ -112,7 +113,11 @@ async def anchor_and_record(
         try:
             tx = await chain.commit(motion_id, kind, commitment)
         except Exception as exc:
-            logger.exception("anchoring failed for motion %s", motion_id)
+            logger.error(
+                "anchoring failed for motion %s: %s",
+                motion_id,
+                chain_mod.failure_category(exc),
+            )
             tx = await look_at_chain()
             if tx is None:
                 match exc:

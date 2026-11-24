@@ -46,6 +46,9 @@ const unusedOrganizations: OrganizationsService = {
   async deleteUnit() {
     throw new Error("Organizations should not be used by invitations tests");
   },
+  async deleteOrganization() {
+    throw new Error("Organizations should not be used by invitations tests");
+  },
 };
 
 const unusedOrganizationRequests: OrganizationRequestsService = {
@@ -252,6 +255,9 @@ class MemoryOrganizationsRepository implements OrganizationsRepository {
     return null;
   }
   async deleteUnit(): Promise<DeleteUnitResult> {
+    return "not-found";
+  }
+  async deleteOrganization(): Promise<"not-found"> {
     return "not-found";
   }
 }

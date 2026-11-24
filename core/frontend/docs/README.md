@@ -1,6 +1,6 @@
 # Frontend documentation
 
-Six documents, each answering a different question.
+Each document answers a different question.
 
 | Read this | When you want to know |
 |---|---|
@@ -10,11 +10,12 @@ Six documents, each answering a different question.
 | [BACKEND-CONTRACT.md](./BACKEND-CONTRACT.md) | **What this app needs from Core.** The rules every endpoint follows, and what is still owed |
 | [SSR.md](./SSR.md) | **What the server renders, and how to show it.** Public pages, crawler files, the motion page, and the one rule that keeps a render from signing anyone out |
 | [FORM-VALIDATION.md](./FORM-VALIDATION.md) | **What each form accepts, and whether Core agrees.** Field by field, on all three levels. |
+| [DESIGN-SYSTEM.md](./DESIGN-SYSTEM.md) | **What every screen is built from.** Colour tokens with their contrast, type, icons, spacing, and the components with their variants |
 
 Accepted contracts owned by Core live with Core, and win over anything here:
 `core/backend/docs/motion-frontend-handoff.md` for motions and
 `core/backend/docs/resident-ballot-route-candidate.md` for ballots.
 
-Everything here is written in English so the whole team can read it. All six
+Everything here is written in English so the whole team can read it. All of them
 are kept current by hand: if you change behaviour these describe, change them
 in the same commit.

@@ -49,6 +49,7 @@ export interface OrganizationsService {
     input: UpdateUnitInput,
   ): Promise<UnitSummary>;
   deleteUnit(userId: string, unitId: string): Promise<void>;
+  deleteOrganization(userId: string, organizationId: string): Promise<void>;
 }
 
 interface OrganizationsServiceDependencies {
@@ -83,6 +84,14 @@ function unitReferenced(): ApplicationError {
   return new ApplicationError({
     detail:
       "The unit cannot be deleted because it is referenced by memberships or invites.",
+    statusCode: 409,
+  });
+}
+
+function organizationNotEmpty(): ApplicationError {
+  return new ApplicationError({
+    detail:
+      "The organization cannot be deleted because a motion went past draft, or it has memberships, proposals or clauses.",
     statusCode: 409,
   });
 }
@@ -208,6 +217,22 @@ export function createOrganizationsService({
 
       if (result === "referenced") {
         throw unitReferenced();
+      }
+    },
+    async deleteOrganization(userId, organizationId) {
+      await requireOrganizationAdmin(repository, userId, organizationId);
+
+      const result = await repository.deleteOrganization(
+        userId,
+        organizationId,
+      );
+
+      if (result === "not-found") {
+        throw organizationNotFound();
+      }
+
+      if (result === "blocked") {
+        throw organizationNotEmpty();
       }
     },
   };

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "disable_existing_loggers": false,
+  "formatters": {
+    "json": {
+      "()": "app.log.JsonFormatter"
+    }
+  },
+  "handlers": {
+    "stderr": {
+      "formatter": "json",
+      "class": "logging.StreamHandler"
+    }
+  },
+  "root": {
+    "level": "WARNING",
+    "handlers": [
+      "stderr"
+    ]
+  },
+  "loggers": {
+    "app": {
+      "level": "INFO"
+    },
+    "uvicorn": {
+      "level": "INFO"
+    }
+  }
+}

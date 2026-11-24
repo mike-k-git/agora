@@ -1,13 +1,6 @@
 import { routes } from "@/lib/routes";
 
 /**
- * Keeps post-login navigation on the current origin.
- *
- * URL parsing is deliberate here: browsers treat protocol-relative URLs and
- * backslashes as authority separators, so checking only for a leading slash is
- * not sufficient.
- */
-/**
  * `next` with the fragment of the sign-in page's own address, when it has none.
  *
  * An invitation link keeps its token in the fragment (#364). The proxy sends a
@@ -20,6 +13,13 @@ export function withFragment(next: string | null, hash: string): string | null {
   return next + hash;
 }
 
+/**
+ * Keeps post-login navigation on the current origin.
+ *
+ * URL parsing is deliberate here: browsers treat protocol-relative URLs and
+ * backslashes as authority separators, so checking only for a leading slash is
+ * not sufficient.
+ */
 export function safeLoginRedirect(next: string | null, origin: string): string {
   if (!next) return routes.dashboard;
 

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import NoReturn, cast
+from typing import cast
 
 import pytest
 from eth_account import Account
@@ -57,6 +57,7 @@ class Ctx:
     request_path: str
     make_tombstone: MakeTombstone
     faults: Faults
+    dead_url: str
 
 
 @asynccontextmanager
@@ -502,13 +503,7 @@ async def decision_row_with_another_digest(ctx: Ctx) -> AsyncGenerator[None]:
 @asynccontextmanager
 async def roster_anchor_unreadable(ctx: Ctx) -> AsyncGenerator[None]:
     await _open(ctx, ctx.open_body)
-
-    async def unavailable_chain(*args: object, **kwargs: object) -> NoReturn:
-        _ = args
-        _ = kwargs
-        raise real_chain.ChainUnavailableError("roster anchor unreadable")
-
-    ctx.monkeypatch.setattr(real_chain, "read_roster_anchor", unavailable_chain)
+    ctx.monkeypatch.setattr(ctx.chain.provider, "endpoint_uri", ctx.dead_url)
     yield
 
 

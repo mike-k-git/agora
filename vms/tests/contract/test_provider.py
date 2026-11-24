@@ -141,6 +141,7 @@ def make_ctx(
     monkeypatch: pytest.MonkeyPatch,
     make_tombstone: MakeTombstone,
     faults: Faults,
+    dead_url: str,
 ) -> MakeCtx:
     def _make(
         motion_id: uuid.UUID,
@@ -162,6 +163,7 @@ def make_ctx(
             request_path=request_path,
             make_tombstone=make_tombstone,
             faults=faults,
+            dead_url=dead_url,
         )
 
     return _make

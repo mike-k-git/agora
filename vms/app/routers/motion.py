@@ -5,7 +5,6 @@ from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select, update
@@ -16,7 +15,6 @@ from app.ballot import record_choice
 from app.config import ANCHOR_READ_TIMEOUT_SECONDS, settings
 from app.deps import (
     ChainDep,
-    ContractDep,
     CurrentUserDep,
     MotionDep,
     SessionDep,
@@ -38,14 +36,20 @@ from app.models import (
     RosterEntry,
 )
 from app.outcome import collapse, decide, quorum, tally
-from app.proof import roster_tree, verify_decision
+from app.proof import (
+    roster_tree,
+    verify_commitment,
+    verify_decision,
+    verify_roster,
+)
 from app.queries import (
     get_live_ballots,
+    get_roster_commitment,
+    get_roster_entries,
     leaf_of,
     lock_motion,
     lock_tombstones,
     tombstoned_subjects,
-    verify_seal,
 )
 from app.schemas import (
     BallotCreate,
@@ -359,16 +363,20 @@ async def withdraw(
 async def seal(
     motion_id: uuid.UUID,
     session: SessionDep,
-    contract: ContractDep,
     motion: MotionDep,
     anchors: ChainDep,
 ):
     try:
-        roster_anchor = await asyncio.wait_for(
-            chain.read_roster_anchor(contract, motion_id),
+        _, roster_anchor = await asyncio.wait_for(
+            anchors.slot(motion_id, chain.Kind.ROSTER_ROOT),
             timeout=ANCHOR_READ_TIMEOUT_SECONDS,
         )
     except (chain.ChainUnavailableError, asyncio.TimeoutError) as exc:
+        logger.warning(
+            "roster anchor read failed for motion %s: %s",
+            motion_id,
+            chain.failure_category(exc),
+        )
         raise ChainUnavailable from exc
 
     if motion.motion_status not in (
@@ -383,8 +391,16 @@ async def seal(
         motion.quorum_basis,
         motion.quorum_threshold,
     )
-    roster_commitment_id, collapsed_units = await verify_seal(
-        motion_id, threshold, quorum_basis, quorum_threshold, roster_anchor, session
+    stored = await get_roster_commitment(motion_id, session)
+    roster_commitment_id = verify_commitment(roster_anchor, stored)
+    entries = await get_roster_entries(motion_id, session)
+    collapsed_units = verify_roster(
+        motion_id,
+        threshold,
+        quorum_basis,
+        quorum_threshold,
+        roster_anchor,
+        ((e.unit_id, e.weight) for e in entries),
     )
 
     motion = await lock_motion(motion_id=motion_id, session=session)
@@ -714,7 +730,7 @@ async def motion_state(
     motion_id: uuid.UUID,
     motion: MotionDep,
     session: SessionDep,
-    contract: ContractDep,
+    anchors: ChainDep,
 ):
     if motion.motion_status in (MotionStatus.sealing, MotionStatus.sealed):
         anchored_tx = await session.scalar(
@@ -735,14 +751,13 @@ async def motion_state(
             else chain.Kind.SEALED_ROOT
         )
         try:
-            root = cast(
-                bytes,
-                await contract.functions.commitments(
-                    chain.to_subject_id(motion_id), kind
-                ).call(),
+            _, root = await anchors.slot(motion_id, kind)
+        except Exception as exc:
+            logger.warning(
+                "chain read failed for motion %s: %s",
+                motion_id,
+                chain.failure_category(exc),
             )
-        except Exception:
-            logger.warning("chain read failed for motion %s", motion_id, exc_info=True)
         else:
             on_chain = root != b"\x00" * 32
 
