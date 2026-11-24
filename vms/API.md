@@ -667,7 +667,6 @@ Ask the operator of the deployment for all three.
 | --- | --- | --- |
 | local (`make dev`) | 31337 | `0x5FbDB2315678afecb367f032d93F642f64180aa3` |
 | Avalanche Fuji | 43113 | `0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` |
-| Avalanche Fuji, test profile | 43113 | `0x1E456a8B089Bd79966Ba03AFe3F8f50Eb9e1e056` |
 
 The receipt does not carry the address, by design. A receipt that named the contract would let the
 service name a contract that the service controls. The service could then write any digest into
