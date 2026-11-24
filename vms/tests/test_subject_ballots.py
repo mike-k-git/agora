@@ -11,11 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deps import CHALLENGE_INVALID_TOKEN
 from app.main import app
-from app.models import Motion, MotionStatus
-from app.schemas import CastChoice, RosterRow
-from tests.auth_helpers import bearer, erasure_token, service_token, user_token
+from app.models import MotionStatus
+from app.schemas import RosterRow
+from tests.auth_helpers import bearer, erasure_token, user_token
 from tests.conftest import MakeMotion
 from tests.contract.loader import erasure_body
+from tests.driver import Driver
 from tests.payloads import (
     OpenAPISchema,
     SubjectBallotsResponseBody,
@@ -31,37 +32,19 @@ SUBJECT, OTHER, UNIT_A, UNIT_B = (
 
 
 async def get_ballots(
-    client: AsyncClient, subject_id: uuid.UUID
+    api: Driver, subject_id: uuid.UUID
 ) -> list[UnitBallotResponseBody]:
-    r = await client.get(
-        f"/internal/v1/subjects/{subject_id}/ballots", headers=bearer(service_token())
-    )
-    assert r.status_code == status.HTTP_200_OK
+    r = await api.subject_ballots(subject_id)
     return cast(SubjectBallotsResponseBody, r.json())["unit_ballots"]
 
 
-async def cast_ballot(
-    client: AsyncClient,
-    motion: Motion,
-    user: uuid.UUID,
-    unit: uuid.UUID,
-    choice: CastChoice,
-) -> None:
-    r = await client.post(
-        f"/motions/{motion.id}/ballots",
-        json={"choice": choice.value, "unit_id": str(unit)},
-        headers=bearer(user_token(user)),
-    )
-    assert r.status_code == status.HTTP_201_CREATED
-
-
 async def test_a_unit_without_a_ballot_has_no_choice(
-    client: AsyncClient, make_motion: MakeMotion
+    api: Driver, make_motion: MakeMotion
 ):
     motion = await make_motion(
         roster=[RosterRow(user_id=SUBJECT, unit_id=UNIT_A, weight=Decimal("1.0000"))]
     )
-    ballots = await get_ballots(client, SUBJECT)
+    ballots = await get_ballots(api, SUBJECT)
     assert ballots == [
         {
             "motion_id": str(motion.id),
@@ -73,37 +56,30 @@ async def test_a_unit_without_a_ballot_has_no_choice(
     ]
 
 
-async def test_the_row_holds_the_latest_ballot(
-    client: AsyncClient, make_motion: MakeMotion
-):
+async def test_the_row_holds_the_latest_ballot(api: Driver, make_motion: MakeMotion):
     motion = await make_motion(
         roster=[RosterRow(user_id=SUBJECT, unit_id=UNIT_A, weight=Decimal("1.0000"))]
     )
-    await cast_ballot(client, motion, SUBJECT, UNIT_A, CastChoice.yes)
-    await cast_ballot(client, motion, SUBJECT, UNIT_A, CastChoice.no)
-    ballots = await get_ballots(client, SUBJECT)
+    _ = await api.cast(motion.id, user=SUBJECT, unit=UNIT_A, choice="yes")
+    _ = await api.cast(motion.id, user=SUBJECT, unit=UNIT_A, choice="no")
+    ballots = await get_ballots(api, SUBJECT)
     assert len(ballots) == 1
     assert ballots[0]["choice"] == "no"
 
 
-async def test_a_withdrawn_ballot_stays_visible(
-    client: AsyncClient, make_motion: MakeMotion
-):
+async def test_a_withdrawn_ballot_stays_visible(api: Driver, make_motion: MakeMotion):
     motion = await make_motion(
         roster=[RosterRow(user_id=SUBJECT, unit_id=UNIT_A, weight=Decimal("1.0000"))]
     )
-    await cast_ballot(client, motion, SUBJECT, UNIT_A, CastChoice.yes)
-    r = await client.delete(
-        f"/motions/{motion.id}/ballots/{UNIT_A}", headers=bearer(user_token(SUBJECT))
-    )
-    assert r.status_code == status.HTTP_204_NO_CONTENT
-    ballots = await get_ballots(client, SUBJECT)
+    _ = await api.cast(motion.id, user=SUBJECT, unit=UNIT_A, choice="yes")
+    _ = await api.withdraw(motion.id, user=SUBJECT, unit=UNIT_A)
+    ballots = await get_ballots(api, SUBJECT)
     assert ballots[0]["choice"] == "withdrawn"
     assert ballots[0]["cast_at"] is not None
 
 
 async def test_a_co_owner_ballot_is_the_unit_ballot(
-    client: AsyncClient, make_motion: MakeMotion
+    api: Driver, make_motion: MakeMotion
 ):
     motion = await make_motion(
         roster=[
@@ -111,32 +87,28 @@ async def test_a_co_owner_ballot_is_the_unit_ballot(
             RosterRow(user_id=OTHER, unit_id=UNIT_A, weight=Decimal("1.0000")),
         ]
     )
-    await cast_ballot(client, motion, OTHER, UNIT_A, CastChoice.yes)
-    ballots = await get_ballots(client, SUBJECT)
+    _ = await api.cast(motion.id, user=OTHER, unit=UNIT_A, choice="yes")
+    ballots = await get_ballots(api, SUBJECT)
     assert len(ballots) == 1
     assert ballots[0]["unit_id"] == str(UNIT_A)
     assert ballots[0]["choice"] == "yes"
 
 
-async def test_a_ballot_of_another_unit_stays_out(
-    client: AsyncClient, make_motion: MakeMotion
-):
+async def test_a_ballot_of_another_unit_stays_out(api: Driver, make_motion: MakeMotion):
     motion = await make_motion(
         roster=[
             RosterRow(user_id=SUBJECT, unit_id=UNIT_A, weight=Decimal("1.0000")),
             RosterRow(user_id=OTHER, unit_id=UNIT_B, weight=Decimal("1.0000")),
         ]
     )
-    await cast_ballot(client, motion, OTHER, UNIT_B, CastChoice.yes)
-    ballots = await get_ballots(client, SUBJECT)
+    _ = await api.cast(motion.id, user=OTHER, unit=UNIT_B, choice="yes")
+    ballots = await get_ballots(api, SUBJECT)
     assert len(ballots) == 1
     assert ballots[0]["unit_id"] == str(UNIT_A)
     assert ballots[0]["choice"] is None
 
 
-async def test_rows_follow_motion_then_unit(
-    client: AsyncClient, make_motion: MakeMotion
-):
+async def test_rows_follow_motion_then_unit(api: Driver, make_motion: MakeMotion):
     M1 = uuid.UUID("1cbc57df-86d5-4238-a1aa-39331df15d25")
     M2 = uuid.UUID("9db1db87-9de9-4510-a999-b204aff4d92c")
     _ = await make_motion(
@@ -153,7 +125,7 @@ async def test_rows_follow_motion_then_unit(
             RosterRow(user_id=SUBJECT, unit_id=UNIT_A, weight=Decimal("1.0000")),
         ],
     )
-    ballots = await get_ballots(client, SUBJECT)
+    ballots = await get_ballots(api, SUBJECT)
     assert [(b["motion_id"], b["unit_id"]) for b in ballots] == [
         (str(M1), str(UNIT_A)),
         (str(M1), str(UNIT_B)),
@@ -162,19 +134,17 @@ async def test_rows_follow_motion_then_unit(
     ]
 
 
-async def test_a_motion_in_anchoring_has_rows(
-    client: AsyncClient, make_motion: MakeMotion
-):
+async def test_a_motion_in_anchoring_has_rows(api: Driver, make_motion: MakeMotion):
     _ = await make_motion(
         motion_status=MotionStatus.anchoring,
         roster=[RosterRow(user_id=SUBJECT, unit_id=UNIT_A, weight=Decimal("1.0000"))],
     )
-    ballots = await get_ballots(client, SUBJECT)
+    ballots = await get_ballots(api, SUBJECT)
     assert len(ballots) == 1
 
 
 async def test_an_erased_subject_has_no_rows(
-    client: AsyncClient, make_motion: MakeMotion
+    client: AsyncClient, api: Driver, make_motion: MakeMotion
 ):
     _ = await make_motion(
         roster=[RosterRow(user_id=SUBJECT, unit_id=UNIT_A, weight=Decimal("1.0000"))],
@@ -190,30 +160,30 @@ async def test_an_erased_subject_has_no_rows(
         headers=bearer(erasure_token()),
     )
     assert r.status_code == status.HTTP_204_NO_CONTENT
-    ballots = await get_ballots(client, SUBJECT)
+    ballots = await get_ballots(api, SUBJECT)
     assert ballots == []
 
 
 async def test_an_unknown_subject_has_no_rows(
-    client: AsyncClient,
+    api: Driver,
     make_motion: MakeMotion,
 ):
     _ = await make_motion(
         roster=[RosterRow(user_id=OTHER, unit_id=UNIT_A, weight=Decimal("1.0000"))],
     )
-    ballots = await get_ballots(client, SUBJECT)
+    ballots = await get_ballots(api, SUBJECT)
     assert ballots == []
 
 
 async def test_a_row_holds_only_five_keys(
-    client: AsyncClient,
+    api: Driver,
     make_motion: MakeMotion,
 ):
     motion = await make_motion(
         roster=[RosterRow(user_id=SUBJECT, unit_id=UNIT_A, weight=Decimal("1.0000"))],
     )
-    await cast_ballot(client, motion, SUBJECT, UNIT_A, CastChoice.yes)
-    ballots = await get_ballots(client, SUBJECT)
+    _ = await api.cast(motion.id, user=SUBJECT, unit=UNIT_A, choice="yes")
+    ballots = await get_ballots(api, SUBJECT)
     assert len(ballots) == 1
     assert set(ballots[0]) == {"motion_id", "unit_id", "weight", "choice", "cast_at"}
 
@@ -261,6 +231,7 @@ def after_first_call[**P, R](
 
 async def test_an_erasure_between_the_reads_does_not_show(
     client: AsyncClient,
+    api: Driver,
     make_motion: MakeMotion,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -278,12 +249,12 @@ async def test_an_erasure_between_the_reads_does_not_show(
             headers=bearer(erasure_token()),
         )
         assert r.status_code == status.HTTP_204_NO_CONTENT
-        await cast_ballot(client, motion, OTHER, UNIT_A, CastChoice.yes)
+        _ = await api.cast(motion.id, user=OTHER, unit=UNIT_A, choice="yes")
 
     monkeypatch.setattr(
         AsyncSession, "execute", after_first_call(AsyncSession.execute, erase_then_cast)
     )
-    ballots = await get_ballots(client, SUBJECT)
+    ballots = await get_ballots(api, SUBJECT)
 
     assert len(ballots) == 1
     assert ballots[0]["choice"] is None
