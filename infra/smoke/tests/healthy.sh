@@ -10,6 +10,9 @@
 #   3. The docker command does not return: the wait must exit 1 after
 #      2 to 4 s, report "health-test did not answer within 2 s" and
 #      not leave the command.
+#   4. The check passes after the deadline, and the wait reads it late:
+#      the wait must exit 1 and report "health-test did not answer
+#      within 1 s".
 #
 # Needs docker. Run with `make test-init`.
 set -eu
@@ -135,6 +138,35 @@ else
   else
     bad "the wait did not stop at its deadline when the stand-in did not answer: rc $rc, $elapsed s, stderr $(cat "$work/err"), left $left"
   fi
+fi
+
+# ---- 4. The late success
+real=$(command -v sleep)
+mkdir "$work/late"
+cat >"$work/late/docker" <<EOF
+#!/bin/sh
+"$real" 1.2
+echo "healthy"
+EOF
+cat >"$work/late/sleep" <<EOF
+#!/bin/sh
+if [ "\$1" = 0.2 ]; then
+  exec "$real" 3
+else
+  exec "$real" "\$@"
+fi
+EOF
+chmod +x "$work/late/docker"
+chmod +x "$work/late/sleep"
+if PATH="$work/late:$PATH" "$root/infra/smoke/healthy.sh" "$name" 1 >"$work/out" 2>"$work/err"; then
+  rc=0
+else
+  rc="$?"
+fi
+if [ "$rc" -eq 1 ] && [ "$(cat "$work/err")" = "health-test did not answer within 1 s" ]; then
+  pass "the wait fails when the check passes after the deadline"
+else
+  bad "the wait passed a check that passed after the deadline: rc $rc, stderr $(cat "$work/err")"
 fi
 
 if [ "$fails" -eq 0 ]; then echo "RESULT: all passed"; else
