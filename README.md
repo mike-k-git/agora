@@ -862,7 +862,8 @@ Built by Oleksandr. Each feature works against Core on the evaluated build, unle
 | Write protection | The BFF refuses every write that comes from another site (#332) |
 | Building requests | Asking for a new building. *(Status and withdrawal of a request not active yet: Core does not serve them.)* |
 | Dashboard | *(Not active yet: Core does not serve it.)* |
-| Cancelling a motion, deleting a building | *(Not active yet: Core does not serve them.)* |
+| Cancelling a motion | *(Not active yet: Core does not serve it.)* |
+| Deleting a building | The admin's danger zone sends it to Core, which answers 409 for a building that still has memberships (#389). |
 | Bylaws, Proposals, Chat and Search | Screens on the demo store, waiting for their Core routes, and hidden on the live stack until then |
 | Demo mode | `USE_MOCK_DATA=true` shows the whole product on a store shaped like Core |
 
@@ -987,7 +988,7 @@ An index lifecycle policy deletes the logs after 7 days. A snapshot policy archi
 
 **Why.** A building is the organization of Agora. Its admin manages the units and the residents.
 
-**How.** A user requests a building (`POST /organizations/requests`). A superuser approves it. An admin edits the name and the address, adds units, invites owners and tenants, and ends memberships. Every member can read the building and its published motions. Only the admins can read the drafts. *(Deleting a building is not active yet: Core does not serve `DELETE /organizations/:id`.)*
+**How.** A user requests a building (`POST /organizations/requests`). A superuser approves it. An admin edits the name and the address, adds units, invites owners and tenants, and ends memberships. Every member can read the building and its published motions. Only the admins can read the drafts. An admin can delete a building (`DELETE /organizations/:id`) together with its drafts, invites, units and admin assignments. Core answers 409 when a motion went past draft or when the building has memberships, proposals or clauses.
 
 ### Store tournament scores on the Blockchain (Major, 2)
 
