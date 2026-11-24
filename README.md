@@ -459,7 +459,7 @@ agora/
 
 | Member | 42 login | Role(s) | Responsibilities |
 | --- | --- | --- | --- |
-| Eduardo | edugonza | Product Owner, Infrastructure | product scope and priorities; infrastructure (Vault, ELK, nginx/WAF), mail service, end-to-end flow tests |
+| Eduardo | edugonza | Product Owner, Project Manager, Infrastructure | product scope and priorities; infrastructure (Vault, ELK, nginx/WAF), mail service, end-to-end flow tests |
 | Mikhail | mkugan | Technical Lead, VMS / Voting Engine, Infrastructure | VMS architecture and the Core–VMS contract; VMS (ballots, OPEN and SEAL, anchor finality and recovery, receipts and inclusion proofs, erasure and export, database roles); the `Anchors` smart contract; the offline verifier `vms/verifier.py`, the `/verify` page and the result view; HTTPS, the WAF and its rules, secrets out of the logs, persistent Vault, rootless Docker |
 | Matthias | mmillhof | Core Backend, Auth, User Management | Core API and data model; accounts, authentication and sessions; organisations, invitations and memberships; motion authoring/publication and lifecycle integration; erasure delivery, concurrency safeguards and provider/consumer contract tests |
 | Oleksandr | akuzmin | Frontend, BFF | Next.js application, its server-side API layer (BFF), screens and forms, server-side rendering, languages, design system, browser support |
@@ -1046,6 +1046,17 @@ VMS, blockchain and infrastructure: the features of the last two tables above, t
 - Paranoia level 2 blocks more attacks (#363). It also rejects plain English. CRS rule 942131 rejected the motion description "This is not a test vote". Rules for each field now remove the level 2 rules only from the fields of ordinary text (#378, #379).
 - nginx merges `//` and resolves `/./` before it forwards a path. ModSecurity reads the path without that step. In a review, an SQL-like password sent to `/api/core//auth/login` missed its exclusion and went into the audit log. A space or a tab before `;` in a JSON `Content-Type` had the same effect. Each route exclusion now reads the normalized path. Each JSON exclusion accepts that space or tab (#130).
 - On the school computers, a rootless Docker daemon cannot publish a port below 1024. The school login rewrites the Docker config and adds a registry mirror of the school. Image pulls through that mirror timed out. I removed the mirror from the config. The network share `sgoinfre` rejects the uid of the Vault container. #356 let the env files set the ports and named a local disk for the clone in the README.
+
+### Eduardo
+
+Product owner and project manager, and the infrastructure that holds the parts together: the first skeleton of the services, the safe for secrets, the logs, the limits on sign-in, the mail service, the operator account and the demo data, the legal and operational documents, the deletion of a building, and the automatic flow checks.
+
+**Challenges.**
+- Four people built four parts of one product while the plan kept changing. The scope and the priorities were set, the work was split into epics with owners, dated milestones and a clear "done" for each, and the design documents recorded the team's decisions with the reasons behind them. Meetings were organised, and regular summaries said what is built, what is missing against the modules we claim, and who owns each gap. Open risks and blockers were listed with an owner for each. Every change of plan was written down with its reason, so nobody had to guess.
+- A build must give the same result for everyone. The first skeleton came with health checks, issue and pull request templates and automatic checks. Later every tool and image was fixed to an exact version, so a new version cannot break the project overnight.
+- Every password and key had to stay out of the project's files. A safe (Vault) hands each secret to its service when it starts. The hard part was timing: a service that starts before it receives its secrets simply fails. The start order is now explicit, so a system that starts from nothing comes up, a rotated secret reaches the services that use it, and a database must be really ready, not only look ready, before a service uses it.
+- Sign-in and sign-up need protection against guessing. nginx limits how often one address can try. The app sends all its forms through shared web addresses, so the limit had to recognise which action was called, not only which page. A refused person is told so, instead of seeing a form that does nothing.
+- We needed to see, and prove, what the system does without hiding a failure. The services write their logs in different shapes, so there is one common format, a search page for errors and seven days of history, with secrets kept out. Automatic checks follow what a user does, from sign-up to joining a building, on a throw-away copy of the whole system. A log line in the wrong format is kept and marked, not dropped, and a check that cannot fail proves nothing, so each check was also tried against a deliberately broken version.
 
 ---
 
