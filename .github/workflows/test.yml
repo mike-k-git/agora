@@ -41,16 +41,6 @@ jobs:
       - name: Start the full dev environment
         run: make dev-detach
 
-      - name: Wait for services to report healthy
-        run: |
-          for i in $(seq 1 30); do
-            make test-smoke && exit 0
-            echo "Not ready yet, retrying ($i/30)..."
-            sleep 10
-          done
-          echo "Services never became healthy"
-          exit 1
-
       # make test-superuser and test-vault drive the password prompt on a pseudo-terminal
       - name: Install expect
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends expect

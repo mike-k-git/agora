@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Each request stops after 5 s without a connection and after 30 s in total (#245).
+curl() {
+  command curl --connect-timeout 5 --max-time 30 "$@"
+}
+
 usage() {
   echo "usage: $0 <passwords|leaks|methods|paranoia|flows> <base-url> <run-id> [container]" >&2
   exit 2
@@ -312,7 +317,7 @@ paranoia() {
 }
 
 send() {
-  local marker="$1" method="$2" path="$3" content_type="${4:-}" body="${5:-}" extra_headers="${6:-}" url
+  local marker="$1" method="$2" path="$3" content_type="${4:-}" body="${5:-}" extra_headers="${6:-}" url code
 
   case "$path" in
   *"?"*) url="$base_url$path&probe=$marker" ;;
@@ -330,7 +335,9 @@ send() {
     done <<<"$extra_headers"
   fi
 
-  curl "${args[@]}" "$url" || true
+  code=$(curl "${args[@]}" "$url" || true)
+  if [ "$code" = 000 ]; then fail "$marker $method $path" "000 (no answer)"; fi
+  echo "$code"
 }
 
 denied_markers() {

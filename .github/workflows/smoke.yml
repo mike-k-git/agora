@@ -37,15 +37,8 @@ jobs:
       - name: Start the full dev environment
         run: make dev-detach
 
-      - name: Wait for services to report healthy
-        run: |
-          for i in $(seq 1 30); do
-            make test-smoke && exit 0
-            echo "Not ready yet, retrying ($i/30)..."
-            sleep 10
-          done
-          echo "Services never became healthy"
-          exit 1
+      - name: Run the smoke tests
+        run: make test-smoke
 
       - name: Keep the Vault key while the Vault volume is in use
         run: |
@@ -128,13 +121,10 @@ jobs:
       - name: Initialize, recreate and unseal Vault
         run: |
           wait_vault_status() {
-            $DC_PROD exec -T vault sh -c 'set -e;
-              i=0;
-              until vault status >/dev/null 2>&1; [ $? -ne 1 ]; do
-                i=$((i + 1));
-                [ $i -ge 30 ] && echo "Vault listener did not become available" >&2 && exit 1;
-                sleep 1;
-              done;'
+            $DC_PROD exec -T -e VAULT_CLIENT_TIMEOUT=3s vault \
+            timeout 30 sh -c 'set -e; \
+              until vault status >/dev/null 2>&1; [ $? -ne 1 ]; do sleep 1; done' 2>/dev/null \
+              || { echo "Vault listener did not become available within 30 s" >&2 && exit 1; }
           }
           $DC_PROD up -d vault
           wait_vault_status
@@ -198,21 +188,20 @@ jobs:
             test -s "infra/keys/prod/${k}_pub.pem" || { echo "infra/keys/prod/${k}_pub.pem was not written" >&2; exit 1; }
           done
 
+      - name: Test the health wait
+        run: sh infra/smoke/tests/healthy.sh
+
       - name: Start core-backend and core-frontend
         run: $DC_PROD up -d core-backend core-frontend
+
+      - name: Wait for a healthy core-backend
+        run: infra/smoke/healthy.sh agora-core-backend-1 120
 
       - name: Start nginx without vms dependency
         run: $DC_PROD up -d --no-deps nginx
 
-      - name: Wait for services to report healthy
-        run: |
-          for i in $(seq 1 30); do
-            make test-smoke-prod && exit 0
-            echo "Not ready yet, retrying ($i/30)..."
-            sleep 10
-          done
-          echo "Services never became healthy"
-          exit 1
+      - name: Run the prod smoke tests
+        run: make test-smoke-prod
 
       - name: Show logs on failure
         if: failure()

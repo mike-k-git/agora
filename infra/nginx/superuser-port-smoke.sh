@@ -5,6 +5,11 @@
 # Usage: superuser-port-smoke.sh <base-url> [container], from the repo root.
 set -eu
 
+# Each request stops after 5 s without a connection and after 30 s in total (#245).
+curl() {
+  command curl --connect-timeout 5 --max-time 30 "$@"
+}
+
 [ $# -ge 1 ] || { echo "usage: $0 <base-url> [container]" >&2; exit 2; }
 base_url=$1
 container=${2:-agora-nginx-1}
