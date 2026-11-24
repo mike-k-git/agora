@@ -425,7 +425,8 @@ route_probes() {
 }
 
 paths() {
-  local n=0 marker controls="" denied expected attack="<script>alert(1)</script>"
+  local n=0 marker controls="" denied expected attack="<script>alert(1)</script>" action_id="${1:-}"
+  [ -n "$action_id" ] || fail "paths" "action_id is missing"
   route_probes POST "/api/motions" description pass
   route_probes PATCH "/api/motions/$uuid" description pass
   route_probes PATCH "/api/core/organization-requests/$uuid" rejectionReason control
@@ -446,7 +447,7 @@ paths() {
   controls="$controls $marker"
   path_probe PATCH "/api/estate" address "$attack"
   controls="$controls $marker"
-  action_probe "/settings" "abc123" "$(jq -nc --arg n "WEG" --arg a "$attack" '[{name: $n, address: $a}]')"
+  action_probe "/settings" "$action_id" "$(jq -nc --arg n "WEG" --arg a "$attack" '[{name: $n, address: $a}]')"
   controls="$controls $marker"
 
   denied=$(denied_markers PTH)
@@ -455,7 +456,7 @@ paths() {
 }
 
 flows() {
-  local code denied n=0 marker html="" page chunk
+  local code denied n=0 marker html="" page chunk action_id
 
   for page in / /privacy /terms /verify /login /register; do
     next_marker FLW
@@ -536,14 +537,16 @@ flows() {
   denied=$(denied_markers FLW)
   [ -z "$denied" ] || fail "denied_markers" "${denied:-none}"
 
-  paths
+  action_id=$(sh infra/nginx/action-id.sh requestOrganization "$tmp_js") || fail "action id" requestOrganization
+
+  paths "$action_id"
 }
 
 standalone() {
   paranoia
   leaks_nginx
   methods_denied
-  paths
+  paths abc123
 }
 
 [ $# -ge 3 ] || usage
