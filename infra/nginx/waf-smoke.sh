@@ -7,7 +7,7 @@ curl() {
 }
 
 usage() {
-  echo "usage: $0 <passwords|leaks|methods|paranoia|flows> <base-url> <run-id> [container]" >&2
+  echo "usage: $0 <passwords|leaks|methods|paranoia|flows|standalone> <base-url> <run-id> [container]" >&2
   exit 2
 }
 
@@ -150,8 +150,8 @@ wait_for_records() {
   done
 }
 
-leaks() {
-  local login_body sqli="1%27%20OR%20%271%27%3D%271" markers="A${run_id} B${run_id}"
+leaks_nginx() {
+  local login_body sqli="1%27%20OR%20%271%27%3D%271" markers="A${run_id} B${run_id}" code
   login_body=$(jq -nc --arg e "$email" --arg p "$password" '{email: $e, password: $p}')
 
   code=$(probe "/api/core/auth/login?probe=A${run_id}&q=${sqli}" "application/json" "$login_body")
@@ -260,7 +260,12 @@ leaks() {
 
   code=$(probe "//api/waf-probe?probe=G3${run_id}" "application/x-www-form-urlencoded" "$form_body")
   [ "$code" = 403 ] || fail "probe G3${run_id}" "$code" "body"
+}
 
+leaks() {
+  local array_body code
+  leaks_nginx
+  array_body="$(jq -nc --arg e "$email" --arg p "$password" '[{email: $e, password: $p, passwordConfirmation: $p, inviteCode: $p}]')"
   code=$(probe "/?probe=C${run_id}" "text/plain;charset=UTF-8" "$array_body" "abc123")
   [ "$code" = 400 ] && [ "$(<"${tmp_body}")" = "Invalid Server Action request." ] || fail "probe C" "$code" "body"
 }
@@ -280,7 +285,9 @@ probe_method() {
   fi
 }
 
-methods() {
+methods_allowed() {
+  local code
+
   code=$(probe_method "PATCH" "/api/waf-methods" "{}")
   [ "$code" = 404 ] || fail "methods PATCH" "$code" "body"
 
@@ -289,6 +296,10 @@ methods() {
 
   code=$(probe_method "DELETE" "/api/waf-methods")
   [ "$code" = 404 ] || fail "methods DELETE" "$code" "body"
+}
+
+methods_denied() {
+  local code marker
 
   code=$(probe_method "PROPFIND" "/api/waf-methods/PROPFIND${run_id}")
   [ "$code" = 403 ] || fail "methods PROPFIND${run_id}" "$code" "body"
@@ -300,10 +311,14 @@ methods() {
   wait_for_records "PROPFIND${run_id}" "$since"
   wait_for_records "LETE${run_id}" "$since"
 
-  local marker
   for marker in "PROPFIND${run_id}" "LETE${run_id}"; do
     if ! message_holds "${marker}" '"ruleId":"1012"' "$since"; then fail "message_holds ${marker}" 'no "ruleId":"1012"'; fi
   done
+}
+
+methods() {
+  methods_allowed
+  methods_denied
 }
 
 paranoia() {
@@ -383,8 +398,7 @@ action() {
 }
 
 action_probe() {
-  local page="$1" name="$2" args_json="$3" id
-  id=$(sh infra/nginx/action-id.sh "$name" "$tmp_js") || fail "action id" "$name"
+  local page="$1" id="$2" args_json="$3"
   next_marker PTH
   send "$marker" POST "$page" "text/plain;charset=UTF-8" "$args_json" "Next-Action: $id"$'\n'"Accept: text/x-component" >/dev/null
 }
@@ -411,7 +425,8 @@ route_probes() {
 }
 
 paths() {
-  local n=0 marker controls="" denied expected attack="<script>alert(1)</script>"
+  local n=0 marker controls="" denied expected attack="<script>alert(1)</script>" action_id="${1:-}"
+  [ -n "$action_id" ] || fail "paths" "action_id is missing"
   route_probes POST "/api/motions" description pass
   route_probes PATCH "/api/motions/$uuid" description pass
   route_probes PATCH "/api/core/organization-requests/$uuid" rejectionReason control
@@ -432,7 +447,7 @@ paths() {
   controls="$controls $marker"
   path_probe PATCH "/api/estate" address "$attack"
   controls="$controls $marker"
-  action_probe "/settings" requestOrganization "$(jq -nc --arg n "WEG" --arg a "$attack" '[{name: $n, address: $a}]')"
+  action_probe "/settings" "$action_id" "$(jq -nc --arg n "WEG" --arg a "$attack" '[{name: $n, address: $a}]')"
   controls="$controls $marker"
 
   denied=$(denied_markers PTH)
@@ -441,7 +456,7 @@ paths() {
 }
 
 flows() {
-  local code denied n=0 marker html="" page chunk
+  local code denied n=0 marker html="" page chunk action_id
 
   for page in / /privacy /terms /verify /login /register; do
     next_marker FLW
@@ -522,7 +537,16 @@ flows() {
   denied=$(denied_markers FLW)
   [ -z "$denied" ] || fail "denied_markers" "${denied:-none}"
 
-  paths
+  action_id=$(sh infra/nginx/action-id.sh requestOrganization "$tmp_js") || fail "action id" requestOrganization
+
+  paths "$action_id"
+}
+
+standalone() {
+  paranoia
+  leaks_nginx
+  methods_denied
+  paths abc123
 }
 
 [ $# -ge 3 ] || usage
@@ -559,5 +583,6 @@ leaks) leaks ;;
 methods) methods ;;
 paranoia) paranoia ;;
 flows) flows ;;
+standalone) standalone ;;
 *) usage ;;
 esac
