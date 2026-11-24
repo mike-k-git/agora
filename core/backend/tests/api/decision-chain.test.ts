@@ -101,7 +101,9 @@ test("decision RPC real HTTP refuses redirects without following a response-sele
 
 test("decision RPC real HTTP has bounded header/body waits", async () => {
   for (const sendHeaders of [false, true]) await server(async (url, calls) => {
-    const f = fixture({ trusted: { rpcUrl: url, chainId: 31337, contractAddress: testContract, writerAddress: testWriter }, fetch, requestTimeoutMs: 30 });
+    // Let loopback dispatch and headers reach the client under runner load.
+    // The injected transport tests above cover the short deadline cases.
+    const f = fixture({ trusted: { rpcUrl: url, chainId: 31337, contractAddress: testContract, writerAddress: testWriter }, fetch });
     assert.deepEqual(await f.verifier.verify(f.context, f.tally), unavailable); assert.equal(calls.length, 1);
   }, async (_req, res) => { if (sendHeaders) { res.writeHead(200); res.flushHeaders(); res.write('{"jsonrpc":'); } });
 });

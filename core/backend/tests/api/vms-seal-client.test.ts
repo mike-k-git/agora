@@ -137,10 +137,14 @@ test("SEAL stalled signing is bounded and never yields a prepared credential or 
   assert.equal(sends, 0);
 });
 
-test("SEAL waiting between prepare/send consumes the same monotonic budget, not a reset deadline", async () => {
+test("SEAL waiting between prepare/send consumes the same monotonic budget, not a reset deadline", async (t) => {
+  const timeoutMs = 5_000;
+  let monotonicMs = 0;
+  t.mock.method(performance, "now", () => monotonicMs);
   let sends = 0;
-  const c = client(async () => { sends++; return Response.json({ tx_hash: hash }); }, { requestTimeoutMs: 60 });
-  const request = await prepare(c); await delay(90);
+  const c = client(async () => { sends++; return Response.json({ tx_hash: hash }); }, { requestTimeoutMs: timeoutMs });
+  const request = await prepare(c);
+  monotonicMs += timeoutMs;
   assert.deepEqual(await c.send(request), { kind: "not-sent", errorCode: "seal_deadline_reached" });
   assert.deepEqual(await c.send(request), invalidPreparation); assert.equal(sends, 0);
 });
