@@ -172,3 +172,11 @@ class Driver:
             f"/motions/{motion_id}/ballots/{unit}", headers=bearer(user_token(user))
         )
         return _checked(response, expect)
+
+    async def subject_ballots(
+        self, subject: uuid.UUID, *, expect: int = status.HTTP_200_OK
+    ) -> Response:
+        response = await self.client.get(
+            f"/internal/v1/subjects/{subject}/ballots", headers=bearer(service_token())
+        )
+        return _checked(response, expect)
