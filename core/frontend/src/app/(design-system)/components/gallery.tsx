@@ -244,8 +244,8 @@ export function DesignSystemGallery() {
         <Section title="Colour">
           <p className="mb-3 max-w-2xl text-sm text-muted-foreground text-pretty">
             A warm paper background and a deep green: a calm document rather than a
-            dashboard, trustworthy without the coldness of a bank. Every colour is a token,
-            defined once for each theme; no screen sets a colour of its own.
+            dashboard. Every colour is a token, defined once for each theme; no screen sets
+            a colour of its own.
           </p>
           <Card padding="none" className="overflow-x-auto">
             <table className="w-full text-left text-sm">
