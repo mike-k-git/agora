@@ -46,8 +46,10 @@ and error states. So the server can only make the first paint fuller, never wron
    stored access token and returns it only with a minute or more left. Otherwise the
    server skips the read and the browser's Route Handler refreshes as usual. The
    signed-in pages run their reads inside `withRenderCredential`
-   (`src/lib/api/upstream.ts`): there, `upstreamAuth` hands out that token and
-   nothing else, however deep the read, so no code path can refresh during a render.
+   (`src/lib/auth/session.ts`). There, however deep the read, `upstreamAuth` and the
+   auth provider hand out that token and nothing else, and `getUpstreamCredential`,
+   the one function that refreshes, returns null instead. So no code path can
+   refresh during a render.
 2. **The server's clock and zone never decide what the browser shows.** The server
    runs in UTC, the viewer rarely does. Until hydration, dates render in UTC and say
    so ("1 Dec 2026, 10:30 UTC"). After it, they switch to the viewer's zone and to
@@ -79,7 +81,7 @@ cache. The screen itself is the client component next to the page
 | `/search?q=` (demo store) | The results | |
 | `/welcome` | The building requests | Sending a request, claiming an invite |
 
-Each read follows the two rules below, and runs only when the screen would ask
+Each read follows the two rules above, and runs only when the screen would ask
 for it (the same `enabled` rule: a resident's dashboard does not read the
 building counts). A read that fails is left out, and that one part of the page
 loads in the browser as before, with its own loading and error states.
