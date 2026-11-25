@@ -124,6 +124,13 @@ describe("translateServerMessage", () => {
     );
   });
 
+  test("translates Core's refusal to delete a building (#389)", () => {
+    const refusal =
+      "The organization cannot be deleted because a motion went past draft, or it has memberships, proposals or clauses. (HTTP 409)";
+    assert.match(translateServerMessage(refusal, "ru"), /^Здание нельзя удалить: .* \(HTTP 409\)$/);
+    assert.match(translateServerMessage(refusal, "de"), /^Das Gebäude kann nicht gelöscht werden: .* \(HTTP 409\)$/);
+  });
+
   test("keeps the route appended in development", () => {
     assert.equal(
       translateServerMessage("Not authenticated. (from GET /x)", "de"),
