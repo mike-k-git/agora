@@ -9,6 +9,7 @@ import { translatedForRequest } from "@/lib/i18n/server";
 import { ApiError } from "@/lib/mock/store";
 import { coreLogout } from "@/lib/auth/core-client";
 import { describeErasureFailure } from "@/lib/auth/account-erasure";
+import { readOrganizationRequests } from "@/lib/auth/organization-requests";
 import { authProvider } from "@/lib/auth/provider";
 import {
   claimInviteSchema,
@@ -31,10 +32,8 @@ import {
 } from "@/lib/schemas/account-erasure";
 import {
   coreOrganizationRequestSchema,
-  coreOwnOrganizationRequestsSchema,
   organizationRequestFormSchema,
   toCreateOrganizationRequestBody,
-  toOrganizationRequestsView,
   toOrganizationStatusView,
   type OrganizationRequestFormValues,
   type OrganizationRequestsView,
@@ -245,13 +244,7 @@ export async function listOrganizationRequests(): Promise<
   if (!session) return refuse("Your session has expired.");
 
   try {
-    const own = await authProvider.listOrganizationRequests(session);
-    return {
-      ok: true,
-      view: toOrganizationRequestsView(
-        own === null ? null : coreOwnOrganizationRequestsSchema.parse(own),
-      ),
-    };
+    return { ok: true, view: await readOrganizationRequests(session) };
   } catch (error) {
     if (error instanceof ApiError) return refuse(error.message);
     throw error;
