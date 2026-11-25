@@ -23,6 +23,10 @@ const SENTENCES = new Map<string, Record<Translated, string>>(
       de: "Sie haben bereits einen offenen Antrag auf ein Gebäude.",
       ru: "У вас уже есть запрос на здание, ожидающий решения.",
     },
+    "The organization cannot be deleted because a motion went past draft, or it has memberships, proposals or clauses.": {
+      de: "Das Gebäude kann nicht gelöscht werden: Ein Antrag ist über den Entwurf hinaus, oder es hat Mitgliedschaften, Vorschläge oder Satzungsklauseln.",
+      ru: "Здание нельзя удалить: голосование вышло из черновика, или в нём есть участники, предложения или пункты устава.",
+    },
     "A unit with this number already exists in the organization.": {
       de: "In diesem Gebäude gibt es bereits eine Einheit mit dieser Nummer.",
       ru: "В этом здании уже есть помещение с таким номером.",

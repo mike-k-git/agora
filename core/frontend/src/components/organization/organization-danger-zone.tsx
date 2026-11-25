@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Trash2 } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Info, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -16,7 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { FormError, FormInput } from "@/components/ui/form-field";
-import { api, queryKeys } from "@/lib/api/client";
+import { ApiClientError, api, queryKeys } from "@/lib/api/client";
 import { refreshAccess } from "@/lib/auth/client-actions";
 import { fill } from "@/lib/i18n";
 import { routes } from "@/lib/routes";
@@ -29,10 +29,19 @@ import { useT } from "@/lib/i18n/provider";
 /**
  * The bottom of the page, set apart the way GitHub sets it apart.
  *
- * This is only the trigger. Whether a building can be deleted, and when, is
- * Core's rule, so a refusal is shown in Core's own words and nothing here checks
- * motions or owners. A date in the answer means the deletion is waiting, and the
- * page then shows the status screen. No date means the building is already gone.
+ * Whether a building can be deleted is Core's rule (#389, RFC "Organization
+ * deletion"): only an empty shell, one that never had a membership, holds no
+ * proposal or clause, and has no motion past draft. Memberships are never
+ * deleted, so a building that ever had a resident stays.
+ *
+ * The page says that rule before anyone tries, and holds the button back in the
+ * one case it can see for itself: residents in the building now. Everything else
+ * (former residents, proposals, motions) only Core knows, so the request is still
+ * sent and Core decides. Its refusal, a 409, is that same rule, so it is shown as
+ * an explanation in the page's language rather than as a failure.
+ *
+ * A date in the answer means the deletion is waiting, and the page then shows the
+ * status screen. No date means the building is already gone.
  */
 export function OrganizationDangerZone({
   organization,
@@ -44,6 +53,11 @@ export function OrganizationDangerZone({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
+
+  // The page has read this already (same key), so it costs no request.
+  const { data: estate } = useQuery({ queryKey: queryKeys.estate, queryFn: api.getEstate });
+  const hasResidents =
+    (estate?.find((building) => building.org.id === organization.orgId)?.residents ?? 0) > 0;
 
   const remove = useMutation({
     mutationFn: () => api.deleteOrganization(organization.orgId),
@@ -62,6 +76,7 @@ export function OrganizationDangerZone({
       router.refresh();
     },
   });
+  const refused = remove.error instanceof ApiClientError && remove.error.status === 409;
 
   return (
     <Card variant="destructive" padding="lg" className="flex flex-col items-start gap-3">
@@ -70,9 +85,17 @@ export function OrganizationDangerZone({
         <p className="text-sm text-pretty">{t.organizationSettings.deleteWarning}</p>
       </div>
 
+      {hasResidents ? (
+        <p id="delete-blocked" className="text-sm font-medium text-pretty">
+          {t.organizationSettings.deleteBlockedResidents}
+        </p>
+      ) : null}
+
       <Button
         variant="destructive"
         size="sm"
+        disabled={hasResidents}
+        aria-describedby={hasResidents ? "delete-blocked" : undefined}
         onClick={() => {
           setTyped("");
           remove.reset();
@@ -99,7 +122,14 @@ export function OrganizationDangerZone({
             onChange={(event) => setTyped(event.target.value)}
           />
 
-          {remove.isError ? <FormError>{remove.error.message}</FormError> : null}
+          {refused ? (
+            <Card variant="subtle" role="status" className="flex flex-row items-start gap-2.5 text-sm">
+              <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <p className="text-pretty">{t.organizationSettings.deleteRefused}</p>
+            </Card>
+          ) : remove.isError ? (
+            <FormError>{remove.error.message}</FormError>
+          ) : null}
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>
@@ -107,7 +137,7 @@ export function OrganizationDangerZone({
             </Button>
             <Button
               variant="destructive"
-              disabled={!isDeletionConfirmed(typed, organization.name)}
+              disabled={refused || !isDeletionConfirmed(typed, organization.name)}
               loading={remove.isPending}
               onClick={() => remove.mutate()}
             >
