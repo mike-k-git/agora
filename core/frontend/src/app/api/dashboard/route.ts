@@ -1,8 +1,5 @@
-import { mockDataEnabled } from "@/lib/api/data-mode";
 import { withScope } from "@/lib/api/handler";
-import type { DashboardSummary } from "@/lib/api/types";
-import { proxyJson, upstreamAuth } from "@/lib/api/upstream";
-import { getDashboard } from "@/lib/mock/store";
+import { readDashboard } from "@/lib/api/reads";
 
 /**
  * One of the two endpoints allowed to span buildings, hence `withScope` rather
@@ -13,9 +10,5 @@ import { getDashboard } from "@/lib/mock/store";
  * which it is returning from the session's panel, not from a parameter.
  */
 export async function GET() {
-  return withScope(async (viewer) => {
-    if (mockDataEnabled()) return getDashboard(viewer);
-
-    return proxyJson<DashboardSummary>("/dashboard", await upstreamAuth(viewer));
-  });
+  return withScope(readDashboard);
 }

@@ -3,15 +3,15 @@ import { z } from "zod";
 import {
   addUnitResident,
   deleteOrgUnit,
-  fetchUnitDetail,
   readableBuildings,
 } from "@/lib/api/core-units";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { parseBody, withScope } from "@/lib/api/handler";
+import { readUnit } from "@/lib/api/reads";
 import { upstreamAuth } from "@/lib/api/upstream";
 import { en } from "@/lib/i18n/en";
 import { inviteResidentSchema } from "@/lib/schemas/resident";
-import { addResident, deleteUnit, getUnit } from "@/lib/mock/store";
+import { addResident, deleteUnit } from "@/lib/mock/store";
 
 /**
  * One unit of the resident directory.
@@ -27,15 +27,7 @@ export async function GET(
 ) {
   const { unitId } = await params;
 
-  return withScope(async (viewer) => {
-    if (mockDataEnabled()) return getUnit(viewer, unitId);
-
-    return fetchUnitDetail(
-      readableBuildings(viewer),
-      unitId,
-      await upstreamAuth(viewer),
-    );
-  });
+  return withScope((viewer) => readUnit(viewer, unitId));
 }
 
 const addResidentBodySchema = inviteResidentSchema(en).extend({

@@ -1,17 +1,12 @@
-import {
-  createOrgUnit,
-  fetchOrgUnits,
-  readableBuildings,
-} from "@/lib/api/core-units";
+import { createOrgUnit } from "@/lib/api/core-units";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { parseBody, withScope } from "@/lib/api/handler";
-import { byBuildingThen, compareRecordNumber } from "@/lib/api/ordering";
-import type { UnitSummary } from "@/lib/api/types";
+import { readUnits } from "@/lib/api/reads";
 import { upstreamAuth } from "@/lib/api/upstream";
 import { membershipFor } from "@/lib/auth/viewer";
 import { en } from "@/lib/i18n/en";
 import { createUnitSchema } from "@/lib/schemas/resident";
-import { createUnit, listUnits } from "@/lib/mock/store";
+import { createUnit } from "@/lib/mock/store";
 
 /**
  * The resident directory, for one building or for every building the panel
@@ -31,18 +26,7 @@ import { createUnit, listUnits } from "@/lib/mock/store";
  * implementation detail of the hop it makes on the viewer's behalf.
  */
 export async function GET() {
-  return withScope(async (viewer) => {
-    if (mockDataEnabled()) return listUnits(viewer);
-
-    const auth = await upstreamAuth(viewer);
-    const perBuilding = await Promise.all(
-      readableBuildings(viewer).map((membership) => fetchOrgUnits(membership, auth)),
-    );
-
-    return byBuildingThen<UnitSummary>(perBuilding.flat(), (a, b) =>
-      compareRecordNumber(a.unitNumber, b.unitNumber),
-    );
-  });
+  return withScope(readUnits);
 }
 
 /**
