@@ -1,5 +1,7 @@
 import "server-only";
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 
@@ -328,8 +330,35 @@ export async function getUpstreamCredential(): Promise<UpstreamCredential | null
   // only earn a 401.
   if (credential.refreshExpiresAt <= Date.now()) return null;
 
+  // A page render cannot write the cookie a refresh re-issues (`docs/SSR.md`, rule 1).
+  if (renderCredential.getStore() !== undefined) return null;
+
   const { upstream: _upstream, ...identity } = payload;
   return refreshUpstreamCredential(identity, credential);
+}
+
+/** The credential of the page render in progress, if any. */
+const renderCredential = new AsyncLocalStorage<{ accessToken?: string }>();
+
+/**
+ * The credential of the page render in progress, or `undefined` outside one.
+ * `upstreamAuth` and the auth provider hand it out instead of the stored one.
+ */
+export function currentRenderCredential(): { accessToken?: string } | undefined {
+  return renderCredential.getStore();
+}
+
+/**
+ * Runs `read` as a page render with a fixed credential. However deep the read,
+ * `upstreamAuth` and the auth provider hand out `auth`, and `getUpstreamCredential`
+ * never refreshes: it returns null where it would. For server rendering only
+ * (`src/lib/api/render.ts`); a Route Handler refreshes as usual.
+ */
+export function withRenderCredential<T>(
+  auth: { accessToken?: string },
+  read: () => Promise<T>,
+): Promise<T> {
+  return renderCredential.run(auth, read);
 }
 
 /**
