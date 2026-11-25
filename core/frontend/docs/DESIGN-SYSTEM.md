@@ -29,9 +29,10 @@ and it can be exported to `.fig` for Figma or to a Penpot archive.
 |---|---|
 | Cover | What the system is for, its rules, where the truth lives |
 | Foundations | A palette of ten colours, each with a light and a dark value; the 28 roles of `globals.css`, grouped, each pointing at a palette colour in a Light and a Dark mode; the contrast of each pair; the four faces and the text styles; the radii; the icons; the layout and breakpoints |
-| Components | Button, Badge, Card, Input, Switch, Tabs, Dialog, Dropdown menu, Skeleton, Spinner, Form field, Screen state, Record card and OrgBadge, with their variants |
-| Lookbook | Motions at 1280, 768 and 390 px, the phone with its menu open, and Sign in, built only from instances. The Dark copies are the same frames with the colour collection in its Dark mode |
+| Components | Button, Badge, Card, Input, Switch, Tabs, Dialog, Dropdown menu, Skeleton, Spinner, Form field, Screen state, Record card and OrgBadge, with their variants and states: hover, focus, disabled and loading for Button, hover and focus for an interactive Card. A dark preview of the same instances |
+| Lookbook | Motions at 1280, 768 and 390 px, a motion with its ballot, the phone with its menu open, and Sign in, built only from instances. The Dark copies are the same frames with the colour collection in its Dark mode. The frames are linked as a prototype with two flows, desktop and phone |
 | Code map | Each component and token next to its file |
+| Flows | The life of a motion, from draft to a verified receipt, and the resident's path through it on a desktop and on a phone |
 
 The code stays the source of truth. The colour and radius variables were made
 from `src/lib/design-tokens.ts`, and `tests/unit/design-file.test.ts` opens the
