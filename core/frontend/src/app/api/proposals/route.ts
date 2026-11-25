@@ -10,7 +10,8 @@ import { createProposal } from "@/lib/mock/store";
 const createProposalSchema = z.object({
   orgId: z.string().min(1),
   title: z.string().min(1),
-  body: z.string().min(1) });
+  body: z.string().min(1),
+});
 
 export async function GET(request: Request) {
   const status =
@@ -27,6 +28,7 @@ export async function POST(request: Request) {
     return proxyJson<Proposal>("/proposals", {
       ...(await upstreamAuth(viewer)),
       method: "POST",
-      body: JSON.stringify(input) });
+      body: JSON.stringify(input),
+    });
   });
 }
