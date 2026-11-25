@@ -321,7 +321,9 @@ export async function setActiveOrganization(orgId: string): Promise<ActionResult
  *
  * Reports whether anything changed, so a caller can re-render only when there
  * is something new — and *why* it failed, so a caller that was asked for this
- * can say so.
+ * can say so. `scopeChanged` narrows it to what decides which building every
+ * cached answer belongs to: a caller that throws its cache away does so only
+ * then, and a new name alone keeps what is on the screen (#400).
  *
  * Both matter, and they are not the same caller. Run on its own — when the app
  * opens, when the tab is returned to — a failure is not worth interrupting
@@ -338,22 +340,31 @@ export async function setActiveOrganization(orgId: string): Promise<ActionResult
 export async function refreshAccess(): Promise<{
   ok: boolean;
   changed: boolean;
+  scopeChanged: boolean;
   message?: string;
 }> {
   const session = await getSession();
-  if (!session) return { ...(await refuse("Your session has expired.")), changed: false };
+  if (!session) {
+    return {
+      ...(await refuse("Your session has expired.")),
+      changed: false,
+      scopeChanged: false,
+    };
+  }
 
   try {
     const next = await authProvider.refreshAccess(session);
     const changed = accessFingerprint(next) !== accessFingerprint(session);
+    const scopeChanged = scopeFingerprint(next) !== scopeFingerprint(session);
     if (changed) await reissueSession(next);
-    return { ok: true, changed };
+    return { ok: true, changed, scopeChanged };
   } catch (error) {
     return {
       ...(await refuse(
         error instanceof ApiError ? error.message : "Could not re-read your access.",
       )),
       changed: false,
+      scopeChanged: false,
     };
   }
 }
@@ -371,8 +382,16 @@ export async function refreshAccess(): Promise<{
  * or lost.
  */
 function accessFingerprint(identity: AuthIdentity): string {
+  return JSON.stringify([identity.name, scopeFingerprint(identity)]);
+}
+
+/**
+ * The part of the fingerprint that decides what every cached answer is about:
+ * the panel, the building and unit in use, and the memberships. The account's
+ * name is not part of it, so renaming yourself is not a reason to forget data.
+ */
+function scopeFingerprint(identity: AuthIdentity): string {
   return JSON.stringify([
-    identity.name,
     identity.panel,
     identity.activeOrgId,
     identity.activeUnitId,

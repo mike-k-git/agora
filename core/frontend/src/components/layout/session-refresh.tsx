@@ -29,8 +29,10 @@ const MAX_AGE_MS = 30_000;
  * something elsewhere. Nothing polls in between — a timer would ask hundreds of
  * times to catch a change that happens twice a month.
  *
- * The query cache is cleared alongside, because a change to memberships changes
- * which buildings every cached answer was scoped to.
+ * The query cache is cleared alongside when the scope changed, because a change
+ * to memberships changes which buildings every cached answer was scoped to. A
+ * new name alone only marks the cache stale: clearing it would unmount every
+ * screen that is loading from it, and with it a form's "saved" message (#400).
  */
 export function SessionRefresh() {
   const router = useRouter();
@@ -46,7 +48,8 @@ export function SessionRefresh() {
       const result = await refreshAccess();
       lastRun.current = Date.now();
       if (result.changed) {
-        queryClient.clear();
+        if (result.scopeChanged) queryClient.clear();
+        else void queryClient.invalidateQueries();
         router.refresh();
       }
     } finally {
