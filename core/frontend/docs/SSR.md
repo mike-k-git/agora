@@ -117,8 +117,10 @@ On the dev stack (`https://localhost:8443`), signed in:
 - Dialogs, menus, tabs and every form submit need JavaScript. With it off, the
   content is readable and the links work.
 - On a narrow screen the sidebar is a panel the menu button slides in, which is
-  JavaScript. With it off on a phone, the sidebar links are not reachable; the
-  links inside a page and the address bar still are. The layout holds at 390 px.
+  JavaScript. With it off, a row of the sidebar's links shows under the header
+  instead (`NoScriptNav`, inside `<noscript>`, so a browser running JavaScript never
+  shows it). The building and panel switchers are not in it. The layout holds at
+  390 px.
 - Search engines never see a motion. It sits behind a session, and robots.txt closes
   the app. Server rendering here is for speed, not for indexing.
 - A token with less than a minute left means a browser-side load for that one view.
