@@ -1,81 +1,34 @@
-"use client";
-
-import { Suspense } from "react";
-import { useSearchParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
-
-import { SearchTypeBadge } from "@/components/badges";
-import { RecordCard, RecordBody, RecordMeta } from "@/components/record-card";
-import { OrgBadge } from "@/components/org-badge";
-import { PageContainer } from "@/components/page-header";
-import { EmptyState, ErrorState, LoadingState } from "@/components/states";
-import { api, queryKeys } from "@/lib/api/client";
-import { fill } from "@/lib/i18n";
+import { queryKeys } from "@/lib/api/client";
+import { prefetchForRender } from "@/lib/api/render";
+import { readSearch } from "@/lib/api/reads";
 import { MIN_QUERY_LENGTH } from "@/lib/search";
-import { useT } from "@/lib/i18n/provider";
+import { RenderedQueries } from "@/components/rendered-queries";
 
-function SearchResults({ query }: { query: string }) {
-  const t = useT();
-  const enabled = query.length >= MIN_QUERY_LENGTH;
-
-  const { data, isPending, isError, error, refetch } = useQuery({
-    queryKey: queryKeys.search(query),
-    queryFn: () => api.search(query),
-    enabled,
-  });
-
-  if (!enabled) return <EmptyState title={t.search.prompt} />;
-  // `isPending` stays true for a disabled query, so it is only meaningful here.
-  if (isPending) return <LoadingState rows={3} />;
-  if (isError) return <ErrorState error={error} onRetry={() => refetch()} />;
-  if (data.length === 0) return <EmptyState title={t.search.empty} />;
-
-  return (
-    <>
-      <p className="mb-3 text-sm text-muted-foreground">
-        {fill(t.search.resultsFor, { query })}
-      </p>
-      <ul className="flex flex-col gap-3">
-        {data.map((result) => (
-          <li key={`${result.type}-${result.id}`}>
-            <RecordCard href={result.href}>
-              <RecordMeta>
-                <OrgBadge org={result.org} />
-                <SearchTypeBadge type={result.type} />
-              </RecordMeta>
-              <h2 className="mt-3 font-heading text-base font-semibold group-hover:text-primary">
-                {result.title}
-              </h2>
-              <RecordBody>{result.excerpt}</RecordBody>
-            </RecordCard>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
-function SubmittedQuery() {
-  const searchParams = useSearchParams();
-  return <SearchResults query={(searchParams.get("q") ?? "").trim()} />;
-}
+import { SearchScreen } from "./search-screen";
 
 /**
- * Results only. The field that got the viewer here is in the header, where it
- * is reachable from every screen; drawing a second one below it would ask the
- * same question twice and leave two answers to keep in step.
+ * Server-rendered: the screen's data is in the query cache before the HTML is
+ * sent, so the page arrives complete and reads without JavaScript
+ * (`src/lib/api/render.ts`). What cannot be read without a refresh loads in the
+ * browser, as before.
  */
-export default function SearchPage() {
-  const t = useT();
+export default async function SearchPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string | string[] }>;
+}) {
+  // The same query as the screen: the `q` parameter, trimmed, long enough.
+  const { q } = await searchParams;
+  const query = (typeof q === "string" ? q : "").trim();
+  const state = await prefetchForRender((viewer) =>
+    query.length >= MIN_QUERY_LENGTH
+      ? [{ key: queryKeys.search(query), read: () => readSearch(viewer, query) }]
+      : [],
+  );
+
   return (
-    <PageContainer className="max-w-3xl">
-      {/* The visible heading of this page is the query itself, which is not
-          always present — so the landmark name is carried here instead. */}
-      <h1 className="sr-only">{t.search.title}</h1>
-      {/* `useSearchParams` needs a Suspense boundary above it. */}
-      <Suspense fallback={<LoadingState rows={3} />}>
-        <SubmittedQuery />
-      </Suspense>
-    </PageContainer>
+    <RenderedQueries queries={state}>
+      <SearchScreen query={query} />
+    </RenderedQueries>
   );
 }
