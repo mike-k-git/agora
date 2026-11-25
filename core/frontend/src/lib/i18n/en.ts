@@ -741,7 +741,10 @@ export const en = {
     dangerTitle: "Danger zone",
     deleteHeading: "Delete this organization",
     deleteWarning:
-      "This asks to delete the organization for everyone in it. Whether it can be deleted, and when, is decided by the rules of the service.",
+      "Only an empty building can be deleted: one that never had residents, has no proposals or bylaw clauses, and no motion past draft. A building's history stays for the people who lived in it, so a building that has been used is kept. Deleting cannot be undone.",
+    deleteBlockedResidents: "This building has residents, so it cannot be deleted.",
+    deleteRefused:
+      "This building cannot be deleted: it has or had residents, or it has proposals, bylaw clauses or motions past draft. Nothing was changed.",
     deleteAction: "Delete this organization",
     deleteDialogTitle: "Delete {name}?",
     deleteDialogBody:
