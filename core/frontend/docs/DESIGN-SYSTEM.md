@@ -9,12 +9,15 @@ A screen never sets a colour, a font or a radius of its own. It uses a token or
 a component from this document. That keeps every screen consistent in two themes
 and three languages, and a change made here changes every screen.
 
-The gallery at `/components` shows a selection of them: buttons, badges,
-cards, the form fields, three of the four states and a dialog. It runs in
-development only, and the route answers 404 in a production build. The shared
-app components, such as `RecordCard` and `OrgBadge`, and the `NotBuiltState`
-are not in it: they are seen on the app's own pages, the notifications page and
-the dashboard among them.
+The gallery at `/components` shows the system on one page, in production too:
+every colour token in both themes with what it is for, the contrast of each
+text pair, the four faces and the type scale, the radii, the icons, and the
+primitives in every variant and state: buttons, badges, cards, the form
+fields, the states and a dialog. A switch on the page shows it light or dark.
+It needs no session and holds no data, and it is kept out of search engines
+(`noindex`). The shared app components, such as `RecordCard` and `OrgBadge`,
+and the `NotBuiltState` are not in it: they are seen on the app's own pages,
+the notifications page and the dashboard among them.
 
 ## Colour
 
@@ -44,6 +47,11 @@ rather than a dashboard.
 | `border`, `input` | `#E1DED2` | `#243128` | Lines and field borders |
 | `ring` | `#1E7A4E` | `#34A66C` | The focus ring |
 
+The same tokens are data in `src/lib/design-tokens.ts`, with what each is for.
+A unit test (`tests/unit/design-tokens.test.ts`) reads `globals.css` and fails
+when the two disagree, and fails when a text pair below drops under AA or the
+focus ring under 3:1. The gallery computes its contrast table from that data.
+
 Contrast, by the WCAG 2.1 formula. Every pair in this table passes AA for normal text (4.5:1):
 
 | Pair | Light | Dark |
@@ -57,6 +65,10 @@ Contrast, by the WCAG 2.1 formula. Every pair in this table passes AA for normal
 | `destructive` on `background` | 5.5 | 5.4 |
 | `destructive` on `card` | 5.9 | 4.8 |
 | `warning-foreground` on `warning` | 5.0 | 7.4 |
+
+Borders (`border`, `input`) are 1.25:1 on the light background and 1.36:1 on
+the dark one. They separate areas and carry no meaning: a field is identified by
+its label and its fill, and its focus by the ring, which reaches 4.9:1 and 6.0:1.
 
 ## Type
 
