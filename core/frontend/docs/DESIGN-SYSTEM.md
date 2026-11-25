@@ -19,6 +19,29 @@ It needs no session and holds no data, and it is kept out of search engines
 and the `NotBuiltState` are not in it: they are seen on the app's own pages,
 the notifications page and the dashboard among them.
 
+## The design file
+
+`design/agora-design-system.figcraft` is the same system as a design file, for
+designers. It opens in FigCraft, an open-source design tool (MIT or Apache-2.0),
+and it can be exported to `.fig` for Figma or to a Penpot archive.
+
+| Page | Holds |
+|---|---|
+| Cover | What the system is for, its rules, where the truth lives |
+| Foundations | A palette of ten colours, each with a light and a dark value; the 28 roles of `globals.css`, grouped, each pointing at a palette colour in a Light and a Dark mode; the contrast of each pair; the four faces and the text styles; the radii; the icons; the layout and breakpoints |
+| Components | Button, Badge, Card, Input, Switch, Tabs, Dialog, Dropdown menu, Skeleton, Spinner, Form field, Screen state, Record card and OrgBadge, with their variants |
+| Lookbook | Motions at 1280, 768 and 390 px, the phone with its menu open, and Sign in, built only from instances. The Dark copies are the same frames with the colour collection in its Dark mode |
+| Code map | Each component and token next to its file |
+
+The code stays the source of truth. The colour and radius variables were made
+from `src/lib/design-tokens.ts`, and `tests/unit/design-file.test.ts` opens the
+file and fails when a colour differs from `globals.css` in either theme, when a
+token is missing on either side, when a role has a colour of its own instead of
+a palette colour, or when a radius is no longer the multiple of
+`--radius` that the CSS says. `derived/*` variables are the alpha mixes the
+classes use, such as `bg-destructive/10`, and are not compared. `design/pdf/`
+holds each page as a PDF, for reading without FigCraft.
+
 ## Colour
 
 Tokens are CSS variables in `src/app/globals.css`, defined twice: `:root` for
@@ -102,7 +125,13 @@ One set: Lucide (`lucide-react`). 66 icons across 46 files. Rules:
   sections `gap-8`.
 - Widths: a page sits in `PageContainer`. Reading pages use `max-w-3xl`.
 - Breakpoints: every screen works from 360 px. The sidebar becomes a menu
-  below `lg`.
+  below `lg` (1024 px): a 256 px panel that slides in over a
+  `bg-foreground/30` overlay. From `sm` (640 px) the page padding grows from
+  `px-4 py-6` to `px-6 py-8`.
+- Form text is `text-base` (16 px) below `md` and `text-sm` above, so iOS Safari
+  does not zoom into a field on focus.
+- Buttons: 32 px high by default (`h-8`, icon buttons `size-8`), 28 px for
+  `sm`, 24 px for `xs`. None is below the 24 px that WCAG 2.2 asks of a target.
 
 ## Components
 
