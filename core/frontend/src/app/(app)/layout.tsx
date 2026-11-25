@@ -2,7 +2,11 @@ import { redirect } from "next/navigation";
 
 import { AppShell } from "@/components/layout/app-shell";
 import { Providers } from "@/components/layout/providers";
+import { RenderedQueries } from "@/components/rendered-queries";
+import { queryKeys } from "@/lib/api/client";
 import { mockDataEnabled } from "@/lib/api/data-mode";
+import { readNotificationPage } from "@/lib/api/notifications";
+import { prefetchForRender } from "@/lib/api/render";
 import { hasBuilding } from "@/lib/api/types";
 import { getSession } from "@/lib/auth/session";
 import { routes } from "@/lib/routes";
@@ -27,9 +31,17 @@ export default async function AppLayout({
   // belongs to none would produce an app-shaped page with nothing in it.
   if (!hasBuilding(session)) redirect(routes.welcome);
 
+  // The bell's count is in the header of every page, so it is read here, once,
+  // the same way the pages read theirs (`src/lib/api/render.ts`).
+  const shell = await prefetchForRender((viewer) => [
+    { key: queryKeys.notificationBell, read: () => readNotificationPage(viewer, null) },
+  ]);
+
   return (
     <Providers session={session} demoData={mockDataEnabled()}>
-      <AppShell>{children}</AppShell>
+      <RenderedQueries queries={shell}>
+        <AppShell>{children}</AppShell>
+      </RenderedQueries>
     </Providers>
   );
 }
