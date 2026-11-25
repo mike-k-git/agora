@@ -1,15 +1,12 @@
-import {
-  fetchEstateSummary,
-  readableBuildings,
-  updateOrganization,
-} from "@/lib/api/core-units";
+import { updateOrganization } from "@/lib/api/core-units";
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { parseBody, withScope } from "@/lib/api/handler";
+import { readEstate } from "@/lib/api/reads";
 import { upstreamAuth } from "@/lib/api/upstream";
 import { membershipFor } from "@/lib/auth/viewer";
 import { en } from "@/lib/i18n/en";
 import { updateBuildingSchema } from "@/lib/schemas/resident";
-import { estateSummary, updateBuilding } from "@/lib/mock/store";
+import { updateBuilding } from "@/lib/mock/store";
 
 /**
  * The administrative state of the buildings this session administers, counted.
@@ -24,11 +21,7 @@ import { estateSummary, updateBuilding } from "@/lib/mock/store";
  * directory summed, and they are administrative information.
  */
 export async function GET() {
-  return withScope(async (viewer) => {
-    if (mockDataEnabled()) return estateSummary(viewer);
-
-    return fetchEstateSummary(readableBuildings(viewer), await upstreamAuth(viewer));
-  });
+  return withScope(readEstate);
 }
 
 /**

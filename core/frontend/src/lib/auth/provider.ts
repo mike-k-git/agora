@@ -31,7 +31,7 @@ import {
   withdrawOrganizationRequest,
 } from "@/lib/mock/store";
 import { mockDataEnabled } from "@/lib/api/data-mode";
-import { withDeveloperHint } from "@/lib/api/upstream";
+import { currentRenderCredential, withDeveloperHint } from "@/lib/api/upstream";
 
 /**
  * The result of signing in: who the viewer is, and the credential this app
@@ -140,6 +140,9 @@ export type AuthProvider = {
  * backend is down that their session had expired.
  */
 async function accessToken(): Promise<string | undefined> {
+  // A page render cannot write the cookie a refresh needs (`withRenderCredential`).
+  const rendering = currentRenderCredential();
+  if (rendering !== undefined) return rendering.accessToken;
   return (await getUpstreamCredential())?.accessToken;
 }
 

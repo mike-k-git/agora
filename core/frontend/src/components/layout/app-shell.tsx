@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 
 import { AppHeader } from "@/components/layout/app-header";
 import { SessionRefresh } from "@/components/layout/session-refresh";
+import { NoScriptNav } from "@/components/sidebar/noscript-nav";
 import { Sidebar } from "@/components/sidebar/sidebar";
 import { Button } from "@/components/ui/button";
 
@@ -60,6 +61,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <AppHeader onOpenNav={() => setNavOpen(true)} />
+        <NoScriptNav />
         <main id="main" className="min-h-0 flex-1 overflow-y-auto">
           {/* At least as tall as `<main>`, so on a short page the footer sits at the
               bottom of the screen instead of right under the content. */}
