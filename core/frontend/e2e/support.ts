@@ -136,8 +136,17 @@ function saveGauges(): void {
 
 // nginx's leaky bucket: each call adds 1, the level falls by one per everyMs.
 // A call waits until its level would stay at or below `room` (below nginx's burst).
-async function take(key: string, everyMs: number, room: number): Promise<void> {
+// A call the browser drops while it waits (the page navigated away) never reaches
+// nginx, so it stops waiting and takes no slot from this bucket: false (26/11,
+// 2.4 waited behind dropped calls). A slot an earlier bucket gave it stays spent.
+async function take(
+  key: string,
+  everyMs: number,
+  room: number,
+  dropped: () => boolean,
+): Promise<boolean> {
   for (;;) {
+    if (dropped()) return false;
     loadGauges();
     const now = Date.now();
     const gauge = gauges.get(key) ?? { excess: 0, at: now };
@@ -145,15 +154,20 @@ async function take(key: string, everyMs: number, room: number): Promise<void> {
     if (level + 1 <= room) {
       gauges.set(key, { excess: level + 1, at: now });
       saveGauges();
-      return;
+      return true;
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
 }
 
-async function takeAction(id: string): Promise<void> {
-  await take(`action:${id}`, 6_000, 7);
-  await take("all", 1_000, 24);
+async function takeAction(
+  id: string,
+  dropped: () => boolean,
+): Promise<boolean> {
+  return (
+    (await take(`action:${id}`, 6_000, 7, dropped)) &&
+    (await take("all", 1_000, 24, dropped))
+  );
 }
 
 // Server Actions a browser session has started and not yet seen answered,
@@ -171,6 +185,8 @@ const isAction = (request: Request) =>
 async function throttleActions(context: BrowserContext): Promise<void> {
   const state: OpenActions = { open: new Set(), lastStart: 0 };
   openActions.set(context, state);
+  const failed = new WeakSet<Request>();
+  context.on("requestfailed", (request) => failed.add(request));
   await context.route("**/*", async (route) => {
     const request = route.request();
     if (!isAction(request)) {
@@ -183,8 +199,12 @@ async function throttleActions(context: BrowserContext): Promise<void> {
     state.open.add(request);
     state.lastStart = Date.now();
     try {
-      await takeAction(request.headers()["next-action"]);
-      await route.continue();
+      if (
+        await takeAction(request.headers()["next-action"], () =>
+          failed.has(request),
+        )
+      )
+        await route.continue();
     } catch {
       // The page closed or navigated away while the throttle held the call.
     } finally {
