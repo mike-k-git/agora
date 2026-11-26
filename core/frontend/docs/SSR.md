@@ -48,8 +48,8 @@ and error states. So the server can only make the first paint fuller, never wron
    signed-in pages run their reads inside `withRenderCredential`
    (`src/lib/auth/session.ts`). There, however deep the read, `upstreamAuth` and the
    auth provider hand out that token and nothing else, and `getUpstreamCredential`,
-   the one function that refreshes, returns null instead. So no code path can
-   refresh during a render.
+   the one function that refreshes, returns null before it reads the session. So no
+   code path can refresh during a render, or use any token but the render's.
 2. **The server's clock and zone never decide what the browser shows.** The server
    runs in UTC, the viewer rarely does. Until hydration, dates render in UTC and say
    so ("1 Dec 2026, 10:30 UTC"). After it, they switch to the viewer's zone and to

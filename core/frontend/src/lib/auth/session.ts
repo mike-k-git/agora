@@ -315,8 +315,13 @@ function isSignedOut(refreshToken: string): boolean {
  * Null means the session can no longer act upstream — the refresh family
  * expired, or Core refused the credential — and the caller should treat that as
  * signed out rather than sending a token that is about to be refused.
+ *
+ * Null during a page render too, before the session is read: a render uses the
+ * token `withRenderCredential` supplies and nothing else (`docs/SSR.md`, rule 1).
  */
 export async function getUpstreamCredential(): Promise<UpstreamCredential | null> {
+  if (renderCredential.getStore() !== undefined) return null;
+
   const payload = await readPayload();
   const credential = payload?.upstream;
   if (!payload || !credential) return null;
@@ -329,9 +334,6 @@ export async function getUpstreamCredential(): Promise<UpstreamCredential | null
   // The family's ceiling has passed: nothing left to spend, and asking would
   // only earn a 401.
   if (credential.refreshExpiresAt <= Date.now()) return null;
-
-  // A page render cannot write the cookie a refresh re-issues (`docs/SSR.md`, rule 1).
-  if (renderCredential.getStore() !== undefined) return null;
 
   const { upstream: _upstream, ...identity } = payload;
   return refreshUpstreamCredential(identity, credential);
@@ -351,7 +353,7 @@ export function currentRenderCredential(): { accessToken?: string } | undefined 
 /**
  * Runs `read` as a page render with a fixed credential. However deep the read,
  * `upstreamAuth` and the auth provider hand out `auth`, and `getUpstreamCredential`
- * never refreshes: it returns null where it would. For server rendering only
+ * returns null without reading the session, so nothing can refresh. For server rendering only
  * (`src/lib/api/render.ts`); a Route Handler refreshes as usual.
  */
 export function withRenderCredential<T>(

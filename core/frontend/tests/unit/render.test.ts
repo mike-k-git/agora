@@ -151,11 +151,23 @@ describe("withRenderCredential", () => {
   test("getUpstreamCredential does not refresh inside a render", async () => {
     const { getUpstreamCredential, withRenderCredential } = await import("@/lib/auth/session");
     await signIn(-1_000, "refresh-render");
+    const cookies = [...jar];
     const credential = await withRenderCredential({ accessToken: "render-access" }, () =>
       getUpstreamCredential(),
     );
     assert.equal(credential, null);
     assert.equal(upstreamCalls, 0);
+    assert.deepEqual([...jar], cookies, "the session cookie is unchanged");
+  });
+
+  test("getUpstreamCredential hands out no stored token inside a render", async () => {
+    const { getUpstreamCredential, withRenderCredential } = await import("@/lib/auth/session");
+    await signIn(10 * 60_000);
+    const credential = await withRenderCredential({ accessToken: "render-access" }, () =>
+      getUpstreamCredential(),
+    );
+    assert.equal(credential, null);
+    assert.ok(await getUpstreamCredential(), "outside the render the stored token is handed out");
   });
 
   test("outside a render the same due token is refreshed", async () => {

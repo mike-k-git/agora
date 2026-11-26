@@ -172,7 +172,7 @@ export function withDeveloperHint(message: string, hint: string): string {
  * Inside `withRenderCredential` it returns the credential the render was given
  * and nothing else. A page render cannot write cookies, so a refresh there
  * would spend the credential and lose its successor (`docs/SSR.md`, rule 1);
- * `getUpstreamCredential` refuses to refresh there as well.
+ * `getUpstreamCredential` returns null there as well.
  */
 export async function upstreamAuth(
   _viewer: { userId: string },
