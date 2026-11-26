@@ -202,6 +202,11 @@ caseTest(
     await expect(invitee).toHaveURL(/\/dashboard/);
 
     await open(page, unit);
+    // The claimed invite is now the unit's owner (the summary's Owner value);
+    // checked first, so the absence below is read on the rendered unit page.
+    await expect(
+      page.getByRole("definition").filter({ hasText: world.users.owner.email }),
+    ).toBeVisible();
     await expect(
       page.getByText(`${world.users.owner.email} — waiting to accept`),
     ).toHaveCount(0);
