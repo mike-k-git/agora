@@ -32,7 +32,7 @@ services:
 
   core-frontend:
     build:
-      dockerfile: Dockerfile.prod  # builds static files, served by nginx
+      dockerfile: Dockerfile.prod  # Next.js standalone server; nginx proxies to it
     command: ["node", "server.js"]
     restart: unless-stopped
 

@@ -421,7 +421,7 @@ the frontend `JWT_SECRET` or any VMS key.
 agora/
 ├── core/
 │ ├── backend/ # Core pnpm workspace, Prisma, and Fastify runtime
-│ └── frontend/ # React/TS — all user-facing pages
+│ └── frontend/ # Next.js — all user-facing pages; npm, outside the pnpm workspace
 ├── vms/ # Python/FastAPI — voting engine, Merkle, blockchain
 ├── infra/
 │ ├── nginx/ # NGINX config
@@ -429,7 +429,7 @@ agora/
 ├── docker-compose.base.yml
 ├── docker-compose.dev.yml
 ├── docker-compose.prod.yml
-├── package.json # Node 24 / pnpm workspace commands
+├── package.json # Node 24 / pnpm workspace commands (Core only; install from the root)
 ├── pnpm-workspace.yaml
 ├── Makefile
 ├── RFC.md # Invariants, decisions, schema notes, risks
