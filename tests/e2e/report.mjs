@@ -62,12 +62,11 @@ const aTests = records.filter((r) => r.level === "A" && r.name);
 const cell = (text) => String(text ?? "").replaceAll("|", "\\|");
 const stepOf = (id) => Number(id.split(".")[0]);
 const resultOf = (id) => checks.get(id)?.result ?? "NOT_RUN";
-// An empty cell is explicit (#267): no mapped test is NOT_RUN, never a pass.
-const cited = (found, id) => (found[id] ? `test: ${found[id].join(", ")}` : "NOT_RUN: no mapped test");
-// Level C: the browser test's own result when it ran, else what the catalogue finds.
+// Level C: the browser test's own result when it ran. Otherwise NOT_RUN, never
+// a pass (#267), saying whether a browser test exists for the case.
 function levelCCell(id) {
   const r = cResults.get(id);
-  if (!r) return cited(levelC, id);
+  if (!r) return levelC[id] ? `NOT_RUN: mapped in ${levelC[id].join(", ")}, not run here` : "NOT_RUN: no mapped test";
   return r.detail ? `${r.result}: ${r.detail}` : r.result;
 }
 // A cell is PASS only if every test naming "<id>-A" passed (tests/CASES.md).

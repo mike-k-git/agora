@@ -8,7 +8,8 @@
 //     that fails on a marker leaves the marker out of the reporter's output,
 //     stderr and the report. (3) A case with a failure and a pass shows the
 //     failure, at level B and level C. (4) An invite token in a URL never
-//     reaches a failure detail.
+//     reaches a failure detail. (5) A browser case declared with caseTest but
+//     without a result stays NOT_RUN and names its spec.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -82,6 +83,13 @@ test("Step 10 shows mapped Core results and keeps unrun stack and browser checks
   assert.match(step10.find((row) => row.startsWith("| 10.1 |")), /\| PASS \(1 test\) \|/);
   assert.match(step10.find((row) => row.startsWith("| 10.6 |")), /NOT_RUN: cited in core\/backend\/tests\/database, not run here/);
   for (const row of step10) assert.match(row, /\| NOT_RUN \| NOT_RUN: no mapped test \| F10 \|$/);
+});
+
+test("a browser case declared with caseTest but without a result stays NOT_RUN and names its spec", () => {
+  const r = report([pass, { level: "A", run: 0 }]);
+  for (const [id, spec] of [["1.1", "step1-account"], ["2.1", "step2-organisation"], ["3.7", "step3-joining"]]) {
+    assert.equal(caseRow(r.md, id)[4], `NOT_RUN: mapped in core/frontend/e2e/${spec}.spec.ts, not run here`);
+  }
 });
 
 test("a failed level A test without a case ID fails the run; unmapped cells stay NOT_RUN", () => {
