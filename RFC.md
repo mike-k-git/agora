@@ -869,15 +869,19 @@ Core remains a JSON token API and sets no browser cookies. The Next BFF
 HttpOnly browser session: a JWT it signs with `JWT_SECRET` (HS256), unrelated
 to Core's access tokens. That cookie also carries the Core access and refresh
 credentials. It is signed, not encrypted, so whoever holds the cookie can read
-them; page JavaScript cannot, because the cookie is HttpOnly. They are usable
-only from the server: production nginx sends the public port to the frontend
-alone, and Core is reachable only on the superuser port published on the
-server's loopback address (`infra/nginx/nginx.prod.conf`). The tokens are still
-readable wherever the cookie is copied without being used (a log, a saved
-browser trace), and signing out cannot recall an access token already issued
-(at most 900 seconds). The project accepts this instead of server-side storage
-or an encrypted cookie: a stolen cookie already carries the whole session, and
-the tokens work only from the server. The development nginx also opens
+them; page JavaScript cannot, because the cookie is HttpOnly. The tokens are
+bearer credentials, not bound to a machine or a caller; what keeps them from
+outside use is the production network boundary. Public nginx sends the public
+port to the frontend alone and has no direct Core API route, the host's
+loopback listener exposes only the selected superuser routes
+(`infra/nginx/nginx.prod.conf`), and the BFF reaches Core over the private
+Compose network. The tokens are still readable wherever the cookie is copied (a
+log, a saved browser trace), and signing out cannot recall an access token
+already issued: it stays valid for its 900-second lifetime plus the
+verification clock tolerance (up to 30 seconds). The project accepts this
+instead of server-side storage or an encrypted cookie: a stolen cookie already
+carries the whole session, and public nginx offers no route on which the
+tokens alone work. The development nginx also opens
 `/api/core/` because the smoke tests call Core directly; it is not a production
 route. The BFF must replace refresh credentials atomically, single-flight
 refresh per session, and never blindly retry a failed `/auth/refresh` request.
