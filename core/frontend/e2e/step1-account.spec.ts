@@ -1,7 +1,7 @@
 // Step 1 — Accounts (epic #185). Level C checks of cases 1.x in tests/CASES.md:
 // the real pages and the BFF. Each starts from an empty database plus the
 // records it names. Wording of the rules lives in tests/CASES.md only.
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 
 import {
   PASSWORD,
@@ -161,7 +161,12 @@ caseTest(
     await signIn(page, world.users.user.email);
     // The page's opening session refresh (a Server Action) must answer before
     // the save: answering after it, it clears the page's data and the form
-    // remounts without its "Profile updated." message.
+    // remounts without its "Profile updated." message. The page may drop the
+    // call once its answer is in (navigation after the refresh): that counts as
+    // done too, and Playwright's finished() never settles then (26/11).
+    const settled = new Set<Request>();
+    page.on("requestfinished", (request) => settled.add(request));
+    page.on("requestfailed", (request) => settled.add(request));
     const opening = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
@@ -169,7 +174,8 @@ caseTest(
         "next-action" in response.request().headers(),
     );
     await open(page, "/settings");
-    await (await opening).finished();
+    const openingCall = (await opening).request();
+    await expect.poll(() => settled.has(openingCall)).toBe(true);
     await expect(page.getByLabel("Email")).toHaveValue(world.users.user.email);
     await page.getByLabel("First name").fill("Ada");
     await page.getByLabel("Last name").fill("Resident");
