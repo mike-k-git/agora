@@ -50,3 +50,6 @@ soljson-*.js
 
 # End-to-end flow report (make test-e2e)
 tests/e2e/report.md
+
+# Level C flow tests (core/frontend/e2e)
+core/frontend/test-results/
