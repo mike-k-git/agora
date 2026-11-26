@@ -883,8 +883,11 @@ User capabilities require the bounded lifetime and post-erasure authorization
 semantics defined by D11.
 
 **Email confirmation, reset and 2FA** (agreed 19/10; contracts on #185 and
-#199, built under #219). A password account must confirm its email before the
-first login. Password reset goes by email and is offered only to confirmed
+#199, built under #219). After the evaluation, password-based accounts will
+confirm their email before their first login. Core will enable enforcement
+once the confirmation flow and the migration and rollout for existing
+accounts have been reviewed (#218, 25/11).
+Password reset goes by email and is offered only to confirmed
 accounts; a reset does not confirm an email, keeps the second factor and ends
 every session. The request routes give the same answer whether the account
 exists or not, and are rate-limited per address. A correct password is only
