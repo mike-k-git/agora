@@ -57,7 +57,7 @@ export function PanelSwitch({ onNavigate }: { onNavigate?: () => void }) {
         className={cn(
           "flex w-full items-center gap-2.5 rounded-lg border border-sidebar-border px-2.5 py-2 text-sm transition-colors",
           "text-sidebar-foreground/85 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
-          "focus-visible:ring-3 focus-visible:ring-sidebar-ring/50 focus-visible:outline-none",
+          "focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-sidebar-ring/50 focus-visible:outline-none",
           pending && "opacity-60",
         )}
       >

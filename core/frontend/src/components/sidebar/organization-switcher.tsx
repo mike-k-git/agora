@@ -121,7 +121,7 @@ function UnitSwitcher() {
           className={cn(
             surface,
             "flex items-center gap-2 transition-colors hover:border-primary/40",
-            "focus-visible:ring-3 focus-visible:ring-sidebar-ring/50 focus-visible:outline-none",
+            "focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-sidebar-ring/50 focus-visible:outline-none",
           )}
         >
           {line}
@@ -213,7 +213,7 @@ export function OrganizationSwitcher() {
           className={cn(
             surface,
             "flex items-center gap-2 text-left hover:border-primary/40",
-            "focus-visible:ring-3 focus-visible:ring-sidebar-ring/50 focus-visible:outline-none",
+            "focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-sidebar-ring/50 focus-visible:outline-none",
           )}
         >
           <ActiveBuilding membership={active} count={scope.length} />
