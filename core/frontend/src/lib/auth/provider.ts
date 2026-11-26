@@ -15,7 +15,11 @@ import {
   coreWithdrawOrganizationRequest,
 } from "@/lib/auth/core-client";
 import { selectScope } from "@/lib/auth/identity";
-import { getUpstreamCredential, type UpstreamCredential } from "@/lib/auth/session";
+import {
+  currentRenderCredential,
+  getUpstreamCredential,
+  type UpstreamCredential,
+} from "@/lib/auth/session";
 import {
   ApiError,
   authenticate,
@@ -31,7 +35,7 @@ import {
   withdrawOrganizationRequest,
 } from "@/lib/mock/store";
 import { mockDataEnabled } from "@/lib/api/data-mode";
-import { currentRenderCredential, withDeveloperHint } from "@/lib/api/upstream";
+import { withDeveloperHint } from "@/lib/api/upstream";
 
 /**
  * The result of signing in: who the viewer is, and the credential this app

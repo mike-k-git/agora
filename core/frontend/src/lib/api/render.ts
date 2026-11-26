@@ -1,8 +1,7 @@
 import "server-only";
 
 import { mockDataEnabled } from "@/lib/api/data-mode";
-import { withRenderCredential } from "@/lib/api/upstream";
-import { getSession, peekLiveAccessToken } from "@/lib/auth/session";
+import { getSession, peekLiveAccessToken, withRenderCredential } from "@/lib/auth/session";
 import type { AuthIdentity } from "@/lib/api/types";
 import { toScopedViewer, type ScopedViewer } from "@/lib/auth/viewer";
 

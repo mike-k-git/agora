@@ -22,13 +22,14 @@ const identity: AuthIdentity = {
 
 const realFetch = globalThis.fetch;
 let upstreamCalls = 0;
+let sentTokens: (string | null)[] = [];
 
-async function signIn(accessTokenLeftMs: number) {
+async function signIn(accessTokenLeftMs: number, refreshToken = "refresh") {
   const { issueSession } = await import("@/lib/auth/session");
   await issueSession(identity, {
     accessToken: "stored-access",
     expiresAt: Date.now() + accessTokenLeftMs,
-    refreshToken: "refresh",
+    refreshToken,
     refreshExpiresAt: Date.now() + 3_600_000,
   });
 }
@@ -36,10 +37,12 @@ async function signIn(accessTokenLeftMs: number) {
 beforeEach(() => {
   jar.clear();
   upstreamCalls = 0;
+  sentTokens = [];
   process.env.AGORA_API_URL = "http://core.test";
   // Any call to Core, a refresh included, is counted and refused.
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (_input, init) => {
     upstreamCalls += 1;
+    sentTokens.push(new Headers(init?.headers).get("authorization"));
     return new Response(JSON.stringify({ detail: "no" }), { status: 500 });
   };
 });
@@ -119,5 +122,58 @@ describe("readForRender", () => {
     const { readForRender } = await import("@/lib/api/render");
     await signIn(10_000);
     assert.equal(await readForRender(async () => "read"), null);
+  });
+});
+
+describe("withRenderCredential", () => {
+  // The render's token differs from the stored one, so each test fails when its guard
+  // is removed: the stored token would come back, or Core would be asked to refresh.
+  test("upstreamAuth hands out the render's token, not the stored one", async () => {
+    const { withRenderCredential } = await import("@/lib/auth/session");
+    const { upstreamAuth } = await import("@/lib/api/upstream");
+    await signIn(10 * 60_000);
+    assert.deepEqual(
+      await withRenderCredential({ accessToken: "render-access" }, () => upstreamAuth(identity)),
+      { accessToken: "render-access" },
+    );
+  });
+
+  test("the auth provider sends the render's token to Core", async () => {
+    const { withRenderCredential } = await import("@/lib/auth/session");
+    const { authProvider } = await import("@/lib/auth/provider");
+    await signIn(10 * 60_000);
+    await withRenderCredential({ accessToken: "render-access" }, () =>
+      authProvider.listOrganizationRequests(identity).catch(() => null),
+    );
+    assert.deepEqual(sentTokens, ["Bearer render-access"]);
+  });
+
+  test("getUpstreamCredential does not refresh inside a render", async () => {
+    const { getUpstreamCredential, withRenderCredential } = await import("@/lib/auth/session");
+    await signIn(-1_000, "refresh-render");
+    const cookies = [...jar];
+    const credential = await withRenderCredential({ accessToken: "render-access" }, () =>
+      getUpstreamCredential(),
+    );
+    assert.equal(credential, null);
+    assert.equal(upstreamCalls, 0);
+    assert.deepEqual([...jar], cookies, "the session cookie is unchanged");
+  });
+
+  test("getUpstreamCredential hands out no stored token inside a render", async () => {
+    const { getUpstreamCredential, withRenderCredential } = await import("@/lib/auth/session");
+    await signIn(10 * 60_000);
+    const credential = await withRenderCredential({ accessToken: "render-access" }, () =>
+      getUpstreamCredential(),
+    );
+    assert.equal(credential, null);
+    assert.ok(await getUpstreamCredential(), "outside the render the stored token is handed out");
+  });
+
+  test("outside a render the same due token is refreshed", async () => {
+    const { getUpstreamCredential } = await import("@/lib/auth/session");
+    await signIn(-1_000, "refresh-handler");
+    await getUpstreamCredential();
+    assert.equal(upstreamCalls, 1, "Core was asked for a refresh");
   });
 });
