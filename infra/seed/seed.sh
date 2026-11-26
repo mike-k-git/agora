@@ -1,6 +1,7 @@
 #!/bin/sh
-# Fills Core with the demo scenario (#198): buildings, units and one account
-# per role, all with the password 12345678. Runs the seed-scenario command
+# Fills Core with the demo scenario (#198): buildings, units, one account per
+# role (all with the password 12345678) and motions; in dev also closed ones,
+# which takes about 3 minutes (docs/OPERATIONS.md). Runs the seed-scenario command
 # inside the running core-backend, which writes through Core's own services
 # and then signs every account in to check the result. Safe to run again: what
 # exists is left alone.

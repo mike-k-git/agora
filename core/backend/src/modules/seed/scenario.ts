@@ -2,13 +2,16 @@ import type { PrismaClient } from "../../generated/prisma/client";
 import type { AuthService } from "../auth/service";
 import { canonicalizeEmail } from "../auth/service";
 import type { MembershipsService } from "../memberships/service";
+import type { MotionCatalogService } from "../motions/catalog-service";
+import type { MotionPublicationService } from "../motions/publication-service";
 import type { OrganizationRequestsService } from "../organization-requests/service";
 import type { OrganizationsService } from "../organizations/service";
 
 // The demo data of `make seed` and `make seed-evaluation` (#198): buildings,
-// units and one account per role, so the app is not empty on first sign-in.
-// Every write goes through Core's services, so it follows the same rules as
-// the API. Motions come later, once Core has routes for them.
+// units, one account per role and motions, so the app is not empty on first
+// sign-in. Every write goes through Core's services, so it follows the same
+// rules as the API. The one exception is the closed motions
+// (closed-motions.ts), which only dev with voting on gets.
 
 // One password for every seed account: easy to type during a demo. It must
 // pass the sign-in rule (8 to 128 characters).
@@ -16,12 +19,32 @@ export const SEED_PASSWORD = "12345678";
 
 export type SeedRole = "OWNER" | "TENANT";
 
+// A ratio as Core takes it: four decimals.
+type Ratio = `${number}.${number}`;
+
+// DRAFT: the admin can edit and publish it live. UPCOMING: published with a
+// window a week away, so it never opens during a demo, even with voting off.
+// CLOSED: voted through the real flow and sealed (closed-motions.ts); the
+// ballots decide which closed state it ends in.
+export type SeedMotion =
+  | { kind: "DRAFT" | "UPCOMING"; title: string; description: string; quorum: Ratio; passing: Ratio }
+  | {
+      kind: "CLOSED";
+      title: string;
+      description: string;
+      quorum: Ratio;
+      passing: Ratio;
+      ballots: { email: string; unit: string; choice: "yes" | "no" }[];
+      expected: "CLOSED_YES" | "CLOSED_NO" | "CANCELLED_NO_QUORUM";
+    };
+
 export interface SeedBuilding {
   name: string;
   address: string;
   admin: string;
   units: string[];
   residents: { email: string; unit: string; role: SeedRole }[];
+  motions: SeedMotion[];
 }
 
 export interface SeedScenario {
@@ -43,6 +66,56 @@ export const SCENARIO: SeedScenario = {
         { email: "owner2.sonnenhof@agora.test", unit: "2A", role: "OWNER" },
         { email: "tenant.sonnenhof@agora.test", unit: "1A", role: "TENANT" },
       ],
+      motions: [
+        {
+          kind: "DRAFT",
+          title: "Replace the entrance door",
+          description: "The entrance door no longer closes on its own. Replace it with a self-closing door.",
+          quorum: "0.5000",
+          passing: "0.5000",
+        },
+        {
+          kind: "UPCOMING",
+          title: "Repaint the stairwell",
+          description: "Repaint the stairwell walls and handrails, floors 1 to 3.",
+          quorum: "0.5000",
+          passing: "0.5000",
+        },
+        // Owner votes count by unit: 1A and 2A have owners, so two units vote.
+        {
+          kind: "CLOSED",
+          title: "Install bike racks",
+          description: "Install bike racks for twelve bikes in the courtyard.",
+          quorum: "0.5000",
+          passing: "0.5000",
+          ballots: [
+            { email: "owner1.sonnenhof@agora.test", unit: "1A", choice: "yes" },
+            { email: "owner2.sonnenhof@agora.test", unit: "2A", choice: "yes" },
+          ],
+          expected: "CLOSED_YES",
+        },
+        {
+          kind: "CLOSED",
+          title: "Replace the lift",
+          description: "Replace the lift with a new one, paid from the reserve fund.",
+          quorum: "0.5000",
+          passing: "0.5000",
+          ballots: [
+            { email: "owner1.sonnenhof@agora.test", unit: "1A", choice: "no" },
+            { email: "owner2.sonnenhof@agora.test", unit: "2A", choice: "no" },
+          ],
+          expected: "CLOSED_NO",
+        },
+        {
+          kind: "CLOSED",
+          title: "Add solar panels",
+          description: "Add solar panels to the roof. Needs every unit to vote.",
+          quorum: "1.0000",
+          passing: "0.5000",
+          ballots: [{ email: "owner1.sonnenhof@agora.test", unit: "1A", choice: "yes" }],
+          expected: "CANCELLED_NO_QUORUM",
+        },
+      ],
     },
     {
       name: "Harbour Lane 7",
@@ -50,6 +123,16 @@ export const SCENARIO: SeedScenario = {
       admin: "admin.harbour@agora.test",
       units: ["1A", "1B"],
       residents: [{ email: "owner.harbour@agora.test", unit: "1A", role: "OWNER" }],
+      // Only Harbour Lane's people see it: buildings are kept apart.
+      motions: [
+        {
+          kind: "DRAFT",
+          title: "Roof inspection",
+          description: "Have the roof inspected before winter.",
+          quorum: "0.5000",
+          passing: "0.5000",
+        },
+      ],
     },
   ],
   pendingRequest: {
@@ -65,6 +148,8 @@ export interface SeedServices {
   organizations: OrganizationsService;
   organizationRequests: OrganizationRequestsService;
   memberships: MembershipsService;
+  motionCatalog: MotionCatalogService;
+  motionPublication: MotionPublicationService;
   superUserIds: string[];
   log: (line: string) => void;
 }
@@ -119,6 +204,11 @@ export async function applyScenario(
         role: resident.role,
         label: `${resident.email} as ${resident.role} of ${building.name} ${resident.unit}`,
       });
+    }
+    for (const motion of building.motions) {
+      if (motion.kind !== "CLOSED") {
+        await ensureMotion(services, { organizationId, adminId, motion, label: `${building.name}: ${motion.title}` });
+      }
     }
   }
 
@@ -257,4 +347,48 @@ async function ensurePendingRequest(
     address: request.address,
   });
   log(`created the pending request ${request.name} from ${request.email}`);
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Matched by building and title: a second run leaves the motion as it is,
+// whatever the admin did with it since.
+async function ensureMotion(
+  { prisma, motionCatalog, motionPublication, log }: SeedServices,
+  input: { organizationId: string; adminId: string; motion: SeedMotion; label: string },
+): Promise<void> {
+  const { motion } = input;
+  let existing = await prisma.motion.findFirst({
+    where: { organizationId: input.organizationId, title: motion.title },
+    select: { id: true, status: true },
+  });
+  if (existing === null) {
+    // A draft's window must be valid but is only used once published.
+    const now = Date.now();
+    const created = await motionCatalog.createDraft(input.adminId, {
+      organizationId: input.organizationId,
+      title: motion.title,
+      description: motion.description,
+      voteType: "OWNER_VOTING",
+      quorumThreshold: motion.quorum,
+      passingThreshold: motion.passing,
+      opensAt: new Date(now + 7 * DAY_MS),
+      closesAt: new Date(now + 14 * DAY_MS),
+    });
+    existing = { id: created.id, status: "DRAFT" };
+    log(`created draft ${input.label}`);
+  } else if (motion.kind === "DRAFT" || existing.status !== "DRAFT") {
+    return;
+  }
+  // A run stopped between creating and publishing left a draft: publish it.
+  if (motion.kind === "UPCOMING") {
+    await motionPublication.publish(input.adminId, existing.id);
+    log(`published ${input.label}`);
+  }
+  // What this run wrote must read back through the catalog, as the admin.
+  const want = motion.kind === "UPCOMING" ? "PUBLISHED" : "DRAFT";
+  const read = await motionCatalog.get(input.adminId, existing.id);
+  if (read.status !== want) {
+    throw new Error(`${input.label} reads back as ${read.status}, expected ${want}`);
+  }
 }

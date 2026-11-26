@@ -11,7 +11,9 @@ import { createOrganizationRequestsRepository } from "../modules/organization-re
 import { createOrganizationRequestsService } from "../modules/organization-requests/service";
 import { createOrganizationsRepository } from "../modules/organizations/repository";
 import { createOrganizationsService } from "../modules/organizations/service";
+import { createMotionServices } from "../modules/motions/setup";
 import { checkScenario } from "../modules/seed/check";
+import { applyClosedMotions } from "../modules/seed/closed-motions";
 import { SCENARIO, SEED_PASSWORD, applyScenario, scenarioEmails } from "../modules/seed/scenario";
 
 // Run inside the running core-backend container by infra/seed/seed.sh
@@ -20,6 +22,8 @@ import { SCENARIO, SEED_PASSWORD, applyScenario, scenarioEmails } from "../modul
 
 async function main(): Promise<number> {
   const environment = getEnvironment();
+  const baseUrl = `http://127.0.0.1:${environment.PORT}`;
+  const log = (line: string) => process.stdout.write(`seed: ${line}\n`);
   const database = createDatabaseClient(environment.DATABASE_URL);
   try {
     const passwords = await createPasswordService();
@@ -49,14 +53,24 @@ async function main(): Promise<number> {
         repository: createMembershipsRepository(database.prisma, lifecycleTimeouts),
         organizations: organizationsRepository,
       }),
+      ...createMotionServices(database.prisma, lifecycleTimeouts),
       superUserIds: environment.SUPERUSER_USER_IDS,
-      log: (line) => process.stdout.write(`seed: ${line}\n`),
+      log,
     });
+    // Closed motions need Core's voting routine, and an insert only dev's
+    // database role may make (closed-motions.ts).
+    if (environment.NODE_ENV !== "development") {
+      log("no closed motions: they are seeded in dev only");
+    } else if (environment.CORE_VOTING_ENABLED !== true) {
+      log("no closed motions: voting is off in this core-backend (CORE_VOTING_ENABLED)");
+    } else {
+      await applyClosedMotions(SCENARIO, { prisma: database.prisma, baseUrl, log });
+    }
   } finally {
     await database.disconnect();
   }
 
-  const problems = await checkScenario(`http://127.0.0.1:${environment.PORT}`, SCENARIO);
+  const problems = await checkScenario(baseUrl, SCENARIO);
   if (problems.length > 0) {
     for (const problem of problems) {
       process.stderr.write(`seed: check failed: ${problem}\n`);

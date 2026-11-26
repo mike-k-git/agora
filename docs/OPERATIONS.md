@@ -40,7 +40,7 @@ Done: Residencia Sol is APPROVED.
 
 ## Demo data: buildings and an account per role
 
-`make seed` (dev) and `make seed-evaluation` (prod) fill Core with two buildings, their units, and one account per role, all with the password `12345678`. They run inside the running `core-backend` and write through Core's own services, then sign every account in and check what it sees; any mismatch stops them with an error that names the account. They are safe to run again: what exists is left alone. Motions are not seeded yet.
+`make seed` (dev) and `make seed-evaluation` (prod) fill Core with two buildings, their units, and one account per role, all with the password `12345678`. They run inside the running `core-backend` and write through Core's own services, then sign every account in and check what it sees; any mismatch stops them with an error that names the account. They are safe to run again: what exists is left alone (motions are matched by building and title).
 
 | Account | What it sees |
 | --- | --- |
@@ -51,6 +51,19 @@ Done: Residencia Sol is APPROVED.
 | `admin.harbour@agora.test` | admin of Harbour Lane 7 (units 1A, 1B) |
 | `owner.harbour@agora.test` | owner of Harbour Lane 7, 1A |
 | `nobuilding@agora.test` | no building; its request for Lindenhof 3 waits for the superuser |
+
+Motions, all voted by owners (one vote per unit; Sonnenhof's owners hold 1A and 2A, so two units vote):
+
+| Building | Motion | State | Where |
+| --- | --- | --- | --- |
+| Sonnenhof 12 | Replace the entrance door | draft: the admin edits and publishes it live | dev + prod |
+| Sonnenhof 12 | Repaint the stairwell | published, opens in 7 days: residents see it as upcoming; it never opens during a demo | dev + prod |
+| Sonnenhof 12 | Install bike racks | closed, passed (2 yes) | dev only |
+| Sonnenhof 12 | Replace the lift | closed, failed (2 no) | dev only |
+| Sonnenhof 12 | Add solar panels | closed, no quorum (quorum 100 %, 1 of 2 units voted) | dev only |
+| Harbour Lane 7 | Roof inspection | draft: Sonnenhof's people don't see it | dev + prod |
+
+The closed motions go through the real flow: the seed inserts them as published with a voting window that ends 2 minutes later (a window must last at least 30 minutes, so it started 28 minutes ago), Core's voting routine opens them, the owners vote through Core's ballot route, and the routine closes, seals on the local Anvil chain and verifies them. The seed waits for that (about 3 minutes), then reads each result and one receipt as a voter. Dev Core runs with voting on (`docker-compose.dev.yml`) for this. The insert switches the database triggers off for one statement, which needs dev's superuser database role, so prod never gets closed motions; `make seed-evaluation` says so and goes on. A run stopped while motions are open leaves them half done: the next `make seed` stops and names them; `make seed-reset` starts over. Restarting `anvil` erases the chain under open motions in the same way.
 
 The superuser approves the buildings, so it must exist first: dev creates it at start (`superuser@agora.local`, password `DEV_SUPERUSER_PASSWORD` in `.env.dev`); in prod run `make superuser-create` before `make seed-evaluation`.
 
