@@ -197,6 +197,7 @@ The **operator** is one teammate on the evaluation machine, in the clone the eva
 ### T-2 days: the frozen version
 
 - [ ] Tag the commit to show (`git tag eval-<date>` on `main`) once CI is green on it (`smoke`, `smoke-prod`, and `vms` if it ran).
+- [ ] GDPR: run the #195 acceptance checklist on the frozen stack and record the result: the running VMS revision, VMS's erasure verifier matching Core's erasure signer, one erasure seen arriving at VMS, and an anchored result and its receipt that still verify after it. Without that record, GDPR is not claimed (Part 1). [target: #195]
 - [ ] The Fuji wallet has funds for the day (one transaction per open and per seal). [target: the balance command]
 - [ ] Dress rehearsal: someone outside the team plays the evaluator through the whole of Part 3, console open. Every problem goes on one bug list. Fix what can be fixed; cut the rest from the tour.
 
