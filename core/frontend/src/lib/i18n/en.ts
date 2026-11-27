@@ -60,6 +60,8 @@ export const en = {
     signOut: "Sign out",
     management: "Building management",
     openMenu: "Open account menu",
+    joinBuilding: "Join another building",
+    backToApp: "Back to Agora",
     theme: "Theme",
     themeLight: "Light",
     themeDark: "Dark",

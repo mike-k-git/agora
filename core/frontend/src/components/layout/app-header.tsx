@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeftRight,
   Bell,
+  DoorOpen,
   LogOut,
   Menu,
   Search,
@@ -237,6 +238,13 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
             <DropdownMenuItem render={<Link href={routes.settings} />}>
               <Settings aria-hidden />
               {t.settings.title}
+            </DropdownMenuItem>
+            {/* An invitation can arrive as a bare code, by mail or by message,
+                and the welcome page that takes one is shown only to an account
+                with no building yet. `/join` takes it from anyone signed in. */}
+            <DropdownMenuItem render={<Link href={routes.join} />}>
+              <DoorOpen aria-hidden />
+              {t.nav.joinBuilding}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <ThemeToggle />

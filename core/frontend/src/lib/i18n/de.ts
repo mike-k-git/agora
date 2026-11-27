@@ -52,6 +52,8 @@ export const de: Dictionary = {
     signOut: "Abmelden",
     management: "Gebäudeverwaltung",
     openMenu: "Kontomenü öffnen",
+    joinBuilding: "Einem weiteren Gebäude beitreten",
+    backToApp: "Zurück zu Agora",
     theme: "Design",
     themeLight: "Hell",
     themeDark: "Dunkel",

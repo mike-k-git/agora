@@ -200,6 +200,12 @@ jobs:
       - name: Wait for a healthy core-backend
         run: infra/smoke/healthy.sh agora-core-backend-1 120
 
+      - name: Prod Core has voting on
+        run: |
+          code=$(docker exec agora-core-backend-1 node -e 'fetch("http://localhost:3000/motions/00000000-0000-4000-8000-000000000000/result").then(r=>console.log(r.status))')
+          echo "$code"
+          [ "$code" = 401 ] || { echo "the result route returned $code, expected 401" >&2; exit 1; }
+
       - name: Start nginx without vms dependency
         run: $DC_PROD up -d --no-deps nginx
 

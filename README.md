@@ -207,6 +207,14 @@ container uses that volume, the target stops and keeps the key.
 
 ### Prod
 
+`.env.prod` starts as a copy of `.env.example`. `make prod` starts Core with
+voting on. Five values of `.env.prod` decide the chain: the RPC, the chain id,
+the contract, the writer and the deploy block. With the Anvil values of the
+copy, `vms` does not start, because prod does not have an `anvil` service. For
+the evaluation on Fuji, [fuji-evaluation/prod.env](fuji-evaluation/prod.env)
+replaces the five lines. [docs/RUNBOOK.md](docs/RUNBOOK.md) holds each
+command.
+
 `make vault-init-prod` prints the unseal key and the operator password once.
 Store both outside this machine before you continue.
 
@@ -261,10 +269,10 @@ recreates the containers that read it:
 It refuses two kinds of value. `ANCHOR_WALLET_PRIVATE_KEY`: the anchor
 contract accepts writes only from the wallet that deployed it
 (`infra/anvil/src/Anchors.sol`), so a new key needs a new contract first
-(new `ANCHOR_CONTRACT_ADDRESS` and `ANCHOR_DEPLOY_BLOCK` in `.env.prod`), then
-the new key in Vault. The database passwords: the database must be changed at
-the same time (`ALTER USER ... PASSWORD`), or every login fails. Neither is
-automated.
+(new `ANCHOR_CONTRACT_ADDRESS`, `ANCHOR_WRITER_ADDRESS` and `ANCHOR_DEPLOY_BLOCK`
+in `.env.prod`), then the new key in Vault. The database passwords: the database
+must be changed at the same time (`ALTER USER ... PASSWORD`), or every login
+fails. Neither is automated.
 
 Prod keeps its data in volumes of its own: `vault-prod-data`,
 `core-db-prod-data`, `vms-db-prod-data`, `es-prod-data` and
@@ -421,7 +429,7 @@ the frontend `JWT_SECRET` or any VMS key.
 agora/
 ├── core/
 │ ├── backend/ # Core pnpm workspace, Prisma, and Fastify runtime
-│ └── frontend/ # React/TS — all user-facing pages
+│ └── frontend/ # Next.js — all user-facing pages; npm, outside the pnpm workspace
 ├── vms/ # Python/FastAPI — voting engine, Merkle, blockchain
 ├── infra/
 │ ├── nginx/ # NGINX config
@@ -429,7 +437,7 @@ agora/
 ├── docker-compose.base.yml
 ├── docker-compose.dev.yml
 ├── docker-compose.prod.yml
-├── package.json # Node 24 / pnpm workspace commands
+├── package.json # Node 24 / pnpm workspace commands (Core only; install from the root)
 ├── pnpm-workspace.yaml
 ├── Makefile
 ├── RFC.md # Invariants, decisions, schema notes, risks
