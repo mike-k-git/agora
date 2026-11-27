@@ -31,6 +31,9 @@ import type { Dictionary } from "@/lib/i18n";
 import { useT } from "@/lib/i18n/provider";
 import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
 
+/** Outlined so it reads as a button, red because it takes someone away. */
+const REMOVING = "text-destructive hover:text-destructive";
+
 const seatCopy = (t: Dictionary) => ({
   owner: {
     label: t.units.owner,
@@ -176,9 +179,9 @@ export function ResidentSeat({
 
   const removeUserButton = (occupant: UnitOccupant) => (
     <Button
-      variant="ghost"
+      variant="outline"
       size="sm"
-      className="@lg:col-start-3"
+      className={`@lg:col-start-3 ${REMOVING}`}
       aria-label={copy.remove}
       onClick={() => setRemoving(occupant)}
     >
@@ -235,8 +238,9 @@ export function ResidentSeat({
             {fill(t.units.invitePendingHint, { email: entry.email })}
           </span>
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
+            className={REMOVING}
             loading={revoke.isPending}
             onClick={() => revoke.mutate(entry.inviteId)}
           >

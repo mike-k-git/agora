@@ -2,9 +2,10 @@
 
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Undo2 } from "lucide-react";
 
 import { BallotPassWarning, useBallotPass } from "@/components/motions/ballot-pass";
-import { RelativeTime, useHasPassed } from "@/components/relative-time";
+import { useHasPassed } from "@/components/relative-time";
 import { Button } from "@/components/ui/button";
 import { FormError } from "@/components/ui/form-field";
 import { useAuth } from "@/context/auth-context";
@@ -64,9 +65,9 @@ async function deliver(motionId: string, intent: Intent): Promise<Outcome> {
  *
  * What a vote returned lives in this component's state, which is why this is not
  * `useMutation`: its cache keeps the result and what was sent. Core has no way to read
- * a ballot back, so the confirmation is also kept in this browser (`ballot-memory`),
+ * a ballot back, so the confirmation is also kept in this tab (`ballot-memory`),
  * and after a reload the panel says how each unit voted from here, and that it knows
- * only this device.
+ * only this tab.
  *
  * The unit has no default, because voting for the wrong flat is the mistake to prevent.
  * A click sends once, and only the voter sends again.
@@ -133,14 +134,10 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
       aria-labelledby="ballot-title"
       className="rounded-xl border border-primary/30 bg-accent/40 p-4 sm:p-5"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="ballot-title" className="font-heading text-sm font-semibold">
-          {t.ballots.title}
-        </h2>
-        <span className="text-xs text-muted-foreground">
-          {closed ? t.motions.closed : t.motions.closes} <RelativeTime iso={motion.closesAt} />
-        </span>
-      </div>
+      {/* The closing time is in the motion's header, right above: one clock, not two. */}
+      <h2 id="ballot-title" className="font-heading text-sm font-semibold">
+        {t.ballots.title}
+      </h2>
 
       {closed ? (
         <p role="status" className="mt-3 text-sm text-pretty">
@@ -213,13 +210,14 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
             ))}
             <Button
               size="lg"
-              variant="ghost"
+              variant="secondary"
               disabled={unitId === null || locked}
               loading={busy}
               onClick={() => {
                 if (unitId) void send({ operation: "withdraw", unitId });
               }}
             >
+              {busy ? null : <Undo2 aria-hidden />}
               {t.ballots.withdraw}
             </Button>
           </div>
