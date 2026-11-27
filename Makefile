@@ -62,7 +62,9 @@ wait_vault_unsealed = \
 
 # Writes the services' secrets into Vault and issues each agent a fresh,
 # single-use login (infra/vault/operator.sh). Runs after the images are built:
-# a login expires 10 minutes after it is issued.
+# a login expires 10 minutes after it is issued. `make evaluate` runs it
+# before the build and starts the agents directly after it, so each agent
+# uses its login before the build starts.
 vault_operator = \
 	VAULT_CONTAINER="$$($(1) ps -q vault)" sh infra/vault/operator.sh $(2)
 
@@ -123,6 +125,19 @@ prod_data_guard = \
 			echo "\033[31m >> The volume $$name holds the data of an earlier Vault. A new Vault generates new database passwords, and this volume keeps the old ones. README.md, Vault, 'Prod' names the reset.\033[0m" >&2; exit 1; \
 		fi; \
 	done;
+
+# prod and evaluate both end with it
+define prod_services
+	@set -e; services=$$($(DC_PROD) config --services | grep -vxE 'vms|vms-preflight'); \
+	[ -n "$$services" ] || { echo "No prod service found besides vms" >&2; exit 1; }; \
+	$(DC_PROD) up -d $$services
+	@# vms last: vms-preflight fails while the chain RPC does not answer, and
+	@# Core and nginx must be up by then (#313)
+	@$(DC_PROD) up -d --force-recreate vms || { \
+		echo "\033[31m\nvms did not start; Core and nginx are running. vms-preflight fails while BLOCKCHAIN_RPC_URL does not answer or has no contract at ANCHOR_CONTRACT_ADDRESS (.env.prod). Once it answers, run 'make prod-vms'.\033[0m" >&2; \
+		exit 1; }
+	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
+endef
 
 ############## HELPER FUNCTIONS ##############
 
@@ -301,15 +316,7 @@ prod: init-prod
 	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
 	@$(DC_PROD) build
 	@set -e; $(call vault_operator,$(DC_PROD),prod); $(call vault_recreate,$(DC_PROD),-vault$$,vms)
-	@set -e; services=$$($(DC_PROD) config --services | grep -vxE 'vms|vms-preflight'); \
-	[ -n "$$services" ] || { echo "No prod service found besides vms" >&2; exit 1; }; \
-	$(DC_PROD) up -d $$services
-	@# vms last: vms-preflight fails while the chain RPC does not answer, and
-	@# Core and nginx must be up by then (#313)
-	@$(DC_PROD) up -d --force-recreate vms || { \
-		echo "\033[31m\nvms did not start; Core and nginx are running. vms-preflight fails while BLOCKCHAIN_RPC_URL does not answer or has no contract at ANCHOR_CONTRACT_ADDRESS (.env.prod). Once it answers, run 'make prod-vms'.\033[0m" >&2; \
-		exit 1; }
-	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
+	$(prod_services)
 
 # Prod, on the server: the superuser account under SUPERUSER_BOOTSTRAP_ID
 superuser-create:
@@ -338,16 +345,29 @@ vault-rotate-prod:
 	@echo "\033[32m\n ----- $(NAME) replaced; its readers restarted -----\033[0m"
 
 # Creates a missing certificate, initializes a Vault that is not initialized,
-# and then runs make prod
+# and starts the stack with its own recipe.
 .PHONY: evaluate
-evaluate: init-certs
+evaluate: init-prod init-certs
 	$(check_jq)
 	$(call check_env,$(ENV_PROD))
 	@$(DC_PROD) up -d vault
 	@$(call wait_vault_status,$(DC_PROD))
-	@set -e; if ! $(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null; then \
-		$(MAKE) --no-print-directory vault-init-prod; fi
-	@$(MAKE) --no-print-directory prod
+	@set -e; if $(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null; then \
+		$(MAKE) --no-print-directory vault-unseal-prod; \
+		$(call vault_operator,$(DC_PROD),prod); \
+	else \
+		$(MAKE) --no-print-directory vault-init-prod; \
+	fi
+	@set -e; \
+		infra/smoke/healthy.sh "$$($(DC_PROD) ps -q vault)" 30; \
+		agents=$$($(DC_PROD) config --services | grep -e '-vault$$'); \
+		$(DC_PROD) up -d --force-recreate --wait $$agents
+	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
+	@$(DC_PROD) build
+	@set -e; \
+		agents=$$($(DC_PROD) config --services | grep -e '-vault$$'); \
+		$(DC_PROD) up -d --force-recreate $$(printf '%s\n' $$agents | sed 's/-vault$$//' | grep -vx vms)
+	$(prod_services)
 
 ############## PROD TARGETS ##############
 
