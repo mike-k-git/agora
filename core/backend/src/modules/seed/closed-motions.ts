@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 
+import { z } from "zod";
+
 import type { PrismaClient } from "../../generated/prisma/client";
+import { createDecisionChainReader, type TrustedDecisionChain } from "../motions/decision-chain";
 import { SEED_PASSWORD, type SeedMotion, type SeedScenario } from "./scenario";
 
 // Closed motions for `make seed` in dev (#198). A closed state is only real
@@ -27,6 +30,18 @@ const OPEN_WAIT_MS = WINDOW_LEFT_MS;
 const RESULT_WAIT_AFTER_CLOSE_MS = 3 * 60 * 1000;
 const POLL_MS = 2000;
 const REQUEST_TIMEOUT_MS = 10_000;
+const CHAIN_MAX_RESPONSE_BYTES = 65_536;
+const RESET_HINT = "Run 'make seed-reset' to start over.";
+
+// Only the chain part of Core's voting profile (CORE_VOTING_PROFILE_JSON);
+// Core's own parse in voting-application.ts checks the whole profile.
+const profileChainSchema = z.object({
+  chain: z.object({
+    chainId: z.union([z.literal(31337), z.literal(43113)]),
+    contractAddress: z.string().min(1),
+    writerAddress: z.string().min(1),
+  }),
+});
 
 const TERMINAL = new Set(["CLOSED_YES", "CLOSED_NO", "CANCELLED_NO_QUORUM", "CANCELLED_BY_ADMIN"]);
 // Waiting longer changes nothing once a motion is here; SEAL_FAILED waits for the operator.
@@ -42,6 +57,9 @@ interface Target {
 export interface ClosedMotionOptions {
   prisma: PrismaClient;
   baseUrl: string;
+  // CORE_VOTING_RPC_URL and CORE_VOTING_PROFILE_JSON of this core-backend.
+  rpcUrl: string;
+  profileJson: string;
   log: (line: string) => void;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -50,6 +68,7 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 
 export async function applyClosedMotions(scenario: SeedScenario, options: ClosedMotionOptions): Promise<void> {
   const { prisma, log } = options;
+  const chain = trustedChain(options);
   const targets: Target[] = [];
   for (const building of scenario.buildings) {
     const closed = building.motions.filter((motion): motion is ClosedMotion => motion.kind === "CLOSED");
@@ -68,9 +87,16 @@ export async function applyClosedMotions(scenario: SeedScenario, options: Closed
         select: { id: true, status: true },
       });
       if (existing !== null) {
-        if (existing.status !== null && TERMINAL.has(existing.status)) continue;
+        if (existing.status === motion.expected) {
+          await checkAnchored(prisma, chain, existing.id, label);
+          log(`kept ${label}: ${motion.expected}, its decision is on the chain`);
+          continue;
+        }
+        if (existing.status !== null && TERMINAL.has(existing.status)) {
+          throw new Error(`${label} exists as ${existing.status}, expected ${motion.expected}. ${RESET_HINT}`);
+        }
         throw new Error(
-          `${label} exists as ${existing.status ?? "no status"}, not closed: an earlier run stopped halfway. Run 'make seed-reset'.`,
+          `${label} exists as ${existing.status ?? "no status"}, not closed: an earlier run stopped halfway. ${RESET_HINT}`,
         );
       }
       const id = await insertPublished(prisma, admin.organizationId, admin.userId, motion);
@@ -100,6 +126,52 @@ export async function applyClosedMotions(scenario: SeedScenario, options: Closed
     await checkResult(options, target);
     log(`closed ${target.label} as ${target.motion.expected}, result and receipt checked`);
   }
+}
+
+function trustedChain({ rpcUrl, profileJson }: ClosedMotionOptions): TrustedDecisionChain {
+  let profile: z.infer<typeof profileChainSchema>;
+  try {
+    profile = profileChainSchema.parse(JSON.parse(profileJson));
+  } catch {
+    throw new Error("CORE_VOTING_PROFILE_JSON has no valid chain part; cannot check closed motions against the chain");
+  }
+  return { ...profile.chain, rpcUrl, fujiAcknowledgementsFinalized: false };
+}
+
+// A closed motion counts as seeded only while the chain still holds its
+// decision. Anvil keeps no state across a restart, so after one the database
+// says closed while the contract holds nothing: only a reset fixes that.
+async function checkAnchored(
+  prisma: PrismaClient,
+  chain: TrustedDecisionChain,
+  motionId: string,
+  label: string,
+): Promise<void> {
+  const sealed = await prisma.motionDecisionAggregate.findUnique({
+    where: { motionId },
+    select: { rosterRoot: true, decisionDigest: true, chainId: true, contractAddress: true, writerAddress: true },
+  });
+  if (sealed === null) throw new Error(`${label} is closed but has no sealed decision. ${RESET_HINT}`);
+  // The aggregate stores addresses lowercase; the profile may be checksummed.
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  if (sealed.chainId !== chain.chainId || !same(sealed.contractAddress, chain.contractAddress)
+    || !same(sealed.writerAddress, chain.writerAddress)) {
+    throw new Error(
+      `${label} was sealed on chain ${sealed.chainId} contract ${sealed.contractAddress}, but this core-backend uses chain ${chain.chainId} contract ${chain.contractAddress}. ${RESET_HINT}`,
+    );
+  }
+  const read = await createDecisionChainReader({
+    trusted: chain,
+    requestTimeoutMs: REQUEST_TIMEOUT_MS,
+    maxResponseBytes: CHAIN_MAX_RESPONSE_BYTES,
+  }).read({ motionId, rosterRoot: sealed.rosterRoot, decisionDigest: sealed.decisionDigest });
+  if (read.kind === "matched") return;
+  if (read.kind === "unavailable") {
+    throw new Error(`${label}: the chain did not answer (${read.errorCode}). Is anvil running?`);
+  }
+  throw new Error(
+    `${label}: its decision is not on the chain (${read.errorCode}); was anvil restarted since the seed? ${RESET_HINT}`,
+  );
 }
 
 async function insertPublished(
@@ -143,7 +215,7 @@ async function waitForStatus(
     const settled = pending.filter((target) => SETTLED.has(statuses.get(target.id) ?? "missing"));
     if (settled.length > 0) {
       const lines = settled.map((target) => `${target.label} ended as ${statuses.get(target.id)}, expected ${want(target)}`);
-      throw new Error(`${lines.join("; ")}. Run 'make seed-reset' to start over.`);
+      throw new Error(`${lines.join("; ")}. ${RESET_HINT}`);
     }
     if (Date.now() > deadline) {
       const lines = pending.map(

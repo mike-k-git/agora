@@ -63,8 +63,16 @@ async function main(): Promise<number> {
       log("no closed motions: they are seeded in dev only");
     } else if (environment.CORE_VOTING_ENABLED !== true) {
       log("no closed motions: voting is off in this core-backend (CORE_VOTING_ENABLED)");
+    } else if (!environment.CORE_VOTING_RPC_URL || !environment.CORE_VOTING_PROFILE_JSON) {
+      throw new Error("voting is on but CORE_VOTING_RPC_URL or CORE_VOTING_PROFILE_JSON is empty in this core-backend");
     } else {
-      await applyClosedMotions(SCENARIO, { prisma: database.prisma, baseUrl, log });
+      await applyClosedMotions(SCENARIO, {
+        prisma: database.prisma,
+        baseUrl,
+        rpcUrl: environment.CORE_VOTING_RPC_URL,
+        profileJson: environment.CORE_VOTING_PROFILE_JSON,
+        log,
+      });
     }
   } finally {
     await database.disconnect();
