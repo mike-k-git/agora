@@ -32,14 +32,8 @@ describe("findDeployment", () => {
     assert.equal(d.txUrl?.("0xab"), "https://testnet.snowtrace.io/tx/0xab");
   });
 
-  test("test profile row", () => {
-    const d = findDeployment(43113, "0x1E456a8B089Bd79966Ba03AFe3F8f50Eb9e1e056");
-    if (d === null) assert.fail("no test profile row");
-    assert.equal(d.chainId, 43113);
-    assert.equal(d.contract, "0x1e456a8b089bd79966ba03afe3f8f50eb9e1e056");
-    assert.equal(d.rpcUrl, "https://api.avax-test.network/ext/bc/C/rpc");
-    assert.equal(d.blockTag, "finalized");
-    assert.equal(d.txUrl?.("0xab"), "https://testnet.snowtrace.io/tx/0xab");
+  test("the Fuji rehearsal contract is not trusted (#354)", () => {
+    assert.equal(findDeployment(43113, "0x1E456a8B089Bd79966Ba03AFe3F8f50Eb9e1e056"), null);
   });
 
   test("checksum or lower", () => {
@@ -462,6 +456,24 @@ async function checkFuji(
 describe("checkReceipt, the link", () => {
   test("linked", async () => {
     assert.deepEqual(await checkFuji(), counted(LINK));
+  });
+
+  test("a receipt of the Fuji rehearsal contract (#354)", async () => {
+    const rehearsal = "0x1e456a8b089bd79966ba03afe3f8f50eb9e1e056";
+    assert.deepEqual(
+      await check(
+        (e) => {
+          e.chain_id = 43113;
+          e.contract = rehearsal;
+        },
+        (a) => {
+          a.eth_chainId = "0xa869";
+          a.eth_getTransactionReceipt.to = rehearsal;
+          a.eth_getTransactionReceipt.logs[0].address = rehearsal;
+        },
+      ),
+      { kind: "unknown_deployment" },
+    );
   });
 
   test("slot matches, tx null", async () => {
