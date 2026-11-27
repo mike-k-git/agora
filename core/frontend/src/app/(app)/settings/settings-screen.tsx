@@ -20,6 +20,12 @@ import { buildingLabel } from "@/lib/format";
 import { fill } from "@/lib/i18n";
 import { useSavedLocale, useT } from "@/lib/i18n/provider";
 
+/**
+ * Two-factor sign-in and a password change are not built in Core before the evaluation,
+ * so the security section is hidden. Its code and words stay for when they come.
+ */
+const SHOW_SECURITY = false;
+
 function BackendPendingNote() {
   const t = useT();
   return (
@@ -122,37 +128,41 @@ export function SettingsScreen({
             </Card>
           </Section>
 
-          <Section title={t.settings.security}>
-            <Card padding="lg" className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="size-4 text-muted-foreground" aria-hidden />
-                  <span className="text-sm font-medium">{t.settings.twoFactor}</span>
-                  <Badge variant={data.twoFactorEnabled ? "secondary" : "outline"}>
-                    {data.twoFactorEnabled === null
-                      ? t.settings.notReported
-                      : data.twoFactorEnabled
-                        ? t.settings.twoFactorOn
-                        : t.settings.twoFactorOff}
-                  </Badge>
+          {/* Two-factor sign-in (#199) and a password change wait for Core; until
+              then nothing here can be used, so the section is not shown. */}
+          {SHOW_SECURITY ? (
+            <Section title={t.settings.security}>
+              <Card padding="lg" className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="size-4 text-muted-foreground" aria-hidden />
+                    <span className="text-sm font-medium">{t.settings.twoFactor}</span>
+                    <Badge variant={data.twoFactorEnabled ? "secondary" : "outline"}>
+                      {data.twoFactorEnabled === null
+                        ? t.settings.notReported
+                        : data.twoFactorEnabled
+                          ? t.settings.twoFactorOn
+                          : t.settings.twoFactorOff}
+                    </Badge>
+                  </div>
+                  <Button variant="outline" size="sm" disabled>
+                    {data.twoFactorEnabled
+                      ? t.settings.twoFactorDisable
+                      : t.settings.twoFactorEnable}
+                  </Button>
                 </div>
-                <Button variant="outline" size="sm" disabled>
-                  {data.twoFactorEnabled
-                    ? t.settings.twoFactorDisable
-                    : t.settings.twoFactorEnable}
-                </Button>
-              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-sm font-medium">{t.settings.changePassword}</span>
-                <Button variant="outline" size="sm" disabled>
-                  {t.settings.changePassword}
-                </Button>
-              </div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-sm font-medium">{t.settings.changePassword}</span>
+                  <Button variant="outline" size="sm" disabled>
+                    {t.settings.changePassword}
+                  </Button>
+                </div>
 
-              <BackendPendingNote />
-            </Card>
-          </Section>
+                <BackendPendingNote />
+              </Card>
+            </Section>
+          ) : null}
 
           <Section title={t.settings.dataTitle}>
             <Card padding="lg" className="flex flex-col gap-3">
