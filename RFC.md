@@ -897,7 +897,13 @@ refresh per session, and never blindly retry a failed `/auth/refresh` request.
 Single-flight prevents concurrent local refreshes but cannot resolve a
 lost-response ambiguity: if Core commits a rotation and its response is lost,
 retrying the consumed generation is replay, revokes the family, and requires a
-new login. No overlap window is provided. The BFF and browser must never hold a
+new login. Core provides no overlap window: a consumed generation is never
+accepted again. The BFF covers one case on its side. For 60 seconds after a
+refresh, a request that still carries the spent credential (sent with the old
+cookie just before the new one arrived) gets the successor instead of spending
+the old one again (`SUCCESSOR_GRACE_MS` in
+`core/frontend/src/lib/auth/session.ts`). Signing out drops those successors.
+The grace does not cover a lost Core response. The BFF and browser must never hold a
 VMS service private key or broad service capability.
 
 VMS accepts neither Core access tokens nor Core refresh credentials.
