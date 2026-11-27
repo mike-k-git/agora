@@ -1,9 +1,11 @@
 #!/bin/sh
 # Tests for the first-time setup and the checks run before every start:
 # infra/keys/setup-env.sh (init, check, prod-id), infra/certs/check-certs.sh
-# and the `make init-certs` and `make init-prod` steps. Each case runs in its own temporary folder; nothing
-# of the working copy is read or changed except the scripts under test.
-# Needs openssl, make and awk. Run with `make test-init`.
+# and the `make init-certs`, `make init-prod` and `make evaluate` steps, and
+# the certificate stop of `make prod`. Each case runs in its own temporary
+# folder; nothing of the working copy is read or changed except the scripts
+# under test.
+# Needs openssl, make, awk and jq. Run with `make test-init`.
 set -eu
 
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -25,6 +27,52 @@ new_case() {
   cp "$root/.env.example" "$sb/.env.dev"
   export KEYS_DIR="$sb/keys" ENV_FILE="$sb/.env.dev" CERTS_DIR="$sb/infra/certs"
 }
+
+# prod_case: a fresh folder with the Makefile, .env.prod, the two scripts
+# that `make evaluate` and `make prod` call, and a stand-in docker. The
+# stand-in writes each call to docker.log and answers as a Vault that is not
+# initialized. It reports the volume t_core only when has-volume exists.
+prod_case() {
+  new_case
+  mkdir -p "$sb/infra/keys" "$sb/shim"
+  cp "$keys_script" "$sb/infra/keys/setup-env.sh"
+  cp "$certs_script" "$sb/infra/certs/check-certs.sh"
+  cp "$root/Makefile" "$sb/Makefile"
+  cp "$root/.env.example" "$sb/.env.prod"
+  cat > "$sb/shim/docker" <<'EOF'
+#!/bin/sh
+echo "$@" >> "$SB/docker.log"
+case " $* " in
+  *" config --format json "*) echo '{"volumes":{"core-db-prod-data":{"name":"t_core"},"vms-db-prod-data":{"name":"t_vms"}}}' ;;
+  *" volume ls "*t_core*) if [ -f "$SB/has-volume" ]; then echo 't_core'; fi ;;
+  *" volume ls "*t_vms*) ;;
+  *" vault status -format=json "*) echo '{"initialized": false}' ;;
+  *" timeout 30 "*) ;;
+  *" up -d vault "*) ;;
+  *) echo "stand-in docker: unexpected call: $*" >&2; exit 1 ;;
+esac
+EOF
+  chmod +x "$sb/shim/docker"
+}
+
+# run_make <target>: runs the target in the case folder without a terminal,
+# with the stand-in first on the PATH. The exit code is in rc.
+run_make() {
+  rc=0
+  SB="$sb" PATH="$sb/shim:$PATH" make -s -C "$sb" "$1" </dev/null >"$sb/out" 2>&1 || rc=$?
+}
+
+# new_pair: a valid certificate and key, made without make
+new_pair() {
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -keyout "$CERTS_DIR/key.pem" -out "$CERTS_DIR/cert.pem" -days 1 -subj /CN=localhost 2>/dev/null
+}
+
+# pair_sum: the checksums of the pair, to compare before and after
+pair_sum() {
+  cksum "$CERTS_DIR/cert.pem" "$CERTS_DIR/key.pem"
+}
+
 keys() { sh "$keys_script" "$@" >"$sb/out" 2>&1; }
 # sums: one checksum line per file of the case, to compare before and after
 sums() { (cd "$sb" && find . -type f ! -name out ! -name 'shim*' | sort | xargs cksum); }
@@ -367,6 +415,62 @@ else
 fi
 rm "$sb/.env.prod"
 expect_fail "make init-prod without .env.prod" "Missing env file" make -s -C "$sb" init-prod
+
+# 27. make evaluate without a certificate: init-certs creates the pair, and
+# the run then stops at the terminal check of vault-init-prod, after the
+# volume check and before `vault operator init`
+make_evaluate_without_a_certificate() {
+  prod_case
+  run_make evaluate
+  if [ ! -s "$sb/infra/certs/cert.pem" ] || [ ! -s "$sb/infra/certs/key.pem" ]; then bad "make evaluate without a certificate: did not create the pair: $(cat "$sb/out")"; return; fi
+  if [ "$rc" = 0 ]; then bad "make evaluate without a certificate: exited 0: $(cat "$sb/out")"; return; fi
+  if ! grep -Fq "vault-init-prod needs a terminal" "$sb/out"; then bad "make evaluate without a certificate: the output does not hold 'vault-init-prod needs a terminal': $(cat "$sb/out")"; return; fi
+  if grep -Fq "operator init" "$sb/docker.log"; then bad "make evaluate without a certificate: docker got 'operator init': $(cat "$sb/docker.log")"; return; fi
+  if ! tail -1 "$sb/docker.log" | grep -Fq "volume ls"; then bad "make evaluate without a certificate: the last docker call is not 'volume ls': $(tail -n 1 "$sb/docker.log")"; return; fi
+  pass "make evaluate creates the certificate and stops before the init without a terminal"
+}
+make_evaluate_without_a_certificate
+
+# 28. make evaluate beside a prod database volume: vault-init-prod stops on
+# the volume before it asks for a terminal, and does not initialize Vault
+make_evaluate_beside_a_prod_database() {
+  prod_case
+  new_pair
+  touch "$sb/has-volume"
+  run_make evaluate
+  if [ "$rc" = 0 ]; then bad "make evaluate beside a prod database volume: exited 0: $(cat "$sb/out")"; return; fi
+  if ! grep -Fq "t_core" "$sb/out"; then bad "make evaluate beside a prod database volume: the output does not hold 't_core': $(cat "$sb/out")"; return; fi
+  if grep -Fq "needs a terminal" "$sb/out"; then bad "make evaluate beside a prod database volume: the terminal check ran before the guard: $(cat "$sb/out")"; return; fi
+  if grep -Fq "operator init" "$sb/docker.log"; then bad "make evaluate beside a prod database volume: docker got 'operator init': $(cat "$sb/docker.log")"; return; fi
+  if ! tail -1 "$sb/docker.log" | grep -Fq "volume ls"; then bad "make evaluate beside a prod database volume: the last docker call is not 'volume ls': $(tail -n 1 "$sb/docker.log")"; return; fi
+  pass "make evaluate does not initialize a Vault beside a prod database volume"
+}
+make_evaluate_beside_a_prod_database
+
+# 29. make evaluate with a certificate: the pair stays as it is
+make_evaluate_with_a_certificate() {
+  prod_case
+  new_pair
+  before=$(pair_sum)
+  run_make evaluate
+  if ! grep -Fq "leaving them alone" "$sb/out"; then bad "make evaluate with a certificate: the output does not hold 'leaving them alone': $(cat "$sb/out")"; return; fi
+  if [ "$before" != "$(pair_sum)" ]; then bad "make evaluate with a certificate: the pair changed"; return; fi
+  pass "make evaluate keeps an existing certificate"
+}
+make_evaluate_with_a_certificate
+
+# 30. make prod without a certificate: it still stops, does not create a
+# pair and does not call docker
+make_prod_stops_on_a_missing_certificate() {
+  prod_case
+  run_make prod
+  if [ "$rc" = 0 ]; then bad "make prod without a certificate: exited 0: $(cat "$sb/out")"; return; fi
+  if ! grep -Fq "Missing certificate" "$sb/out"; then bad "make prod without a certificate: the output does not hold 'Missing certificate': $(cat "$sb/out")"; return; fi
+  if [ -s "$sb/infra/certs/cert.pem" ] || [ -s "$sb/infra/certs/key.pem" ]; then bad "make prod without a certificate: created a pair"; return; fi
+  if [ -s "$sb/docker.log" ]; then bad "make prod without a certificate: called docker: $(cat "$sb/docker.log")"; return; fi
+  pass "make prod stops on a missing certificate and does not create one"
+}
+make_prod_stops_on_a_missing_certificate
 
 # 20. the VMS and Core database passwords, which operator.sh writes into the
 # dev Vault: a fresh init writes four different 48-digit hex values; an older

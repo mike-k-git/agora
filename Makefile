@@ -115,6 +115,15 @@ remove_dev_vault = \
 	rm -f infra/vault/setup.done infra/vault/operator.pw; \
 	rm -rf infra/vault/run
 
+prod_data_guard = \
+	for key in core-db-prod-data vms-db-prod-data; do \
+		name=$$($(DC_PROD) config --format json | jq --arg key "$$key" -er '.volumes[$$key].name'); \
+		found=$$(docker volume ls -q --filter "name=^$$name$$"); \
+		if [ -n "$$found" ]; then \
+			echo "\033[31m >> The volume $$name holds the data of an earlier Vault. A new Vault generates new database passwords, and this volume keeps the old ones. README.md, Vault, 'Prod' names the reset.\033[0m" >&2; exit 1; \
+		fi; \
+	done;
+
 ############## HELPER FUNCTIONS ##############
 
 ############## SETUP TARGETS ##############
@@ -188,6 +197,7 @@ vault-init-prod:
 	$(check_jq)
 	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- INITIALIZING PROD VAULT --\033[0m"
+	@set -e; $(prod_data_guard)
 	@[ -t 0 ] || { echo "vault-init-prod needs a terminal to ask for the unseal key" >&2; exit 1; }
 	@$(DC_PROD) up -d vault
 	@$(call wait_vault_status,$(DC_PROD))
@@ -213,7 +223,7 @@ vault-unseal-prod:
 	@$(DC_PROD) up -d vault
 	@$(call wait_vault_status,$(DC_PROD))
 	@$(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null \
-		|| { echo "Vault is not initialized. Run make vault-init-prod" >&2; exit 1; }
+		|| { echo "Vault is not initialized. Run make evaluate or make vault-init-prod" >&2; exit 1; }
 	@$(call unseal_prompt,$(DC_PROD))
 	@echo "\033[32m\n ----- Prod Vault is unsealed! -----\033[0m"
 
@@ -326,6 +336,19 @@ vault-rotate-prod:
 		ROTATE="$(NAME)" $(call vault_operator,$(DC_PROD),prod); \
 		$(DC_PROD) up -d --force-recreate --wait --wait-timeout 120 $$services
 	@echo "\033[32m\n ----- $(NAME) replaced; its readers restarted -----\033[0m"
+
+# Creates a missing certificate, initializes a Vault that is not initialized,
+# and then runs make prod
+.PHONY: evaluate
+evaluate: init-certs
+	$(check_jq)
+	$(call check_env,$(ENV_PROD))
+	@$(DC_PROD) up -d vault
+	@$(call wait_vault_status,$(DC_PROD))
+	@set -e; if ! $(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null; then \
+		$(MAKE) --no-print-directory vault-init-prod; fi
+	@$(MAKE) --no-print-directory prod
+
 ############## PROD TARGETS ##############
 
 ############## STOP TARGETS ##############
@@ -866,6 +889,7 @@ help:
 	@echo ""
 	@echo "\033[33mProd:\033[0m"
 	@echo "  \033[32mprod\033[0m              Build and start prod environment (background)"
+	@echo "  \033[32mevaluate\033[0m          New clone: create the certificate, initialize Vault, then run prod"
 	@echo "  \033[32msuperuser-create\033[0m  Create the prod superuser account (asks for email and password)"
 	@echo "  \033[32mseed-evaluation\033[0m   Add the demo buildings and accounts to prod (asks for yes)"
 	@echo "  \033[32mprod-vms\033[0m          Build and start vms and vms-db (background)"
