@@ -212,12 +212,12 @@ vault-init-prod:
 	$(check_jq)
 	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- INITIALIZING PROD VAULT --\033[0m"
-	@set -e; $(prod_data_guard)
-	@[ -t 0 ] || { echo "vault-init-prod needs a terminal to ask for the unseal key" >&2; exit 1; }
 	@$(DC_PROD) up -d vault
 	@$(call wait_vault_status,$(DC_PROD))
 	@set -e; if $(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null; then \
 		echo "Vault is already initialized" >&2; exit 1; fi
+	@set -e; $(prod_data_guard)
+	@[ -t 0 ] || { echo "vault-init-prod needs a terminal to ask for the unseal key" >&2; exit 1; }
 	@set -e; init=$$($(DC_PROD) exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json); \
 	key=$$(echo "$$init" | jq -er '.unseal_keys_b64[0]'); \
 	password=$$(openssl rand -hex 24); \

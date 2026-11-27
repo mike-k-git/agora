@@ -46,7 +46,7 @@ case " $* " in
   *" config --format json "*) echo '{"volumes":{"core-db-prod-data":{"name":"t_core"},"vms-db-prod-data":{"name":"t_vms"}}}' ;;
   *" volume ls "*t_core*) if [ -f "$SB/has-volume" ]; then echo 't_core'; fi ;;
   *" volume ls "*t_vms*) ;;
-  *" vault status -format=json "*) echo '{"initialized": false}' ;;
+  *" vault status -format=json "*) if [ -f "$SB/initialized" ]; then echo '{"initialized": true}'; else echo '{"initialized": false}'; fi ;;
   *" timeout 30 "*) ;;
   *" up -d vault "*) ;;
   *) echo "stand-in docker: unexpected call: $*" >&2; exit 1 ;;
@@ -471,6 +471,21 @@ make_prod_stops_on_a_missing_certificate() {
   pass "make prod stops on a missing certificate and does not create one"
 }
 make_prod_stops_on_a_missing_certificate
+
+# 31. make vault-init-prod on an initialized vault beside its volume:
+# it prints "Vault is already initialized"
+make_vault_init_prod_on_an_initialized_vault_beside_its_volume() {
+  prod_case
+  new_pair
+  touch "$sb/initialized" "$sb/has-volume"
+  run_make vault-init-prod
+  if [ "$rc" = 0 ]; then bad "make vault-init-prod on an initialized vault beside its volume: exited 0: $(cat "$sb/out")"; return; fi
+  if ! grep -Fq "Vault is already initialized" "$sb/out"; then bad "make vault-init-prod on an initialized vault beside its volume: the output does not hold 'Vault is already initialized': $(cat "$sb/out")"; return; fi
+  if grep -Fq "holds the data of an earlier Vault" "$sb/out"; then bad "make vault-init-prod on an initialized vault beside its volume: the output holds the volume data: $(cat "$sb/out")"; return; fi
+  if grep -Fq "volume ls" "$sb/docker.log"; then bad "make vault-init-prod on an initialized vault beside its volume: docker ran the volume check: $(tail -n 1 "$sb/docker.log")"; return; fi
+  pass "make vault-init-prod on an initialized vault beside its volume prints 'Vault is already initialized'"
+}
+make_vault_init_prod_on_an_initialized_vault_beside_its_volume
 
 # 20. the VMS and Core database passwords, which operator.sh writes into the
 # dev Vault: a fresh init writes four different 48-digit hex values; an older
