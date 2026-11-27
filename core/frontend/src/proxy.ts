@@ -34,8 +34,11 @@ const ADMIN_PANEL_PATHS = [
   routes.organizationSettings,
 ];
 
-/** Signed-in users have no reason to see these. */
-const AUTH_PAGES: string[] = [routes.login, routes.register];
+/**
+ * Signed-in users have no reason to see these: the sign-in forms, and the landing
+ * page, whose only way on is "Sign in".
+ */
+const AUTH_PAGES: string[] = [routes.home, routes.login, routes.register];
 
 /** `/admin` used to be a page; it is a panel now. Keep old links working. */
 const RETIRED_ADMIN_PATH = "/admin";
@@ -161,6 +164,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
+    "/",
     "/login",
     "/register",
     "/dashboard/:path*",
