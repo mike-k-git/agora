@@ -416,10 +416,11 @@ clock tolerance. Successful login and refresh responses use
 `Cache-Control: no-store`.
 
 Send the access token as `Authorization: Bearer <token>` to the protected
-`GET /api/core/auth/me` endpoint. Core is a JSON API and sets no cookies. A
-future Next BFF must keep Core credentials in server-side storage and expose
-only a first-party HttpOnly browser session, with atomic single-flight refresh
-and no blind refresh retry. Core access and refresh credentials are never VMS
+`GET /api/core/auth/me` endpoint. Core is a JSON API and sets no cookies. The
+Next BFF exposes only a first-party HttpOnly browser session. That signed
+cookie also carries the Core access and refresh credentials: page JavaScript
+cannot read them, but whoever holds the cookie can (RFC D18). The BFF refreshes
+once per session at a time and never blindly retries a failed refresh. Core access and refresh credentials are never VMS
 credentials. The BFF and browser must never hold a VMS service private key or
 broad service capability.
 
