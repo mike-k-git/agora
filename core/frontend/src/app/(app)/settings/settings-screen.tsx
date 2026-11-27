@@ -1,7 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Info, ShieldCheck } from "lucide-react";
+import Link from "next/link";
+import { DoorOpen, Info, ShieldCheck } from "lucide-react";
 
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { OrganizationRequests } from "@/components/auth/organization-requests";
@@ -17,6 +18,7 @@ import { Card } from "@/components/ui/card";
 import { useAuth } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import { buildingLabel } from "@/lib/format";
+import { routes } from "@/lib/routes";
 import { fill } from "@/lib/i18n";
 import { useSavedLocale, useT } from "@/lib/i18n/provider";
 
@@ -110,6 +112,19 @@ export function SettingsScreen({
                   </div>
                 ))
               )}
+            </Card>
+          </Section>
+
+          {/* An invitation can arrive as a bare code, by mail or by message, and the
+              welcome page that takes one is shown only to an account with no building
+              yet. `/join` takes it from anyone signed in. */}
+          <Section title={t.nav.joinBuilding}>
+            <Card padding="lg" className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted-foreground text-pretty">{t.settings.joinHint}</p>
+              <Button variant="outline" size="sm" render={<Link href={routes.join} />}>
+                <DoorOpen aria-hidden />
+                {t.settings.joinAction}
+              </Button>
             </Card>
           </Section>
 

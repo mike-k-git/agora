@@ -521,6 +521,8 @@ export const en = {
         "Voting was set to open at {time}, and that time has passed. A motion can only be published before its voting opens. Edit the draft, move the opening time later, then publish.",
       publishRefused:
         "The motion was not published. Its voting must open after the moment you publish it and stay open for at least 30 minutes. Check both times in the draft and try again.",
+      publishConflict:
+        "The motion was not published, because its state does not allow it. The page now shows the motion as it is. If it is still a draft, check it and try again.",
       errorProposedTextRequired: "Provide the proposed wording for the selected clause.",
     },
   },
@@ -791,6 +793,8 @@ export const en = {
     saved: "Profile updated.",
     savedNotShown: "Saved, but the new name may take a moment to show everywhere.",
     accessTitle: "Your access",
+    joinHint: "Have an invitation code from a building's administrator? Enter it to join that building.",
+    joinAction: "Enter a code",
     requestBuildingTitle: "Your own building",
     accessAdmin: "Administrator",
     accessNoUnit: "No unit held here",

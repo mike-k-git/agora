@@ -59,17 +59,21 @@ test("a refusal keeps its words, and an unknown outcome says so", () => {
   assert.equal(motionOutcomeUnknown(new Error("x")), false);
 });
 
-test("a refused publish names the timing rule instead of Core's words", () => {
+test("a refused publish names the timing rule only when the opening time has passed", () => {
   const refused = new ApiClientError(409, "The motion cannot be published in its current state. (409)");
   for (const t of [en, de, ru]) {
-    assert.equal(motionPublishFailureMessage(refused, t), t.motions.form.publishRefused);
-    assert.doesNotMatch(motionPublishFailureMessage(refused, t), /current state/);
+    assert.equal(motionPublishFailureMessage(refused, t, true), t.motions.form.publishRefused);
+    // The same 409 also means a motion that moved on, or a draft Core cannot publish.
+    assert.equal(motionPublishFailureMessage(refused, t, false), t.motions.form.publishConflict);
+    assert.notEqual(t.motions.form.publishConflict, t.motions.form.publishRefused);
   }
   assert.match(en.motions.form.publishRefused, /after the moment you publish/);
   assert.match(en.motions.form.publishRefused, /30 minutes/);
+  assert.doesNotMatch(en.motions.form.publishConflict, /30 minutes/);
+  assert.equal(motionWriteNeedsReadBack(refused), true, "the page reads the motion back after a 409");
   // Every other failure is said as before.
-  assert.equal(motionPublishFailureMessage(new ApiClientError(404, "Gone."), en), "Gone.");
-  assert.match(motionPublishFailureMessage(new ApiClientError(0, "No network."), en), /could not confirm/);
+  assert.equal(motionPublishFailureMessage(new ApiClientError(404, "Gone."), en, true), "Gone.");
+  assert.match(motionPublishFailureMessage(new ApiClientError(0, "No network."), en, false), /could not confirm/);
 });
 
 /** A failure on the hop between the browser and the BFF, through the real client. */

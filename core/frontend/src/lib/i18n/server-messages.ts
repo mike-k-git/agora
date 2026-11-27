@@ -367,9 +367,9 @@ const SENTENCES = new Map<string, Record<Translated, string>>(
 const EXPLAINED = new Map<string, Record<Locale, string>>(
   Object.entries({
     "The motion cannot be published in its current state.": {
-      en: "The motion was not published. Its voting must open after the moment you publish it and stay open for at least 30 minutes. Check both times in the draft and try again.",
-      de: "Der Antrag wurde nicht veröffentlicht. Die Abstimmung muss nach dem Veröffentlichen beginnen und mindestens 30 Minuten offen bleiben. Prüfen Sie beide Zeitpunkte im Entwurf und versuchen Sie es erneut.",
-      ru: "Голосование не опубликовано. Оно должно начинаться позже момента публикации и длиться не меньше 30 минут. Проверьте оба времени в черновике и попробуйте ещё раз.",
+      en: "The motion was not published, because its state does not allow it. The page now shows the motion as it is. If it is still a draft, check it and try again.",
+      de: "Der Antrag wurde nicht veröffentlicht, weil sein Zustand das nicht zulässt. Die Seite zeigt ihn jetzt so, wie er ist. Ist er noch ein Entwurf, prüfen Sie ihn und versuchen Sie es erneut.",
+      ru: "Голосование не опубликовано: в текущем состоянии его нельзя опубликовать. Страница теперь показывает его таким, какое оно есть. Если это всё ещё черновик, проверьте его и попробуйте ещё раз.",
     },
     "The motion cannot be edited as an ordinary draft.": {
       en: "This motion is no longer a draft, so it cannot be edited. Reload the page to see where it stands.",

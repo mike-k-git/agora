@@ -499,6 +499,8 @@ export const de: Dictionary = {
         "Die Abstimmung sollte am {time} beginnen, dieser Zeitpunkt ist vorbei. Ein Antrag kann nur vor Beginn seiner Abstimmung veröffentlicht werden. Bearbeiten Sie den Entwurf, verschieben Sie den Beginn nach hinten und veröffentlichen Sie ihn dann.",
       publishRefused:
         "Der Antrag wurde nicht veröffentlicht. Die Abstimmung muss nach dem Veröffentlichen beginnen und mindestens 30 Minuten offen bleiben. Prüfen Sie beide Zeitpunkte im Entwurf und versuchen Sie es erneut.",
+      publishConflict:
+        "Der Antrag wurde nicht veröffentlicht, weil sein Zustand das nicht zulässt. Die Seite zeigt ihn jetzt so, wie er ist. Ist er noch ein Entwurf, prüfen Sie ihn und versuchen Sie es erneut.",
       errorProposedTextRequired: "Geben Sie den vorgeschlagenen Wortlaut für die ausgewählte Klausel an.",
     },
   },
@@ -764,6 +766,8 @@ export const de: Dictionary = {
     saved: "Profil aktualisiert.",
     savedNotShown: "Gespeichert, aber es kann einen Moment dauern, bis der neue Name überall angezeigt wird.",
     accessTitle: "Ihr Zugang",
+    joinHint: "Sie haben einen Einladungscode von der Verwaltung eines Gebäudes? Geben Sie ihn ein, um diesem Gebäude beizutreten.",
+    joinAction: "Code eingeben",
     requestBuildingTitle: "Ihr eigenes Gebäude",
     accessAdmin: "Verwaltung",
     accessNoUnit: "Hier keine Einheit",

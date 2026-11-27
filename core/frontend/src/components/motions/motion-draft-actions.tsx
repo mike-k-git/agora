@@ -102,7 +102,7 @@ export function MotionDraftActions({ motion }: { motion: MotionView }) {
             <DialogDescription>{t.motions.form.publishDescription}</DialogDescription>
           </DialogHeader>
 
-          {publish.isError ? <FormError>{motionPublishFailureMessage(publish.error, t)}</FormError> : null}
+          {publish.isError ? <FormError>{motionPublishFailureMessage(publish.error, t, startPassed)}</FormError> : null}
           {startPassed && !publish.isError ? (
             <FormError>
               {fill(t.motions.form.startPassed, { time: formatDateTime(motion.opensAt, t) })}

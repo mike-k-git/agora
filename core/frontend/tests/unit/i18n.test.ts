@@ -140,9 +140,12 @@ describe("translateServerMessage", () => {
 
   test("a sentence that names no reason gets one, in English too, keeping the status", () => {
     const refusal = "The motion cannot be published in its current state. (HTTP 409)";
-    assert.match(translateServerMessage(refusal, "en"), /^The motion was not published\. .*30 minutes.* \(HTTP 409\)$/);
-    assert.match(translateServerMessage(refusal, "de"), /^Der Antrag wurde nicht veröffentlicht\. .* \(HTTP 409\)$/);
-    assert.match(translateServerMessage(refusal, "ru"), /^Голосование не опубликовано\. .* \(HTTP 409\)$/);
+    // The same 409 covers timing, a motion that moved on and a draft Core cannot
+    // publish, so the explanation names none of them.
+    assert.match(translateServerMessage(refusal, "en"), /^The motion was not published, because its state does not allow it\. .* \(HTTP 409\)$/);
+    assert.doesNotMatch(translateServerMessage(refusal, "en"), /30 minutes/);
+    assert.match(translateServerMessage(refusal, "de"), /^Der Antrag wurde nicht veröffentlicht, .* \(HTTP 409\)$/);
+    assert.match(translateServerMessage(refusal, "ru"), /^Голосование не опубликовано: .* \(HTTP 409\)$/);
     assert.equal(
       translateServerMessage("The invite is no longer claimable.", "en"),
       "This invitation can no longer be used: it was accepted, withdrawn, or it expired. Ask the building's administrator for a new one.",
