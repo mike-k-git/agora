@@ -52,6 +52,8 @@ export const ru: Dictionary = {
     signOut: "Выйти",
     management: "Управление зданием",
     openMenu: "Открыть меню аккаунта",
+    joinBuilding: "Присоединиться к другому дому",
+    backToApp: "Вернуться в Agora",
     theme: "Тема",
     themeLight: "Светлая",
     themeDark: "Тёмная",
