@@ -976,7 +976,7 @@ An index lifecycle policy deletes the logs after 7 days. A snapshot policy archi
 
 **Why.** Residents use the browser they already have.
 
-**How.** Firefox and Brave are checked beside Chrome with the same steps, accounts and data. `core/frontend/docs/BROWSERS.md` records the versions, the steps and the known differences of controls that a browser draws itself. `core/frontend/docs/MANUAL-BROWSER-TEST.md` is the procedure to add a browser: 17 steps, each with a "Works" and a "Looks" mark against Chrome (#367). Safari and Edge are not checked yet.
+**How.** Firefox, Brave and Safari are checked beside Chrome with the same steps, accounts and data: Firefox and Brave by automated runs, Safari by hand on a Mac. `core/frontend/docs/BROWSERS.md` records the versions, the steps and the known differences of controls that a browser draws itself. `core/frontend/docs/MANUAL-BROWSER-TEST.md` is the procedure to add a browser: 19 steps, each with a "Works" and a "Looks" mark against Chrome (#367). Edge is not checked yet.
 
 ### GDPR compliance features (Minor, 1)
 
