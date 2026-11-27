@@ -5,7 +5,8 @@ with voting on Fuji. Part 1 prepares the machine. Part 2 starts the stack. Part 
 
 **Measured on a laptop, 27-11-2026:** the chain lines of step 2.2, the render of step 2.4 and the
 voting check of step 2.8 (Compose v5.5.1). Compose does not report an unset variable, and the
-render gives the values of the table.
+render gives the values of the table. Also measured there: the first start of step 2.6, the later
+start of Part 3, and a start with 15 min between the Vault agents and the services.
 
 **Run on a school PC, 27-11-2026:** the wallet balance of step 2.5.
 
@@ -155,11 +156,9 @@ Step 2.4 prints the values that Compose uses.
 
 ### 2.3 The certificate
 
-```bash
-make init-certs
-```
-
-The target creates `infra/certs/cert.pem` and `key.pem` for `localhost` and `127.0.0.1`.
+This step does not have a command. `make evaluate` creates `infra/certs/cert.pem` and `key.pem`
+for `localhost` and `127.0.0.1` in step 2.6, when both files are missing. It does not replace an
+existing pair.
 
 ### 2.4 The render
 
@@ -196,8 +195,8 @@ Compare seven values:
 
 Compose prints a warning for each variable that `.env.prod` does not set. A warning is a failure.
 
-Caution: an empty contract, writer or RPC value stops Core at its start. `make prod` then stops
-before it starts `vms`.
+Caution: an empty contract, writer or RPC value stops Core at its start. `make evaluate` then
+stops before it starts `vms`, as `make prod` does. Not run with `make evaluate`.
 
 ### 2.5 The wallet balance
 
@@ -213,30 +212,9 @@ curl -s -X POST -H 'Content-Type: application/json' \
 
 The command prints a balance above 0.
 
-### 2.6 The prod Vault
+### 2.6 The start
 
-Caution: the target prints the unseal key and the operator password only once. Store both outside
-the machine before you answer the first prompt.
-
-```bash
-make vault-init-prod
-```
-
-The target asks two times:
-
-1. `Unseal Key (will be hidden):` Paste the unseal key that the target printed.
-2. `Vault needs: ANCHOR_WALLET_PRIVATE_KEY KIBANA_ADMIN_PASSWORD` Paste the two lines below, then
-   an empty line. The terminal does not show them.
-
-```text
-ANCHOR_WALLET_PRIVATE_KEY=0x<64 hex digits>
-KIBANA_ADMIN_PASSWORD=<12 characters or more>
-```
-
-The last line is `Prod Vault is initialized, with the service secrets generated inside it!`. The
-target also writes the three public keys to `infra/keys/prod/`.
-
-### 2.7 The start
+One command initializes Vault and starts the stack.
 
 Caution: only one stack with the evaluation wallet runs at a time. VMS assumes one instance for
 each wallet (`vms/app/chain.py`). Two stacks read the same nonce, and the chain accepts only one
@@ -249,12 +227,33 @@ the nonce from the chain before each transaction, and the first transaction of t
 continues the sequence of the wallet. VMS reads the events of the contract by motion id, and a new
 motion has a new id.
 
+Caution: the target prints the unseal key and the operator password only once. Store both outside
+the machine before you answer the first prompt.
+
 ```bash
-make prod
+make evaluate
 ```
 
-The target builds the images, then it asks `Vault operator password:`. The last line is
-`Prod environment running!`.
+The target asks two times, and both prompts come before the build:
+
+1. `Unseal Key (will be hidden):` Paste the unseal key that the target printed.
+2. `Vault needs: ANCHOR_WALLET_PRIVATE_KEY KIBANA_ADMIN_PASSWORD` Paste the two lines below, then
+   an empty line. The terminal does not show them.
+
+```text
+ANCHOR_WALLET_PRIVATE_KEY=0x<64 hex digits>
+KIBANA_ADMIN_PASSWORD=<12 characters or more>
+```
+
+The target then writes the three public keys to `infra/keys/prod/` and starts the Vault agents.
+It does not ask again after the line `-- BUILDING AND STARTING PROD ENVIRONMENT --`. The last
+line is `Prod environment running!`.
+
+A first start does not ask for the operator password. Part 3 asks for it at each later start.
+
+Measured on a laptop. Not run on a school PC.
+
+### 2.7 A start that stops
 
 When `vms` does not start, Core and nginx stay up, and the target exits with an error. The error
 names the cause: the RPC does not answer, or the contract address is wrong. Start `vms` again:
@@ -272,6 +271,9 @@ docker logs --tail 3 agora-core-backend-1
 The line `Core backend initialization failed` means that Core rejected its configuration. The
 log does not name the cause. `.env.prod` then lacks one of the three chain values of step 2.2,
 and Compose printed a warning with the name of the variable.
+
+When the target stops with "The volume … holds the data of an earlier Vault", a prod database
+volume is left from an earlier stack. "Stop and reset" has the full reset.
 
 ### 2.8 The checks of the running stack
 
@@ -307,8 +309,8 @@ docker ps -a --format 'table {{.Names}}\t{{.Status}}'
 ```
 
 The services show `Up`. The one-time containers, such as `core-migrate` and `vms-preflight`, show
-`Exited (0)`. `Restarting` or another exit code is a failure. `make prod` does not wait for `vms`.
-A wrong wallet key therefore shows only in this list and in the wallet check.
+`Exited (0)`. `Restarting` or another exit code is a failure. `make evaluate` does not wait for
+`vms`. A wrong wallet key therefore shows only in this list and in the wallet check.
 
 ### 2.9 The superuser
 
@@ -360,10 +362,11 @@ After a login or a reboot, the data stays in the volumes on `/goinfre`. Vault st
 
 ```bash
 cd "/goinfre/$USER/agora"
-make prod
+make evaluate
 ```
 
-The target asks `Unseal Key (will be hidden):`, then `Vault operator password:`.
+The target asks `Unseal Key (will be hidden):`, then `Vault operator password:`. Both prompts
+come before the build.
 
 3. Run the voting check of step 2.8.
 
@@ -425,7 +428,8 @@ docker logs -f agora-vms-1
 make clean
 ```
 
-**Full reset.** A new Vault gives new keys. `make prod` stops on the public keys of the old Vault.
+**Full reset.** A new Vault gives new keys. `make evaluate` stops on the public keys of the old
+Vault, and it stops beside the database volumes of the old Vault.
 
 1. Run step 1.2.
 2. Remove the old public keys:
@@ -436,6 +440,17 @@ rm -rf infra/keys/prod
 
 3. Continue at step 2.6. It prints a new unseal key and a new operator password.
 
+**A first start that stopped.** A first start can stop after it printed the key and before the
+line `Prod Vault is initialized`. That Vault is initialized, and it does not have its logins. The
+next start then rejects the operator password. Remove that Vault and start again. Not run.
+
+```bash
+make clean
+docker volume rm agora_vault-prod-data
+rm -rf infra/keys/prod
+make evaluate
+```
+
 **Reset of the data only.** This sequence keeps Vault and its keys. Not run.
 
 Caution: these commands delete the prod databases and the logs.
@@ -443,7 +458,7 @@ Caution: these commands delete the prod databases and the logs.
 ```bash
 docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod down
 docker volume rm agora_core-db-prod-data agora_vms-db-prod-data agora_es-prod-data agora_es-prod-snapshots
-make prod
+make evaluate
 make superuser-create
 make seed-evaluation
 ```
