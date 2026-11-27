@@ -15,6 +15,13 @@
 //   memberships:   [ { user, organization, unit, type: OWNER | TENANT } ]
 //   invites:       { key: { organization, unit, email, role: OWNER | TENANT } }
 //   requests:      { key: { requester: userKey, name, address? } }
+//   motions:       { key: { organization, admin: userKey, title, description?,
+//                           quorum?, passing?, state, closesInSeconds? } }
+//     state DRAFT or PUBLISHED: made through Core's motion services, window a
+//     week ahead. state OPENING: inserted PUBLISHED with a 30-minute window
+//     that ends closesInSeconds from now (default 60), the way `make seed`
+//     makes its closed motions (closed-motions.ts), so Core's voting routine
+//     opens it within seconds and closes it when the window ends.
 // The dev superuser (superuser@agora.local) is always created again.
 import { randomUUID } from "node:crypto";
 
@@ -24,12 +31,19 @@ import { createPasswordService } from "../src/modules/auth/password";
 import { createSuperuserAccount } from "../src/modules/auth/superuser-account";
 import { createInvitationTokenService } from "../src/modules/invitations/invitation-token";
 import { INVITE_TTL_SECONDS } from "../src/modules/invitations/service";
+import { createMotionServices } from "../src/modules/motions/setup";
+import { insertPublished } from "../src/modules/seed/closed-motions";
 
 // Every account the fixtures create signs in with this password.
 const PASSWORD = "e2e-password-123";
 const SUPERUSER_EMAIL = "superuser@agora.local";
 
 type Role = "OWNER" | "TENANT";
+type Ratio = `${number}.${number}`;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Core's own defaults (config/environment.ts); the fixtures container is not
+// given CORE_LIFECYCLE_*.
+const LIFECYCLE_TIMEOUTS = { lockTimeoutMs: 3_000, statementTimeoutMs: 4_000 };
 
 interface Spec {
   users?: Record<string, { email: string }>;
@@ -40,6 +54,19 @@ interface Spec {
   memberships?: { user: string; organization: string; unit: string; type: Role }[];
   invites?: Record<string, { organization: string; unit: string; email: string; role: Role }>;
   requests?: Record<string, { requester: string; name: string; address?: string }>;
+  motions?: Record<
+    string,
+    {
+      organization: string;
+      admin: string;
+      title: string;
+      description?: string;
+      quorum?: Ratio;
+      passing?: Ratio;
+      state: "DRAFT" | "PUBLISHED" | "OPENING";
+      closesInSeconds?: number;
+    }
+  >;
 }
 
 function required(name: string): string {
@@ -119,6 +146,7 @@ async function main(): Promise<void> {
       organizations: {} as Record<string, { id: string; units: Record<string, string> }>,
       invites: {} as Record<string, { id: string; claimToken: string }>,
       requests: {} as Record<string, { id: string }>,
+      motions: {} as Record<string, { id: string; closesAt: string }>,
     };
 
     for (const [key, user] of Object.entries(spec.users ?? {})) {
@@ -198,6 +226,39 @@ async function main(): Promise<void> {
         },
       });
       out.requests[key] = { id };
+    }
+
+    const { motionCatalog, motionPublication } = createMotionServices(prisma, LIFECYCLE_TIMEOUTS);
+    for (const [key, motion] of Object.entries(spec.motions ?? {})) {
+      const organizationId = lookup(out.organizations, motion.organization, "organization").id;
+      const adminId = lookup(out.users, motion.admin, "user").id;
+      const fields = {
+        title: motion.title,
+        description: motion.description ?? `${motion.title} (e2e)`,
+        quorum: motion.quorum ?? "0.5000",
+        passing: motion.passing ?? "0.5000",
+      };
+      if (motion.state === "OPENING") {
+        const seconds = motion.closesInSeconds ?? 60;
+        const id = await insertPublished(prisma, organizationId, adminId, fields, seconds * 1_000);
+        out.motions[key] = { id, closesAt: new Date(Date.now() + seconds * 1_000).toISOString() };
+        continue;
+      }
+      const start = Date.now();
+      const created = await motionCatalog.createDraft(adminId, {
+        organizationId,
+        title: fields.title,
+        description: fields.description,
+        voteType: "OWNER_VOTING",
+        quorumThreshold: fields.quorum,
+        passingThreshold: fields.passing,
+        opensAt: new Date(start + 7 * DAY_MS),
+        closesAt: new Date(start + 14 * DAY_MS),
+      });
+      if (motion.state === "PUBLISHED") {
+        await motionPublication.publish(adminId, created.id);
+      }
+      out.motions[key] = { id: created.id, closesAt: new Date(start + 14 * DAY_MS).toISOString() };
     }
 
     process.stdout.write(`${JSON.stringify(out)}\n`);

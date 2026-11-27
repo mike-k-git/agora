@@ -174,16 +174,20 @@ async function checkAnchored(
   );
 }
 
-async function insertPublished(
+// Also used by the e2e fixtures (tests/e2e/fixtures/fixture.ts), which pass a
+// shorter windowLeftMs: the window still lasts 30 minutes in all, so Core
+// accepts it, but it started earlier.
+export async function insertPublished(
   prisma: PrismaClient,
   organizationId: string,
   adminId: string,
-  motion: ClosedMotion,
+  motion: Pick<ClosedMotion, "title" | "description" | "quorum" | "passing">,
+  windowLeftMs: number = WINDOW_LEFT_MS,
 ): Promise<string> {
   const id = randomUUID();
   const now = Date.now();
-  const opensAt = new Date(now - WINDOW_STARTED_MS);
-  const closesAt = new Date(now + WINDOW_LEFT_MS);
+  const opensAt = new Date(now - (WINDOW_STARTED_MS + WINDOW_LEFT_MS - windowLeftMs));
+  const closesAt = new Date(now + windowLeftMs);
   await prisma.$transaction([
     prisma.$executeRaw`SET LOCAL session_replication_role = replica`,
     prisma.$executeRaw`
