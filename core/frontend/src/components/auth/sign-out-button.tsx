@@ -24,6 +24,9 @@ export function SignOutButton() {
 
   async function onSignOut() {
     setPending(true);
+    // How this account voted must not outlive the attempt to leave, on a shared
+    // computer, even when the sign-out itself fails.
+    forgetAllBallots(browserStorage());
     const result = await logout();
     // Refused or failed: stay. After nginx's 429 the user is surely still
     // signed in; after a lost response, logout may already have revoked the
@@ -32,8 +35,6 @@ export function SignOutButton() {
       setPending(false);
       return;
     }
-    // How this account voted must not outlive it on a shared computer.
-    forgetAllBallots(browserStorage());
     router.replace(routes.login);
     router.refresh();
   }

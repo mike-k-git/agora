@@ -3,14 +3,15 @@ import { z } from "zod";
 import { ballotChoiceSchema, ballotIdSchema, type BallotChoice } from "@/lib/schemas/ballot";
 
 /**
- * The ballots this browser saw confirmed, so an open motion can still say how a unit
+ * The ballots this tab saw confirmed, so an open motion can still say how a unit
  * voted after a reload.
  *
  * Core cannot be asked: no read returns a viewer's own ballot. Until one does, the
  * only record is the confirmation the browser got when it voted, kept here. So it is
- * true of this device only: a vote cast on a phone is unknown to the laptop, and the
- * panel says so. Signing out clears every entry, because on a shared computer the
- * next person must not see how the last one voted.
+ * true of this tab only: a vote cast on a phone or in another tab is unknown here, and
+ * the panel says so. The storage is the tab's (`sessionStorage`), gone when the tab
+ * closes, and signing out clears it too: on a shared computer the next person must
+ * not see how the last one voted, even when the last one just closed the browser.
  *
  * Keyed by account and motion, so a second account in the same browser sees nothing
  * of the first. The storage is passed in, so tests need no browser, and every access
@@ -68,18 +69,14 @@ export function readBallots(
   return parseBallots(readBallotsRaw(storage, userId, motionId));
 }
 
-/** Fired in this tab after every write; other tabs get the browser's own `storage` event. */
+/** Fired after every write. The storage belongs to this tab, so no other tab needs telling. */
 const CHANGED = "agora:ballots-changed";
 
 /** For `useSyncExternalStore`: calls `notify` whenever a remembered ballot changes. */
 export function subscribeBallots(notify: () => void): () => void {
   if (typeof window === "undefined") return () => {};
   window.addEventListener(CHANGED, notify);
-  window.addEventListener("storage", notify);
-  return () => {
-    window.removeEventListener(CHANGED, notify);
-    window.removeEventListener("storage", notify);
-  };
+  return () => window.removeEventListener(CHANGED, notify);
 }
 
 function changed(): void {
@@ -142,10 +139,10 @@ export function forgetAllBallots(storage: Storage | null): void {
   }
 }
 
-/** The browser's storage, or null where it is missing or refused. */
+/** The tab's storage, or null where it is missing or refused. */
 export function browserStorage(): Storage | null {
   try {
-    return typeof window === "undefined" ? null : window.localStorage;
+    return typeof window === "undefined" ? null : window.sessionStorage;
   } catch {
     return null;
   }

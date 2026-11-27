@@ -147,9 +147,9 @@ export const de: Dictionary = {
     passContinue: "Weiter abstimmen",
     passFailed: "Diese Stimmabgabe konnte nicht geöffnet werden, deshalb kann sie noch keine Stimme senden.",
     stateNotShown:
-      "Jede Einheit hat eine Stimme, und eine neue Stimmabgabe ersetzt die alte, bis die Abstimmung endet. Ihre Stimme wird nur auf diesem Gerät gemerkt und beim Abmelden vergessen.",
+      "Jede Einheit hat eine Stimme, und eine neue Stimmabgabe ersetzt die alte, bis die Abstimmung endet. Ihre Stimme wird nur in diesem Tab gemerkt und vergessen, wenn Sie ihn schließen oder sich abmelden.",
     rememberedCast:
-      "Einheit {unit}: Ihre Stimme „{choice}“, abgegeben am {time} von diesem Gerät. Bis zum Ende der Abstimmung können Sie sie ändern.",
+      "Einheit {unit}: Ihre Stimme „{choice}“, abgegeben am {time} in diesem Tab. Bis zum Ende der Abstimmung können Sie sie ändern.",
     withdraw: "Stimme dieser Einheit zurückziehen",
     resend: "Erneut senden",
     castConfirmed: "Die Stimme für Einheit {unit} ist erfasst: {choice}.",

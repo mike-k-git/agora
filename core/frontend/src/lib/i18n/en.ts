@@ -162,9 +162,9 @@ export const en = {
     passContinue: "Continue voting",
     passFailed: "This ballot could not be opened, so it cannot send a vote yet.",
     stateNotShown:
-      "Each unit has one ballot, and casting again replaces it until voting closes. Your vote is remembered on this device only, and forgotten when you sign out.",
+      "Each unit has one ballot, and casting again replaces it until voting closes. Your vote is remembered in this tab only, and forgotten when you close it or sign out.",
     rememberedCast:
-      "Unit {unit}: you voted {choice} on {time}, from this device. You can change it until voting closes.",
+      "Unit {unit}: you voted {choice} on {time}, in this tab. You can change it until voting closes.",
     withdraw: "Withdraw this unit's ballot",
     resend: "Send again",
     castConfirmed: "The ballot for unit {unit} is recorded: {choice}.",

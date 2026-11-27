@@ -138,13 +138,14 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
   const unreadCount = useUnreadCount();
 
   async function onSignOut() {
+    // How this account voted must not outlive the attempt to leave, on a shared
+    // computer, even when the sign-out itself fails.
+    forgetAllBallots(browserStorage());
     const result = await logout();
     // Refused or failed: stay. After nginx's 429 the user is surely still
     // signed in; after a lost response, logout may already have revoked the
     // session in Core, so staying is a best guess.
     if (!result.ok) return;
-    // How this account voted must not outlive it on a shared computer.
-    forgetAllBallots(browserStorage());
     queryClient.clear();
     router.replace(routes.home);
     router.refresh();
