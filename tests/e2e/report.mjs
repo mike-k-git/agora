@@ -13,17 +13,17 @@ const STEPS = {
   1: "Accounts: sign up, log in, profile",
   2: "Organisation requested and approved; units and invites",
   3: "Invitee joins a unit",
+  4: "Motion drafts",
+  5: "Publish and open",
+  6: "Cast",
+  7: "Close, seal and results",
+  8: "Receipt check page",
+  9: "Past motions",
   10: "Account export and erasure",
 };
 
-// Steps without cases yet: the PR that builds a step adds them (epic DoDs).
+// Steps with no cases: not an API or browser flow.
 const LATER = [
-  [4, "Draft a motion, read motions", "BLOCKED", "no motion routes in Core; contract: the #251 stack"],
-  [5, "Publish a motion, open it on time", "BLOCKED", "no motion routes in Core; contract: the #251 stack"],
-  [6, "Cast and withdraw a vote", "BLOCKED", "contract: BACKEND-CONTRACT.md §2.2, VMS ballots, #253"],
-  [7, "Seal, cancel, results, receipt", "BLOCKED", "contract: BACKEND-CONTRACT.md §2.2, VMS, #264–#266, #268"],
-  [8, "Verify a result", "BLOCKED", "contract: VMS receipt + verifier.py, #193"],
-  [9, "Notifications, dashboard, search", "BLOCKED", "contract: BACKEND-CONTRACT.md §2.3, §2.5"],
   [11, "Deploy", "NOT_IN_SCOPE", "not an API flow"],
   [12, "Monitoring", "NOT_IN_SCOPE", "not an API flow"],
   [13, "Clean clone", "NOT_IN_SCOPE", "not an API flow"],
