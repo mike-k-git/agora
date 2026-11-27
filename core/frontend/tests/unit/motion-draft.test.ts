@@ -21,6 +21,7 @@ import {
   utcIsoToLocal,
   type CoreMotion,
   type MotionDraftFormValues,
+  passingConsequence,
 } from "@/lib/schemas/motion-draft";
 
 const core: CoreMotion = {
@@ -83,6 +84,25 @@ describe("thresholds", () => {
     assert.equal(ratioToPercent("1.0000"), "100");
     assert.equal(ratioToPercent("0.0550"), "5.5");
     assert.equal(ratioToPercent("0.0000"), "0");
+  });
+});
+
+describe("what a passing threshold means", () => {
+  test("each range says its consequence, at the edges too", () => {
+    assert.equal(passingConsequence("0.01"), "belowHalf");
+    assert.equal(passingConsequence("1"), "belowHalf");
+    assert.equal(passingConsequence("49.99"), "belowHalf");
+    assert.equal(passingConsequence("50"), "tie");
+    assert.equal(passingConsequence(" 50.00 "), "tie");
+    assert.equal(passingConsequence("50.01"), "majority");
+    assert.equal(passingConsequence("99.99"), "majority");
+    assert.equal(passingConsequence("100"), "unanimous");
+  });
+
+  test("no consequence while the value is not a threshold", () => {
+    for (const value of ["", "0", "0.00", "x", "100.01", "33.333"]) {
+      assert.equal(passingConsequence(value), null, value);
+    }
   });
 });
 

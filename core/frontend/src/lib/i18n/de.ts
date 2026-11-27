@@ -453,7 +453,16 @@ export const de: Dictionary = {
       editTitle: "Entwurf bearbeiten",
       backToMotion: "Zurück zum Antrag",
       noLongerDraft: "Dieser Antrag ist kein Entwurf mehr und kann nicht mehr bearbeitet werden.",
-      fieldPassingHint: "Bei 50 % gilt ein Unentschieden als angenommen.",
+      fieldPassingRule:
+        "Angenommen, wenn der Ja-Anteil der abgegebenen Stimmen diesen Wert erreicht.",
+      passingBelowHalf:
+        "Unter 50 % kann ein Antrag mit mehr Nein- als Ja-Stimmen angenommen werden.",
+      passingTie:
+        "Bei 50 % gilt ein Unentschieden als angenommen.",
+      passingMajority:
+        "Ein Unentschieden reicht nicht: Ja braucht mehr als die Hälfte.",
+      passingUnanimous:
+        "Einstimmigkeit: Schon eine Nein-Stimme lässt den Antrag scheitern.",
       createOutcomeUnknown:
         "Wir konnten nicht bestätigen, ob dieser Entwurf gespeichert wurde. Prüfen Sie den Tab „Entwürfe“, bevor Sie ihn erneut speichern.",
       fieldTitle: "Titel",

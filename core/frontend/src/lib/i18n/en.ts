@@ -475,7 +475,16 @@ export const en = {
       editTitle: "Edit draft",
       backToMotion: "Back to the motion",
       noLongerDraft: "This motion is no longer a draft, so it cannot be edited.",
-      fieldPassingHint: "At 50%, a tie passes.",
+      fieldPassingRule:
+        "Passes when the Yes share of the votes cast reaches this value.",
+      passingBelowHalf:
+        "Below 50%, a motion can pass with more No than Yes.",
+      passingTie:
+        "At 50%, a tie passes.",
+      passingMajority:
+        "A tie fails: Yes needs more than half.",
+      passingUnanimous:
+        "Unanimity: a single No fails it.",
       createOutcomeUnknown:
         "We could not confirm whether this draft was saved. Check the Drafts tab before saving it again.",
       fieldTitle: "Title",
