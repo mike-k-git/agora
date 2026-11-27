@@ -35,13 +35,17 @@ function UnitRow({
     <Link
       href={routes.unit(unit.id)}
       className={cn(
-        "group grid gap-2 rounded-xl border bg-card p-4 transition-colors sm:grid-cols-[8rem_1fr_1fr_auto] sm:items-center sm:gap-4",
+        // Sized by the list, not the window. Narrow: number and badges on top, Owner
+        // and Tenant side by side under them. Wide: one line of four columns, the
+        // same in every row, so a badge in one row cannot move Owner and Tenant.
+        "group grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-3 gap-y-1 rounded-xl border bg-card px-3 py-2.5 transition-colors",
+        "@2xl:grid-cols-[5rem_minmax(0,1fr)_minmax(0,1fr)_10rem] @2xl:px-4 @2xl:py-3",
         "hover:border-primary/40 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
         isOwnUnit ? "border-primary/40 bg-accent/30" : "border-border",
         inactive && "bg-card/50",
       )}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="col-start-1 row-start-1 flex min-w-0 flex-wrap items-center gap-2">
         <span className="font-heading text-base font-semibold group-hover:text-primary">
           {unit.unitNumber}
         </span>
@@ -50,17 +54,25 @@ function UnitRow({
         <OrgBadge org={unit.org} />
       </div>
 
-      <div className="min-w-0 text-sm">
-        <span className="text-xs text-muted-foreground">{t.units.owner}: </span>
-        <span className="truncate">{unit.ownerName ?? t.units.noOwner}</span>
+      <div className="col-start-1 row-start-2 flex min-w-0 items-baseline gap-1 text-sm @2xl:col-start-2 @2xl:row-start-1">
+        <span className="shrink-0 text-xs text-muted-foreground">{t.units.owner}:</span>
+        {/* A long address ends in "…" instead of pushing the row apart; the
+            whole of it is on hover and on the unit's page. */}
+        <span className="min-w-0 truncate" title={unit.ownerName ?? undefined}>
+          {unit.ownerName ?? t.units.noOwner}
+        </span>
       </div>
 
-      <div className="min-w-0 text-sm">
-        <span className="text-xs text-muted-foreground">{t.units.tenant}: </span>
-        <span className="truncate">{unit.tenantName ?? t.units.noTenant}</span>
+      <div className="col-start-2 row-start-2 flex min-w-0 items-baseline gap-1 text-sm @2xl:col-start-3 @2xl:row-start-1">
+        <span className="shrink-0 text-xs text-muted-foreground">{t.units.tenant}:</span>
+        {/* A long address ends in "…" instead of pushing the row apart; the
+            whole of it is on hover and on the unit's page. */}
+        <span className="min-w-0 truncate" title={unit.tenantName ?? undefined}>
+          {unit.tenantName ?? t.units.noTenant}
+        </span>
       </div>
 
-      <div className="flex items-center gap-2 justify-self-start sm:justify-self-end">
+      <div className="col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-2 @2xl:col-start-4">
         {isOwnUnit ? (
           <Badge variant="secondary">{t.units.yourUnit}</Badge>
         ) : null}
@@ -138,7 +150,7 @@ export function ResidentsScreen() {
         {data?.length === 0 ? <EmptyState title={t.units.empty} /> : null}
 
         {data && data.length > 0 ? (
-          <div className="flex flex-col gap-2">
+          <div className="@container flex flex-col gap-2">
             {data.map((unit) => (
               <UnitRow
                 key={unit.id}
