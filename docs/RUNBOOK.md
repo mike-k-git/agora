@@ -8,10 +8,12 @@ voting check of step 2.8 (Compose v5.5.1). Compose does not report an unset vari
 render gives the values of the table. Also measured there: the first start of step 2.6, the later
 start of Part 3, and a start with 15 min between the Vault agents and the services.
 
-**Run on a school PC, 27-11-2026:** the wallet balance of step 2.5.
+**Run on a school PC, 27-11-2026:** the wallet balance of step 2.5, the first start of step 2.6
+and the superuser of step 2.9. Also run there: a later start by Part 3, with and without
+`make clean` before it. The output was the same as on the laptop.
 
-**Not run:** the full sequence on a school PC with this configuration. The last school-PC stack
-ran on 23-11-2026 at `b788e9e`. A step that did not run on a school PC says "Not run".
+**Not on record:** the output of the revision check of step 2.8 on that PC. A step that did not
+run on a school PC says "Not run".
 
 ## Things to bring
 
@@ -251,7 +253,7 @@ line is `Prod environment running!`.
 
 A first start does not ask for the operator password. Part 3 asks for it at each later start.
 
-Measured on a laptop. Not run on a school PC.
+Measured on a laptop and run on a school PC, 27-11-2026.
 
 ### 2.7 A start that stops
 
