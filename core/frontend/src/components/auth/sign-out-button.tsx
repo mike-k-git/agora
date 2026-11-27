@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { logout } from "@/lib/auth/client-actions";
+import { browserStorage, forgetAllBallots } from "@/lib/ballot-memory";
 import { routes } from "@/lib/routes";
 import { useT } from "@/lib/i18n/provider";
 
@@ -31,6 +32,8 @@ export function SignOutButton() {
       setPending(false);
       return;
     }
+    // How this account voted must not outlive it on a shared computer.
+    forgetAllBallots(browserStorage());
     router.replace(routes.login);
     router.refresh();
   }

@@ -50,6 +50,17 @@ export function motionWriteFailureMessage(error: Error, t: Dictionary): string {
 }
 
 /**
+ * What to say about a failed publish. Core answers 409 when the draft cannot be
+ * published as it stands, and for a saved draft that is its timing: voting must open
+ * after the moment of publishing and stay open for at least 30 minutes. Core's own
+ * words name neither, so the reader gets the rule and what to change instead.
+ */
+export function motionPublishFailureMessage(error: Error, t: Dictionary): string {
+  if (error instanceof ApiClientError && error.status === 409) return t.motions.form.publishRefused;
+  return motionWriteFailureMessage(error, t);
+}
+
+/**
  * Saves a draft against the motion the form was filled from, however often it is
  * read back. The form keeps what was typed, so a patch computed against a newer copy
  * would count a colleague's change as this person undoing it, and overwrite it.

@@ -162,7 +162,9 @@ export const en = {
     passContinue: "Continue voting",
     passFailed: "This ballot could not be opened, so it cannot send a vote yet.",
     stateNotShown:
-      "Each unit has one ballot, and casting again replaces it until voting closes. Agora does not show how a unit voted once you leave this page.",
+      "Each unit has one ballot, and casting again replaces it until voting closes. Your vote is remembered on this device only, and forgotten when you sign out.",
+    rememberedCast:
+      "Unit {unit}: you voted {choice} on {time}, from this device. You can change it until voting closes.",
     withdraw: "Withdraw this unit's ballot",
     resend: "Send again",
     castConfirmed: "The ballot for unit {unit} is recorded: {choice}.",
@@ -501,6 +503,12 @@ export const en = {
       publishDescription:
         "Publishing is irreversible and notifies every eligible unit. No field can be edited afterward.",
       publishConfirm: "Publish motion",
+      fieldOpensAtHint:
+        "The motion is published before voting opens, so this time must still be ahead when you press Publish.",
+      startPassed:
+        "Voting was set to open at {time}, and that time has passed. A motion can only be published before its voting opens. Edit the draft, move the opening time later, then publish.",
+      publishRefused:
+        "The motion was not published. Its voting must open after the moment you publish it and stay open for at least 30 minutes. Check both times in the draft and try again.",
       errorProposedTextRequired: "Provide the proposed wording for the selected clause.",
     },
   },
@@ -636,6 +644,9 @@ export const en = {
     inviteTenant: "Invite tenant",
     removeOwner: "Remove owner",
     removeTenant: "Remove tenant",
+    /** Next to the role, which already names who: the full text is read out. */
+    inviteShort: "Invite",
+    removeShort: "Remove",
     inviteTitle: "Invite a resident",
     inviteDescription:
       "They are sent nothing automatically. Agora creates a one-time link, and you pass it on yourself.",

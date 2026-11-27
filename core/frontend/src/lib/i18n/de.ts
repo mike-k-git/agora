@@ -147,7 +147,9 @@ export const de: Dictionary = {
     passContinue: "Weiter abstimmen",
     passFailed: "Diese Stimmabgabe konnte nicht geöffnet werden, deshalb kann sie noch keine Stimme senden.",
     stateNotShown:
-      "Jede Einheit hat eine Stimme, und eine neue Stimmabgabe ersetzt die alte, bis die Abstimmung endet. Agora zeigt nicht mehr an, wie eine Einheit abgestimmt hat, sobald Sie diese Seite verlassen.",
+      "Jede Einheit hat eine Stimme, und eine neue Stimmabgabe ersetzt die alte, bis die Abstimmung endet. Ihre Stimme wird nur auf diesem Gerät gemerkt und beim Abmelden vergessen.",
+    rememberedCast:
+      "Einheit {unit}: Ihre Stimme „{choice}“, abgegeben am {time} von diesem Gerät. Bis zum Ende der Abstimmung können Sie sie ändern.",
     withdraw: "Stimme dieser Einheit zurückziehen",
     resend: "Erneut senden",
     castConfirmed: "Die Stimme für Einheit {unit} ist erfasst: {choice}.",
@@ -479,6 +481,12 @@ export const de: Dictionary = {
       publishDescription:
         "Die Veröffentlichung kann nicht rückgängig gemacht werden und benachrichtigt jede stimmberechtigte Einheit. Danach lässt sich kein Feld mehr bearbeiten.",
       publishConfirm: "Antrag veröffentlichen",
+      fieldOpensAtHint:
+        "Der Antrag wird vor Beginn der Abstimmung veröffentlicht. Dieser Zeitpunkt muss beim Veröffentlichen also noch in der Zukunft liegen.",
+      startPassed:
+        "Die Abstimmung sollte am {time} beginnen, dieser Zeitpunkt ist vorbei. Ein Antrag kann nur vor Beginn seiner Abstimmung veröffentlicht werden. Bearbeiten Sie den Entwurf, verschieben Sie den Beginn nach hinten und veröffentlichen Sie ihn dann.",
+      publishRefused:
+        "Der Antrag wurde nicht veröffentlicht. Die Abstimmung muss nach dem Veröffentlichen beginnen und mindestens 30 Minuten offen bleiben. Prüfen Sie beide Zeitpunkte im Entwurf und versuchen Sie es erneut.",
       errorProposedTextRequired: "Geben Sie den vorgeschlagenen Wortlaut für die ausgewählte Klausel an.",
     },
   },
@@ -610,6 +618,9 @@ export const de: Dictionary = {
     inviteTenant: "Mieter einladen",
     removeOwner: "Eigentümer entfernen",
     removeTenant: "Mieter entfernen",
+    /** Next to the role, which already names who: the full text is read out. */
+    inviteShort: "Einladen",
+    removeShort: "Entfernen",
     inviteTitle: "Bewohner einladen",
     inviteDescription:
       "Es wird nichts automatisch verschickt. Agora erstellt einen einmaligen Link, den Sie selbst weitergeben.",

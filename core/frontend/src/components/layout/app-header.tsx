@@ -34,6 +34,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import { logout } from "@/lib/auth/client-actions";
+import { browserStorage, forgetAllBallots } from "@/lib/ballot-memory";
 import { routes } from "@/lib/routes";
 import { MIN_QUERY_LENGTH } from "@/lib/search";
 import { cn } from "@/lib/utils";
@@ -142,6 +143,8 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
     // signed in; after a lost response, logout may already have revoked the
     // session in Core, so staying is a best guess.
     if (!result.ok) return;
+    // How this account voted must not outlive it on a shared computer.
+    forgetAllBallots(browserStorage());
     queryClient.clear();
     router.replace(routes.home);
     router.refresh();

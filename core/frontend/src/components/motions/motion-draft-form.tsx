@@ -126,6 +126,7 @@ export function MotionDraftForm({
         <FormInput
           label={t.motions.form.fieldOpensAt}
           type="datetime-local"
+          description={t.motions.form.fieldOpensAtHint}
           error={errors.opensAt?.message}
           {...register("opensAt")}
         />

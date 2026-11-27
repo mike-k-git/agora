@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 
 import { QueryClient } from "@tanstack/query-core";
 
+import { de } from "@/lib/i18n/de";
 import { en } from "@/lib/i18n/en";
+import { ru } from "@/lib/i18n/ru";
 import { api, ApiClientError, MOTION_CURSOR_HEADER, queryKeys } from "@/lib/api/client";
 import {
   createDraftSaver,
   invalidateAfterMotionWrite,
   motionOutcomeUnknown,
+  motionPublishFailureMessage,
   motionWriteFailureMessage,
   motionWriteNeedsReadBack,
 } from "@/lib/api/motion-cache";
@@ -54,6 +57,19 @@ test("a refusal keeps its words, and an unknown outcome says so", () => {
   assert.equal(motionWriteFailureMessage(new ApiClientError(503, "Busy."), en), "Busy.");
   assert.match(motionWriteFailureMessage(new ApiClientError(0, "No network."), en), /could not confirm/);
   assert.equal(motionOutcomeUnknown(new Error("x")), false);
+});
+
+test("a refused publish names the timing rule instead of Core's words", () => {
+  const refused = new ApiClientError(409, "The motion cannot be published in its current state. (409)");
+  for (const t of [en, de, ru]) {
+    assert.equal(motionPublishFailureMessage(refused, t), t.motions.form.publishRefused);
+    assert.doesNotMatch(motionPublishFailureMessage(refused, t), /current state/);
+  }
+  assert.match(en.motions.form.publishRefused, /after the moment you publish/);
+  assert.match(en.motions.form.publishRefused, /30 minutes/);
+  // Every other failure is said as before.
+  assert.equal(motionPublishFailureMessage(new ApiClientError(404, "Gone."), en), "Gone.");
+  assert.match(motionPublishFailureMessage(new ApiClientError(0, "No network."), en), /could not confirm/);
 });
 
 /** A failure on the hop between the browser and the BFF, through the real client. */
