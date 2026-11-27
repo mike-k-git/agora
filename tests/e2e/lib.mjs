@@ -51,7 +51,8 @@ export function redact(text) {
     .replace(/("[^"]*(?:token|password|secret)[^"]*"\s*:\s*)"(?:[^"\\]|\\.)*"/gi, '$1"[redacted]"')
     .replace(/Bearer\s+[\w.~+/-]+=*/g, "Bearer [redacted]")
     .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[redacted]")
-    .replace(/(\w+:\/\/[^:/\s@]+:)[^@\s]+@/g, "$1[redacted]@");
+    .replace(/(\w+:\/\/[^:/\s@]+:)[^@\s]+@/g, "$1[redacted]@")
+    .replace(/([?&#](?:invite|token)=)[^&#\s"'<>]+/gi, "$1[redacted]");
 }
 
 // What a failure message may say about a reply (#267, condition c): Core's

@@ -714,7 +714,10 @@ export const de: Dictionary = {
     dangerTitle: "Gefahrenbereich",
     deleteHeading: "Dieses Gebäude löschen",
     deleteWarning:
-      "Damit beantragen Sie die Löschung des Gebäudes für alle Mitglieder. Ob und wann es gelöscht werden kann, bestimmen die Regeln des Dienstes.",
+      "Gelöscht werden kann nur ein leeres Gebäude: Es hatte nie Bewohner, hat keine Vorschläge und keine Satzungsklauseln, und kein Antrag ist über den Entwurf hinausgekommen. Die Geschichte eines Gebäudes bleibt für die Menschen erhalten, die dort gewohnt haben, daher bleibt ein genutztes Gebäude bestehen. Das Löschen kann nicht rückgängig gemacht werden.",
+    deleteBlockedResidents: "In diesem Gebäude gibt es Bewohner, daher kann es nicht gelöscht werden.",
+    deleteRefused:
+      "Dieses Gebäude kann nicht gelöscht werden: Es hat oder hatte Bewohner, oder es hat Vorschläge, Satzungsklauseln oder Anträge, die über den Entwurf hinaus sind. Es wurde nichts geändert.",
     deleteAction: "Dieses Gebäude löschen",
     deleteDialogTitle: "{name} löschen?",
     deleteDialogBody:

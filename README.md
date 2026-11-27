@@ -436,7 +436,7 @@ the frontend `JWT_SECRET` or any VMS key.
 agora/
 ├── core/
 │ ├── backend/ # Core pnpm workspace, Prisma, and Fastify runtime
-│ └── frontend/ # Next.js (React, TypeScript) — all user-facing pages
+│ └── frontend/ # Next.js (React, TypeScript) — all user-facing pages; npm, outside the pnpm workspace
 ├── vms/ # Python/FastAPI — voting engine, Merkle, blockchain
 ├── infra/
 │ ├── nginx/ # NGINX config
@@ -444,7 +444,7 @@ agora/
 ├── docker-compose.base.yml
 ├── docker-compose.dev.yml
 ├── docker-compose.prod.yml
-├── package.json # Node 24 / pnpm workspace commands
+├── package.json # Node 24 / pnpm workspace commands (Core only; install from the root)
 ├── pnpm-workspace.yaml
 ├── Makefile
 ├── RFC.md # Invariants, decisions, schema notes, risks
@@ -1146,15 +1146,15 @@ sends only the origin in `Referer`, not the path or the query of the page.
 
 A new credential field in Core, in a Server Action or in a form post needs an
 exclusion there before it merges. `infra/nginx/waf-smoke.sh` proves the
-exclusions. `make test-smoke` runs it as checks 13 and 14. `make test-smoke-prod`
+exclusions. `make test-smoke` runs it as checks 14 and 15. `make test-smoke-prod`
 runs its leak check as check 10.
 
 The `methods` mode of the script sends PATCH, PUT and DELETE through the WAF
 and checks that the WAF rejects PROPFIND. `make test-smoke` runs it as
-check 15, and `make test-smoke-prod` runs it as check 11.
+check 16, and `make test-smoke-prod` runs it as check 11.
 
 The `paranoia` mode sends `?q=0x41414141` and checks that level 2 rejects it
-with 942450: check 11, and check 8 in prod. Check 12, and check 9 in prod,
+with 942450: check 12, and check 8 in prod. Check 13, and check 9 in prod,
 compare `Referrer-Policy` with `strict-origin`.
 
 The `flows` mode sends each request of the browser flows without a session:
@@ -1164,11 +1164,24 @@ them. The mode also sends the path forms of rules 1020 to 1025, such as `//`
 or a final slash. A script tag gets 403 in each field of rules 1020 to 1022,
 in the building address and in the organization request address. The sample
 in `orgId`, a field outside the rules, also gets 403. `make test-smoke` runs
-it as check 16.
+it as check 17.
+
+`make test-waf-standalone` is the first check after an edit of a rule or of an
+nginx conf. It does not need the stack. For each of the two confs, the target
+builds the nginx image, runs `nginx -t` and starts nginx alone. The
+`standalone` mode of the script then sends the `paranoia` request and the leak
+checks that do not need Next. It also sends the two rejected methods, and the
+path forms and the script tags of rules 1020 to 1026. nginx returns 502 for a
+request that the WAF passes, because it does not have an upstream.
+
+A run that fails after the start keeps its container,
+`agora-waf-standalone-dev` or `agora-waf-standalone-prod`, with the audit
+records. The next run removes it. `make test-smoke` still runs each check of
+the script.
 
 **A `429 Too Many Requests` on login or register**
 
-nginx limits Server Action calls (POSTs with a `Next-Action` header, such as login and register) per client IP, twice. First, all actions of one IP share one budget (the `actions` zone): 31 calls at once pass, then one more every second. Second, each action has its own budget per IP (the `auth` zone): 10 calls at once pass, then one more every 6 seconds. The shared budget is checked first, so a flood of made-up action ids is refused before it can push the login count out of the `auth` zone. A refused call shows "The request didn't go through…". The limit follows the action, not the path, because Next runs an action on whatever path it is posted to. Pages, assets and POSTs without that header are never limited, and the dev-only `/api/core/` routes are not limited either. Locally every client shares one IP (Docker's gateway), so a test that logs in more than 10 times in a row, or makes more than 31 action calls in a burst across all browsers, hits the limit: reuse one session or wait a minute. Refusals appear as `429` lines in `make logs-nginx`. The rules are the `actions` and `auth` zones in `infra/nginx/nginx.conf` and `nginx.prod.conf`. `infra/nginx/rate-limit-smoke.sh` proves it: `make test-rate-limit` runs it on dev (also the last step of `make test`), and `make test-smoke-prod` runs it as its last check (14). It uses up the limit for a minute, so it is not part of `make test-smoke`, which CI runs more than once.
+nginx limits Server Action calls (POSTs with a `Next-Action` header, such as login and register) per client IP, twice. First, all actions of one IP share one budget (the `actions` zone): 31 calls at once pass, then one more every second. Second, each action has its own budget per IP (the `auth` zone): 10 calls at once pass, then one more every 6 seconds. The shared budget is checked first, so a flood of made-up action ids is refused before it can push the login count out of the `auth` zone. A refused call shows "The request didn't go through…". The limit follows the action, not the path, because Next runs an action on whatever path it is posted to. Pages, assets and POSTs without that header are never limited, and the dev-only `/api/core/` routes are not limited either. Locally every client shares one IP (Docker's gateway), so a test that logs in more than 10 times in a row, or makes more than 31 action calls in a burst across all browsers, hits the limit: reuse one session or wait a minute. Refusals appear as `429` lines in `make logs-nginx`. The rules are the `actions` and `auth` zones in `infra/nginx/nginx.conf` and `nginx.prod.conf`. `infra/nginx/rate-limit-smoke.sh` proves it: `make test-rate-limit` runs it on dev (also the last step of `make test`), and `make test-smoke-prod` runs it as its last check (14). It uses up the limit for a minute, so it is not part of `make test-smoke`.
 
 **Core migration reports that the database is not empty (`P3005`)**
 

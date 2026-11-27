@@ -31,10 +31,18 @@ import { useT } from "@/lib/i18n/provider";
  *
  * Withdrawing is always offered and always sends its request, so it works the
  * moment Core serves the route. Until then the answer is shown as it came.
+ *
+ * `initialView` is the list as the server read it for the first HTML. With it
+ * the section renders at once and the browser does not ask again; without it
+ * (the server could not read it) the section loads here, as before.
  */
-export function OrganizationRequests() {
+export function OrganizationRequests({
+  initialView = null,
+}: {
+  initialView?: OrganizationRequestsView | null;
+}) {
   const t = useT();
-  const [view, setView] = useState<OrganizationRequestsView | null>(null);
+  const [view, setView] = useState<OrganizationRequestsView | null>(initialView);
   const [sent, setSent] = useState<OrganizationStatusView[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -51,6 +59,7 @@ export function OrganizationRequests() {
   }, []);
 
   useEffect(() => {
+    if (initialView !== null) return;
     let cancelled = false;
     void listOrganizationRequests().then((result) => {
       if (cancelled) return;
@@ -60,7 +69,7 @@ export function OrganizationRequests() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialView]);
 
   async function withdraw(requestId: string) {
     setActionError(null);

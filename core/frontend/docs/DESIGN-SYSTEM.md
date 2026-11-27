@@ -9,12 +9,39 @@ A screen never sets a colour, a font or a radius of its own. It uses a token or
 a component from this document. That keeps every screen consistent in two themes
 and three languages, and a change made here changes every screen.
 
-The gallery at `/components` shows a selection of them: buttons, badges,
-cards, the form fields, three of the four states and a dialog. It runs in
-development only, and the route answers 404 in a production build. The shared
-app components, such as `RecordCard` and `OrgBadge`, and the `NotBuiltState`
-are not in it: they are seen on the app's own pages, the notifications page and
-the dashboard among them.
+The gallery at `/components` shows the system on one page, in production too:
+every colour token in both themes with what it is for, the contrast of each
+text pair, the four faces and the type scale, the radii, the icons, and the
+primitives in every variant and state: buttons, badges, cards, the form
+fields, the states and a dialog. A switch on the page shows it light or dark.
+It needs no session and holds no data, and it is kept out of search engines
+(`noindex`). The shared app components, such as `RecordCard` and `OrgBadge`,
+and the `NotBuiltState` are not in it: they are seen on the app's own pages,
+the notifications page and the dashboard among them.
+
+## The design file
+
+`design/agora-design-system.figcraft` is the same system as a design file, for
+designers. It opens in FigCraft, an open-source design tool (MIT or Apache-2.0),
+and it can be exported to `.fig` for Figma or to a Penpot archive.
+
+| Page | Holds |
+|---|---|
+| Cover | What the system is for, its rules, where the truth lives |
+| Foundations | A palette of ten colours, each with a light and a dark value; the 28 roles of `globals.css`, grouped, each pointing at a palette colour in a Light and a Dark mode; the contrast of each pair; the four faces and the text styles; the radii; the icons; the layout and breakpoints |
+| Components | Button, Badge, Card, Input, Switch, Tabs, Dialog, Dropdown menu, Skeleton, Spinner, Form field, Screen state, Record card and OrgBadge, with their variants and states: hover, focus, disabled and loading for Button, hover and focus for an interactive Card. A dark preview of the same instances |
+| Lookbook | Motions at 1280, 768 and 390 px, a motion with its ballot, the phone with its menu open, and Sign in, built only from instances. The Dark copies are the same frames with the colour collection in its Dark mode. The frames are linked as a prototype with two flows, desktop and phone |
+| Code map | Each component and token next to its file |
+| Flows | The life of a motion, from draft to a verified receipt, and the resident's path through it on a desktop and on a phone |
+
+The code stays the source of truth. The colour and radius variables were made
+from `src/lib/design-tokens.ts`, and `tests/unit/design-file.test.ts` opens the
+file and fails when a colour differs from `globals.css` in either theme, when a
+token is missing on either side, when a role has a colour of its own instead of
+a palette colour, or when a radius is no longer the multiple of
+`--radius` that the CSS says. `derived/*` variables are the alpha mixes the
+classes use, such as `bg-destructive/10`, and are not compared. `design/pdf/`
+holds each page as a PDF, for reading without FigCraft.
 
 ## Colour
 
@@ -44,6 +71,11 @@ rather than a dashboard.
 | `border`, `input` | `#E1DED2` | `#243128` | Lines and field borders |
 | `ring` | `#1E7A4E` | `#34A66C` | The focus ring |
 
+The same tokens are data in `src/lib/design-tokens.ts`, with what each is for.
+A unit test (`tests/unit/design-tokens.test.ts`) reads `globals.css` and fails
+when the two disagree, and fails when a text pair below drops under AA or the
+focus ring under 3:1. The gallery computes its contrast table from that data.
+
 Contrast, by the WCAG 2.1 formula. Every pair in this table passes AA for normal text (4.5:1):
 
 | Pair | Light | Dark |
@@ -57,6 +89,10 @@ Contrast, by the WCAG 2.1 formula. Every pair in this table passes AA for normal
 | `destructive` on `background` | 5.5 | 5.4 |
 | `destructive` on `card` | 5.9 | 4.8 |
 | `warning-foreground` on `warning` | 5.0 | 7.4 |
+
+Borders (`border`, `input`) are 1.25:1 on the light background and 1.36:1 on
+the dark one. They separate areas and carry no meaning: a field is identified by
+its label and its fill, and its focus by the ring, which reaches 4.9:1 and 6.0:1.
 
 ## Type
 
@@ -90,7 +126,13 @@ One set: Lucide (`lucide-react`). 66 icons across 46 files. Rules:
   sections `gap-8`.
 - Widths: a page sits in `PageContainer`. Reading pages use `max-w-3xl`.
 - Breakpoints: every screen works from 360 px. The sidebar becomes a menu
-  below `lg`.
+  below `lg` (1024 px): a 256 px panel that slides in over a
+  `bg-foreground/30` overlay. From `sm` (640 px) the page padding grows from
+  `px-4 py-6` to `px-6 py-8`.
+- Form text is `text-base` (16 px) below `md` and `text-sm` above, so iOS Safari
+  does not zoom into a field on focus.
+- Buttons: 32 px high by default (`h-8`, icon buttons `size-8`), 28 px for
+  `sm`, 24 px for `xs`. None is below the 24 px that WCAG 2.2 asks of a target.
 
 ## Components
 

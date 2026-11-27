@@ -1,6 +1,7 @@
 import "server-only";
 
-import { getUpstreamCredential } from "@/lib/auth/session";
+
+import { currentRenderCredential, getUpstreamCredential } from "@/lib/auth/session";
 import { ApiError, ErasureRefusedError } from "@/lib/mock/store";
 
 /**
@@ -95,16 +96,18 @@ function logUpstreamFailure(
   path: string,
   summary: string,
   diagnostics?: { url?: string; cause?: unknown },
+  level: "error" | "warn" = "error",
 ): void {
+  const log = level === "warn" ? console.warn : console.error;
   if (!inDevelopment) {
-    console.error(`[upstream] ${method} ${path} — ${summary}`);
+    log(`[upstream] ${method} ${path} — ${summary}`);
     return;
   }
 
   const where = diagnostics?.url ?? path;
   const why =
     diagnostics && "cause" in diagnostics ? `: ${describeCause(diagnostics.cause)}` : "";
-  console.error(`[upstream] ${method} ${where} — ${summary}${why}`);
+  log(`[upstream] ${method} ${where} — ${summary}${why}`);
 }
 
 /**
@@ -165,13 +168,22 @@ export function withDeveloperHint(message: string, hint: string): string {
  * session can no longer act upstream at all — the refresh family expired, or
  * Core refused it. In that case the request goes out unauthenticated, comes
  * back `401`, and `proxyJson` turns it into "sign in again".
+ *
+ * Inside `withRenderCredential` it returns the credential the render was given
+ * and nothing else. A page render cannot write cookies, so a refresh there
+ * would spend the credential and lose its successor (`docs/SSR.md`, rule 1);
+ * `getUpstreamCredential` returns null there as well.
  */
 export async function upstreamAuth(
   _viewer: { userId: string },
 ): Promise<{ accessToken?: string }> {
+  const rendering = currentRenderCredential();
+  if (rendering !== undefined) return rendering;
+
   const credential = await getUpstreamCredential();
   return credential ? { accessToken: credential.accessToken } : {};
 }
+
 
 /**
  * The Core routes this app calls **without** a credential, because they are how
@@ -371,7 +383,16 @@ export async function proxyJson<T>(
   if (isRouteMissing(response.status, detail)) {
     // The backend is up and answering — it simply serves no such route. Said
     // plainly, because "not built yet" and "broken" call for different people.
-    logUpstreamFailure(method, loggedPath, "404: the backend serves no such route", { url: loggedUrl });
+    // A warning inside a page render: the read there is optional, the page goes
+    // on without it, and development replays a render's console in the browser,
+    // where an error for a known gap would read as a fault of the page.
+    logUpstreamFailure(
+      method,
+      loggedPath,
+      "404: the backend serves no such route",
+      { url: loggedUrl },
+      currentRenderCredential() === undefined ? "error" : "warn",
+    );
     throw new ApiError(
       501,
       withDeveloperHint(

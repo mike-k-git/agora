@@ -10,7 +10,9 @@ import { DeleteAccountDialog } from "@/components/settings/delete-account-dialog
 import { ExportDataButton } from "@/components/settings/export-data-button";
 import { Card } from "@/components/ui/card";
 import { mockDataEnabled } from "@/lib/api/data-mode";
+import { readForRender } from "@/lib/api/render";
 import { hasBuilding } from "@/lib/api/types";
+import { readOrganizationRequests } from "@/lib/auth/organization-requests";
 import { getSession } from "@/lib/auth/session";
 import { routes } from "@/lib/routes";
 import { getT } from "@/lib/i18n/server";
@@ -39,6 +41,9 @@ export default async function WelcomePage() {
   const session = await getSession();
   if (!session) redirect(routes.login);
   if (hasBuilding(session)) redirect(routes.dashboard);
+
+  // The building requests for the first HTML (`src/lib/api/render.ts`).
+  const requests = await readForRender((_viewer, identity) => readOrganizationRequests(identity));
 
   return (
     <>
@@ -74,7 +79,7 @@ export default async function WelcomePage() {
         <ClaimInviteForm />
       </Card>
 
-      <OrganizationRequests />
+      <OrganizationRequests initialView={requests} />
       <WelcomeAccessRefresh />
 
       {/* Settings needs a building, and the proxy sends an account with none here.

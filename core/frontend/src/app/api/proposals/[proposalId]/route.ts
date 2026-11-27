@@ -1,8 +1,5 @@
-import { mockDataEnabled } from "@/lib/api/data-mode";
 import { withScope } from "@/lib/api/handler";
-import type { Proposal } from "@/lib/api/types";
-import { proxyJson, upstreamAuth } from "@/lib/api/upstream";
-import { getProposal } from "@/lib/mock/store";
+import { readProposal } from "@/lib/api/reads";
 
 export async function GET(
   _request: Request,
@@ -10,12 +7,5 @@ export async function GET(
 ) {
   const { proposalId } = await params;
 
-  return withScope(async (viewer) => {
-    if (mockDataEnabled()) return getProposal(viewer, proposalId);
-
-    return proxyJson<Proposal>(
-      `/proposals/${encodeURIComponent(proposalId)}`,
-      await upstreamAuth(viewer),
-    );
-  });
+  return withScope((viewer) => readProposal(viewer, proposalId));
 }

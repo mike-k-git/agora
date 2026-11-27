@@ -63,8 +63,37 @@ describe("refreshAccess on Core", () => {
     await signIn();
     coreAnswers(core("New Name"));
 
-    assert.deepEqual(await refreshAccess(), { ok: true, changed: true });
+    assert.deepEqual(await refreshAccess(), { ok: true, changed: true, scopeChanged: false });
     assert.equal((await getSession())?.name, "New Name");
+  });
+
+  test("a membership added in Core changes the scope, not only the session", async () => {
+    const { refreshAccess } = await import("@/lib/auth/actions");
+    await signIn();
+    coreAnswers({
+      ...core("Old Name"),
+      organizations: [
+        {
+          organizationId: "22222222-2222-4222-8222-222222222222",
+          organizationName: "Sonnenhof 12",
+          organizationAddress: "Sonnenhof 12",
+          isAdmin: false,
+          memberships: [
+            {
+              membershipId: "33333333-3333-4333-8333-333333333333",
+              unitRole: "OWNER",
+              unit: "1A",
+              unitId: "44444444-4444-4444-8444-444444444444",
+            },
+          ],
+        },
+      ],
+    });
+
+    const result = await refreshAccess();
+    assert.equal(result.ok, true);
+    assert.equal(result.changed, true);
+    assert.equal(result.scopeChanged, true);
   });
 
   test("the same name is no change, so no new cookie is issued", async () => {
@@ -73,7 +102,7 @@ describe("refreshAccess on Core", () => {
     const cookie = jar.get("session");
     coreAnswers(core("Old Name"));
 
-    assert.deepEqual(await refreshAccess(), { ok: true, changed: false });
+    assert.deepEqual(await refreshAccess(), { ok: true, changed: false, scopeChanged: false });
     assert.equal(jar.get("session"), cookie);
   });
 });

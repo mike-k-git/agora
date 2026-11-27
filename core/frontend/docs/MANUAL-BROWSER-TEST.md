@@ -38,7 +38,9 @@ app, not of the browser, and it still blocks the step.
 1. Write down the browser, its version, its engine and the operating system.
    The version is in the browser's "About" page.
 2. Use a `main` that holds every feature the steps check. Step 9 needs the
-   notifications page of #365, merged on 2026-11-14:
+   notifications page of #365, merged on 2026-11-14. Step 18 needs the
+   deletion rule of #403, step 19 the server-rendered pages of #402. After a
+   change to Core, rebuild the stack (`make dev-detach` builds the images first):
    ```sh
    git switch main && git pull
    git merge-base --is-ancestor bd8626a HEAD && echo "has #365"
@@ -76,7 +78,7 @@ The dev accounts come from `make seed`, see `docs/OPERATIONS.md`.
 | 1 | Dev | Open `/`, `/privacy`, `/terms`, `/verify`. Scroll each. Switch the language to German, then Russian | Each page opens, and the text changes with the language | The footer stays at the bottom, and no text runs out of its column |
 | 2 | Dev | `/register`: submit the empty form, then two different passwords. Switch the language | The form is refused both times. After the switch the errors are in the new language | Each error sits under its own field |
 | 3 | Dev | `/login`: a wrong password | Core's refusal appears as a sentence, and the page stays | The message is inside the form, not over it |
-| 4 | Dev | Sign in as the owner with the keyboard only: Tab between the fields, Enter | You land on the dashboard without using the mouse | The focus ring is visible on every field and on the button |
+| 4 | Dev | Sign in as the owner with the keyboard only: Tab between the fields, Enter. In Safari, Tab skips links unless Option-Tab is used | You land on the dashboard without using the mouse | The focus ring is visible on every field and on the button |
 | 5 | Dev | Reload. Open a second tab on `/motions` | Still signed in, in both tabs | The page is complete after the reload, with no flash of the sign-in page |
 | 6 | Dev | As the administrator: dashboard, Units, add a unit, open it, invite an owner, close the dialog with Escape | The unit and the invite are created. Escape closes the dialog, and focus returns to its button | The dialog is centred and fully inside the window |
 | 7 | Dev | Motions: create a draft with both dates, save, edit, open the publication dialog and cancel | The draft saves, the edit saves, and the dialog cancels | The form is laid out as in Chrome. The date fields are a known difference |
@@ -90,6 +92,8 @@ The dev accounts come from `make seed`, see `docs/OPERATIONS.md`.
 | 15 | Both | `/verify`: paste text that is not a receipt, then choose a file that is not a receipt. If you have a receipt file, paste it and then choose it | The same answer as Chrome at each step | The verdict is laid out as in Chrome. The file button is a known difference |
 | 16 | Both | Narrow the window to 768 px and to 360 px, or use the responsive mode. Open the menu and close it | The menu opens and closes, and every link in it works | No sideways scroll, and nothing overlaps |
 | 17 | Both | Read the console at the end | No errors | Not applicable: leave it out |
+| 18 | Dev | As the administrator: Organization settings, the deletion section, in English and in Russian | The section states which buildings can be deleted. Sonnenhof 12 has residents, so the delete button is disabled and a sentence says why | The section is laid out as in Chrome, and the disabled button looks disabled |
+| 19 | Dev | Turn JavaScript off (Safari 17 and later: Develop, Developer Settings, Disable JavaScript; Firefox: `about:config`, `javascript.enabled`). Reload the dashboard, Motions, Units, Settings. At 360 px, use the links under the header | Each page shows its content, with no loading placeholder, and the links open the pages | The pages are laid out as with JavaScript, without the dialogs and menus |
 
 Steps 13 and 14 run in the demo store because the dev stack keeps voting
 switched off, and only a stack with voting gives out receipts. On such a stack,
@@ -129,6 +133,8 @@ Stacks:             dev / demo / both
 | 15 | [ ]   | [ ]   |      |
 | 16 | [ ]   | [ ]   |      |
 | 17 | [ ]   | n/a   |      |
+| 18 | [ ]   | [ ]   |      |
+| 19 | [ ]   | [ ]   |      |
 
 Unchecked marks: (one line each: the step, what was expected, what Chrome showed, what this browser showed)
 ```

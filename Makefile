@@ -9,7 +9,10 @@ DC_DEV          = docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_DEV) --env-file
 DC_PROD         = BUILDX_GIT_LABELS=0 VMS_REVISION=$$(vms/scripts/revision.sh describe vms) docker compose -f $(COMPOSE_BASE) -f $(COMPOSE_PROD) --env-file $(ENV_PROD)
 EXEC_FLAGS      ?=
 NGINX_URL       = https://localhost:8443
-CURL_TLS        = curl --cacert infra/certs/cert.pem
+CURL            = curl --connect-timeout 5 --max-time 30
+CURL_TLS        = $(CURL) --cacert infra/certs/cert.pem
+READY           = infra/smoke/ready.sh
+READY_S         = 120
 CERT_SAN        ?= DNS:localhost,IP:127.0.0.1
 PROD_URL        = https://localhost$(addprefix :,$(filter-out 443,$(HTTPS_PORT)))
 SUPERUSER_PORT  = https://127.0.0.1:9443
@@ -45,22 +48,17 @@ check_vault_key = \
 	|| { echo "\033[31m >> infra/vault/operator.pw is missing: this dev Vault was set up before the operator login existed. Run 'make vault-reset', then 'make vault-init'\033[0m"; exit 1; }
 
 wait_vault_status = \
-	$(1) exec -T vault sh -c 'set -e; \
-		i=0; \
-		until vault status >/dev/null 2>&1; [ $$? -ne 1 ]; do \
-			i=$$((i + 1)); \
-			[ $$i -ge 30 ] && echo "Vault listener did not become available" >&2 && exit 1; \
-			sleep 1; \
-		done;'
+	$(1) exec -T -e VAULT_CLIENT_TIMEOUT=3s vault \
+		timeout 30 sh -c 'set -e; \
+		until vault status >/dev/null 2>&1; [ $$? -ne 1 ]; do sleep 1; done' 2>/dev/null \
+		|| { echo "Vault listener did not become available within 30 s" >&2 && exit 1; }
 
 # Waits until Vault answers unsealed (vault status exits 0)
 wait_vault_unsealed = \
-	i=0; \
-	until $(1) exec -T vault vault status >/dev/null 2>&1; do \
-		i=$$((i + 1)); \
-		[ $$i -ge 30 ] && { echo "Vault is not unsealed after 30 s" >&2; exit 1; }; \
-		sleep 1; \
-	done
+	$(1) exec -T -e VAULT_CLIENT_TIMEOUT=3s vault \
+		timeout 30 sh -c 'set -e; \
+		until vault status >/dev/null 2>&1; do sleep 1; done' 2>/dev/null \
+		|| { echo "Vault is not unsealed after 30 s" >&2 && exit 1; }
 
 # Writes the services' secrets into Vault and issues each agent a fresh,
 # single-use login (infra/vault/operator.sh). Runs after the images are built:
@@ -85,7 +83,7 @@ vault_recreate = \
 vault_dev_ready = \
 	$(DC_DEV) up -d vault vault-unseal; \
 	$(call wait_vault_status,$(DC_DEV)); \
-	$(DC_DEV) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null \
+	$(DC_DEV) exec -T -e VAULT_CLIENT_TIMEOUT=3s vault vault status -format=json | jq -e '.initialized' >/dev/null \
 		|| { echo "Vault is not initialized. Run make vault-init" >&2; exit 1; }; \
 	$(call wait_vault_unsealed,$(DC_DEV)); \
 	$(call vault_operator,$(DC_DEV),dev)
@@ -504,85 +502,90 @@ health:
 test-smoke:
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
-	@echo "\n\033[33m[1/16] Core backend readiness...\033[0m"
-	@$(CURL_TLS) -sf $(NGINX_URL)/api/core/ready > /dev/null \
+	@echo "\n\033[33m[1/17] Core backend readiness...\033[0m"
+	@$(READY) "core-backend" $(READY_S) $(CURL_TLS) -sf $(NGINX_URL)/api/core/ready > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core backend unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[2/16] VMS health...\033[0m"
-	@$(CURL_TLS) -sf $(NGINX_URL)/api/vms/health > /dev/null \
+	@echo "\n\033[33m[2/17] VMS health...\033[0m"
+	@$(READY) "vms" $(READY_S) $(CURL_TLS) -sf $(NGINX_URL)/api/vms/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[3/16] Elasticsearch cluster health...\033[0m"
-	@sh infra/elk/curl-dev.sh -sf http://localhost:9200/_cluster/health > /dev/null \
+	@echo "\n\033[33m[3/17] Core frontend...\033[0m"
+	@$(READY) "core-frontend" $(READY_S) $(CURL_TLS) -sf -o /dev/null $(NGINX_URL)/login \
+		&& echo "\033[32m  PASS\033[0m" \
+		|| (echo "\033[31m  FAIL — core frontend unreachable\033[0m" && exit 1)
+
+	@echo "\n\033[33m[4/17] Elasticsearch cluster health...\033[0m"
+	@$(READY) "elasticsearch" $(READY_S) sh infra/elk/curl-dev.sh -sf http://localhost:9200/_cluster/health > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — elasticsearch unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[4/16] Kibana status...\033[0m"
-	@sh infra/elk/curl-dev.sh -sf --cacert infra/certs/cert.pem https://localhost:5601/api/status > /dev/null \
+	@echo "\n\033[33m[5/17] Kibana status...\033[0m"
+	@$(READY) "kibana" $(READY_S) sh infra/elk/curl-dev.sh -sf --cacert infra/certs/cert.pem https://localhost:5601/api/status > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — kibana unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[5/16] Core DB connection...\033[0m"
-	@docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
+	@echo "\n\033[33m[6/17] Core DB connection...\033[0m"
+	@$(READY) "core-db" $(READY_S) docker exec agora-core-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — core DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[6/16] VMS DB connection...\033[0m"
-	@docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
+	@echo "\n\033[33m[7/17] VMS DB connection...\033[0m"
+	@$(READY) "vms-db" $(READY_S) docker exec agora-vms-db-1 pg_isready -U postgres -d postgres > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vms DB unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[7/16] Shipped logs in Elasticsearch...\033[0m"
+	@echo "\n\033[33m[8/17] Shipped logs in Elasticsearch...\033[0m"
 	@result=$$(sh infra/elk/tests/shipped.sh) \
 		&& echo "\033[32m  PASS — $$result\033[0m" \
 		|| (echo "\033[31m  FAIL — not every container reaches Elasticsearch\033[0m" && exit 1)
 
-	@echo "\n\033[33m[8/16] Plaintext redirect...\033[0m"
-	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(NGINX_URL)/" ] \
+	@echo "\n\033[33m[9/17] Plaintext redirect...\033[0m"
+	@[ "$$($(CURL) -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(NGINX_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port $(HTTP_PORT) does not return 301 to $(NGINX_URL)/\033[0m" && exit 1)
 
-	@echo "\n\033[33m[9/16] Vault unsealed...\033[0m"
-	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
+	@echo "\n\033[33m[10/17] Vault unsealed...\033[0m"
+	@$(READY) "vault" $(READY_S) sh -c 'docker exec -e VAULT_CLIENT_TIMEOUT=3s agora-vault-1 vault status -format=json | jq -e ".sealed == false"' > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 
-	@echo "\n\033[33m[10/16] SQL injection blocked...\033[0m"
+	@echo "\n\033[33m[11/17] SQL injection blocked...\033[0m"
 	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' "$(NGINX_URL)/?id=1%27%20OR%20%271%27%3D%271"); \
 		[ "$$code" = "403" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
 
-	@echo "\n\033[33m[11/16] Paranoia level 2 enforced...\033[0m"
+	@echo "\n\033[33m[12/17] Paranoia level 2 enforced...\033[0m"
 	@infra/nginx/waf-smoke.sh paranoia $(NGINX_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
-	@echo "\n\033[33m[12/16] Referrer-Policy header...\033[0m"
+	@echo "\n\033[33m[13/17] Referrer-Policy header...\033[0m"
 	@$(CURL_TLS) -s -o /dev/null -D - $(NGINX_URL)/ \
 		| tr -d '\r' \
 		| grep -qix "referrer-policy: strict-origin" \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — no Referrer-Policy strict-origin header\033[0m" && exit 1)
 
-	@echo "\n\033[33m[13/16] Credentials pass the WAF...\033[0m"
+	@echo "\n\033[33m[14/17] Credentials pass the WAF...\033[0m"
 	@infra/nginx/waf-smoke.sh passwords $(NGINX_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
-	@echo "\n\033[33m[14/16] Credentials do not leak...\033[0m"
+	@echo "\n\033[33m[15/17] Credentials do not leak...\033[0m"
 	@infra/nginx/waf-smoke.sh leaks $(NGINX_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
-	@echo "\n\033[33m[15/16] Methods pass the WAF...\033[0m"
+	@echo "\n\033[33m[16/17] Methods pass the WAF...\033[0m"
 	@infra/nginx/waf-smoke.sh methods $(NGINX_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
 
-	@echo "\n\033[33m[16/16] Browser flows pass the WAF...\033[0m"
+	@echo "\n\033[33m[17/17] Browser flows pass the WAF...\033[0m"
 	@infra/nginx/waf-smoke.sh flows $(NGINX_URL) $(SMOKE_RUN) \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — see the step above\033[0m" && exit 1)
@@ -593,13 +596,12 @@ test-smoke-prod:
 	@echo "\033[33m\n-- RUNNING PROD SMOKE TESTS --\033[0m"
 
 	@echo "\n\033[33m[1/14] Frontend over HTTPS...\033[0m"
-	@code=$$($(CURL_TLS) -s -o /dev/null -w '%{http_code}' $(PROD_URL)/); \
-		[ "$$code" = 200 ] \
+	@$(READY) "core-frontend" $(READY_S) sh -c '[ $$($(CURL_TLS) -s -o /dev/null -w "%{http_code}" $(PROD_URL)/) = 200 ]' \
 		&& echo "\033[32m  PASS\033[0m" \
-		|| (echo "\033[31m  FAIL — return code $$code\033[0m" && exit 1)
+		|| (echo "\033[31m  FAIL — frontend over HTTPS unreachable\033[0m" && exit 1)
 
 	@echo "\n\033[33m[2/14] Plaintext redirect...\033[0m"
-	@[ "$$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(PROD_URL)/" ] \
+	@[ "$$($(CURL) -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:$(HTTP_PORT)/)" = "301 $(PROD_URL)/" ] \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — port $(HTTP_PORT) does not return 301 to $(PROD_URL)/\033[0m" && exit 1)
 
@@ -623,7 +625,7 @@ test-smoke-prod:
 		esac
 
 	@echo "\n\033[33m[6/14] Vault unsealed...\033[0m"
-	@docker exec agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
+	@docker exec -e VAULT_CLIENT_TIMEOUT=3s agora-vault-1 vault status -format=json | jq -e '.sealed == false' > /dev/null \
 		&& echo "\033[32m  PASS\033[0m" \
 		|| (echo "\033[31m  FAIL — vault sealed or unreachable\033[0m" && exit 1)
 
@@ -705,6 +707,7 @@ test-init:
 	@echo "\033[33m\n-- RUNNING SETUP AND START-CHECK TESTS --\033[0m"
 	@sh infra/keys/tests/run.sh
 	@sh infra/vault/tests/wait.sh
+	@sh infra/smoke/tests/healthy.sh
 	@echo "\033[32m\n ----- Setup tests complete! -----\033[0m"
 
 test-superuser:
@@ -728,6 +731,15 @@ test-rate-limit:
 	@infra/nginx/rate-limit-smoke.sh $(NGINX_URL)
 	@echo "\033[32m\n ----- Rate limit test complete! -----\033[0m"
 
+# Declared here, not in the list at the end: other branches add to that list.
+.PHONY: test-waf-standalone
+
+test-waf-standalone:
+	@echo "\033[33m\n-- RUNNING THE WAF CHECKS IN A STANDALONE CONTAINER --\033[0m"
+	@infra/nginx/waf-standalone.sh dev
+	@infra/nginx/waf-standalone.sh prod
+	@echo "\033[32m\n ----- Standalone WAF checks complete! -----\033[0m"
+
 test-mail:
 	@echo "\033[33m\n-- RUNNING THE MAIL SERVICE TEST --\033[0m"
 	@sh infra/mail/tests/mail-smoke.sh "$(DC_DEV)" $(NGINX_URL)
@@ -735,7 +747,7 @@ test-mail:
 
 # Not part of test or test-ci: the flow tests run on their own throwaway stack
 # (stop the dev stack first) and reset its database before every check.
-.PHONY: e2e-up e2e-down test-e2e test-e2e-flow
+.PHONY: e2e-up e2e-down test-e2e test-e2e-flow test-e2e-browser
 
 e2e-up:
 	@sh tests/e2e/stack.sh up
@@ -744,12 +756,16 @@ e2e-down:
 	@sh tests/e2e/stack.sh down
 
 test-e2e:
-	@echo "\033[33m\n-- RUNNING THE END-TO-END FLOW TESTS (CORE LEVEL) --\033[0m"
+	@echo "\033[33m\n-- RUNNING THE END-TO-END FLOW TESTS (LEVELS A, B, C) --\033[0m"
 	@sh tests/e2e/run.sh
 
 test-e2e-flow:
 	@echo "\033[33m\n-- RUNNING THE JOURNEY TEST --\033[0m"
 	@sh tests/e2e/run.sh flow
+
+test-e2e-browser:
+	@echo "\033[33m\n-- RUNNING THE BROWSER TESTS (LEVEL C) --\033[0m"
+	@sh tests/e2e/run.sh browser
 
 # Declared here, not in the list at the end: other branches add to that list.
 .PHONY: test-elk-access
@@ -805,6 +821,7 @@ constraints-vms:
 
 test-ci:
 	@echo "\033[33m\n-- RUNNING ALL TESTS (CI MODE) --\033[0m"
+	@$(MAKE) --no-print-directory test-waf-standalone
 	@$(MAKE) --no-print-directory test-smoke
 	@$(MAKE) --no-print-directory test-core
 	@$(MAKE) --no-print-directory test-contracts
@@ -819,7 +836,7 @@ test-ci:
 	@$(MAKE) --no-print-directory test-vault
 	@echo "\033[32m\n ----- All tests passed! -----\033[0m"
 
-test: test-smoke test-core test-contracts abi-check receipt-fixture-check test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault test-elk-access
+test: test-waf-standalone test-smoke test-core test-contracts abi-check receipt-fixture-check test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault test-elk-access
 
 ############## TEST TARGETS ##############
 
@@ -907,16 +924,18 @@ help:
 	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
 	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
 	@echo "  \033[32mtest-elk-access\033[0m   Check who can reach Elasticsearch, Logstash and Kibana (running dev stack)"
-	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate, Vault wait)"
+	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate, Vault wait, health wait)"
 	@echo "  \033[32mtest-mail\033[0m         Send one mail of each kind to Mailpit and check links and logs"
 	@echo "  \033[32mtest-vault\033[0m        Check the prod operator steps in throwaway Vaults, and on the running dev stack that every secret comes from Vault only"
 	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
+	@echo "  \033[32mtest-waf-standalone\033[0m  Run the WAF checks on nginx alone, without the stack"
 	@echo "  \033[32mtest-superuser\033[0m    Test the superuser session: the password prompt never shows it, no request hangs"
 	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
 	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
 	@echo "  \033[32me2e-up\033[0m            Start the throwaway stack for the flow tests (dev stack stopped)"
-	@echo "  \033[32mtest-e2e\033[0m          Run every case check on it, then the journey"
+	@echo "  \033[32mtest-e2e\033[0m          Run every case check, the journey, then the browser tests (level C)"
 	@echo "  \033[32mtest-e2e-flow\033[0m     Run only the journey (steps 1–3 in one run)"
+	@echo "  \033[32mtest-e2e-browser\033[0m  Run only the browser tests (level C, needs Playwright's Chromium)"
 	@echo "  \033[32me2e-down\033[0m          Remove the throwaway stack, its volumes and its clone"
 	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
 	@echo "  \033[32mtypecheck-vms\033[0m     Run VMS type-checking"

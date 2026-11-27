@@ -44,5 +44,6 @@ export const setLanguage = safe(actions.setLanguage, refused);
 export const refreshAccess = safe(actions.refreshAccess, () => ({
   ok: false,
   changed: false,
+  scopeChanged: false,
   message: browserT().auth.requestFailed,
 }));

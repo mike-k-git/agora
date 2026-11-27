@@ -1,8 +1,5 @@
 import { withScope } from "@/lib/api/handler";
-import { proxyJson, upstreamAuth } from "@/lib/api/upstream";
-import type { ClauseSummary } from "@/lib/api/types";
-import { listClauses } from "@/lib/mock/store";
-import { mockDataEnabled } from "@/lib/api/data-mode";
+import { readClauses } from "@/lib/api/reads";
 
 /**
  * The shape every route handler takes: the demo store only when it was asked
@@ -17,13 +14,5 @@ export async function GET(request: Request) {
   const includeRepealed =
     new URL(request.url).searchParams.get("includeRepealed") === "true";
 
-  return withScope(async (viewer) => {
-    if (mockDataEnabled()) {
-      return listClauses(viewer, includeRepealed);
-    }
-    return proxyJson<ClauseSummary[]>(
-      `/bylaws?includeRepealed=${includeRepealed}`,
-      await upstreamAuth(viewer),
-    );
-  });
+  return withScope((viewer) => readClauses(viewer, includeRepealed));
 }

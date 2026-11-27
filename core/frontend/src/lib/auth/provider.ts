@@ -15,7 +15,11 @@ import {
   coreWithdrawOrganizationRequest,
 } from "@/lib/auth/core-client";
 import { selectScope } from "@/lib/auth/identity";
-import { getUpstreamCredential, type UpstreamCredential } from "@/lib/auth/session";
+import {
+  currentRenderCredential,
+  getUpstreamCredential,
+  type UpstreamCredential,
+} from "@/lib/auth/session";
 import {
   ApiError,
   authenticate,
@@ -140,6 +144,9 @@ export type AuthProvider = {
  * backend is down that their session had expired.
  */
 async function accessToken(): Promise<string | undefined> {
+  // A page render cannot write the cookie a refresh needs (`withRenderCredential`).
+  const rendering = currentRenderCredential();
+  if (rendering !== undefined) return rendering.accessToken;
   return (await getUpstreamCredential())?.accessToken;
 }
 

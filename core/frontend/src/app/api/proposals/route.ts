@@ -2,9 +2,10 @@ import { z } from "zod";
 
 import { mockDataEnabled } from "@/lib/api/data-mode";
 import { parseBody, withScope } from "@/lib/api/handler";
+import { readProposals } from "@/lib/api/reads";
 import type { Proposal } from "@/lib/api/types";
 import { proxyJson, upstreamAuth } from "@/lib/api/upstream";
-import { createProposal, listProposals } from "@/lib/mock/store";
+import { createProposal } from "@/lib/mock/store";
 
 const createProposalSchema = z.object({
   orgId: z.string().min(1),
@@ -16,14 +17,7 @@ export async function GET(request: Request) {
   const status =
     new URL(request.url).searchParams.get("status") === "archived" ? "archived" : "open";
 
-  return withScope(async (viewer) => {
-    if (mockDataEnabled()) return listProposals(viewer, status);
-
-    return proxyJson<Proposal[]>(
-      `/proposals?status=${status}`,
-      await upstreamAuth(viewer),
-    );
-  });
+  return withScope((viewer) => readProposals(viewer, status));
 }
 
 export async function POST(request: Request) {

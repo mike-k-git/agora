@@ -20,10 +20,10 @@ A condo/homeowners association management platform with cryptographically verifi
 | ORM / DB driver | Prisma 7 (Core); SQLAlchemy 2.0 async and asyncpg (VMS) |
 | Database | PostgreSQL 18 (Core); PostgreSQL 18 (VMS) |
 | Database migrations | Prisma (Core); Alembic (VMS) |
-| Task queue | SAQ (async background jobs, retries, dead-letter queue) |
+| Background jobs | No separate queue: Core's in-process workers claim leased outbox rows in PostgreSQL and retry them |
 | Blockchain | Solidity smart contract on Avalanche Fuji; AsyncWeb3 for anchoring Merkle commitments |
-| Frontend | React 19, TypeScript, Tailwind |
-| Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; mandatory TOTP 2FA planned (#199); Google OAuth2 deferred (team meeting 17/10) |
+| Frontend | Next.js 16 (App Router, standalone server) with a BFF in its Route Handlers and Server Actions; React 19, TypeScript, Tailwind 4; installed with npm, outside the pnpm workspace |
+| Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; a separate HS256 browser session cookie signed by the frontend with `JWT_SECRET`; mandatory TOTP 2FA planned (#199); Google OAuth2 deferred (team meeting 17/10) |
 | Testing | Node test runner (Core); pytest, pytest-asyncio, httpx (VMS) |
 | Logging | ELK Stack |
 | Deployment | Docker Compose – single `docker compose up` |
@@ -864,16 +864,32 @@ revocation prevents future refresh but does not invalidate Core access tokens
 already issued; they remain valid through their normal 900-second lifetime and
 clock tolerance.
 
-Core remains a JSON token API and sets no browser cookies. A future Next BFF
-keeps Core access and refresh credentials in server-side storage and exposes
-only a first-party HttpOnly browser session. It must replace refresh
-credentials atomically, single-flight refresh per session, and never blindly
-retry a failed `/auth/refresh` request. Single-flight prevents concurrent local
-refreshes but cannot resolve a lost-response ambiguity: if Core commits a
-rotation and its response is lost, retrying the consumed generation is replay,
-revokes the family, and requires a new login. No overlap window is provided.
-The BFF and browser must never hold a VMS service private key or broad service
-capability.
+Core remains a JSON token API and sets no browser cookies. The Next BFF
+(`core/frontend/docs/FRONTEND-ARCHITECTURE.md`) exposes only a first-party
+HttpOnly browser session: a JWT it signs with `JWT_SECRET` (HS256), unrelated
+to Core's access tokens. That cookie also carries the Core access and refresh
+credentials. It is signed, not encrypted, so whoever holds the cookie can read
+them; page JavaScript cannot, because the cookie is HttpOnly. The tokens are
+bearer credentials, not bound to a machine or a caller; what keeps them from
+outside use is the production network boundary. Public nginx sends the public
+port to the frontend alone and has no direct Core API route, the host's
+loopback listener exposes only the selected superuser routes
+(`infra/nginx/nginx.prod.conf`), and the BFF reaches Core over the private
+Compose network. The tokens are still readable wherever the cookie is copied (a
+log, a saved browser trace), and signing out cannot recall an access token
+already issued: it stays valid for its 900-second lifetime plus the
+verification clock tolerance (up to 30 seconds). The project accepts this
+instead of server-side storage or an encrypted cookie: a stolen cookie already
+carries the whole session, and public nginx offers no route on which the
+tokens alone work. The development nginx also opens
+`/api/core/` because the smoke tests call Core directly; it is not a production
+route. The BFF must replace refresh credentials atomically, single-flight
+refresh per session, and never blindly retry a failed `/auth/refresh` request.
+Single-flight prevents concurrent local refreshes but cannot resolve a
+lost-response ambiguity: if Core commits a rotation and its response is lost,
+retrying the consumed generation is replay, revokes the family, and requires a
+new login. No overlap window is provided. The BFF and browser must never hold a
+VMS service private key or broad service capability.
 
 VMS accepts neither Core access tokens nor Core refresh credentials.
 Core-to-VMS calls use the separate ES256 user and service capability-token
@@ -883,8 +899,11 @@ User capabilities require the bounded lifetime and post-erasure authorization
 semantics defined by D11.
 
 **Email confirmation, reset and 2FA** (agreed 19/10; contracts on #185 and
-#199, built under #219). A password account must confirm its email before the
-first login. Password reset goes by email and is offered only to confirmed
+#199, built under #219). After the evaluation, password-based accounts will
+confirm their email before their first login. Core will enable enforcement
+once the confirmation flow and the migration and rollout for existing
+accounts have been reviewed (#218, 25/11).
+Password reset goes by email and is offered only to confirmed
 accounts; a reset does not confirm an email, keeps the second factor and ends
 every session. The request routes give the same answer whether the account
 exists or not, and are rate-limited per address. A correct password is only

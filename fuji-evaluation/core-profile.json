@@ -1,0 +1,35 @@
+{
+  "cadenceMs": 5000,
+  "stopTimeoutMs": 30000,
+  "timeouts": {
+    "openMs": 45000,
+    "sealMs": 45000,
+    "tallyMs": 10000,
+    "ballotMs": 10000,
+    "receiptMs": 10000
+  },
+  "chain": {
+    "chainId": 43113,
+    "contractAddress": "0x44B93c194EEa884bf963f19298f5E7F939DCc1B9",
+    "writerAddress": "0xd5b953d7b4dc5eef1085c087d1ca5a0282a57626"
+  },
+  "proof": {
+    "timeoutMs": 10000,
+    "maxResponseBytes": 65536
+  },
+  "capacity": {
+    "prepareOpenBatch": 1,
+    "openBatch": 1,
+    "closePage": 1,
+    "sealPage": 1,
+    "resultsPage": 1,
+    "maxFrozenUnits": 10
+  },
+  "delivery": {
+    "openLeaseSeconds": 150,
+    "openMaxBackoffSeconds": 15,
+    "sealLeaseSeconds": 180,
+    "sealMinimumRemainingSeconds": 130,
+    "sealRetryGapSeconds": 10
+  }
+}
