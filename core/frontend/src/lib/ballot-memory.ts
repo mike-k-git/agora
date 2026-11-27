@@ -139,6 +139,20 @@ export function forgetAllBallots(storage: Storage | null): void {
   }
 }
 
+/**
+ * Runs an account erasure and forgets every remembered ballot once it succeeded, so
+ * the deleted account's votes do not stay in the tab. A refused or failed erasure
+ * leaves them: the account still exists.
+ */
+export async function eraseThenForgetBallots<Result extends { ok: boolean }>(
+  erase: () => Promise<Result>,
+  storage: Storage | null,
+): Promise<Result> {
+  const result = await erase();
+  if (result.ok) forgetAllBallots(storage);
+  return result;
+}
+
 /** The tab's storage, or null where it is missing or refused. */
 export function browserStorage(): Storage | null {
   try {

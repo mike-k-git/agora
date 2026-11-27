@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   browserStorage,
+  eraseThenForgetBallots,
   forgetAllBallots,
   forgetBallot,
   parseBallots,
@@ -61,6 +62,19 @@ test("signing out forgets every ballot of every account, and nothing else", () =
   rememberBallot(storage, "u2", "m2", "b", { choice: "no", leafHash: hash, at });
   forgetAllBallots(storage);
   assert.deepEqual([...storage.map.keys()], ["agora:theme"]);
+});
+
+test("a successful account erasure forgets the ballots, a failed one keeps them", async () => {
+  const storage = memoryStorage();
+  rememberBallot(storage, "u1", "m1", "a", { choice: "yes", leafHash: hash, at });
+
+  const refused = await eraseThenForgetBallots(async () => ({ ok: false }), storage);
+  assert.equal(refused.ok, false);
+  assert.equal(readBallots(storage, "u1", "m1").a?.choice, "yes", "the account still exists");
+
+  const erased = await eraseThenForgetBallots(async () => ({ ok: true }), storage);
+  assert.equal(erased.ok, true);
+  assert.deepEqual(readBallots(storage, "u1", "m1"), {});
 });
 
 test("anything unreadable counts as nothing remembered", () => {
