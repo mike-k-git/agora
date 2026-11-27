@@ -159,7 +159,8 @@ export const de: Dictionary = {
       invalid: "Diese Stimme konnte nicht gesendet werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
       signIn: "Ihre Sitzung ist abgelaufen. Melden Sie sich erneut an.",
       forbidden: "Diese Anfrage kam nicht von einer Agora-Seite und wurde deshalb abgelehnt.",
-      noAccess: "Dieses Konto hat für diese Einheit bei diesem Antrag keine Stimme.",
+      noAccess:
+        "Dieses Konto kann bei diesem Antrag nicht für diese Einheit stimmen. Bei einer Mieterabstimmung stimmt für eine vermietete Einheit der Mieter; der Eigentümer stimmt nur für eine Einheit ohne Mieter.",
       notOpen: "Für diesen Antrag läuft keine Abstimmung.",
       passExpired: "Ihre Zeit für diese Stimmabgabe ist abgelaufen, und nichts wurde gesendet. Öffnen Sie den Antrag erneut, um abzustimmen.",
       locked: "Eine andere Stimme für diese Einheit wird gerade verarbeitet, Ihre wurde nicht gesendet. Sie können sie erneut senden.",

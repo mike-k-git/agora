@@ -174,7 +174,8 @@ export const en = {
       invalid: "That ballot could not be sent. Reload the page and try again.",
       signIn: "Your session has expired. Sign in again.",
       forbidden: "This request did not come from an Agora page, so it was refused.",
-      noAccess: "This account has no ballot for that unit on this motion.",
+      noAccess:
+        "This account cannot vote for that unit on this motion. In a tenant vote, a unit with a tenant is voted for by the tenant; its owner votes only for a unit without one.",
       notOpen: "Voting is not open for this motion.",
       passExpired: "Your time on this ballot ran out, and nothing was sent. Open the motion again to vote.",
       locked: "Another ballot for this unit is being processed, and yours was not sent. You can send it again.",
