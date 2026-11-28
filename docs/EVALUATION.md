@@ -94,6 +94,8 @@ One story of about 30 minutes. The evaluator plays a new resident of Sonnenhof 1
 
 ### Act 4: a vote, from ballot to blockchain (≈8 min) [target: all of it needs voting on in `make prod`, #398]
 
+> **Evaluation scope (#415).** Admin cancellation is unavailable. The live admin UI hides Cancel motion. Demonstrate the scheduled close and resulting tally.
+
 1. Motion B is open. The evaluator votes, and owner1 votes at the same moment from teammate 1's window. *Try*: change the vote before the close; only the last one counts. [target: #398]
 2. The Notifications bell showed motion B when it was published. [code: `MOTION_PUBLISHED`, the one notice Core sends]
 3. Motion A, closed and sealed: the result, and the receipt download for a unit that voted (sign in as `owner1.sonnenhof@agora.test`). [target: #398; code for the routes `GET /motions/:id/result`, `/receipt-units`, `/receipt/:unitId` and the components `sealed-result.tsx`, `receipt-panel.tsx`]
