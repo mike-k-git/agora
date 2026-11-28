@@ -157,7 +157,7 @@ sign in and reach nothing. Two paths lead out, for different people:
 
 | Who | Path | State |
 |---|---|---|
-| joining an existing building | `POST /organizations/{id}/invites` → `POST /invites/claim` | **wired.** An administrator invites, the person claims from `/welcome`, or, with a building already, from `/join` (the account menu, "Join another building") |
+| joining an existing building | `POST /organizations/{id}/invites` → `POST /invites/claim` | **wired.** An administrator invites, the person claims from `/welcome`, or, with a building already, from `/join` (Settings, "Join another building") |
 | nobody's building yet | `POST /organizations/requests` → superuser review from a terminal (§5) | **wired.** The form is on `/welcome`, and an approval arrives without a new login |
 
 ---

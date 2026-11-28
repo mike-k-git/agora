@@ -123,6 +123,10 @@ const SENTENCES = new Map<string, Record<Translated, string>>(
       de: "Nicht angemeldet.",
       ru: "Вы не вошли в систему.",
     },
+    "A rejection reason is required when rejecting a request.": {
+      de: "Für eine Ablehnung ist eine Begründung nötig.",
+      ru: "Чтобы отклонить запрос, укажите причину.",
+    },
     "Superuser permissions are required.": {
       de: "Dafür sind Superuser-Rechte erforderlich.",
       ru: "Для этого нужны права суперпользователя.",
@@ -354,6 +358,72 @@ const SENTENCES = new Map<string, Record<Translated, string>>(
   } satisfies Record<string, Record<Translated, string>>),
 );
 
+/**
+ * Core's sentences say what happened, not why or what to do, and some name things the
+ * way Core does ("claimable", "ordinary draft"). For those, the reader gets an
+ * explanation instead, in every language, English included. Keyed by Core's English.
+ * The rest keep their plain translation above.
+ */
+const EXPLAINED = new Map<string, Record<Locale, string>>(
+  Object.entries({
+    "The motion cannot be published in its current state.": {
+      en: "The motion was not published, because its state does not allow it. The page now shows the motion as it is. If it is still a draft, check it and try again.",
+      de: "Der Antrag wurde nicht veröffentlicht, weil sein Zustand das nicht zulässt. Die Seite zeigt ihn jetzt so, wie er ist. Ist er noch ein Entwurf, prüfen Sie ihn und versuchen Sie es erneut.",
+      ru: "Голосование не опубликовано: в текущем состоянии его нельзя опубликовать. Страница теперь показывает его таким, какое оно есть. Если это всё ещё черновик, проверьте его и попробуйте ещё раз.",
+    },
+    "The motion cannot be edited as an ordinary draft.": {
+      en: "This motion is no longer a draft, so it cannot be edited. Reload the page to see where it stands.",
+      de: "Dieser Antrag ist kein Entwurf mehr und kann nicht mehr bearbeitet werden. Laden Sie die Seite neu, um seinen Stand zu sehen.",
+      ru: "Это голосование больше не черновик, и его нельзя редактировать. Обновите страницу, чтобы увидеть, на каком оно этапе.",
+    },
+    "The request contains invalid input.": {
+      en: "Something you entered was not accepted. Check the fields and try again.",
+      de: "Eine Angabe wurde nicht angenommen. Prüfen Sie die Felder und versuchen Sie es erneut.",
+      ru: "Что-то из введённого не принято. Проверьте поля и попробуйте ещё раз.",
+    },
+    "A claimed invite cannot be revoked.": {
+      en: "This invitation has already been accepted, so it cannot be withdrawn. To end the resident's access, remove them from the unit.",
+      de: "Diese Einladung wurde bereits angenommen und kann nicht mehr zurückgezogen werden. Um den Zugang zu beenden, entfernen Sie die Person aus der Einheit.",
+      ru: "Это приглашение уже принято, и отозвать его нельзя. Чтобы закрыть доступ, удалите жильца из помещения.",
+    },
+    "The invite is no longer claimable.": {
+      en: "This invitation can no longer be used: it was accepted, withdrawn, or it expired. Ask the building's administrator for a new one.",
+      de: "Diese Einladung kann nicht mehr verwendet werden: Sie wurde angenommen, zurückgezogen oder ist abgelaufen. Bitten Sie die Verwaltung des Gebäudes um eine neue.",
+      ru: "Это приглашение больше нельзя использовать: его уже приняли, отозвали, или у него истёк срок. Попросите у администратора дома новое.",
+    },
+    "The claim token is invalid.": {
+      en: "This invitation code is not valid. Check that it was copied whole, or ask the building's administrator for a new one.",
+      de: "Dieser Einladungscode ist ungültig. Prüfen Sie, ob er vollständig kopiert wurde, oder bitten Sie die Verwaltung des Gebäudes um einen neuen.",
+      ru: "Этот код приглашения недействителен. Проверьте, что он скопирован целиком, или попросите у администратора дома новый.",
+    },
+    "You already hold an active membership for this unit.": {
+      en: "This account already holds this unit, so there is nothing to add.",
+      de: "Dieses Konto hat diese Einheit bereits, es gibt nichts hinzuzufügen.",
+      ru: "Этот аккаунт уже числится в этом помещении, добавлять нечего.",
+    },
+    "A pending invite already exists for this email in the organization.": {
+      en: "This address already has an open invitation to this building. Withdraw that one first, or pass on the link it came with.",
+      de: "Für diese Adresse gibt es in diesem Gebäude bereits eine offene Einladung. Ziehen Sie sie zuerst zurück, oder geben Sie den Link weiter, der damals erstellt wurde.",
+      ru: "На этот адрес уже есть открытое приглашение в этот дом. Сначала отзовите его или передайте ссылку, созданную тогда.",
+    },
+    "A unit with this number already exists in the organization.": {
+      en: "This building already has a unit with this number. Choose another one.",
+      de: "In diesem Gebäude gibt es bereits eine Einheit mit dieser Nummer. Wählen Sie eine andere.",
+      ru: "В этом доме уже есть помещение с таким номером. Выберите другой.",
+    },
+    "The organization request has already been reviewed.": {
+      en: "This request has already been decided. Reload the page to see the result.",
+      de: "Über diesen Antrag wurde bereits entschieden. Laden Sie die Seite neu, um das Ergebnis zu sehen.",
+      ru: "По этому запросу уже принято решение. Обновите страницу, чтобы увидеть результат.",
+    },
+    "Not authenticated.": {
+      en: "Your session has ended. Sign in again.",
+      de: "Ihre Sitzung ist abgelaufen. Melden Sie sich erneut an.",
+      ru: "Сеанс завершён. Войдите снова.",
+    },
+  } satisfies Record<string, Record<Locale, string>>),
+);
+
 /** Every sentence of a dictionary by its path, for finding the same key in another. */
 function sentencesOf(node: unknown, path: string, into: Map<string, string>): void {
   if (typeof node === "string") {
@@ -393,17 +463,25 @@ function lookUp(sentence: string, locale: Translated): string | undefined {
   );
 }
 
+/** An explanation first, then a plain translation; English has only explanations. */
+function render(sentence: string, locale: Locale): string | undefined {
+  const explained = EXPLAINED.get(sentence)?.[locale];
+  if (explained !== undefined) return explained;
+  return locale === "en" ? undefined : lookUp(sentence, locale);
+}
+
 /** The sentence in `locale`, or unchanged when nothing is known about it. */
 export function translateServerMessage(message: string, locale: Locale): string {
-  if (locale === "en") return message;
-
-  const whole = lookUp(message, locale);
+  const whole = render(message, locale);
   if (whole !== undefined) return whole;
 
   const parts = AFTER_THE_SENTENCE.exec(message);
-  const sentence = parts ? lookUp(parts[1], locale) : undefined;
+  const sentence = parts ? render(parts[1], locale) : undefined;
   return parts && sentence !== undefined ? `${sentence}${parts[2]}` : message;
 }
 
 /** The sentences this table holds, for the test that keeps it honest. */
 export const KNOWN_SENTENCES: ReadonlyMap<string, Record<Translated, string>> = SENTENCES;
+
+/** The sentences explained in every language, for the same test. */
+export const EXPLAINED_SENTENCES: ReadonlyMap<string, Record<Locale, string>> = EXPLAINED;

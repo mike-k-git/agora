@@ -12,7 +12,7 @@ import {
   type Locale,
 } from "@/lib/i18n/locales";
 import { ru } from "@/lib/i18n/ru";
-import { KNOWN_SENTENCES, translateServerMessage } from "@/lib/i18n/server-messages";
+import { EXPLAINED_SENTENCES, KNOWN_SENTENCES, translateServerMessage } from "@/lib/i18n/server-messages";
 import { readLegalDocument } from "@/lib/legal";
 
 describe("matchAcceptLanguage", () => {
@@ -133,9 +133,33 @@ describe("translateServerMessage", () => {
 
   test("keeps the route appended in development", () => {
     assert.equal(
-      translateServerMessage("Not authenticated. (from GET /x)", "de"),
-      "Nicht angemeldet. (from GET /x)",
+      translateServerMessage("The motion was not found. (from GET /x)", "de"),
+      "Der Antrag wurde nicht gefunden. (from GET /x)",
     );
+  });
+
+  test("a sentence that names no reason gets one, in English too, keeping the status", () => {
+    const refusal = "The motion cannot be published in its current state. (HTTP 409)";
+    // The same 409 covers timing, a motion that moved on and a draft Core cannot
+    // publish, so the explanation names none of them.
+    assert.match(translateServerMessage(refusal, "en"), /^The motion was not published, because its state does not allow it\. .* \(HTTP 409\)$/);
+    assert.doesNotMatch(translateServerMessage(refusal, "en"), /30 minutes/);
+    assert.match(translateServerMessage(refusal, "de"), /^Der Antrag wurde nicht veröffentlicht, .* \(HTTP 409\)$/);
+    assert.match(translateServerMessage(refusal, "ru"), /^Голосование не опубликовано: .* \(HTTP 409\)$/);
+    assert.equal(
+      translateServerMessage("The invite is no longer claimable.", "en"),
+      "This invitation can no longer be used: it was accepted, withdrawn, or it expired. Ask the building's administrator for a new one.",
+    );
+  });
+
+  test("every explained sentence reads in all three languages, and says more than Core", () => {
+    assert.ok(EXPLAINED_SENTENCES.size >= 10);
+    for (const [sentence, explained] of EXPLAINED_SENTENCES) {
+      for (const locale of ["en", "de", "ru"] as const) {
+        assert.ok(explained[locale].length > 0, `${sentence} ${locale}`);
+      }
+      assert.notEqual(explained.en, sentence);
+    }
   });
 
   test("translates a sentence the dictionary already holds", () => {

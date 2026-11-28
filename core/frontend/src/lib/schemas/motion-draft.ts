@@ -34,6 +34,23 @@ export function percentToRatio(percent: string): string | null {
   return hundredths === 10_000 ? "1.0000" : `0.${String(hundredths).padStart(4, "0")}`;
 }
 
+/** What a passing threshold means in practice, for the hint under the field. */
+export type PassingConsequence = "belowHalf" | "tie" | "majority" | "unanimous";
+
+/**
+ * A motion passes when Yes >= threshold x (Yes + No) (VMS, `outcome.py`). Below one
+ * half that lets a motion pass with more No than Yes, at one half a tie passes, above
+ * it a tie fails, and at 100 one No fails it. Null while the value is not a valid
+ * threshold: the field's own error speaks then.
+ */
+export function passingConsequence(percent: string): PassingConsequence | null {
+  const hundredths = percentToHundredths(percent);
+  if (hundredths === null || hundredths === 0) return null;
+  if (hundredths < 5_000) return "belowHalf";
+  if (hundredths === 5_000) return "tie";
+  return hundredths < 10_000 ? "majority" : "unanimous";
+}
+
 /** "0.5000" -> "50". Every four-decimal ratio is an exact percentage. */
 export function ratioToPercent(ratio: string): string {
   const hundredths = Number(ratio.replace(".", ""));
