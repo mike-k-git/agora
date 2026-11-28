@@ -251,15 +251,11 @@ an administrator may learn about an address they typed. Until that question is
 answered, a stranger is invited, which is also the honest path: they accept
 rather than being placed.
 
-Two consequences to close:
-
-- **Nothing delivers the token.** Invitations do not use Core's mail service yet,
-  so the claim credential comes back in the response body and an administrator
-  passes it on by hand.
-- **The token is a bearer credential.** `claimInvite` finds the invite by token
-  hash and never compares the invited address with the caller's, so whoever
-  opens the link joins the unit under whatever account they are signed into.
-  The UI labels it as one; that is a mitigation, not a fix (#219).
+Invitations do not use Core's mail service yet, so the claim token comes back
+in the response body and an administrator passes it on by hand. A claim
+requires a signed-in account with the invited email. Core returns the existing
+`409` for a mismatch and leaves the invitation available. Email confirmation
+is tracked in #219.
 
 #### Still missing
 
