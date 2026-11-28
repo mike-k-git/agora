@@ -148,7 +148,7 @@ describe("translateServerMessage", () => {
     assert.match(translateServerMessage(refusal, "ru"), /^Голосование не опубликовано: .* \(HTTP 409\)$/);
     assert.equal(
       translateServerMessage("The invite is no longer claimable.", "en"),
-      "This invitation can no longer be used: it was accepted, withdrawn, or it expired. Ask the building's administrator for a new one.",
+      "This invitation cannot be used with this account. If it was sent to another email address, sign in with that address. Otherwise it was accepted, withdrawn, or it expired: ask the building's administrator for a new one.",
     );
   });
 
