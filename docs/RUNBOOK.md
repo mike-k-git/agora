@@ -197,8 +197,9 @@ Compare seven values:
 
 Compose prints a warning for each variable that `.env.prod` does not set. A warning is a failure.
 
-Caution: an empty contract, writer or RPC value stops Core at its start. `make evaluate` then
-stops before it starts `vms`, as `make prod` does. Not run with `make evaluate`.
+Caution: an empty contract, writer or RPC value stops Core at its start. Compose does not print a
+warning for an empty value. `make evaluate` finds an empty value before it starts Vault (step
+2.7). `make prod` does not have that check, and it stops before it starts `vms`.
 
 ### 2.5 The wallet balance
 
@@ -257,6 +258,21 @@ Measured on a laptop and run on a school PC, 27-11-2026.
 
 ### 2.7 A start that stops
 
+`make evaluate` first reads four settings of `.env.prod`: `BLOCKCHAIN_RPC_URL`,
+`BLOCKCHAIN_CHAIN_ID`, `ANCHOR_CONTRACT_ADDRESS` and `ANCHOR_WRITER_ADDRESS`. When one is missing
+or blank, the target stops before it starts Vault. The error names the setting and does not print
+a value:
+
+```text
+ >> ANCHOR_WRITER_ADDRESS is blank in .env.prod. fuji-evaluation/prod.env holds the chain lines of the evaluation (docs/RUNBOOK.md, step 2.2).
+```
+
+The same check stops on a line that is not plain `NAME=value`, on a name that the file holds two
+times, and on a shell variable with the name of a setting. Each error names the correction. Then
+run `make evaluate` again.
+
+Measured on a laptop, 28-11-2026. Not run on a school PC.
+
 When `vms` does not start, Core and nginx stay up, and the target exits with an error. The error
 names the cause: the RPC does not answer, or the contract address is wrong. Start `vms` again:
 
@@ -271,11 +287,14 @@ docker logs --tail 3 agora-core-backend-1
 ```
 
 The line `Core backend initialization failed` means that Core rejected its configuration. The
-log does not name the cause. `.env.prod` then lacks one of the three chain values of step 2.2,
-and Compose printed a warning with the name of the variable.
+log does not name the cause. Compare the values of step 2.4 first. `make prod` does not have the
+check of `make evaluate`, and a blank chain value gives this line there.
 
 When the target stops with "The volume … holds the data of an earlier Vault", a prod database
 volume is left from an earlier stack. "Stop and reset" has the full reset.
+
+When a first start stops after it printed the unseal key, do not reset first. "Stop and reset"
+has "A first start that stopped".
 
 ### 2.8 The checks of the running stack
 
@@ -443,8 +462,28 @@ rm -rf infra/keys/prod
 3. Continue at step 2.6. It prints a new unseal key and a new operator password.
 
 **A first start that stopped.** A first start can stop after it printed the key and before the
-line `Prod Vault is initialized`. That Vault is initialized, and it does not have its logins. The
-next start then rejects the operator password. Remove that Vault and start again. Not run.
+line `Prod Vault is initialized`. Do not reset first. Run `make evaluate` again. It asks for the
+unseal key when Vault is sealed, and then for the operator password of the first run.
+
+- The target ends with `Prod environment running!`. The setup of the first run was complete. The
+  target asks for the two secrets of step 2.6 when the first run did not store them.
+- The target stops with `The operator login was refused`. Run it again and paste the password
+  again, because a wrong password gives the same message. When the second run also gives that
+  message, the first run stopped before it created the operator login.
+- The target stops with `Could not read the role_id`. The first run created the operator login,
+  and it stopped before it created the last service login. Not run with `make evaluate`.
+
+The reset is only for the second and the third result. Check first that a prod database volume
+does not exist:
+
+```bash
+docker volume ls -q --filter name=agora_core-db-prod-data --filter name=agora_vms-db-prod-data
+```
+
+The command does not print anything.
+
+Caution: when the command prints a volume, do not remove Vault. That Vault holds the passwords of
+the database, and a new Vault generates new ones.
 
 ```bash
 make clean
@@ -452,6 +491,13 @@ docker volume rm agora_vault-prod-data
 rm -rf infra/keys/prod
 make evaluate
 ```
+
+`make evaluate` then prints a new unseal key and a new operator password, as a first start does.
+When the terminal does not show typed text after a stop, run `stty sane`.
+
+Measured on a laptop, 28-11-2026: a stop at the prompt `Vault needs:` with the first result, and
+a stop at the first `Unseal Key` prompt with the second result and the reset. Not run on a school
+PC.
 
 **Reset of the data only.** This sequence keeps Vault and its keys. Not run.
 
