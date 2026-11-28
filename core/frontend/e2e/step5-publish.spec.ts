@@ -116,5 +116,5 @@ notInScope(
 notInScope(
   "5.6",
   "the admin cancels a published or open motion",
-  "Core has no cancel route yet (the BFF's /api/motions/:id/cancel calls one that does not exist, #415)",
+  "admin cancellation is out of the evaluation (RFC, Evaluation scope, #422); Core has no cancel route (#415)",
 );
