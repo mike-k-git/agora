@@ -437,12 +437,11 @@ then creates units and assigns owner and tenant accounts.
   create one; an account created from that link with exactly the invited email
   confirms the address and accepts the invite. An account with any other email
   cannot claim the invite. (#219; agreed 19/10)
-  Not built yet (#219): Core sends no invite email, and the claim does not
-  compare the invited address with the caller's. Today an admin's screen
-  shows a one-time link to `/join`, valid for 7 days, and the admin hands it
-  over; any signed-in account that opens it can claim the invite. An address
-  that has already held a unit in the building is seated directly, without a
-  holding status or a confirmation.
+  Today an admin's screen shows a one-time link to `/join`, valid for 7 days,
+  and the admin hands it over. Core accepts the claim only from a signed-in
+  account whose email matches the invite. Email delivery and confirmation are
+  still pending under #219. An address that has already held a unit in the
+  building is seated directly, without a holding status or a confirmation.
 - **Units.** A unit can be deleted only while no owner is attached. When an
   admin changes a unit's owner, ownership passes from one owner to the next,
   never back to empty. Account erasure is the exception: it ends the erased

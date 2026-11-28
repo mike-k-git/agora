@@ -314,7 +314,8 @@ export function createInvitationsRepository(
         "exclusive",
         async (transaction): Promise<ClaimInviteResult> => {
           const users = await lockUserLifecyclesShared(transaction, [input.userId]);
-          if (!isActiveLifecycleUser(users.get(input.userId))) {
+          const user = users.get(input.userId);
+          if (!isActiveLifecycleUser(user)) {
             throw new InactiveUserError();
           }
 
@@ -323,6 +324,7 @@ export function createInvitationsRepository(
             select: {
               id: true,
               organizationId: true,
+              email: true,
               unitId: true,
               role: true,
             },
@@ -333,6 +335,10 @@ export function createInvitationsRepository(
             invite.organizationId !== identity.organizationId
           ) {
             return { kind: "invalid" };
+          }
+
+          if (invite.email !== user.email) {
+            return { kind: "unclaimable" };
           }
 
           await acquireMembershipIdentityLock(
