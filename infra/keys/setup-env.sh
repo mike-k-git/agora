@@ -9,7 +9,11 @@
 #                      prod only, with ENV_FILE=.env.prod (run by `make init-prod`):
 #                      a random v4 UUID in SUPERUSER_BOOTSTRAP_ID when it is
 #                      empty.
-#
+#   setup-env.sh prod-chain
+#                      prod only, with ENV_FILE=.env.prod (run by `make
+#                      check-chain-prod`): stops when one of the four chain
+#                      settings is missing, blank or not a plain line. It
+#                      does not change a file.
 # init also fills the dev superuser: a random v4 UUID in SUPERUSER_BOOTSTRAP_ID
 # and a random password in DEV_SUPERUSER_PASSWORD, which the core-seed-dev
 # service turns into an account; and the database passwords,
@@ -34,6 +38,7 @@ NAMES="user service erasure"
 SUPERUSER_VARS="SUPERUSER_BOOTSTRAP_ID DEV_SUPERUSER_PASSWORD"
 ELK_VARS="ELASTIC_PASSWORD KIBANA_SYSTEM_PASSWORD LOGSTASH_ES_PASSWORD KIBANA_ADMIN_PASSWORD"
 GENERATED_VARS="$SUPERUSER_VARS VMS_DB_PASSWORD VMS_APP_DB_PASSWORD CORE_DB_PASSWORD CORE_TEST_DB_PASSWORD $ELK_VARS"
+CHAIN_VARS="BLOCKCHAIN_RPC_URL BLOCKCHAIN_CHAIN_ID ANCHOR_CONTRACT_ADDRESS ANCHOR_WRITER_ADDRESS"
 
 fail() { printf '\033[31m >> %s\033[0m\n' "$*" >&2; exit 1; }
 done_msg() { printf '\033[32m >> %s\033[0m\n' "$*"; }
@@ -291,9 +296,48 @@ cmd_prod_id() {
   done_msg "generated SUPERUSER_BOOTSTRAP_ID in $ENV_FILE"
 }
 
+# check_plain_line <name>: the line of a setting is written plainly, once,
+# with a value, and no shell variable of that name overrides it. Compose
+# reads the other forms too, and it gives some of them a blank value. A
+# message never holds the line or its value.
+check_plain_line() {
+  name="$1"
+  # Compose prefers a variable of the shell to the env file, even an empty one.
+  eval "is_set=\${$name+set}"
+  [ -z "$is_set" ] \
+    || fail "$name is set in this shell, and Compose would use it instead of $ENV_FILE. Run 'unset $name', then run this again."
+  loose="^[[:space:]]*(export[[:space:]]+)?${name}[[:space:]]*="
+  rc=0
+  count=$(grep -c -E "$loose" "$ENV_FILE") || rc=$?
+  [ "$rc" -le 1 ] || fail "Could not read $ENV_FILE."
+  [ "$count" -le 1 ] \
+    || fail "$name appears $count times in $ENV_FILE, and Compose uses the last one. Keep one line. Step 2.2 of docs/RUNBOOK.md removes the chain lines of .env.example before it appends fuji-evaluation/prod.env."
+  [ "$count" -ne 0 ] || fail "$name is missing in $ENV_FILE. fuji-evaluation/prod.env holds the chain lines of the evaluation (docs/RUNBOOK.md, step 2.2)."
+  line=$(grep -E "$loose" "$ENV_FILE")
+  case $line in
+    "${name}"=) fail "$name is blank in $ENV_FILE. fuji-evaluation/prod.env holds the chain lines of the evaluation (docs/RUNBOOK.md, step 2.2)." ;;
+    "${name}"=*) case ${line#"$name"=} in
+        *[[:space:]\"\'#\$]*) ;;
+        *) return 0 ;;
+      esac ;;
+  esac
+  fail "$name in $ENV_FILE must be written as $name=<value>, alone on its line: no quotes, spaces, comment, '\$', 'export' or Windows line ending."
+}
+
+# Prod: Compose accepts a missing and a blank chain setting, and Core then
+# stops at its start without the name of the setting.
+cmd_prod_chain() {
+  [ -f "$ENV_FILE" ] || fail "$ENV_FILE does not exist. Copy it from .env.example first."
+  [ -r "$ENV_FILE" ] || fail "$ENV_FILE cannot be read."
+  for var in $CHAIN_VARS; do
+    check_plain_line "$var"
+  done
+}
+
 case ${1:-} in
   init) cmd_init ;;
   check) cmd_check ;;
   prod-id) cmd_prod_id ;;
-  *) fail "usage: $0 init|check|prod-id" ;;
+  prod-chain) cmd_prod_chain ;;
+  *) fail "usage: $0 init|check|prod-id|prod-chain" ;;
 esac

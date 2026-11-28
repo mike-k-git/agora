@@ -160,6 +160,16 @@ init-prod:
 	@echo "\033[33m\n-- PROD SUPERUSER ID --\033[0m"
 	@ENV_FILE=$(ENV_PROD) sh infra/keys/setup-env.sh prod-id
 
+# Prod: the four chain settings of .env.prod. Compose accepts a missing and
+# a blank one, and Core then stops at its start without the name of the
+# setting. `make evaluate` runs this first, before it writes a file or calls
+# docker.
+.PHONY: check-chain-prod
+check-chain-prod:
+	$(call check_env,$(ENV_PROD))
+	@echo "\033[33m\n-- PROD CHAIN SETTINGS --\033[0m"
+	@ENV_FILE=$(ENV_PROD) sh infra/keys/setup-env.sh prod-chain
+
 init-certs:
 	@if [ ! -e infra/certs/cert.pem ] && [ ! -e infra/certs/key.pem ]; then \
 		$(MAKE) --no-print-directory certs; \
@@ -344,10 +354,11 @@ vault-rotate-prod:
 		$(DC_PROD) up -d --force-recreate --wait --wait-timeout 120 $$services
 	@echo "\033[32m\n ----- $(NAME) replaced; its readers restarted -----\033[0m"
 
-# Creates a missing certificate, initializes a Vault that is not initialized,
-# and starts the stack with its own recipe.
+# Checks the chain settings of .env.prod, creates a missing certificate,
+# initializes a Vault that is not initialized, and starts the stack with its
+# own recipe.
 .PHONY: evaluate
-evaluate: init-prod init-certs
+evaluate: check-chain-prod init-prod init-certs
 	$(check_jq)
 	$(call check_env,$(ENV_PROD))
 	@$(DC_PROD) up -d vault
@@ -895,6 +906,7 @@ help:
 	@echo "  \033[32mcerts\033[0m             Generate certificate (CERT_SAN=... adds names)"
 	@echo "  \033[32mvault-init\033[0m        Initialize the dev Vault and write its unseal key"
 	@echo "  \033[32minit-prod\033[0m         Write the prod superuser id into $(ENV_PROD) if empty (run by prod)"
+	@echo "  \033[32mcheck-chain-prod\033[0m  Stop when a chain setting of $(ENV_PROD) is missing or blank (run by evaluate)"
 	@echo "  \033[32mvault-init-prod\033[0m   Initialize the prod Vault and print its unseal key once (stops beside old prod data volumes)"
 	@echo "  \033[32mvault-unseal-prod\033[0m Ask for the key and unseal the prod Vault"
 	@echo "  \033[32mvault-reset\033[0m       Remove the dev Vault, its data and its key"

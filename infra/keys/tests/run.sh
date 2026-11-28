@@ -1,10 +1,10 @@
 #!/bin/sh
 # Tests for the first-time setup and the checks run before every start:
-# infra/keys/setup-env.sh (init, check, prod-id), infra/certs/check-certs.sh
-# and the `make init-certs`, `make init-prod` and `make evaluate` steps, and
-# the certificate stop of `make prod`. Each case runs in its own temporary
-# folder; nothing of the working copy is read or changed except the scripts
-# under test.
+# infra/keys/setup-env.sh (init, check, prod-id, prod-chain),
+# infra/certs/check-certs.sh and the `make init-certs`, `make init-prod`
+# and `make evaluate` steps, and the certificate stop of `make prod`.
+# Each case runs in its own temporary folder; nothing of the working
+# copy is read or changed except the scripts under test.
 # Needs openssl, make, awk and jq. Run with `make test-init`.
 set -eu
 
@@ -15,6 +15,8 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/agora-init-tests.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 fails=0
 n=0
+CHAIN_VARS="BLOCKCHAIN_RPC_URL BLOCKCHAIN_CHAIN_ID ANCHOR_CONTRACT_ADDRESS ANCHOR_WRITER_ADDRESS"
+unset $CHAIN_VARS
 
 pass() { printf 'PASS  %s\n' "$1"; }
 bad() { printf 'FAIL  %s\n' "$1"; fails=$((fails + 1)); }
@@ -486,6 +488,110 @@ make_vault_init_prod_on_an_initialized_vault_beside_its_volume() {
   pass "make vault-init-prod on an initialized vault beside its volume prints 'Vault is already initialized'"
 }
 make_vault_init_prod_on_an_initialized_vault_beside_its_volume
+
+# chain_case <name> [<line>]: a fresh .env.prod from .env.example without the
+# line of the name, and with the given line in its place
+chain_case() {
+  NAME="$1" replacement="${2:-}"
+  new_case
+  ENV_FILE="$sb/.env.prod"
+  grep -v "^$NAME=" "$root/.env.example" > "$ENV_FILE"
+  if [ "$replacement" != "" ]; then printf '%b\n' "${replacement}" >>"$ENV_FILE"; fi
+}
+
+# 32. a chain line that is missing, blank or not plain: prod-chain stops and
+# names the setting, and no file changes
+for var in $CHAIN_VARS; do
+  chain_case "$var"
+  expect_fail "prod-chain without $var" "$var is missing" keys prod-chain
+  chain_case "$var" "$var="
+  expect_fail "prod-chain with a blank $var" "$var is blank" keys prod-chain
+done
+
+var=BLOCKCHAIN_RPC_URL; url=http://rpc:8545
+for form in "only spaces|$var=   " \
+  "empty double quotes|$var=\"\"" \
+  "empty single quotes|$var=''" \
+  "quotes|$var=\"$url\"" \
+  "export|export $var=$url" \
+  "empty with export|export $var=" \
+  "comment|$var=$url # rpc" \
+  "spaces around =|$var = $url" \
+  "crlf|$var=$url\r" \
+  "empty with crlf|$var=\r" \
+  "variable|$var=\$OTHER" \
+  "variable with a default|$var=\${OTHER:-}"; do
+  chain_case "$var" "${form#*|}"
+  expect_fail "prod-chain with a chain line (${form%%|*})" "must be written as $var=" keys prod-chain
+done
+chain_case "$var" "$var=\n$var=$url"
+expect_fail "prod-chain with a chain line twice" "$var appears 2 times" keys prod-chain
+
+# 33. a chain variable set in the shell, even empty, overrides the file in
+# Compose: prod-chain stops
+new_case
+ENV_FILE="$sb/.env.prod"
+cp "$root/.env.example" "$ENV_FILE"
+expect_fail "prod-chain with a chain value set in the shell" "set in this shell" \
+  env ANCHOR_CONTRACT_ADDRESS=0xabc sh "$keys_script" prod-chain
+expect_fail "prod-chain with a chain value set empty in the shell" "set in this shell" \
+  env ANCHOR_CONTRACT_ADDRESS= sh "$keys_script" prod-chain
+
+# 34. the chain lines of .env.example: prod-chain exits 0
+new_case
+ENV_FILE="$sb/.env.prod"
+cp "$root/.env.example" "$ENV_FILE"
+if keys prod-chain; then
+  pass "prod-chain accepts the chain lines of .env.example"
+else
+  bad "prod-chain on the chain lines of .env.example: $(cat "$sb/out")"
+fi
+
+# 35. a chain line in quotes: the message names the setting and does not
+# print the value
+chain_line_in_quotes() {
+  chain_case ANCHOR_WRITER_ADDRESS 'ANCHOR_WRITER_ADDRESS="s3cr3t-value-123"'
+  rc=0
+  keys prod-chain || rc=$?
+  if [ "$rc" = 0 ]; then bad "prod-chain with a quoted value: exited 0"; return; fi
+  if ! grep -Fq "ANCHOR_WRITER_ADDRESS" "$sb/out"; then bad "prod-chain with a quoted value: the message lacks the name: $(cat "$sb/out")"; return; fi
+  if grep -Fq "s3cr3t-value-123" "$sb/out"; then bad "prod-chain with a quoted value: the message holds the value: $(cat "$sb/out")"; return; fi
+  pass "prod-chain names the setting and does not print its value"
+}
+chain_line_in_quotes
+
+# 36. make evaluate with a chain line missing or blank: check-chain-prod
+# stops the target before it creates the certificate, changes .env.prod or
+# calls docker
+make_evaluate_stops_on_a_chain_line() {
+  label="$1" rule="$2"
+  prod_case
+  awk "$rule" "$sb/.env.prod" >"$sb/env" && mv "$sb/env" "$sb/.env.prod"
+  before=$(cksum "$sb/.env.prod")
+  run_make evaluate
+  if [ "$rc" = 0 ]; then bad "make evaluate with $label: exited 0: $(cat "$sb/out")"; return; fi
+  if ! grep -Fq "ANCHOR_WRITER_ADDRESS" "$sb/out"; then bad "make evaluate with $label: the output does not hold 'ANCHOR_WRITER_ADDRESS': $(cat "$sb/out")"; return; fi
+  if [ -s "$sb/docker.log" ]; then bad "make evaluate with $label: called docker: $(cat "$sb/docker.log")"; return; fi
+  if [ -s "$sb/infra/certs/cert.pem" ]; then bad "make evaluate with $label: created the certificate"; return; fi
+  if [ "$(cksum "$sb/.env.prod")" != "$before" ]; then bad "make evaluate with $label: changed .env.prod"; return; fi
+  pass "make evaluate stops on $label before the certificate and before docker"
+}
+
+make_evaluate_stops_on_a_chain_line "a missing chain line" '/^ANCHOR_WRITER_ADDRESS=/ { next } { print }'
+make_evaluate_stops_on_a_chain_line "a blank chain line" '/^ANCHOR_WRITER_ADDRESS=/ { print "ANCHOR_WRITER_ADDRESS="; next } { print }'
+
+# 37. make prod with a blank chain line: the target does not run the chain
+# check, and it stops at the terminal check of vault-unseal-prod
+make_prod_does_not_check_the_chain_lines() {
+  prod_case
+  new_pair
+  awk '/^ANCHOR_WRITER_ADDRESS=/ { print "ANCHOR_WRITER_ADDRESS="; next } { print }' "$sb/.env.prod" >"$sb/env" && mv "$sb/env" "$sb/.env.prod"
+  run_make prod
+  if ! grep -Fq "vault-unseal-prod needs a terminal" "$sb/out"; then bad "make prod with a blank chain line: the output does not hold 'vault-unseal-prod needs a terminal': $(cat "$sb/out")"; return; fi
+  if grep -Fq "ANCHOR_WRITER_ADDRESS" "$sb/out"; then bad "make prod with a blank chain line: the output holds the name: $(cat "$sb/out")"; return; fi
+  pass "make prod does not check the chain lines"
+}
+make_prod_does_not_check_the_chain_lines
 
 # 20. the VMS and Core database passwords, which operator.sh writes into the
 # dev Vault: a fresh init writes four different 48-digit hex values; an older
