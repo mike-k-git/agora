@@ -106,7 +106,7 @@ Rows proposed ahead of the owners' PRs (#188–#194); the PR that builds or chan
 
 | ID | Rule | Source | #267 |
 | --- | --- | --- | --- |
-| 7.1 | At close the motion is sealed: quorum met and YES ≥ passing threshold × (YES + NO) gives CLOSED_YES, otherwise CLOSED_NO (at 50% a tie passes) | RFC D1; MH §1 | F07 |
+| 7.1 | At close the motion is sealed: quorum met and YES ≥ passing threshold × (YES + NO) gives CLOSED_YES, otherwise CLOSED_NO (at 50% a tie passes); with no YES or NO weight (no live ballot) it is CLOSED_NO, also at quorum 0 | RFC D1; MH §1 | F07 |
 | 7.2 | Participation below the quorum threshold gives CANCELLED_NO_QUORUM, whatever the YES/NO split | RFC D4; BC §2.2 | F07 |
 | 7.3 | After the seal every member of the organisation sees the result: outcome, tallies, thresholds, eligible and voting unit counts | RFC D19; RR (result) | F07 |
 | 7.4 | A unit's receipt shows its latest live ballot and is readable by every account with frozen authority for the unit; admin standing or current tenure alone gives no access | RFC D19; RR (receipt, receipt-units) | F07 |
@@ -117,7 +117,7 @@ Rows proposed ahead of the owners' PRs (#188–#194); the PR that builds or chan
 | ID | Rule | Source | #267 |
 | --- | --- | --- | --- |
 | 8.1 | The public `/verify` page checks a downloaded receipt against the chain and reports it counted | #193; RR (receipt) | F08 |
-| 8.2 | A receipt with any field changed is reported not counted | #193 | F08 |
+| 8.2 | A receipt whose ballot or result does not match the sealed decision on the chain is reported not counted; one naming another chain or contract is reported as unable to verify; its `writer` and `anchored_tx` fields are not compared (the transaction link shows only when `anchored_tx` matches) | #193 | F08 |
 
 ## Step 9 — Past motions (#194 · #267 F09)
 
