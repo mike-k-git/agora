@@ -152,6 +152,10 @@ re-argued in future sessions.
 
 **D1 — Motion lifecycle**
 
+**Evaluation scope (#415).** Admin cancellation is unavailable in the evaluation.
+The live admin UI hides Cancel motion. The cancellation rules below describe
+the agreed design.
+
 **Decided 19/10, not built yet.** Closing and operator recovery below are the
 agreed direction, not existing runtime capabilities (#189/#192/#223).
 
