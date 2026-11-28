@@ -1564,12 +1564,10 @@ function revokeInviteIn(viewer: Viewer, unitId: string, inviteId: string): UnitD
 /**
  * Accepts an invitation, which is how an account gains its first building.
  *
- * The token is the whole credential and the invited address is not checked
- * against the person claiming it — that is Core's behaviour (`claimInvite` in
- * `core/backend/src/modules/invitations/repository.ts` looks the invite up by
- * token hash and nothing else), and the demo mirrors it rather than being
- * quietly stricter. It is also why the screen that hands out the link calls it
- * a credential.
+ * Only the account with the invited email can claim it, as in Core
+ * (`claimInvite` in `core/backend/src/modules/invitations/repository.ts`, #424).
+ * A mismatch gets the same `409` as a spent invite and leaves the invite pending,
+ * so the refusal says nothing about which address was invited.
  *
  * One divergence, and it is structural: a unit here has one owner seat and one
  * tenant seat, while upstream a unit can hold several memberships of a role. A
@@ -1583,7 +1581,11 @@ function claimInviteIn(identity: AuthIdentity, token: string): AuthIdentity {
   const invite = db.invites.find((candidate) => candidate.token === token);
   if (!invite) throw new ApiError(400, "The claim token is invalid.");
 
-  if (invite.status !== "PENDING" || Date.parse(invite.expiresAt) <= Date.now()) {
+  if (
+    invite.status !== "PENDING" ||
+    Date.parse(invite.expiresAt) <= Date.now() ||
+    invite.email.toLowerCase() !== account.email.toLowerCase()
+  ) {
     throw new ApiError(409, "The invite is no longer claimable.");
   }
 

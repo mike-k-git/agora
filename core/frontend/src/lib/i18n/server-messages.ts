@@ -387,9 +387,9 @@ const EXPLAINED = new Map<string, Record<Locale, string>>(
       ru: "Это приглашение уже принято, и отозвать его нельзя. Чтобы закрыть доступ, удалите жильца из помещения.",
     },
     "The invite is no longer claimable.": {
-      en: "This invitation can no longer be used: it was accepted, withdrawn, or it expired. Ask the building's administrator for a new one.",
-      de: "Diese Einladung kann nicht mehr verwendet werden: Sie wurde angenommen, zurückgezogen oder ist abgelaufen. Bitten Sie die Verwaltung des Gebäudes um eine neue.",
-      ru: "Это приглашение больше нельзя использовать: его уже приняли, отозвали, или у него истёк срок. Попросите у администратора дома новое.",
+      en: "This invitation cannot be used with this account. If it was sent to another email address, sign in with that address. Otherwise it was accepted, withdrawn, or it expired: ask the building's administrator for a new one.",
+      de: "Diese Einladung kann mit diesem Konto nicht verwendet werden. Wurde sie an eine andere E-Mail-Adresse geschickt, melden Sie sich mit dieser Adresse an. Sonst wurde sie angenommen, zurückgezogen oder ist abgelaufen: Bitten Sie die Verwaltung des Gebäudes um eine neue.",
+      ru: "Это приглашение нельзя использовать с этим аккаунтом. Если его отправили на другой email, войдите с этого адреса. Иначе его уже приняли, отозвали или у него истёк срок: попросите у администратора дома новое.",
     },
     "The claim token is invalid.": {
       en: "This invitation code is not valid. Check that it was copied whole, or ask the building's administrator for a new one.",

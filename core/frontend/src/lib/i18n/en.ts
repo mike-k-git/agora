@@ -673,9 +673,9 @@ export const en = {
     inviteCreatedTitle: "Invitation created",
     inviteCreatedFor: "For {email}, as {role} of this unit.",
     inviteExpires: "Expires {date}.",
-    /** The link is the credential — say so plainly, it is not a formality. */
+    /** Core takes the link only from the account with the invited email (#424). */
     inviteLinkWarning:
-      "Anyone who opens this link joins the unit, whichever account they are signed into. Send it only to the person it is for. It is shown once.",
+      "Only an account with the invited email can use this link. Send it only to the person it is for. It is shown once.",
     inviteCopy: "Copy link",
     inviteCopied: "Copied",
     inviteDone: "Done",

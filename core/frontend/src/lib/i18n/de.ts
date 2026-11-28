@@ -648,7 +648,7 @@ export const de: Dictionary = {
     inviteCreatedFor: "Für {email}, als {role} dieser Einheit.",
     inviteExpires: "Läuft am {date} ab.",
     inviteLinkWarning:
-      "Wer diesen Link öffnet, tritt der Einheit bei, egal mit welchem Konto. Senden Sie ihn nur an die Person, für die er bestimmt ist. Er wird nur einmal angezeigt.",
+      "Nur ein Konto mit der eingeladenen E-Mail-Adresse kann diesen Link verwenden. Senden Sie ihn nur an die Person, für die er bestimmt ist. Er wird nur einmal angezeigt.",
     inviteCopy: "Link kopieren",
     inviteCopied: "Kopiert",
     inviteDone: "Fertig",
