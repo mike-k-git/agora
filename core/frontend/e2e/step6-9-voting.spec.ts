@@ -11,6 +11,10 @@
 //   pass    unit 1A votes YES                    → Passed (CLOSED_YES)
 //   fail    unit 1A votes YES, then NO           → Rejected (CLOSED_NO): latest wins
 //   quorum  unit 1A votes YES, then withdraws    → No quorum (CANCELLED_NO_QUORUM)
+//   empty   quorum 0, nobody votes               → Rejected (CLOSED_NO): no YES or NO weight
+//
+// A fifth motion, `later`, is published with a window a week ahead: never OPEN
+// during the run (6.5, before OPEN).
 import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
@@ -51,6 +55,8 @@ const vote = {
     pass: opening("Bike racks in the courtyard"),
     fail: opening("Paint the hall orange"),
     quorum: opening("Move the bins"),
+    empty: { ...opening("Repaint the bike shed"), quorum: "0.0000" },
+    later: { organization: "org", admin: "admin", title: "Plant a hedge", state: "PUBLISHED" },
   },
 };
 
@@ -58,6 +64,7 @@ const TITLES = {
   pass: "Bike racks in the courtyard",
   fail: "Paint the hall orange",
   quorum: "Move the bins",
+  empty: "Repaint the bike shed",
 };
 
 /** Reloads the motion's page until its status badge reads `label`. */
@@ -82,6 +89,25 @@ async function waitForClose(page: Page, world: World, motion: keyof typeof TITLE
   if (left > 0) await page.waitForTimeout(left);
   await waitForStatus(page, world.motions[motion].id, label, AFTER_CLOSE_MS);
 }
+
+/**
+ * Sends a ballot the way the page does, past the browser's checks: a ballot pass
+ * first (the BFF refuses a cast without one, 428, before anything reaches Core),
+ * then the cast. Returns the cast's answer.
+ */
+async function castByRequest(page: Page, motionId: string, unitId: string) {
+  const headers = { origin: new URL(page.url()).origin };
+  const pass = await page.request.post(`/api/motions/${motionId}/ballots/pass`, { headers });
+  expect(pass.status(), "POST /api/motions/:id/ballots/pass").toBe(200);
+  return page.request.post(`/api/motions/${motionId}/ballots`, {
+    headers,
+    data: { unitId, choice: "yes" },
+  });
+}
+
+/** Core's refusal, in the BFF's words (`ballots.failure` in i18n/en.ts). */
+const NOT_OPEN = "Voting is not open for this motion.";
+const NO_ACCESS = "This account has no ballot for that unit on this motion.";
 
 let receipt = "";
 
@@ -134,7 +160,7 @@ caseTest(
   "6.6",
   "while the motion is open nobody, the admin included, sees a tally or turnout",
   SAME_WORLD,
-  async ({ page, world }) => {
+  async ({ page, world, another }) => {
     await signIn(page, email("admin"));
     await open(page, `/motions/${world.motions.pass.id}`);
     await expect(page.getByText("Open", { exact: true }).first()).toBeVisible();
@@ -143,7 +169,17 @@ caseTest(
       await expect(page.getByText(text, { exact: true })).toHaveCount(0);
     }
     const result = await page.request.get(`/api/motions/${world.motions.pass.id}/result`);
-    expect(result.status(), "GET /api/motions/:id/result while open").not.toBe(200);
+    expect(result.status(), "GET /api/motions/:id/result while open, as the admin").toBe(409);
+
+    const owner = await another();
+    await signIn(owner, email("owner"));
+    await open(owner, `/motions/${world.motions.pass.id}`);
+    await expect(owner.getByText("Cast your ballot")).toBeVisible();
+    for (const text of ["Participation", "Yes (weight)", "No (weight)", "Live ballots", "Quorum met"]) {
+      await expect(owner.getByText(text, { exact: true })).toHaveCount(0);
+    }
+    const own = await owner.request.get(`/api/motions/${world.motions.pass.id}/result`);
+    expect(own.status(), "GET /api/motions/:id/result while open, as the owner").toBe(409);
   },
 );
 
@@ -152,18 +188,28 @@ notInScope("6.7", "membership changes after OPEN change neither eligibility nor 
 
 caseTest(
   "6.5",
-  "no ballot is accepted at or after the close time",
+  "no ballot is accepted before OPEN or at or after the close time",
   SAME_WORLD,
   async ({ page, world }) => {
     test.setTimeout(WINDOW_S * 1_000 + AFTER_CLOSE_MS + 30_000);
+    const unit = world.organizations.org.units["1A"];
     await signIn(page, email("owner"));
+
+    // Before OPEN: published, window a week ahead. Core has frozen no rights
+    // yet, so it refuses the unit (403), not the motion.
+    await open(page, `/motions/${world.motions.later.id}`);
+    await expect(page.getByRole("heading", { name: "Plant a hedge" })).toBeVisible();
+    await expect(page.getByText("Cast your ballot")).toHaveCount(0);
+    const early = await castByRequest(page, world.motions.later.id, unit);
+    expect(early.status(), "POST /api/motions/:id/ballots before OPEN").toBe(403);
+    expect((await early.json()).detail).toBe(NO_ACCESS);
+
+    // After the close: the ballot pass is still given, Core refuses the motion.
     await waitForClose(page, world, "pass", "Passed");
     await expect(page.getByText("Cast your ballot")).toHaveCount(0);
-    const late = await page.request.post(`/api/motions/${world.motions.pass.id}/ballots`, {
-      headers: { origin: new URL(page.url()).origin },
-      data: { operation: "cast", unitId: world.organizations.org.units["1A"], choice: "yes" },
-    });
-    expect(late.status(), "POST /api/motions/:id/ballots after close").not.toBe(200);
+    const late = await castByRequest(page, world.motions.pass.id, unit);
+    expect(late.status(), "POST /api/motions/:id/ballots after close").toBe(409);
+    expect((await late.json()).detail).toBe(NOT_OPEN);
   },
 );
 
@@ -176,6 +222,18 @@ caseTest(
     await signIn(page, email("owner"));
     await waitForClose(page, world, "pass", "Passed");
     await waitForClose(page, world, "fail", "Rejected");
+  },
+);
+
+caseTest(
+  "7.1",
+  "with quorum 0 and no ballot at all the motion is rejected, not passed",
+  SAME_WORLD,
+  async ({ page, world }) => {
+    test.setTimeout(AFTER_CLOSE_MS + 30_000);
+    await signIn(page, email("owner"));
+    await waitForClose(page, world, "empty", "Rejected");
+    await expect(page.getByText("Quorum met", { exact: true })).toBeVisible();
   },
 );
 
@@ -238,7 +296,7 @@ caseTest(
     const read = await admin.request.get(
       `/api/motions/${world.motions.pass.id}/receipt/${world.organizations.org.units["1A"]}`,
     );
-    expect(read.status(), "GET /api/motions/:id/receipt/:unitId as the admin").not.toBe(200);
+    expect(read.status(), "GET /api/motions/:id/receipt/:unitId as the admin").toBe(403);
   },
 );
 
@@ -264,7 +322,7 @@ caseTest(
 
 caseTest(
   "8.2",
-  "a receipt with any field changed is reported not counted",
+  "a receipt whose ballot no longer matches the sealed decision is reported not counted",
   SAME_WORLD,
   async ({ page }) => {
     expect(receipt, "7.4 downloaded no receipt").not.toBe("");
@@ -275,6 +333,21 @@ caseTest(
     expect(changed, "the receipt has no salt field to change").not.toBe(receipt);
     await checkReceipt(page, changed);
     await expect(page.getByText("Not counted", { exact: true })).toBeVisible();
+  },
+);
+
+caseTest(
+  "8.2",
+  "a receipt naming another chain is reported as unable to verify, not counted",
+  SAME_WORLD,
+  async ({ page }) => {
+    expect(receipt, "7.4 downloaded no receipt").not.toBe("");
+    const other = receipt.replace(/("chain_id"\s*:\s*)(\d+)/, (_, head: string, id: string) => `${head}${Number(id) + 1}`);
+    expect(other, "the receipt has no chain_id field to change").not.toBe(receipt);
+    await checkReceipt(page, other);
+    await expect(page.getByText("Unable to verify", { exact: true })).toBeVisible();
+    await expect(page.getByText("This page does not know the blockchain contract that the receipt names.")).toBeVisible();
+    await expect(page.getByText("Counted", { exact: true })).toHaveCount(0);
   },
 );
 
