@@ -62,7 +62,9 @@ wait_vault_unsealed = \
 
 # Writes the services' secrets into Vault and issues each agent a fresh,
 # single-use login (infra/vault/operator.sh). Runs after the images are built:
-# a login expires 10 minutes after it is issued.
+# a login expires 10 minutes after it is issued. `make evaluate` runs it
+# before the build and starts the agents directly after it, so each agent
+# uses its login before the build starts.
 vault_operator = \
 	VAULT_CONTAINER="$$($(1) ps -q vault)" sh infra/vault/operator.sh $(2)
 
@@ -115,6 +117,28 @@ remove_dev_vault = \
 	rm -f infra/vault/setup.done infra/vault/operator.pw; \
 	rm -rf infra/vault/run
 
+prod_data_guard = \
+	for key in core-db-prod-data vms-db-prod-data; do \
+		name=$$($(DC_PROD) config --format json | jq --arg key "$$key" -er '.volumes[$$key].name'); \
+		found=$$(docker volume ls -q --filter "name=^$$name$$"); \
+		if [ -n "$$found" ]; then \
+			echo "\033[31m >> The volume $$name holds the data of an earlier Vault. A new Vault generates new database passwords, and this volume keeps the old ones. README.md, Vault, 'Prod' names the reset.\033[0m" >&2; exit 1; \
+		fi; \
+	done;
+
+# prod and evaluate both end with it
+define prod_services
+	@set -e; services=$$($(DC_PROD) config --services | grep -vxE 'vms|vms-preflight'); \
+	[ -n "$$services" ] || { echo "No prod service found besides vms" >&2; exit 1; }; \
+	$(DC_PROD) up -d $$services
+	@# vms last: vms-preflight fails while the chain RPC does not answer, and
+	@# Core and nginx must be up by then (#313)
+	@$(DC_PROD) up -d --force-recreate vms || { \
+		echo "\033[31m\nvms did not start. Core and nginx are running. vms-preflight fails while BLOCKCHAIN_RPC_URL does not answer or has no contract at ANCHOR_CONTRACT_ADDRESS (.env.prod). When the RPC answers again and .env.prod is unchanged, run 'make prod-vms'. After a change to .env.prod, run 'make evaluate' again, or 'make prod' when that target stopped. 'make prod-vms' does not give a new value to Core.\033[0m" >&2; \
+		exit 1; }
+	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
+endef
+
 ############## HELPER FUNCTIONS ##############
 
 ############## SETUP TARGETS ##############
@@ -135,6 +159,21 @@ init-prod:
 	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- PROD SUPERUSER ID --\033[0m"
 	@ENV_FILE=$(ENV_PROD) sh infra/keys/setup-env.sh prod-id
+
+# Prod: the four chain settings of .env.prod. Compose accepts a missing and
+# a blank one, and Core then stops at its start without the name of the
+# setting. The second check asks Compose for the four values, because a
+# later line in the form 'NAME: value' replaces a plain line. `make
+# evaluate` runs this first, before it writes a file or starts a container.
+.PHONY: check-chain-prod
+check-chain-prod:
+	$(call check_env,$(ENV_PROD))
+	@echo "\033[33m\n-- PROD CHAIN SETTINGS --\033[0m"
+	@ENV_FILE=$(ENV_PROD) sh infra/keys/setup-env.sh prod-chain
+	@set -e; \
+		json=$$(docker compose --env-file $(ENV_PROD) -f infra/keys/chain-probe.yml config --format json 2>/dev/null) \
+		|| { echo "\033[31m >> Compose could not read $(ENV_PROD). A line of the file is not valid. Step 2.4 of docs/RUNBOOK.md prints the error of Compose.\033[0m" >&2; exit 1; }; \
+		printf "%s\n" "$$json" | ENV_FILE=$(ENV_PROD) sh infra/keys/setup-env.sh prod-chain-env
 
 init-certs:
 	@if [ ! -e infra/certs/cert.pem ] && [ ! -e infra/certs/key.pem ]; then \
@@ -188,11 +227,12 @@ vault-init-prod:
 	$(check_jq)
 	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- INITIALIZING PROD VAULT --\033[0m"
-	@[ -t 0 ] || { echo "vault-init-prod needs a terminal to ask for the unseal key" >&2; exit 1; }
 	@$(DC_PROD) up -d vault
 	@$(call wait_vault_status,$(DC_PROD))
 	@set -e; if $(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null; then \
 		echo "Vault is already initialized" >&2; exit 1; fi
+	@set -e; $(prod_data_guard)
+	@[ -t 0 ] || { echo "vault-init-prod needs a terminal to ask for the unseal key" >&2; exit 1; }
 	@set -e; init=$$($(DC_PROD) exec -T vault vault operator init -key-shares=1 -key-threshold=1 -format=json); \
 	key=$$(echo "$$init" | jq -er '.unseal_keys_b64[0]'); \
 	password=$$(openssl rand -hex 24); \
@@ -213,7 +253,7 @@ vault-unseal-prod:
 	@$(DC_PROD) up -d vault
 	@$(call wait_vault_status,$(DC_PROD))
 	@$(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null \
-		|| { echo "Vault is not initialized. Run make vault-init-prod" >&2; exit 1; }
+		|| { echo "Vault is not initialized. Run make evaluate or make vault-init-prod" >&2; exit 1; }
 	@$(call unseal_prompt,$(DC_PROD))
 	@echo "\033[32m\n ----- Prod Vault is unsealed! -----\033[0m"
 
@@ -291,15 +331,7 @@ prod: init-prod
 	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
 	@$(DC_PROD) build
 	@set -e; $(call vault_operator,$(DC_PROD),prod); $(call vault_recreate,$(DC_PROD),-vault$$,vms)
-	@set -e; services=$$($(DC_PROD) config --services | grep -vxE 'vms|vms-preflight'); \
-	[ -n "$$services" ] || { echo "No prod service found besides vms" >&2; exit 1; }; \
-	$(DC_PROD) up -d $$services
-	@# vms last: vms-preflight fails while the chain RPC does not answer, and
-	@# Core and nginx must be up by then (#313)
-	@$(DC_PROD) up -d --force-recreate vms || { \
-		echo "\033[31m\nvms did not start; Core and nginx are running. vms-preflight fails while BLOCKCHAIN_RPC_URL does not answer or has no contract at ANCHOR_CONTRACT_ADDRESS (.env.prod). Once it answers, run 'make prod-vms'.\033[0m" >&2; \
-		exit 1; }
-	@echo "\033[32m\n ----- Prod environment running! -----\033[0m"
+	$(prod_services)
 
 # Prod, on the server: the superuser account under SUPERUSER_BOOTSTRAP_ID
 superuser-create:
@@ -326,6 +358,33 @@ vault-rotate-prod:
 		ROTATE="$(NAME)" $(call vault_operator,$(DC_PROD),prod); \
 		$(DC_PROD) up -d --force-recreate --wait --wait-timeout 120 $$services
 	@echo "\033[32m\n ----- $(NAME) replaced; its readers restarted -----\033[0m"
+
+# Checks the chain settings of .env.prod, creates a missing certificate,
+# initializes a Vault that is not initialized, and starts the stack with its
+# own recipe.
+.PHONY: evaluate
+evaluate: check-chain-prod init-prod init-certs
+	$(check_jq)
+	$(call check_env,$(ENV_PROD))
+	@$(DC_PROD) up -d vault
+	@$(call wait_vault_status,$(DC_PROD))
+	@set -e; if $(DC_PROD) exec -T vault vault status -format=json | jq -e '.initialized' >/dev/null; then \
+		$(MAKE) --no-print-directory vault-unseal-prod; \
+		$(call vault_operator,$(DC_PROD),prod); \
+	else \
+		$(MAKE) --no-print-directory vault-init-prod; \
+	fi
+	@set -e; \
+		infra/smoke/healthy.sh "$$($(DC_PROD) ps -q vault)" 30; \
+		agents=$$($(DC_PROD) config --services | grep -e '-vault$$'); \
+		$(DC_PROD) up -d --force-recreate --wait $$agents
+	@echo "\033[33m\n-- BUILDING AND STARTING PROD ENVIRONMENT --\033[0m"
+	@$(DC_PROD) build
+	@set -e; \
+		agents=$$($(DC_PROD) config --services | grep -e '-vault$$'); \
+		$(DC_PROD) up -d --force-recreate $$(printf '%s\n' $$agents | sed 's/-vault$$//' | grep -vx vms)
+	$(prod_services)
+
 ############## PROD TARGETS ##############
 
 ############## STOP TARGETS ##############
@@ -852,7 +911,8 @@ help:
 	@echo "  \033[32mcerts\033[0m             Generate certificate (CERT_SAN=... adds names)"
 	@echo "  \033[32mvault-init\033[0m        Initialize the dev Vault and write its unseal key"
 	@echo "  \033[32minit-prod\033[0m         Write the prod superuser id into $(ENV_PROD) if empty (run by prod)"
-	@echo "  \033[32mvault-init-prod\033[0m   Initialize the prod Vault and print its unseal key once"
+	@echo "  \033[32mcheck-chain-prod\033[0m  Stop when a chain setting of $(ENV_PROD) is missing or blank (run by evaluate)"
+	@echo "  \033[32mvault-init-prod\033[0m   Initialize the prod Vault and print its unseal key once (stops beside old prod data volumes)"
 	@echo "  \033[32mvault-unseal-prod\033[0m Ask for the key and unseal the prod Vault"
 	@echo "  \033[32mvault-reset\033[0m       Remove the dev Vault, its data and its key"
 	@echo "  \033[32msuperuser\033[0m         Review organisation requests as the superuser (SUPERUSER_URL=... for dev)"
@@ -866,6 +926,7 @@ help:
 	@echo ""
 	@echo "\033[33mProd:\033[0m"
 	@echo "  \033[32mprod\033[0m              Build and start prod environment (background)"
+	@echo "  \033[32mevaluate\033[0m          New clone: create the certificate, initialize Vault, then start the stack"
 	@echo "  \033[32msuperuser-create\033[0m  Create the prod superuser account (asks for email and password)"
 	@echo "  \033[32mseed-evaluation\033[0m   Add the demo buildings and accounts to prod (asks for yes)"
 	@echo "  \033[32mprod-vms\033[0m          Build and start vms and vms-db (background)"

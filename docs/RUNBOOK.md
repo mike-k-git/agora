@@ -5,12 +5,15 @@ with voting on Fuji. Part 1 prepares the machine. Part 2 starts the stack. Part 
 
 **Measured on a laptop, 27-11-2026:** the chain lines of step 2.2, the render of step 2.4 and the
 voting check of step 2.8 (Compose v5.5.1). Compose does not report an unset variable, and the
-render gives the values of the table.
+render gives the values of the table. Also measured there: the first start of step 2.6, the later
+start of Part 3, and a start with 15 min between the Vault agents and the services.
 
-**Run on a school PC, 27-11-2026:** the wallet balance of step 2.5.
+**Run on a school PC, 27-11-2026:** the wallet balance of step 2.5, the first start of step 2.6
+and the superuser of step 2.9. Also run there: a later start by Part 3, with and without
+`make clean` before it. The output was the same as on the laptop.
 
-**Not run:** the full sequence on a school PC with this configuration. The last school-PC stack
-ran on 23-11-2026 at `b788e9e`. A step that did not run on a school PC says "Not run".
+**Not on record:** the output of the revision check of step 2.8 on that PC. A step that did not
+run on a school PC says "Not run".
 
 ## Things to bring
 
@@ -155,11 +158,9 @@ Step 2.4 prints the values that Compose uses.
 
 ### 2.3 The certificate
 
-```bash
-make init-certs
-```
-
-The target creates `infra/certs/cert.pem` and `key.pem` for `localhost` and `127.0.0.1`.
+This step does not have a command. `make evaluate` creates `infra/certs/cert.pem` and `key.pem`
+for `localhost` and `127.0.0.1` in step 2.6, when both files are missing. It does not replace an
+existing pair.
 
 ### 2.4 The render
 
@@ -196,8 +197,9 @@ Compare seven values:
 
 Compose prints a warning for each variable that `.env.prod` does not set. A warning is a failure.
 
-Caution: an empty contract, writer or RPC value stops Core at its start. `make prod` then stops
-before it starts `vms`.
+Caution: an empty contract, writer or RPC value stops Core at its start. Compose does not print a
+warning for an empty value. `make evaluate` finds an empty value before it starts Vault (step
+2.7). `make prod` does not have that check, and it stops before it starts `vms`.
 
 ### 2.5 The wallet balance
 
@@ -213,30 +215,9 @@ curl -s -X POST -H 'Content-Type: application/json' \
 
 The command prints a balance above 0.
 
-### 2.6 The prod Vault
+### 2.6 The start
 
-Caution: the target prints the unseal key and the operator password only once. Store both outside
-the machine before you answer the first prompt.
-
-```bash
-make vault-init-prod
-```
-
-The target asks two times:
-
-1. `Unseal Key (will be hidden):` Paste the unseal key that the target printed.
-2. `Vault needs: ANCHOR_WALLET_PRIVATE_KEY KIBANA_ADMIN_PASSWORD` Paste the two lines below, then
-   an empty line. The terminal does not show them.
-
-```text
-ANCHOR_WALLET_PRIVATE_KEY=0x<64 hex digits>
-KIBANA_ADMIN_PASSWORD=<12 characters or more>
-```
-
-The last line is `Prod Vault is initialized, with the service secrets generated inside it!`. The
-target also writes the three public keys to `infra/keys/prod/`.
-
-### 2.7 The start
+One command initializes Vault and starts the stack.
 
 Caution: only one stack with the evaluation wallet runs at a time. VMS assumes one instance for
 each wallet (`vms/app/chain.py`). Two stacks read the same nonce, and the chain accepts only one
@@ -249,19 +230,77 @@ the nonce from the chain before each transaction, and the first transaction of t
 continues the sequence of the wallet. VMS reads the events of the contract by motion id, and a new
 motion has a new id.
 
+Caution: the target prints the unseal key and the operator password only once. Store both outside
+the machine before you answer the first prompt.
+
 ```bash
-make prod
+make evaluate
 ```
 
-The target builds the images, then it asks `Vault operator password:`. The last line is
-`Prod environment running!`.
+The target asks two times, and both prompts come before the build:
 
-When `vms` does not start, Core and nginx stay up, and the target exits with an error. The error
-names the cause: the RPC does not answer, or the contract address is wrong. Start `vms` again:
+1. `Unseal Key (will be hidden):` Paste the unseal key that the target printed.
+2. `Vault needs: ANCHOR_WALLET_PRIVATE_KEY KIBANA_ADMIN_PASSWORD` Paste the two lines below, then
+   an empty line. The terminal does not show them.
+
+```text
+ANCHOR_WALLET_PRIVATE_KEY=0x<64 hex digits>
+KIBANA_ADMIN_PASSWORD=<12 characters or more>
+```
+
+The target then writes the three public keys to `infra/keys/prod/` and starts the Vault agents.
+It does not ask again after the line `-- BUILDING AND STARTING PROD ENVIRONMENT --`. The last
+line is `Prod environment running!`.
+
+A first start does not ask for the operator password. Part 3 asks for it at each later start.
+
+Measured on a laptop and run on a school PC, 27-11-2026.
+
+### 2.7 A start that stops
+
+`make evaluate` first reads four settings of `.env.prod`: `BLOCKCHAIN_RPC_URL`,
+`BLOCKCHAIN_CHAIN_ID`, `ANCHOR_CONTRACT_ADDRESS` and `ANCHOR_WRITER_ADDRESS`. When one is missing
+or blank, the target stops before it starts Vault. The error names the setting and does not print
+a value:
+
+```text
+ >> ANCHOR_WRITER_ADDRESS is blank in .env.prod. fuji-evaluation/prod.env holds the chain lines of the evaluation (docs/RUNBOOK.md, step 2.2).
+```
+
+The same check stops on a line that is not plain `NAME=value`, on a name that the file holds two
+times, and on a shell variable with the name of a setting. Each error names the correction. Then
+run `make evaluate` again.
+
+`make evaluate` then asks Compose for the same four values. A later line in the form
+`NAME: value` replaces a plain line, and Compose does not print a warning. The target stops when
+Compose reads another value than the plain line holds. The check does not prove that a value is
+correct.
+
+Measured on a laptop: the first check on 28-11-2026, and the Compose check on 29-11-2026. Not run
+on a school PC.
+
+When `vms` does not start, Core and nginx stay up, and the target exits with an error. The
+error names one of two causes, an RPC that does not answer or a wrong contract address.
+
+When a value in `.env.prod` is wrong, correct it first. Then run `make evaluate` again. It
+asks for the operator password of step 2.6. It starts Core and `vms` again, and both read
+the corrected value:
+
+```bash
+make evaluate
+```
+
+Caution: `make prod-vms` does not start Core again. Core keeps the old chain values. With a
+wrong value, Core cannot verify the result of a sealed motion.
+
+When the RPC did not answer and `.env.prod` is unchanged, start `vms` again:
 
 ```bash
 make prod-vms
 ```
+
+Run on a school PC, 27-11-2026. After a failed `vms-preflight` and a corrected RPC value,
+`make evaluate` gave Core the corrected value.
 
 When the target stops without that error, read the Core log:
 
@@ -270,8 +309,14 @@ docker logs --tail 3 agora-core-backend-1
 ```
 
 The line `Core backend initialization failed` means that Core rejected its configuration. The
-log does not name the cause. `.env.prod` then lacks one of the three chain values of step 2.2,
-and Compose printed a warning with the name of the variable.
+log does not name the cause. Compare the values of step 2.4 first. `make prod` does not have the
+check of `make evaluate`, and a blank chain value gives this line there.
+
+When the target stops with "The volume … holds the data of an earlier Vault", a prod database
+volume is left from an earlier stack. "Stop and reset" has the full reset.
+
+When a first start stops after it printed the unseal key, do not reset first. "Stop and reset"
+has "A first start that stopped".
 
 ### 2.8 The checks of the running stack
 
@@ -307,8 +352,8 @@ docker ps -a --format 'table {{.Names}}\t{{.Status}}'
 ```
 
 The services show `Up`. The one-time containers, such as `core-migrate` and `vms-preflight`, show
-`Exited (0)`. `Restarting` or another exit code is a failure. `make prod` does not wait for `vms`.
-A wrong wallet key therefore shows only in this list and in the wallet check.
+`Exited (0)`. `Restarting` or another exit code is a failure. `make evaluate` does not wait for
+`vms`. A wrong wallet key therefore shows only in this list and in the wallet check.
 
 ### 2.9 The superuser
 
@@ -360,10 +405,11 @@ After a login or a reboot, the data stays in the volumes on `/goinfre`. Vault st
 
 ```bash
 cd "/goinfre/$USER/agora"
-make prod
+make evaluate
 ```
 
-The target asks `Unseal Key (will be hidden):`, then `Vault operator password:`.
+The target asks `Unseal Key (will be hidden):`, then `Vault operator password:`. Both prompts
+come before the build.
 
 3. Run the voting check of step 2.8.
 
@@ -425,7 +471,8 @@ docker logs -f agora-vms-1
 make clean
 ```
 
-**Full reset.** A new Vault gives new keys. `make prod` stops on the public keys of the old Vault.
+**Full reset.** A new Vault gives new keys. `make evaluate` stops on the public keys of the old
+Vault, and it stops beside the database volumes of the old Vault.
 
 1. Run step 1.2.
 2. Remove the old public keys:
@@ -436,6 +483,69 @@ rm -rf infra/keys/prod
 
 3. Continue at step 2.6. It prints a new unseal key and a new operator password.
 
+**A first start that stopped.** A first start can stop after it printed the key and before the
+line `Prod Vault is initialized`. Do not reset first. Run `make evaluate` again. It asks for the
+unseal key when Vault is sealed, and then for the operator password of the first run.
+
+- The target ends with `Prod environment running!`. The setup of the first run was complete. The
+  target asks for the two secrets of step 2.6 when the first run did not store them.
+- The target stops with `The operator login was refused`. The message has three causes: a wrong
+  password, a Vault that fails after the target read its status, and a first run that stopped
+  before it created the operator login. Run the target again and paste the password again. A
+  second stop with that message does not prove the third cause.
+- The target stops with `Could not read the role_id`. Vault prints its error in the line above
+  that message. One cause is a first run that stopped before it created the last service login.
+  Not run with `make evaluate`.
+- The target stops with `Vault is sealed or not reachable`, or with `Vault listener did not
+  become available within 30 s`. Vault does not answer. The reset below is not for this result.
+  Read `docker logs agora-vault-1`. Not run with `make evaluate`.
+
+The reset deletes Vault. It is only for a first start that stopped, with the second or the third
+result. Confirm three facts before the reset. A command proves the first two facts, and you state
+the third.
+
+Fact 1: Vault answers, and it is not sealed.
+
+```bash
+docker exec -e VAULT_CLIENT_TIMEOUT=3s agora-vault-1 vault status
+```
+
+The table holds `Initialized` `true` and `Sealed` `false`. With `Sealed` `true`, run `make
+evaluate` again and paste the unseal key. An error is an access failure. Do not reset in these two
+cases.
+
+Fact 2: only the Vault volume exists.
+
+```bash
+docker volume ls -q --filter name=-prod-
+```
+
+The command prints only `agora_vault-prod-data`. The filter covers the two database volumes and
+the two Elasticsearch volumes. The services of this Vault then never started, and data does not
+depend on it.
+
+Caution: when the command prints one more volume, do not remove Vault. That Vault holds the
+passwords of the database, and a new Vault generates new ones.
+
+Fact 3: the first `make evaluate` on this Vault stopped before the line `Prod Vault is
+initialized`. You pasted the operator password that this start printed, or it did not print one. A
+command does not prove this fact. When you have a doubt, do not reset.
+
+```bash
+make clean
+docker volume rm agora_vault-prod-data
+rm -rf infra/keys/prod
+make evaluate
+```
+
+`make evaluate` then prints a new unseal key and a new operator password, as a first start does.
+When the terminal does not show typed text after a stop, run `stty sane`.
+
+Measured on a laptop, 28-11-2026: a stop at the prompt `Vault needs:` with the first result, and
+a stop at the first `Unseal Key` prompt with the second result and the reset. Measured on a
+laptop, 29-11-2026: the commands of fact 1 and fact 2, after a first start that stopped before
+the services started. Not run on a school PC.
+
 **Reset of the data only.** This sequence keeps Vault and its keys. Not run.
 
 Caution: these commands delete the prod databases and the logs.
@@ -443,7 +553,7 @@ Caution: these commands delete the prod databases and the logs.
 ```bash
 docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod down
 docker volume rm agora_core-db-prod-data agora_vms-db-prod-data agora_es-prod-data agora_es-prod-snapshots
-make prod
+make evaluate
 make superuser-create
 make seed-evaluation
 ```
@@ -457,4 +567,5 @@ The anchors of earlier motions stay on Fuji.
 2. **Erasure delivery (#195).** It stays off. The Core owner and the VMS owner enable it together,
    as a separate step.
 3. **A backup RPC.** This runbook has only the public Fuji RPC. A second URL replaces the value
-   of `BLOCKCHAIN_RPC_URL` in `.env.prod`.
+   of `BLOCKCHAIN_RPC_URL` in `.env.prod`. Then `make evaluate` starts Core and `vms` again with the
+   new URL (step 2.7).

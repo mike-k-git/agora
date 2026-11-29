@@ -26,7 +26,7 @@ A condo/homeowners association management platform with cryptographically verifi
 | Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; a separate HS256 browser session cookie signed by the frontend with `JWT_SECRET`; mandatory TOTP 2FA planned (#199); Google OAuth2 deferred (team meeting 17/10) |
 | Testing | Node test runner (Core); pytest, pytest-asyncio, httpx (VMS) |
 | Logging | ELK Stack |
-| Deployment | Docker Compose – `make prod`, after `make init-certs` and `make vault-init-prod` |
+| Deployment | Docker Compose – `make evaluate` on a new clone. Its separate steps are `make init-certs`, `make vault-init-prod` and `make prod` |
 
 ### 42 project rules
 

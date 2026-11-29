@@ -1,0 +1,12 @@
+# Probe for 'make evaluate' (Makefile, check-chain-prod). Compose renders only
+# this file with .env.prod, and 'setup-env.sh prod-chain-env' reads the four
+# labels. The names follow CHAIN_VARS in infra/keys/setup-env.sh. A target
+# does not start this service.
+services:
+  probe:
+    image: scratch
+    labels:
+      - BLOCKCHAIN_RPC_URL=${BLOCKCHAIN_RPC_URL}
+      - BLOCKCHAIN_CHAIN_ID=${BLOCKCHAIN_CHAIN_ID}
+      - ANCHOR_CONTRACT_ADDRESS=${ANCHOR_CONTRACT_ADDRESS}
+      - ANCHOR_WRITER_ADDRESS=${ANCHOR_WRITER_ADDRESS}
