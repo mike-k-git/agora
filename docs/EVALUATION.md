@@ -28,12 +28,12 @@ The proposed list comes to 20 points against a cap of 19, which leaves one spare
 | Frameworks, frontend + backend (Major) | 2 | Act 6 | yes | |
 | ORM (Minor) | 1 | Act 6 | yes | |
 | Backend as microservices (Major) | 2 | Acts 4, 6 | yes. Core calls VMS since voting is on in `make evaluate` (#398) | |
-| WAF/ModSecurity + Vault (Major) | 2 | Acts 2, 6 | yes. PL2 may refuse some typed names and addresses until #377 | |
+| WAF/ModSecurity + Vault (Major) | 2 | Acts 2, 6 | yes (plain names and addresses pass PL2 since #377) | |
 | ELK (Major) | 2 | Act 6 | yes, not yet rehearsed on the evaluation stack | |
 | Multiple languages, 3 (Minor) | 1 | Act 1, then everywhere | yes (en, de, ru) | |
 | Server-side rendering (Minor) | 1 | Act 1 | yes | |
 | Custom-made design system (Minor) | 1 | Act 1 | yes. Whether shadcn primitives and Lucide icons count as "custom-made" is the team's call | |
-| Additional browsers (Minor) | 1 | Act 7 | Firefox and Brave checked. Brave shares Chrome's engine, and Safari has not been run | |
+| Additional browsers (Minor) | 1 | Act 7 | yes: Firefox and Brave by automated runs, Safari 26.5 by hand on macOS (`core/frontend/docs/BROWSERS.md`). Brave shares Chrome's engine; Edge is not checked | |
 | Organization system (Major) | 2 | Acts 2, 3 | yes | |
 | Blockchain, Avalanche (Major) | 2 | Act 4 | yes: voting is on in `make evaluate` (#398), not yet rehearsed on the evaluation stack | |
 | Custom Major: verifiable vote receipts | 2 | Act 4 | not yet: runs like blockchain; the README justification is in #317 (draft) | |
@@ -72,7 +72,7 @@ One story of about 30 minutes. The evaluator plays a new resident of Sonnenhof 1
 
 ### Act 2: joining a building (≈5 min)
 
-1. Teammate 1, as Sonnenhof's admin, opens unit 3B and invites the evaluator's address, for example `evaluator@agora.test`. Core sends no invitation mail yet: the page shows the invitation link, and teammate 1 hands it over. [code: `resident-seat.tsx`; the mail is a target under #219]
+1. Teammate 1, as Sonnenhof's admin, opens unit 3B and invites the evaluator's address, for example `evaluator@agora.test`. Core sends no invitation mail: the page shows the invitation link, and teammate 1 hands it over. [code: `resident-seat.tsx`; the mail templates exist, but only `send-sample-mails.ts` uses them]
 2. The evaluator opens `/register`. *Try*: an empty form, a bad email, a short password. Each field says what is wrong. Core checks the same rules again on its side (`core/frontend/docs/FORM-VALIDATION.md`). Then register for real. [code: zod in the frontend and in Core]
 3. Open the invitation link (`/join#invite=…`) and claim it. The evaluator is now an owner of 3B. [code]
 4. *Try* (WAF): type `' OR '1'='1` into a field the app sends to the server, or run `curl -sk -o /dev/null -w '%{http_code}\n' "https://localhost/login?q=1%27%20OR%20%271%27%3D%271"` → `403`. ModSecurity refuses it before the app sees it. [target: run this exact probe on prod at the rehearsal; `make test-smoke-prod` runs the WAF's probes against prod]
@@ -123,14 +123,14 @@ We use the second person, never a seed account and never the evaluator, who is t
 2. Frameworks: Next.js pages call the frontend's own `/api/...` routes (DevTools → Network). `make logs-core` shows Fastify serving the same requests. VMS is FastAPI. [code]
 3. ORM: `core/backend/prisma/schema.prisma` declares the relations and `make psql-core`, `\d memberships` shows the matching foreign keys. VMS uses SQLAlchemy with Alembic (`make migrate-check-vms`). [code]
 4. Microservices: `CONTRACTS.md` and `vms/API.md` define the interface. Each service has its own database and one responsibility, and VMS accepts three ES256 tokens, each scoped to one capability. [code]
-5. Vault: `grep -n -i 'password\|secret' docker-compose*.yml` finds names and Vault paths only, never a value. `make prod` asks for the unseal key at every start. [code: README "Secrets delivered by Vault"]
+5. Vault: `grep -n -i 'password\|secret' docker-compose*.yml` finds names and Vault paths only, never a value. `make evaluate` asks for the unseal key at every start (`docs/RUNBOOK.md` Part 3). [code: README "Secrets delivered by Vault"]
 6. Kibana, at `https://localhost:5601`: log in as `agora_admin` (a wrong password is refused first). In Discover, `agora-logs-*` holds the tour's own requests from every container. The "WAF blocks" search shows the 403 of Act 2 with its rule ids. Then show retention: the ILM policy `agora-logs` deletes after 7 days, and the snapshot policy `agora-logs-daily` archives daily, kept up to day 14. As `agora_admin`, deleting an index is refused. [code: `infra/elk/README.md`; the menu names are a target until the rehearsal]
 
 **Proves:** frameworks, ORM, microservices, Vault, ELK, and the link between the WAF and ELK.
 
 ### Act 7: another browser (≈2 min)
 
-Open the same pages in Firefox (and Brave): the landing page, sign in, a motion, `/verify`. Then show `core/frontend/docs/BROWSERS.md`, with the versions, the result, and the known differences such as date pickers and Safari's date wording. [code: #367; Firefox and Brave runs were automated with Playwright]
+Open the same pages in Firefox (and Brave, or Safari on a Mac): the landing page, sign in, a motion, `/verify`. Then show `core/frontend/docs/BROWSERS.md`, with the versions, the result, and the known differences such as date pickers and Safari's date wording. [code: #367, #407; Firefox and Brave runs were automated with Playwright, Safari was run by hand]
 
 **Proves:** additional browsers.
 
@@ -173,7 +173,7 @@ For the moment an evaluator says "show me how X works". Each card lists the subj
 | M2 | Commits from every member, clear messages | `git shortlog -sn` | to check per member (meeting 24/11: the history moves to the school repo) |
 | M3 | Runs in containers with one command | Part 5, T-1 | `make evaluate` on a new clone, after the `.env.prod` of `docs/RUNBOOK.md` 2.2: it creates the certificate, initializes Vault and starts the stack, voting on Fuji included (RUNBOOK 2.6, run on a school PC 27/11) |
 | M4 | Latest stable Chrome | the whole tour | check the version on the day |
-| M5 | No console warnings or errors | console open throughout | to check on the school computer (meeting 24/11) |
+| M5 | No console warnings or errors | console open throughout | 0 warnings and errors on a fresh prod stack (`make evaluate` + `seed-evaluation` at `67cef9d`, headless Chrome 149, every page signed out and as each Sonnenhof seed role, 29/11). Still to check: windowed Chrome on the school computer (meeting 24/11) |
 | M6 | Privacy Policy + Terms, real content | Act 1.3 | done, in three languages |
 | M7 | Several users at once, no conflicts | Acts 3.2, 3.7, 4.1 | done for organisations; concurrent votes: Act 4.1 [target: rehearse] |
 | M8 | Clear, responsive, accessible; a CSS solution | DevTools device toolbar once, at phone width | Tailwind; layout audited at 1280/768/360 px (BROWSERS.md) |
@@ -188,7 +188,7 @@ For the moment an evaluator says "show me how X works". Each card lists the subj
 
 The **operator** is one teammate on the evaluation machine, in the clone the evaluation uses. Each line says what to do, then the sign that it worked.
 
-**Secrets to keep in the team's password manager, never on the machine or in the repo**: the Vault unseal key and operator password (printed once by `make vault-init-prod`), the anchor wallet key, the Kibana password and the SMTP password (each asked once, while Vault has none yet: `infra/vault/operator.sh`), and the superuser password (chosen at `make superuser-create`, with no reset).
+**Secrets to keep in the team's password manager, never on the machine or in the repo**: the Vault unseal key and operator password (printed once by `make evaluate` at the first start), the anchor wallet key, the Kibana password and the SMTP password (each asked once, while Vault has none yet: `infra/vault/operator.sh`), and the superuser password (chosen at `make superuser-create`, with no reset).
 
 ### Before the freeze
 
@@ -212,11 +212,11 @@ The **operator** is one teammate on the evaluation machine, in the clone the eva
 - [ ] Kibana: log in as `agora_admin`; the smoke test's requests are in Discover.
 - [ ] The whole tour once, console open, with addresses used only for this run (Core sends at most 3 mails per address in 15 minutes).
 
-**Reset after the rehearsal** [target: no prod reset target exists]: `docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod down`, then `docker volume rm agora_core-db-prod-data agora_vms-db-prod-data agora_es-prod-data agora_es-prod-snapshots`, then `make prod`, `make superuser-create`, `make seed-evaluation`. Vault stays, so no new keys are needed. Results already anchored on Fuji stay there, which is expected.
+**Reset after the rehearsal** [target: no prod reset target exists]: `docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod down`, then `docker volume rm agora_core-db-prod-data agora_vms-db-prod-data agora_es-prod-data agora_es-prod-snapshots`, then `make evaluate`, `make superuser-create`, `make seed-evaluation`. Vault stays, so no new keys are needed. Results already anchored on Fuji stay there, which is expected.
 
 ### Morning
 
-- [ ] `make prod` (unseal key + operator password). `git describe --tags` prints the frozen tag and `git status --short` prints nothing.
+- [ ] `make evaluate` (unseal key + operator password; `docs/RUNBOOK.md` Part 3). `git describe --tags` prints the frozen tag and `git status --short` prints nothing.
 - [ ] Teammate 1 prepares motions A and B (Part 2).
 - [ ] Each presenter has their files open and knows how to rebuild one service: `docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod up -d --build <service>`.
 
