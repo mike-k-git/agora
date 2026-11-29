@@ -140,7 +140,7 @@ make migrate-core # reapply pending Core Prisma migrations
 make migrate-vms  # reapply pending VMS Alembic migrations
 make down         # stop without removing containers
 make re           # restart without wiping data
-make re-hard      # restart and wipe all data (fresh DB)
+make re-hard      # restart and wipe the dev data (fresh DB)
 make vault-reset  # remove only the dev Vault, its data and its key
 ```
 
@@ -672,7 +672,7 @@ it in `docker-compose.dev.yml`.
 
 **Full reset**
 ```bash
-make fclean   # removes Agora containers, images, volumes
+make fclean   # removes dev containers and volumes, Agora images
 make vault-init
 make dev
 ```

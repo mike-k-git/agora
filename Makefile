@@ -401,12 +401,9 @@ clean:
 	@echo "\033[32m\n ----- Containers removed! -----\033[0m"
 
 clean-volumes:
-	@echo "\033[41m\n-- WARNING: REMOVING ALL VOLUMES (data will be lost) --\033[0m"
+	@echo "\033[41m\n-- WARNING: REMOVING DEV VOLUMES (dev data will be lost) --\033[0m"
 	@if [ -f $(ENV_DEV) ]; then \
 		$(DC_DEV) down -v; \
-	fi
-	@if [ -f $(ENV_PROD) ]; then \
-		$(DC_PROD) down -v; \
 	fi
 	@if [ -f infra/vault/unseal.key ] || [ -f infra/vault/setup.done ]; then \
 		$(remove_dev_vault); \
@@ -931,13 +928,13 @@ help:
 	@echo ""
 	@echo "\033[33mRebuild:\033[0m"
 	@echo "  \033[32mre\033[0m                Stop, remove containers, restart dev (data preserved)"
-	@echo "  \033[32mre-hard\033[0m           Stop, remove containers + volumes, restart dev (data wiped)"
+	@echo "  \033[32mre-hard\033[0m           Stop, remove dev containers + volumes, restart dev (dev data wiped)"
 	@echo ""
 	@echo "\033[33mStop / Clean:\033[0m"
 	@echo "  \033[32mstop\033[0m              Stop containers without removing them"
 	@echo "  \033[32mclean\033[0m             Stop and remove containers"
-	@echo "  \033[32mclean-volumes\033[0m     Stop and remove containers and volumes, then the dev Vault key (data lost)"
-	@echo "  \033[32mfclean\033[0m            Full reset: containers, volumes, images, cache"
+	@echo "  \033[32mclean-volumes\033[0m     Stop and remove dev containers and volumes, then the dev Vault key (dev data lost)"
+	@echo "  \033[32mfclean\033[0m            Full dev reset: dev volumes, Agora images, cache"
 	@echo "  \033[32mprune-all\033[0m         Prune entire Docker system"
 	@echo ""
 	@echo "\033[33mMigrations:\033[0m"
