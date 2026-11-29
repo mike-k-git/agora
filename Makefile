@@ -508,8 +508,6 @@ logs-nginx:
 logs-elk:
 	@$(DC_DEV) logs -f elasticsearch logstash kibana
 
-logs-blockchain:
-	@$(DC_DEV) logs -f local-blockchain
 ############## LOG TARGETS ##############
 
 ############## SHELL TARGETS ##############
@@ -957,7 +955,6 @@ help:
 	@echo "  \033[32mlogs-vms-db\033[0m       Stream VMS DB logs"
 	@echo "  \033[32mlogs-nginx\033[0m        Stream nginx logs"
 	@echo "  \033[32mlogs-elk\033[0m          Stream ELK stack logs"
-	@echo "  \033[32mlogs-blockchain\033[0m   Stream local blockchain logs"
 	@echo ""
 	@echo "\033[33mShells:\033[0m"
 	@echo "  \033[32mshell-core\033[0m        Open shell in core backend"
@@ -1053,7 +1050,7 @@ hooks:
 				re re-hard \
 				migrate migrate-core migrate-vms migrate-check-vms \
 				logs logs-core logs-frontend logs-vms logs-core-db \
-				logs-vms-db logs-nginx logs-elk logs-blockchain \
+				logs-vms-db logs-nginx logs-elk \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
 				test test-ci test-core test-core-db test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault lint-vms typecheck-vms \
