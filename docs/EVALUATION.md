@@ -27,16 +27,16 @@ The proposed list comes to 20 points against a cap of 19, which leaves one spare
 | --- | --- | --- | --- | --- |
 | Frameworks, frontend + backend (Major) | 2 | Act 6 | yes | |
 | ORM (Minor) | 1 | Act 6 | yes | |
-| Backend as microservices (Major) | 2 | Acts 4, 6 | yes. Core calls VMS since voting is on in `make evaluate` (#398) | |
-| WAF/ModSecurity + Vault (Major) | 2 | Acts 2, 6 | yes (plain names and addresses pass PL2 since #377) | |
+| Backend as microservices (Major) | 2 | Acts 4, 6 | yes. Core calls VMS since voting is on in `make evaluate` (#398) | Mikhail |
+| WAF/ModSecurity + Vault (Major) | 2 | Acts 2, 6 | yes (plain names and addresses pass PL2 since #377) | Mikhail |
 | ELK (Major) | 2 | Act 6 | yes, not yet rehearsed on the evaluation stack | |
 | Multiple languages, 3 (Minor) | 1 | Act 1, then everywhere | yes (en, de, ru) | |
 | Server-side rendering (Minor) | 1 | Act 1 | yes | |
 | Custom-made design system (Minor) | 1 | Act 1 | yes. The primitives started from the shadcn registry and are restyled with our tokens; the app's own components sit on top, and Lucide supplies the icons (`core/frontend/docs/DESIGN-SYSTEM.md`) | |
 | Additional browsers (Minor) | 1 | Act 7 | yes: Firefox and Brave by automated runs, Safari 26.5 by hand on macOS (`core/frontend/docs/BROWSERS.md`). Brave shares Chrome's engine; Edge is not checked | |
 | Organization system (Major) | 2 | Acts 2, 3 | yes | |
-| Blockchain, Avalanche (Major) | 2 | Act 4 | yes: voting is on in `make evaluate` (#398), not yet rehearsed on the evaluation stack | |
-| Custom Major: verifiable vote receipts | 2 | Act 4 | not yet: runs like blockchain; the README justification is in #317 (draft) | |
+| Blockchain, Avalanche (Major) | 2 | Act 4 | yes: voting is on in `make evaluate` (#398), not yet rehearsed on the evaluation stack | Mikhail |
+| Custom Major: verifiable vote receipts | 2 | Act 4 | not yet: runs like blockchain; the README justification is in #317 (draft) | Mikhail |
 | GDPR (Minor) | 1 | Act 5 | yes: export, deletion with the password, and both confirmation mails are Core's. VMS keeps the pseudonymous ballots (Act 5.4); erasure delivery to VMS stays off on the evaluation stack (`docs/RUNBOOK.md` 2.4) | |
 
 **Arithmetic.** The twelve rows marked "yes" make 18 points: the pass line, with four points of margin. Receipts (+2) depend on #317 merging. If it holds, we claim 20 and the cap counts 19.
@@ -100,7 +100,7 @@ One story of about 30 minutes. The evaluator plays a new resident of Sonnenhof 1
 2. The Notifications bell showed motion B when it was published. [code: `MOTION_PUBLISHED`, the one notice Core sends]
 3. Motion A, closed and sealed: the result, and the receipt download for a unit that voted (sign in as `owner1.sonnenhof@agora.test`). [target: rehearse; code for the routes `GET /motions/:id/result`, `/receipt-units`, `/receipt/:unitId` and the components `sealed-result.tsx`, `receipt-panel.tsx`]
 4. `https://localhost/verify`, no login needed: load the receipt → valid. *Try*: change one character in the file and load it again → rejected. [code for the page; target: an evaluation receipt]
-5. Offline, without our servers: `python3 vms/verifier.py <receipt.json> --rpc https://api.avax-test.network/ext/bc/C/rpc --contract 0x44B93c194EEa884bf963f19298f5E7F939DCc1B9 --chain-id 43113` reads the anchor back from Fuji and compares it. `bash vms/verifier.sh "$(cat receipt.json)"` repeats the offline checks with no Python library but does not check the signature, and we say so. [target: run both on an evaluation receipt]
+5. Offline, without our servers. The file from the motion page holds the receipt inside an envelope, and both scripts read only the receipt. Take it out first: `jq .receipt receipt-<motion>-<unit>.json > r.json`. `bash vms/verifier.sh "$(cat r.json)" https://api.avax-test.network/ext/bc/C/rpc 0x44B93c194EEa884bf963f19298f5E7F939DCc1B9 43113` rebuilds the sealed root and the digest, and it compares the digest with the anchor on Fuji. It needs `bash`, `jq`, `xxd`, `sha256sum` and `curl`. It does not check the signature, and we say so. `python3 vms/verifier.py r.json --rpc https://api.avax-test.network/ext/bc/C/rpc --contract 0x44B93c194EEa884bf963f19298f5E7F939DCc1B9 --chain-id 43113` also recovers the signer and compares it with `writer()` of the contract. It needs Python 3.14 and `eth_account` on the host. [target: run both on an evaluation receipt]
 6. The chain itself: `https://testnet.snowtrace.io/address/0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` → Events. Each motion has two `Committed` events, the roster at open and the sealed root at seal. [target]
 7. Behind it: `make logs-vms` shows VMS receiving the ballots and the seal from Core, each call signed with a scoped ES256 token. [target: rehearse]
 
