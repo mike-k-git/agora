@@ -1,11 +1,11 @@
 # Rebuild a receipt by hand
 
 A receipt proves that the ballot of one unit is in the sealed result. This file shows each hash
-of that proof. A resident can run the steps with four common tools, or give this file and the
+of that proof. A resident can run the steps with common shell tools, or give this file and the
 receipt to an AI assistant.
 
-The steps are those of `vms/verifier.sh`. The byte vectors in
-`contracts/vms/0.5.0/vectors/leaf_vectors.json` hold a tested command for each hash.
+The steps are those of `vms/verifier.sh`. The byte vectors in `contracts/vms/0.5.0/vectors/`
+hold a tested command for each hash.
 
 ## The flow
 
@@ -24,7 +24,7 @@ flowchart TD
 
 ## The tools and the example
 
-The steps need `bash`, `jq`, `xxd` and `sha256sum`.
+The steps need `bash`, `jq`, `xxd`, `sha256sum` and `cut`.
 
 The motion page downloads the file `receipt-<motion>-<unit>.json`. The file holds the receipt
 inside an envelope. Take the receipt out first:
@@ -53,7 +53,7 @@ Caution: do not hash before this check. The leaf joins `choice` and `weight` wit
 separator. `yes` with `12.0000` and `yes1` with `2.0000` therefore give the same leaf. A reader
 that skips the check accepts a weight that the engine did not seal.
 
-- `choice` is exactly `yes` or `no`.
+- `choice` is exactly `yes` or `no`. The engine never gives a receipt for a withdrawn ballot.
 - `weight` matches `^[0-9]+\.[0-9]{4}$`. It always has four fractional digits.
 
 Stop when one of the two fails.
