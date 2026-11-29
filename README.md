@@ -505,8 +505,9 @@ credential fields and the raw body from the CRS rules on their routes. Rule
 
 Kibana and the app both run on `localhost`. A browser does not keep cookies
 apart by port. After a Kibana login, each request to the app carries `sid`.
-Its value is a Kibana credential. The app must not read a cookie named `sid`.
-The leak checks of `waf-smoke.sh` also send a made-up `sid`.
+Its value is a Kibana credential. The app must not read a cookie named `sid`,
+because CRS does not inspect it. The leak checks of `waf-smoke.sh` also send a
+made-up `sid`.
 
 Rule 1006 applies on every path outside `/api/`. It removes `password`,
 `passwordConfirmation`, `inviteCode`, `token` and the raw body of a
@@ -571,7 +572,7 @@ in `orgId`, a field outside the rules, also gets 403. `make test-smoke` runs
 it as check 17.
 
 `flows` also sends two GET requests with a made-up Kibana `sid`. The WAF
-must pass the request with `sid` alone. The same seal in a second cookie must
+must pass the request with `sid` alone. A similar seal in a second cookie must
 get 403. The control fails when a CRS update no longer matches the seal.
 
 `make test-waf-standalone` is the first check after an edit of a rule or of an
