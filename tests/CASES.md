@@ -8,7 +8,7 @@ Each row is one rule the application must keep, with a stable ID. A test at any 
 - **Level**, appended to the ID when a test names it: `1.2-A`, `1.2-B`, `1.2-C`.
   - **A — Core inside its own process.** Core's tests under `core/backend/tests/` (`app.inject`, a database built per test). They prove internals: locks, races, migrations, edge cases. In #267's terms, supporting evidence.
   - **B — API through the real stack.** `tests/e2e/`: nginx → Core (→ VMS from step 6) on a throwaway stack, calling Core's API as the BFF does. #267's "API level".
-  - **C — Browser.** The real pages and BFF (#197, frontend). #267's "browser level". Not built yet.
+  - **C — Browser.** The real pages and BFF in Chromium (#197, `core/frontend/e2e`). #267's "browser level". Built for steps 1–3; how to add a case: `tests/e2e/README.md`.
 - **Which tests carry an ID**: a test that checks a rule of this catalogue names its ID and level (`2.5-A`), in its test name. Tests of internals with no rule here (locks, retries, helpers) carry none, and a rule is added here first, never invented in a test. Several tests may name the same ID and level; that cell is PASS only if all of them pass. Level A IDs are added to Core's own tests in a separate Core change, never by renaming tests in bulk; until then the A column reads NOT_RUN.
 - **#267**: the matching ID in the acceptance proposal `core/backend/docs/synthetic-flow-acceptance.md` (F01–F10 per step, V/O vote oracles, R fault cases). Kept as an alias so both documents point at each other.
 - **Results** (as agreed in #267): **PASS** every assertion held; **FAIL** an assertion was violated; **BLOCKED** the check could not run (route not built, setup failed, an earlier journey checkpoint failed); **NOT_RUN** not attempted; **NOT_IN_SCOPE** not part of this flow.
@@ -61,6 +61,7 @@ Each row is one rule the application must keep, with a stable ID. A test at any 
 | 3.6 | The admin sees every member of the organisation | BC §2.1 | F03 |
 | 3.7 | A resident cannot read the member list or change units | BC §2.1, §3.3 | F03 |
 | 3.8 | The admin's invite list shows each invite's status (PENDING → CLAIMED) | BC §2.1 | F03 |
+| 3.10 | A member of one building joins another with an invitation code, reached from Settings; afterwards they hold both buildings | RFC D10 (Invites); #412, #417 | F03 |
 
 ## Steps 4–9 — no cases yet
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Info, ShieldCheck } from "lucide-react";
+import Link from "next/link";
+import { DoorOpen, Info, ShieldCheck } from "lucide-react";
 
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { OrganizationRequests } from "@/components/auth/organization-requests";
@@ -17,8 +18,15 @@ import { Card } from "@/components/ui/card";
 import { useAuth } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import { buildingLabel } from "@/lib/format";
+import { routes } from "@/lib/routes";
 import { fill } from "@/lib/i18n";
 import { useSavedLocale, useT } from "@/lib/i18n/provider";
+
+/**
+ * Two-factor sign-in and a password change are not built in Core before the evaluation,
+ * so the security section is hidden. Its code and words stay for when they come.
+ */
+const SHOW_SECURITY = false;
 
 function BackendPendingNote() {
   const t = useT();
@@ -107,6 +115,19 @@ export function SettingsScreen({
             </Card>
           </Section>
 
+          {/* An invitation can arrive as a bare code, by mail or by message, and the
+              welcome page that takes one is shown only to an account with no building
+              yet. `/join` takes it from anyone signed in. */}
+          <Section title={t.nav.joinBuilding}>
+            <Card padding="lg" className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted-foreground text-pretty">{t.settings.joinHint}</p>
+              <Button variant="outline" size="sm" render={<Link href={routes.join} />}>
+                <DoorOpen aria-hidden />
+                {t.settings.joinAction}
+              </Button>
+            </Card>
+          </Section>
+
           {/* Belonging to one building does not stop anyone asking for another, and
               `/welcome` is closed to an account that already has a building. */}
           <Section title={t.settings.requestBuildingTitle}>
@@ -122,37 +143,41 @@ export function SettingsScreen({
             </Card>
           </Section>
 
-          <Section title={t.settings.security}>
-            <Card padding="lg" className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="size-4 text-muted-foreground" aria-hidden />
-                  <span className="text-sm font-medium">{t.settings.twoFactor}</span>
-                  <Badge variant={data.twoFactorEnabled ? "secondary" : "outline"}>
-                    {data.twoFactorEnabled === null
-                      ? t.settings.notReported
-                      : data.twoFactorEnabled
-                        ? t.settings.twoFactorOn
-                        : t.settings.twoFactorOff}
-                  </Badge>
+          {/* Two-factor sign-in (#199) and a password change wait for Core; until
+              then nothing here can be used, so the section is not shown. */}
+          {SHOW_SECURITY ? (
+            <Section title={t.settings.security}>
+              <Card padding="lg" className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="size-4 text-muted-foreground" aria-hidden />
+                    <span className="text-sm font-medium">{t.settings.twoFactor}</span>
+                    <Badge variant={data.twoFactorEnabled ? "secondary" : "outline"}>
+                      {data.twoFactorEnabled === null
+                        ? t.settings.notReported
+                        : data.twoFactorEnabled
+                          ? t.settings.twoFactorOn
+                          : t.settings.twoFactorOff}
+                    </Badge>
+                  </div>
+                  <Button variant="outline" size="sm" disabled>
+                    {data.twoFactorEnabled
+                      ? t.settings.twoFactorDisable
+                      : t.settings.twoFactorEnable}
+                  </Button>
                 </div>
-                <Button variant="outline" size="sm" disabled>
-                  {data.twoFactorEnabled
-                    ? t.settings.twoFactorDisable
-                    : t.settings.twoFactorEnable}
-                </Button>
-              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-sm font-medium">{t.settings.changePassword}</span>
-                <Button variant="outline" size="sm" disabled>
-                  {t.settings.changePassword}
-                </Button>
-              </div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-sm font-medium">{t.settings.changePassword}</span>
+                  <Button variant="outline" size="sm" disabled>
+                    {t.settings.changePassword}
+                  </Button>
+                </div>
 
-              <BackendPendingNote />
-            </Card>
-          </Section>
+                <BackendPendingNote />
+              </Card>
+            </Section>
+          ) : null}
 
           <Section title={t.settings.dataTitle}>
             <Card padding="lg" className="flex flex-col gap-3">

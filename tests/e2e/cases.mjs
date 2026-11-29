@@ -38,13 +38,18 @@ function files(dir) {
   });
 }
 
+// Browser specs declare a case as caseTest("2.5", ...); the "-C" suffix is
+// added to the test name only at run time (core/frontend/e2e/support.ts).
+const DECLARED = { C: /\bcaseTest\(\s*["'](\d+\.\d+)["']/g };
+
 // { "2.5": ["core/backend/tests/database/x.test.ts"], ... } for one level.
 export function citations(level) {
   const found = {};
-  const pattern = new RegExp(`(?<![\\d.])(\\d+\\.\\d+)-${level}\\b`, "g");
+  const patterns = [new RegExp(`(?<![\\d.])(\\d+\\.\\d+)-${level}\\b`, "g"), DECLARED[level]].filter(Boolean);
   for (const dir of LEVEL_DIRS[level]) {
     for (const file of files(join(ROOT, dir))) {
-      for (const [, id] of readFileSync(file, "utf8").matchAll(pattern)) {
+      const text = readFileSync(file, "utf8");
+      for (const [, id] of patterns.flatMap((pattern) => [...text.matchAll(pattern)])) {
         const name = relative(ROOT, file);
         found[id] ??= [];
         if (!found[id].includes(name)) found[id].push(name);

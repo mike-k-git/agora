@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { FormError, FormInput } from "@/components/ui/form-field";
 import { eraseAccount } from "@/lib/auth/client-actions";
+import { browserStorage, eraseThenForgetBallots } from "@/lib/ballot-memory";
 import { routes } from "@/lib/routes";
 import {
   accountErasureFormSchema,
@@ -55,7 +56,7 @@ export function DeleteAccountDialog() {
     setFormError(null);
 
     try {
-      const result = await eraseAccount(values);
+      const result = await eraseThenForgetBallots(() => eraseAccount(values), browserStorage());
       if (result.ok) {
         window.location.assign(`${routes.login}?accountDeleted=1`);
         return;

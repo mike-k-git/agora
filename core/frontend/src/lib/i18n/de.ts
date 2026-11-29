@@ -52,6 +52,8 @@ export const de: Dictionary = {
     signOut: "Abmelden",
     management: "Gebäudeverwaltung",
     openMenu: "Kontomenü öffnen",
+    joinBuilding: "Einem weiteren Gebäude beitreten",
+    backToApp: "Zurück zu Agora",
     theme: "Design",
     themeLight: "Hell",
     themeDark: "Dunkel",
@@ -147,7 +149,9 @@ export const de: Dictionary = {
     passContinue: "Weiter abstimmen",
     passFailed: "Diese Stimmabgabe konnte nicht geöffnet werden, deshalb kann sie noch keine Stimme senden.",
     stateNotShown:
-      "Jede Einheit hat eine Stimme, und eine neue Stimmabgabe ersetzt die alte, bis die Abstimmung endet. Agora zeigt nicht mehr an, wie eine Einheit abgestimmt hat, sobald Sie diese Seite verlassen.",
+      "Jede Einheit hat eine Stimme, und eine neue Stimmabgabe ersetzt die alte, bis die Abstimmung endet. Ihre Stimme wird nur in diesem Tab gemerkt und vergessen, wenn Sie ihn schließen oder sich abmelden.",
+    rememberedCast:
+      "Einheit {unit}: Ihre Stimme „{choice}“, abgegeben am {time} in diesem Tab. Bis zum Ende der Abstimmung können Sie sie ändern.",
     withdraw: "Stimme dieser Einheit zurückziehen",
     resend: "Erneut senden",
     castConfirmed: "Die Stimme für Einheit {unit} ist erfasst: {choice}.",
@@ -157,7 +161,8 @@ export const de: Dictionary = {
       invalid: "Diese Stimme konnte nicht gesendet werden. Laden Sie die Seite neu und versuchen Sie es erneut.",
       signIn: "Ihre Sitzung ist abgelaufen. Melden Sie sich erneut an.",
       forbidden: "Diese Anfrage kam nicht von einer Agora-Seite und wurde deshalb abgelehnt.",
-      noAccess: "Dieses Konto hat für diese Einheit bei diesem Antrag keine Stimme.",
+      noAccess:
+        "Dieses Konto kann bei diesem Antrag nicht für diese Einheit stimmen. Bei einer Mieterabstimmung stimmt für eine vermietete Einheit der Mieter; der Eigentümer stimmt nur für eine Einheit ohne Mieter.",
       notOpen: "Für diesen Antrag läuft keine Abstimmung.",
       passExpired: "Ihre Zeit für diese Stimmabgabe ist abgelaufen, und nichts wurde gesendet. Öffnen Sie den Antrag erneut, um abzustimmen.",
       locked: "Eine andere Stimme für diese Einheit wird gerade verarbeitet, Ihre wurde nicht gesendet. Sie können sie erneut senden.",
@@ -450,7 +455,16 @@ export const de: Dictionary = {
       editTitle: "Entwurf bearbeiten",
       backToMotion: "Zurück zum Antrag",
       noLongerDraft: "Dieser Antrag ist kein Entwurf mehr und kann nicht mehr bearbeitet werden.",
-      fieldPassingHint: "Bei 50 % gilt ein Unentschieden als angenommen.",
+      fieldPassingRule:
+        "Angenommen, wenn der Ja-Anteil der abgegebenen Stimmen diesen Wert erreicht.",
+      passingBelowHalf:
+        "Unter 50 % kann ein Antrag mit mehr Nein- als Ja-Stimmen angenommen werden.",
+      passingTie:
+        "Bei 50 % gilt ein Unentschieden als angenommen.",
+      passingMajority:
+        "Ein Unentschieden reicht nicht: Ja braucht mehr als die Hälfte.",
+      passingUnanimous:
+        "Einstimmigkeit: Schon eine Nein-Stimme lässt den Antrag scheitern.",
       createOutcomeUnknown:
         "Wir konnten nicht bestätigen, ob dieser Entwurf gespeichert wurde. Prüfen Sie den Tab „Entwürfe“, bevor Sie ihn erneut speichern.",
       fieldTitle: "Titel",
@@ -479,6 +493,14 @@ export const de: Dictionary = {
       publishDescription:
         "Die Veröffentlichung kann nicht rückgängig gemacht werden und benachrichtigt jede stimmberechtigte Einheit. Danach lässt sich kein Feld mehr bearbeiten.",
       publishConfirm: "Antrag veröffentlichen",
+      fieldOpensAtHint:
+        "Der Antrag wird vor Beginn der Abstimmung veröffentlicht. Dieser Zeitpunkt muss beim Veröffentlichen also noch in der Zukunft liegen.",
+      startPassed:
+        "Die Abstimmung sollte am {time} beginnen, dieser Zeitpunkt ist vorbei. Ein Antrag kann nur vor Beginn seiner Abstimmung veröffentlicht werden. Bearbeiten Sie den Entwurf, verschieben Sie den Beginn nach hinten und veröffentlichen Sie ihn dann.",
+      publishRefused:
+        "Der Antrag wurde nicht veröffentlicht. Die Abstimmung muss nach dem Veröffentlichen beginnen und mindestens 30 Minuten offen bleiben. Prüfen Sie beide Zeitpunkte im Entwurf und versuchen Sie es erneut.",
+      publishConflict:
+        "Der Antrag wurde nicht veröffentlicht, weil sein Zustand das nicht zulässt. Die Seite zeigt ihn jetzt so, wie er ist. Ist er noch ein Entwurf, prüfen Sie ihn und versuchen Sie es erneut.",
       errorProposedTextRequired: "Geben Sie den vorgeschlagenen Wortlaut für die ausgewählte Klausel an.",
     },
   },
@@ -610,6 +632,9 @@ export const de: Dictionary = {
     inviteTenant: "Mieter einladen",
     removeOwner: "Eigentümer entfernen",
     removeTenant: "Mieter entfernen",
+    /** Next to the role, which already names who: the full text is read out. */
+    inviteShort: "Einladen",
+    removeShort: "Entfernen",
     inviteTitle: "Bewohner einladen",
     inviteDescription:
       "Es wird nichts automatisch verschickt. Agora erstellt einen einmaligen Link, den Sie selbst weitergeben.",
@@ -623,7 +648,7 @@ export const de: Dictionary = {
     inviteCreatedFor: "Für {email}, als {role} dieser Einheit.",
     inviteExpires: "Läuft am {date} ab.",
     inviteLinkWarning:
-      "Wer diesen Link öffnet, tritt der Einheit bei, egal mit welchem Konto. Senden Sie ihn nur an die Person, für die er bestimmt ist. Er wird nur einmal angezeigt.",
+      "Nur ein Konto mit der eingeladenen E-Mail-Adresse kann diesen Link verwenden. Senden Sie ihn nur an die Person, für die er bestimmt ist. Er wird nur einmal angezeigt.",
     inviteCopy: "Link kopieren",
     inviteCopied: "Kopiert",
     inviteDone: "Fertig",
@@ -741,6 +766,8 @@ export const de: Dictionary = {
     saved: "Profil aktualisiert.",
     savedNotShown: "Gespeichert, aber es kann einen Moment dauern, bis der neue Name überall angezeigt wird.",
     accessTitle: "Ihr Zugang",
+    joinHint: "Sie haben einen Einladungscode von der Verwaltung eines Gebäudes? Geben Sie ihn ein, um diesem Gebäude beizutreten.",
+    joinAction: "Code eingeben",
     requestBuildingTitle: "Ihr eigenes Gebäude",
     accessAdmin: "Verwaltung",
     accessNoUnit: "Hier keine Einheit",

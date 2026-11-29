@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { ClaimInviteForm } from "@/components/auth/claim-invite-form";
 import { SignOutButton } from "@/components/auth/sign-out-button";
@@ -6,6 +7,7 @@ import { Card } from "@/components/ui/card";
 
 import { SiteFooter } from "@/components/layout/site-footer";
 import { getT } from "@/lib/i18n/server";
+import { routes } from "@/lib/routes";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
@@ -28,6 +30,15 @@ export default async function JoinPage() {
           </p>
           <ClaimInviteForm />
         </Card>
+        {/* Reached from the account menu as well as from a link: a way back
+            without joining. An account with no building lands on the welcome
+            page from there. */}
+        <Link
+          href={routes.dashboard}
+          className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+        >
+          {t.nav.backToApp}
+        </Link>
         <SignOutButton />
       </div>
       <SiteFooter className="mt-auto" />

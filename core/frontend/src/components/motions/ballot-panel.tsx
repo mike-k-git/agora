@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Undo2 } from "lucide-react";
 
 import { BallotPassWarning, useBallotPass } from "@/components/motions/ballot-pass";
-import { RelativeTime, useHasPassed } from "@/components/relative-time";
+import { useHasPassed } from "@/components/relative-time";
 import { Button } from "@/components/ui/button";
 import { FormError } from "@/components/ui/form-field";
 import { useAuth } from "@/context/auth-context";
@@ -17,6 +18,15 @@ import {
   type BallotFailureView,
 } from "@/lib/api/ballot-client";
 import { invalidateAfterMotionWrite } from "@/lib/api/motion-cache";
+import {
+  browserStorage,
+  forgetBallot,
+  parseBallots,
+  readBallotsRaw,
+  rememberBallot,
+  subscribeBallots,
+} from "@/lib/ballot-memory";
+import { formatDateTime } from "@/lib/format";
 import { fill } from "@/lib/i18n";
 import type { BallotChoice } from "@/lib/schemas/ballot";
 import type { MotionView } from "@/lib/schemas/motion-draft";
@@ -53,17 +63,18 @@ async function deliver(motionId: string, intent: Intent): Promise<Outcome> {
 /**
  * The ballot of an open motion, for the units the viewer holds in its building.
  *
- * What a vote returned lives in this component's state and nowhere else, which is why
- * this is not `useMutation`: its cache keeps the result and what was sent. So a reload
- * forgets the confirmation, and the panel says that up front. There is no way to read
- * a ballot back.
+ * What a vote returned lives in this component's state, which is why this is not
+ * `useMutation`: its cache keeps the result and what was sent. Core has no way to read
+ * a ballot back, so the confirmation is also kept in this tab (`ballot-memory`),
+ * and after a reload the panel says how each unit voted from here, and that it knows
+ * only this tab.
  *
  * The unit has no default, because voting for the wrong flat is the mistake to prevent.
  * A click sends once, and only the voter sends again.
  */
 export function BallotPanel({ motion }: { motion: MotionView }) {
   const t = useT();
-  const { scope } = useAuth();
+  const { scope, session } = useAuth();
   const queryClient = useQueryClient();
   const units = ballotUnitsIn(scope, motion.orgId, motion.voteType, t);
   const closed = useHasPassed(motion.closesAt);
@@ -74,6 +85,13 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
   const [unitId, setUnitId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
+  // Null on the server and during hydration: only the browser knows what it kept.
+  const storedBallots = useSyncExternalStore(
+    subscribeBallots,
+    () => readBallotsRaw(browserStorage(), session.userId, motion.id),
+    () => null,
+  );
+  const remembered = useMemo(() => parseBallots(storedBallots), [storedBallots]);
   const [failure, setFailure] = useState<{ view: BallotFailureView; intent: Intent } | null>(null);
   // The state above reaches the buttons a render later, which is too late for a double click.
   const sending = useRef(false);
@@ -89,6 +107,15 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
     try {
       const outcome = await deliver(motion.id, intent);
       setOutcomes((current) => ({ ...current, [intent.unitId]: outcome }));
+      if (outcome.operation === "cast") {
+        rememberBallot(browserStorage(), session.userId, motion.id, intent.unitId, {
+          choice: outcome.choice,
+          leafHash: outcome.leafHash,
+          at: new Date().toISOString(),
+        });
+      } else {
+        forgetBallot(browserStorage(), session.userId, motion.id, intent.unitId);
+      }
       invalidateAfterMotionWrite(queryClient);
     } catch (error) {
       const view = describeBallotFailure(error, intent.operation, t);
@@ -107,14 +134,10 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
       aria-labelledby="ballot-title"
       className="rounded-xl border border-primary/30 bg-accent/40 p-4 sm:p-5"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="ballot-title" className="font-heading text-sm font-semibold">
-          {t.ballots.title}
-        </h2>
-        <span className="text-xs text-muted-foreground">
-          {closed ? t.motions.closed : t.motions.closes} <RelativeTime iso={motion.closesAt} />
-        </span>
-      </div>
+      {/* The closing time is in the motion's header, right above: one clock, not two. */}
+      <h2 id="ballot-title" className="font-heading text-sm font-semibold">
+        {t.ballots.title}
+      </h2>
 
       {closed ? (
         <p role="status" className="mt-3 text-sm text-pretty">
@@ -187,13 +210,14 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
             ))}
             <Button
               size="lg"
-              variant="ghost"
+              variant="secondary"
               disabled={unitId === null || locked}
               loading={busy}
               onClick={() => {
                 if (unitId) void send({ operation: "withdraw", unitId });
               }}
             >
+              {busy ? null : <Undo2 aria-hidden />}
               {t.ballots.withdraw}
             </Button>
           </div>
@@ -221,7 +245,24 @@ export function BallotPanel({ motion }: { motion: MotionView }) {
           <ul aria-live="polite" className="mt-3 flex flex-col gap-2 empty:hidden">
             {units.flatMap((unit) => {
               const outcome = outcomes[unit.unitId];
-              if (!outcome) return [];
+              if (!outcome) {
+                const kept = remembered[unit.unitId.toLowerCase()];
+                if (!kept) return [];
+                return (
+                  <li key={unit.unitId} className="text-sm text-pretty">
+                    <span className="font-medium">
+                      {fill(t.ballots.rememberedCast, {
+                        unit: unit.label,
+                        choice: choiceLabel(t)[kept.choice],
+                        time: formatDateTime(kept.at, t),
+                      })}
+                    </span>
+                    <span className="mt-0.5 block text-xs break-all text-muted-foreground">
+                      {t.ballots.confirmationCode}: <code>{kept.leafHash}</code>
+                    </span>
+                  </li>
+                );
+              }
               return (
                 <li key={unit.unitId} className="text-sm text-pretty">
                   {outcome.operation === "cast" ? (

@@ -13,7 +13,9 @@ import {
 } from "@/components/ui/form-field";
 import {
   motionDraftFormSchema,
+  passingConsequence,
   type MotionDraftFormValues,
+  type PassingConsequence,
 } from "@/lib/schemas/motion-draft";
 import type { Dictionary } from "@/lib/i18n";
 import { useT } from "@/lib/i18n/provider";
@@ -23,6 +25,13 @@ const voteTypeOptions = (t: Dictionary) => [
   { value: "TENANT_VOTING", label: t.motions.form.fieldTypeTenant },
   { value: "OWNER_VOTING", label: t.motions.form.fieldTypeOwner },
 ] as const;
+
+const consequenceText = (t: Dictionary): Record<PassingConsequence, string> => ({
+  belowHalf: t.motions.form.passingBelowHalf,
+  tie: t.motions.form.passingTie,
+  majority: t.motions.form.passingMajority,
+  unanimous: t.motions.form.passingUnanimous,
+});
 
 /**
  * The fields of a draft, for creating one and for editing one.
@@ -67,11 +76,18 @@ export function MotionDraftForm({
   const {
     register,
     handleSubmit,
+    watch,
     formState: { errors },
   } = useLocalizedForm<MotionDraftFormValues>({
     resolver: zodResolver(motionDraftFormSchema(t)),
     defaultValues: initialValues,
   });
+
+  // The rule is always there; what it means for the value typed follows it, live.
+  const consequence = passingConsequence(watch("passingPercent") ?? "");
+  const passingHint = consequence
+    ? `${t.motions.form.fieldPassingRule} ${consequenceText(t)[consequence]}`
+    : t.motions.form.fieldPassingRule;
 
   return (
     <form
@@ -116,7 +132,7 @@ export function MotionDraftForm({
         <FormInput
           label={t.motions.form.fieldPassing}
           inputMode="decimal"
-          description={t.motions.form.fieldPassingHint}
+          description={passingHint}
           error={errors.passingPercent?.message}
           {...register("passingPercent")}
         />
@@ -126,6 +142,7 @@ export function MotionDraftForm({
         <FormInput
           label={t.motions.form.fieldOpensAt}
           type="datetime-local"
+          description={t.motions.form.fieldOpensAtHint}
           error={errors.opensAt?.message}
           {...register("opensAt")}
         />

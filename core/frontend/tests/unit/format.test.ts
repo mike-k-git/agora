@@ -113,6 +113,36 @@ describe("formatDateTime with a named zone", () => {
     assert.match(formatDateTime("2026-12-01T10:30:00.000Z", t, "UTC"), /UTC/);
     assert.match(formatDateTime("2026-12-01T10:30:00.000Z", t, "Europe/Berlin"), /11:30/);
   });
+
+  test("joins the date and the time itself, so every engine writes the same text", () => {
+    // Safari joins a date and a time with "at" where Node writes a comma, and the
+    // server's text must equal the browser's at hydration. Play Safari here.
+    const Real = Intl.DateTimeFormat;
+    class SafariLike extends Real {
+      private readonly asked: Intl.DateTimeFormatOptions;
+      constructor(locales?: string | string[], options: Intl.DateTimeFormatOptions = {}) {
+        super(locales, options);
+        this.asked = options;
+      }
+      override format(date?: Date | number): string {
+        const { hour, minute, timeZoneName, ...rest } = this.asked;
+        if (!rest.month || !hour) return super.format(date);
+        const locale = this.resolvedOptions().locale;
+        const day = new Real(locale, rest).format(date);
+        const time = new Real(locale, { hour, minute, timeZoneName, timeZone: rest.timeZone }).format(date);
+        return `${day} at ${time}`;
+      }
+    }
+    const iso = "2026-12-04T09:31:00.000Z";
+    Intl.DateTimeFormat = SafariLike as unknown as typeof Intl.DateTimeFormat;
+    try {
+      assert.equal(formatDateTime(iso, t, "UTC"), "4 Dec 2026, 09:31 UTC");
+      assert.equal(formatDateTime(iso, de, "UTC"), "4. Dez. 2026, 09:31 UTC");
+      assert.equal(formatDateTime(iso, ru, "UTC"), "4 дек. 2026 г., 09:31 UTC");
+    } finally {
+      Intl.DateTimeFormat = Real;
+    }
+  });
 });
 
 describe("in another language", () => {

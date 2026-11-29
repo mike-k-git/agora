@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { logout } from "@/lib/auth/client-actions";
+import { browserStorage, forgetAllBallots } from "@/lib/ballot-memory";
 import { routes } from "@/lib/routes";
 import { useT } from "@/lib/i18n/provider";
 
@@ -23,6 +24,9 @@ export function SignOutButton() {
 
   async function onSignOut() {
     setPending(true);
+    // How this account voted must not outlive the attempt to leave, on a shared
+    // computer, even when the sign-out itself fails.
+    forgetAllBallots(browserStorage());
     const result = await logout();
     // Refused or failed: stay. After nginx's 429 the user is surely still
     // signed in; after a lost response, logout may already have revoked the

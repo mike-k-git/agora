@@ -34,6 +34,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/context/auth-context";
 import { api, queryKeys } from "@/lib/api/client";
 import { logout } from "@/lib/auth/client-actions";
+import { browserStorage, forgetAllBallots } from "@/lib/ballot-memory";
 import { routes } from "@/lib/routes";
 import { MIN_QUERY_LENGTH } from "@/lib/search";
 import { cn } from "@/lib/utils";
@@ -137,6 +138,9 @@ export function AppHeader({ onOpenNav }: { onOpenNav: () => void }) {
   const unreadCount = useUnreadCount();
 
   async function onSignOut() {
+    // How this account voted must not outlive the attempt to leave, on a shared
+    // computer, even when the sign-out itself fails.
+    forgetAllBallots(browserStorage());
     const result = await logout();
     // Refused or failed: stay. After nginx's 429 the user is surely still
     // signed in; after a lost response, logout may already have revoked the

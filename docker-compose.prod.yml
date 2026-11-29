@@ -24,7 +24,15 @@ services:
       # PUBLIC_APP_ORIGIN in .env.prod for any other host (mail links use it).
       # The default adds :NGINX_HTTPS_PORT when that is set.
       - PUBLIC_APP_ORIGIN=${PUBLIC_APP_ORIGIN:-https://localhost${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}}
+      # Core starts with voting on. The profile numbers come from
+      # fuji-evaluation/core-profile.json. Compose reads the chain id, the
+      # contract and the writer from .env.prod. The render in
+      # fuji-evaluation/README.md compares the profile with core-profile.json.
+      - CORE_VOTING_ENABLED=true
+      - CORE_VOTING_RPC_URL=${BLOCKCHAIN_RPC_URL}
+      - 'CORE_VOTING_PROFILE_JSON={"cadenceMs":5000,"stopTimeoutMs":30000,"timeouts":{"openMs":45000,"sealMs":45000,"tallyMs":10000,"ballotMs":10000,"receiptMs":10000},"chain":{"chainId":${BLOCKCHAIN_CHAIN_ID},"contractAddress":"${ANCHOR_CONTRACT_ADDRESS}","writerAddress":"${ANCHOR_WRITER_ADDRESS}"},"proof":{"timeoutMs":10000,"maxResponseBytes":65536},"capacity":{"prepareOpenBatch":1,"openBatch":1,"closePage":1,"sealPage":1,"resultsPage":1,"maxFrozenUnits":10},"delivery":{"openLeaseSeconds":150,"openMaxBackoffSeconds":15,"sealLeaseSeconds":180,"sealMinimumRemainingSeconds":130,"sealRetryGapSeconds":10}}'
     restart: unless-stopped
+    stop_grace_period: 60s
     deploy:
       resources:
         limits:
@@ -32,7 +40,7 @@ services:
 
   core-frontend:
     build:
-      dockerfile: Dockerfile.prod  # builds static files, served by nginx
+      dockerfile: Dockerfile.prod  # Next.js standalone server; nginx proxies to it
     command: ["node", "server.js"]
     restart: unless-stopped
 

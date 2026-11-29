@@ -6,7 +6,10 @@
 //     does a level A run that exited non-zero; cells without a mapped test stay
 //     NOT_RUN. (2) Level A failures reach no channel with their values: a test
 //     that fails on a marker leaves the marker out of the reporter's output,
-//     stderr and the report.
+//     stderr and the report. (3) A case with a failure and a pass shows the
+//     failure, at level B and level C. (4) An invite token in a URL never
+//     reaches a failure detail. (5) A browser case declared with caseTest but
+//     without a result stays NOT_RUN and names its spec.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -58,6 +61,14 @@ const levelAColumn = (md) =>
     .filter((line) => /^\| \d+\.\d+ \|/.test(line))
     .map((line) => line.split(" | ")[2]);
 
+// One row of "Cases by level": [id, rule, A, B, C, alias].
+const caseRow = (md, id) =>
+  md
+    .split("## Cases by level")[1]
+    .split("\n")
+    .find((line) => line.startsWith(`| ${id} |`))
+    .split(" | ");
+
 test("a clean level A run passes", () => {
   assert.equal(report([pass, { level: "A", run: 0 }]).code, 0);
 });
@@ -72,6 +83,13 @@ test("Step 10 shows mapped Core results and keeps unrun stack and browser checks
   assert.match(step10.find((row) => row.startsWith("| 10.1 |")), /\| PASS \(1 test\) \|/);
   assert.match(step10.find((row) => row.startsWith("| 10.6 |")), /NOT_RUN: cited in core\/backend\/tests\/database, not run here/);
   for (const row of step10) assert.match(row, /\| NOT_RUN \| NOT_RUN: no mapped test \| F10 \|$/);
+});
+
+test("a browser case declared with caseTest but without a result stays NOT_RUN and names its spec", () => {
+  const r = report([pass, { level: "A", run: 0 }]);
+  for (const [id, spec] of [["1.1", "step1-account"], ["2.1", "step2-organisation"], ["3.7", "step3-joining"]]) {
+    assert.equal(caseRow(r.md, id)[4], `NOT_RUN: mapped in core/frontend/e2e/${spec}.spec.ts, not run here`);
+  }
 });
 
 test("a failed level A test without a case ID fails the run; unmapped cells stay NOT_RUN", () => {
@@ -148,4 +166,47 @@ test("level A failures leave their values out of every channel", () => {
     assert.match(r.md, /\| asserts \| marker\.test\.mjs:3:\d+ \| testCodeFailure, AssertionError, operator == \|/);
     assert.match(r.md, /\| hangs \| marker\.test\.mjs:6 \(test start\) \| testTimeoutFailure \|/);
   });
+});
+
+test("a failure and a pass for one case show the failure, at level B and level C", () => {
+  for (const order of ["fail first", "pass first"]) {
+    const b = [
+      { id: "1.1", result: "FAIL", detail: "control" },
+      { id: "1.1", result: "PASS", detail: "" },
+    ];
+    const c = [
+      { level: "C", id: "1.1", result: "FAIL", detail: "control" },
+      { level: "C", id: "1.1", result: "PASS", detail: "" },
+    ];
+    if (order === "pass first") {
+      b.reverse();
+      c.reverse();
+    }
+    const r = report([pass, { level: "A", run: 0 }, ...b, ...c]);
+    const row = caseRow(r.md, "1.1");
+    assert.equal(row[3], "FAIL", `level B, ${order}`);
+    assert.equal(row[4], "FAIL: control", `level C, ${order}`);
+  }
+});
+
+test("an invite token in a URL is redacted at level B and level C", async () => {
+  const token = "INVITE_TOKEN_CONTROL_20261116";
+  // lib.mjs reads the stack's settings when loaded: give it dummy ones.
+  process.env.E2E_STATE = "/dev/null";
+  process.env.E2E_BASE_URL ??= "https://localhost:8443";
+  process.env.E2E_FIXTURES ??= "none";
+  process.env.E2E_RESULTS ??= "/dev/null";
+  const { redact: redactB } = await import("./lib.mjs");
+  const { redact: redactC } = await import("../../core/frontend/e2e/redact.ts");
+  for (const url of [
+    `https://localhost:8443/join#invite=${token}`,
+    `https://localhost:8443/join?invite=${token}`,
+    `page.goto: net::ERR_ABORTED at https://localhost:8443/join?x=1&invite=${token}#a`,
+  ]) {
+    for (const [level, fn] of [["B", redactB], ["C", redactC]]) {
+      const out = fn(url);
+      assert.ok(!out.includes(token), `level ${level}: ${out}`);
+      assert.match(out, /invite=\[redacted\]/);
+    }
+  }
 });

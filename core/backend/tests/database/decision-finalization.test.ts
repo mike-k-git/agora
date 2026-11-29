@@ -405,13 +405,100 @@ test("result flow: pending Fuji proof after a valid tally cannot create an aggre
 });
 
 function scheduledResults(f:Fixture,send:typeof fetch,overrides:Partial<Parameters<typeof createScheduledResultService>[1]>={}) {
- return createScheduledResultService(f.database.prisma,{enabled:true,pageSize:1,stopTimeoutMs:20,logger:{error(){}},flow:{tally:{baseUrl:"http://synthetic-vms.invalid",privateKeyBase64:transportPrivateKey,requestTimeoutMs:1000,fetch:send},finalization:{verification:f.crypto.options}},...overrides});
+ return createScheduledResultService(f.database.prisma,{enabled:true,pageSize:1,stopTimeoutMs:20,logger:{info(){},error(){}},flow:{tally:{baseUrl:"http://synthetic-vms.invalid",privateKeyBase64:transportPrivateKey,requestTimeoutMs:1000,fetch:send},finalization:{verification:f.crypto.options}},...overrides});
 }
 test("scheduled results: disabled default has no discovery/HTTP and manual passes finalize exactly once",async()=>{
  await fixture(async f=>{let calls=0;const send=async()=>{calls++;return Response.json(f.crypto.tally);};
  const disabled=scheduledResults(f,send,{enabled:undefined});assert.equal((await disabled.runOnce()).scanned,0);assert.equal(calls,0);
  const service=scheduledResults(f,send);const first=service.runOnce();assert.equal(service.runOnce(),first);assert.equal((await first).stored,1);assert.equal((await service.runOnce()).scanned,0);assert.equal(calls,1);assert.equal(await service.stop(),"drained");assert.equal((await service.runOnce()).scanned,0);});
 });
+
+test("scheduled results: rate-limits proof diagnostics while every pass retries and recovery stores once", async () => {
+  await fixture(async (f) => {
+    const before = await stored(f);
+    let now = 0, reads = 0, proofAttempts = 0;
+    let phase: "unavailable" | "pending" | "ready" = "unavailable";
+    const logs: Array<{ fields: object; message: string }> = [];
+    const errors: object[] = [];
+    f.crypto.changeRpc((request, result) => {
+      if (request.method === "eth_chainId") return "0xa869";
+      if (phase === "pending" && request.method === "eth_call"
+        && (request.params[0] as { data: string }).data !== "0x453a2abc") return "0x" + "00".repeat(32);
+      return result;
+    });
+    const service = createScheduledResultService(f.database.prisma, {
+      enabled: true,
+      pageSize: 2,
+      stopTimeoutMs: 20,
+      monotonicNow: () => now,
+      logger: {
+        info(fields, message) {
+          logs.push({ fields, message });
+          if (logs.length === 1) throw new Error("Synthetic logger failure");
+        },
+        error(fields) { errors.push(fields); },
+      },
+      flow: {
+        tally: {
+          baseUrl: "http://synthetic-vms.invalid",
+          privateKeyBase64: transportPrivateKey,
+          requestTimeoutMs: 1000,
+          fetch: async () => { reads++; return Response.json(f.crypto.tally); },
+        },
+        finalization: {
+          verification: {
+            ...f.crypto.options,
+            trusted: { ...f.crypto.options.trusted, chainId: 43113 },
+            fetch: async (url, init) => {
+              if (JSON.parse(String(init?.body)).method === "eth_chainId") proofAttempts++;
+              if (phase === "unavailable") throw new Error("Synthetic private upstream detail");
+              return f.crypto.send(url, init);
+            },
+          },
+        },
+      },
+    });
+    const expectedLog = (errorCode: string) => ({
+      fields: { motionId: f.motionId, errorCode },
+      message: "Result verification will be retried",
+    });
+    const unavailable = expectedLog("decision_rpc_unavailable");
+    const pending = expectedLog("anchor_not_final_yet");
+    try {
+      assert.equal((await service.runOnce()).unavailable, 1);
+      assert.equal((await service.runOnce()).unavailable, 1);
+      phase = "pending";
+      assert.equal((await service.runOnce()).pending, 1);
+      now = 59_999;
+      assert.equal((await service.runOnce()).pending, 1);
+      assert.deepEqual(logs, [unavailable, pending]);
+      now = 60_000;
+      assert.equal((await service.runOnce()).pending, 1);
+      phase = "unavailable";
+      assert.equal((await service.runOnce()).unavailable, 1);
+      assert.deepEqual(logs, [unavailable, pending, pending, unavailable]);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(await stored(f), before);
+      assert.equal(reads, 6);
+      assert.equal(proofAttempts, 6);
+
+      phase = "ready";
+      assert.equal((await service.runOnce()).stored, 1);
+      const after = await stored(f);
+      assert.equal(after.aggregate.outcome, "passed");
+      assert.deepEqual(after.commands, before.commands);
+      assert.equal(after.motion.status, "CLOSED_YES");
+      assert.equal(after.journal.length, 1);
+      assert.equal((await service.runOnce()).scanned, 0);
+      assert.deepEqual(await stored(f), after);
+      assert.equal(reads, 7);
+      assert.equal(proofAttempts, 7);
+    } finally {
+      await service.stop();
+    }
+  });
+});
+
 test("scheduled results: stop during HTTP times out honestly then prevents verification and commit",async()=>{
  await fixture(async f=>{let calls=0;const entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();const before=await stored(f);
  const service=scheduledResults(f,async()=>{calls++;entered.resolve();await release.promise;return Response.json(f.crypto.tally);});
@@ -503,7 +590,7 @@ for (const failure of ["upstream", "not-sealed", "signer", "commit"] as const) {
           if (failure === "upstream") return new Response(sensitive, { status: 500 });
           if (failure === "not-sealed") return Response.json({ detail: "motion is not sealed" }, { status: 409 });
           return Response.json(f.crypto.tally);
-        }, { logger: { error(fields, message) {
+        }, { logger: { info() {}, error(fields, message) {
           logs.push({ fields, message });
           if (loggerThrows) throw new Error(sensitive);
         } } });

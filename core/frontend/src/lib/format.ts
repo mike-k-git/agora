@@ -16,14 +16,23 @@ export function formatDate(iso: string, t: Dictionary): string {
  * Date and time, in the runtime's own time zone unless `timeZone` names one, which is
  * then written out ("UTC"). A server and a browser rarely share a zone, so whatever
  * both render before hydration has to name it.
+ *
+ * The date and the time are formatted apart and joined here. Engines join them with
+ * their own words: Safari writes "4 Dec 2026 at 09:31" where Node and Chrome write
+ * "4 Dec 2026, 09:31", and the server's text must equal the browser's at hydration.
  */
 export function formatDateTime(iso: string, t: Dictionary, timeZone?: string): string {
-  return new Intl.DateTimeFormat(t.meta.intl, {
+  const date = new Date(iso);
+  const day = new Intl.DateTimeFormat(t.meta.intl, {
     ...dateOptions,
+    ...(timeZone ? { timeZone } : {}),
+  }).format(date);
+  const time = new Intl.DateTimeFormat(t.meta.intl, {
     hour: "2-digit",
     minute: "2-digit",
     ...(timeZone ? { timeZone, timeZoneName: "short" } : {}),
-  }).format(new Date(iso));
+  }).format(date);
+  return `${day}, ${time}`;
 }
 
 const MINUTE = 60_000;

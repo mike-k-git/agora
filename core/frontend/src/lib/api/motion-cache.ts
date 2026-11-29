@@ -50,6 +50,20 @@ export function motionWriteFailureMessage(error: Error, t: Dictionary): string {
 }
 
 /**
+ * What to say about a failed publish. Core answers the same 409 for an opening time
+ * that has passed, a motion that has already moved on, and a stored draft it cannot
+ * publish. Only the first can be seen from here: when the opening time is past, the
+ * reader gets the timing rule; otherwise a 409 says only that the motion's state does
+ * not allow it, and the page reads the motion back (`motionWriteNeedsReadBack`).
+ */
+export function motionPublishFailureMessage(error: Error, t: Dictionary, opensAtPassed: boolean): string {
+  if (error instanceof ApiClientError && error.status === 409) {
+    return opensAtPassed ? t.motions.form.publishRefused : t.motions.form.publishConflict;
+  }
+  return motionWriteFailureMessage(error, t);
+}
+
+/**
  * Saves a draft against the motion the form was filled from, however often it is
  * read back. The form keeps what was typed, so a patch computed against a newer copy
  * would count a colleague's change as this person undoing it, and overwrite it.

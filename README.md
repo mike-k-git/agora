@@ -207,6 +207,14 @@ container uses that volume, the target stops and keeps the key.
 
 ### Prod
 
+`.env.prod` starts as a copy of `.env.example`. `make prod` starts Core with
+voting on. Five values of `.env.prod` decide the chain: the RPC, the chain id,
+the contract, the writer and the deploy block. With the Anvil values of the
+copy, `vms` does not start, because prod does not have an `anvil` service. For
+the evaluation on Fuji, [fuji-evaluation/prod.env](fuji-evaluation/prod.env)
+replaces the five lines. [docs/RUNBOOK.md](docs/RUNBOOK.md) holds each
+command.
+
 `make vault-init-prod` prints the unseal key and the operator password once.
 Store both outside this machine before you continue.
 
@@ -216,6 +224,14 @@ key. That prompt shows that the operator stored the key. It then generates the
 services' secrets inside Vault: they are never in `.env.prod`. `make prod`
 asks for the key, then for the operator password, on every start.
 `make vault-unseal-prod` asks for the key again after a Vault restart.
+
+`make evaluate` is the one command for a new clone with a complete
+`.env.prod`. It creates the TLS certificate when the pair is missing. It runs
+the steps of `make vault-init-prod` when Vault is not initialized, and it
+then starts the stack. It asks for every value before the build. A first
+start asks for the key and for the values below. A later start asks for the
+key and for the operator password. `make init-certs`, `make vault-init-prod`
+and `make prod` stay as separate steps, and `make prod` does not change.
 
 Three values cannot be generated: the anchor wallet key, `SMTP_PASSWORD`
 when `SMTP_USER` is set in `.env.prod`, and `KIBANA_ADMIN_PASSWORD`, the
@@ -261,10 +277,10 @@ recreates the containers that read it:
 It refuses two kinds of value. `ANCHOR_WALLET_PRIVATE_KEY`: the anchor
 contract accepts writes only from the wallet that deployed it
 (`infra/anvil/src/Anchors.sol`), so a new key needs a new contract first
-(new `ANCHOR_CONTRACT_ADDRESS` and `ANCHOR_DEPLOY_BLOCK` in `.env.prod`), then
-the new key in Vault. The database passwords: the database must be changed at
-the same time (`ALTER USER ... PASSWORD`), or every login fails. Neither is
-automated.
+(new `ANCHOR_CONTRACT_ADDRESS`, `ANCHOR_WRITER_ADDRESS` and `ANCHOR_DEPLOY_BLOCK`
+in `.env.prod`), then the new key in Vault. The database passwords: the database
+must be changed at the same time (`ALTER USER ... PASSWORD`), or every login
+fails. Neither is automated.
 
 Prod keeps its data in volumes of its own: `vault-prod-data`,
 `core-db-prod-data`, `vms-db-prod-data`, `es-prod-data` and
@@ -284,6 +300,11 @@ docker volume rm agora_vault-prod-data agora_core-db-prod-data agora_vms-db-prod
 make vault-init-prod   # prints the new unseal key and operator password once
 make prod
 ```
+
+`make vault-init-prod` stops while the volume `core-db-prod-data` or
+`vms-db-prod-data` exists. `make evaluate` stops at the same place when it
+initializes a Vault. A new Vault generates new database passwords, and those
+volumes keep the old ones. The commands above remove both volumes first.
 
 ### The root token
 
@@ -313,8 +334,8 @@ Vault delivers every secret, and no Compose file holds one:
 - in dev to `core-seed-dev`: `DEV_SUPERUSER_PASSWORD`.
 
 On every start (`make dev`, `make dev-detach`, `make dev-vms`, `make prod`,
-`make prod-vms`, `make migrate-vms`, `make migrate-check-vms`,
-`make migrate-core`, `make test-core-db`):
+`make evaluate`, `make prod-vms`, `make migrate-vms`,
+`make migrate-check-vms`, `make migrate-core`, `make test-core-db`):
 
 1. The images are built.
 2. `infra/vault/operator.sh` logs in as the operator and writes the secrets
@@ -338,6 +359,11 @@ On every start (`make dev`, `make dev-detach`, `make dev-vms`, `make prod`,
    `core-backend` (pinned in `core/backend/Dockerfile.prod`), uid 1001 for
    `core-frontend` (`core/frontend/Dockerfile.prod`), uid 1000 for
    `anvil-deployer` (the Foundry image).
+
+`make evaluate` has another order: it runs steps 2 to 4 before step 1. The
+agents use the Vault image and do not need a build. Each agent logs in
+directly after `operator.sh`, and every question comes before the build. The
+services start after the build and read the files that the agents rendered.
 
 A command started with `docker compose exec` skips the wrapper and has none
 of the service's secrets: put `sh /usr/local/bin/with-secrets.sh` in front of
@@ -421,7 +447,7 @@ the frontend `JWT_SECRET` or any VMS key.
 agora/
 ├── core/
 │ ├── backend/ # Core pnpm workspace, Prisma, and Fastify runtime
-│ └── frontend/ # React/TS — all user-facing pages
+│ └── frontend/ # Next.js — all user-facing pages; npm, outside the pnpm workspace
 ├── vms/ # Python/FastAPI — voting engine, Merkle, blockchain
 ├── infra/
 │ ├── nginx/ # NGINX config
@@ -429,7 +455,7 @@ agora/
 ├── docker-compose.base.yml
 ├── docker-compose.dev.yml
 ├── docker-compose.prod.yml
-├── package.json # Node 24 / pnpm workspace commands
+├── package.json # Node 24 / pnpm workspace commands (Core only; install from the root)
 ├── pnpm-workspace.yaml
 ├── Makefile
 ├── RFC.md # Invariants, decisions, schema notes, risks

@@ -1,8 +1,10 @@
 #!/bin/sh
 # Runs the flow tests against the stack that `sh tests/e2e/stack.sh up` started.
 #
-#   sh tests/e2e/run.sh        Core's API tests (level A), every case check, then the journey
-#   sh tests/e2e/run.sh flow   the journey only
+#   sh tests/e2e/run.sh          Core's API tests (level A), every case check (level B), the
+#                                journey, then the browser tests (level C)
+#   sh tests/e2e/run.sh flow     the journey only
+#   sh tests/e2e/run.sh browser  the browser tests (level C) only
 #
 # The report goes to tests/e2e/report.md. Exits non-zero when any check fails or
 # is blocked.
@@ -17,8 +19,8 @@ ca=$(sed -n 's/^E2E_CA=//p' "$state")
 if [ -z "$ca" ] || [ ! -f "$ca" ]; then echo "error: the stack's CA certificate is missing ($ca); run: sh tests/e2e/stack.sh up" >&2; exit 1; fi
 commit=$(sed -n 's/^E2E_COMMIT=//p' "$state")
 case "$mode" in
-  all | flow) ;;
-  *) echo "usage: sh tests/e2e/run.sh [flow]" >&2; exit 2 ;;
+  all | flow | browser) ;;
+  *) echo "usage: sh tests/e2e/run.sh [flow|browser]" >&2; exit 2 ;;
 esac
 
 E2E_RESULTS=$base/results.jsonl
@@ -46,7 +48,27 @@ if [ "$mode" = all ]; then
   # Checks share one database and reset it, so files and tests run one at a time.
   node --test --test-concurrency=1 "$here"/steps/*.test.mjs || status=$?
 fi
-node --test --test-concurrency=1 "$here/flow.test.mjs" || status=$?
+[ "$mode" = browser ] || node --test --test-concurrency=1 "$here/flow.test.mjs" || status=$?
+
+# Level C: the real pages and the BFF, driven by Playwright (core/frontend/e2e).
+# It needs the frontend's dependencies and a Chromium; the tests read the stack's
+# settings from the same file as level B. Results go to the same file, level "C".
+if [ "$mode" = all ] || [ "$mode" = browser ]; then
+  frontend=$here/../../core/frontend
+  if [ ! -x "$frontend/node_modules/.bin/playwright" ]; then
+    echo "error: Playwright is not installed; run: cd core/frontend && npm ci && npx playwright install chromium" >&2
+    status=1
+  else
+    echo "level C: browser tests (a few minutes)" >&2
+    base_url=$(sed -n 's/^E2E_BASE_URL=//p' "$state")
+    fixtures=$(sed -n 's/^E2E_FIXTURES=//p' "$state")
+    if [ -z "$base_url" ] || [ -z "$fixtures" ]; then
+      echo "error: $state has no E2E_BASE_URL or E2E_FIXTURES; run: sh tests/e2e/stack.sh up" >&2
+      exit 1
+    fi
+    (cd "$frontend" && E2E_BASE_URL=$base_url E2E_FIXTURES=$fixtures npx playwright test) || status=$?
+  fi
+fi
 
 # The stack runs the clone's revision; the tests and tests/CASES.md run from this
 # working tree. The report names both and says when they may differ.
