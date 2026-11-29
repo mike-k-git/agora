@@ -273,12 +273,28 @@ run `make evaluate` again.
 
 Measured on a laptop, 28-11-2026. Not run on a school PC.
 
-When `vms` does not start, Core and nginx stay up, and the target exits with an error. The error
-names the cause: the RPC does not answer, or the contract address is wrong. Start `vms` again:
+When `vms` does not start, Core and nginx stay up, and the target exits with an error. The
+error names one of two causes, an RPC that does not answer or a wrong contract address.
+
+When a value in `.env.prod` is wrong, correct it first. Then run `make evaluate` again. It
+asks for the operator password of step 2.6. It starts Core and `vms` again, and both read
+the corrected value:
+
+```bash
+make evaluate
+```
+
+Caution: `make prod-vms` does not start Core again. Core keeps the old chain values. With a
+wrong value, Core cannot verify the result of a sealed motion.
+
+When the RPC did not answer and `.env.prod` is unchanged, start `vms` again:
 
 ```bash
 make prod-vms
 ```
+
+Run on a school PC, 27-11-2026. After a failed `vms-preflight` and a corrected RPC value,
+`make evaluate` gave Core the corrected value.
 
 When the target stops without that error, read the Core log:
 
@@ -520,4 +536,5 @@ The anchors of earlier motions stay on Fuji.
 2. **Erasure delivery (#195).** It stays off. The Core owner and the VMS owner enable it together,
    as a separate step.
 3. **A backup RPC.** This runbook has only the public Fuji RPC. A second URL replaces the value
-   of `BLOCKCHAIN_RPC_URL` in `.env.prod`.
+   of `BLOCKCHAIN_RPC_URL` in `.env.prod`. Then `make evaluate` starts Core and `vms` again with the
+   new URL (step 2.7).
