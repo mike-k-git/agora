@@ -56,7 +56,7 @@ The proposed list comes to 20 points against a cap of 19, which leaves one spare
   - **Motion B**, saved as a draft only. Teammate 1 publishes it during the tour, right after Act 2.3, with its opening a few minutes ahead and its window covering Act 4. Core fixes the voters when a motion opens, and unit 3B has an owner only once the evaluator claims it.
   - Both motions use **Owner vote**. The form starts with Tenant vote, and unit 1A has a tenant, so a tenant vote would refuse the ballot of `owner1` (`core/backend/src/modules/motions/eligibility.ts`).
   - Seed motions are not built yet (`docs/OPERATIONS.md`: "Motions are not seeded yet"), so teammate 1 creates both through the app.
-- **Open on the screen**: the DevTools console, kept open for the whole tour (no warnings or errors: M5).
+- **Open on the screen**: the DevTools console, kept open for the whole tour (no warnings or errors: M5). One 403 is expected after the deletion of Act 3.8, and the presenter names it before it shows.
 
 ## Part 3: the tour
 
@@ -77,7 +77,7 @@ One story of about 30 minutes. The evaluator plays a new resident of Sonnenhof 1
 1. Teammate 1, as Sonnenhof's admin, opens unit 3B and invites the evaluator's address, for example `evaluator@agora.test`. Core sends no invitation mail: the page shows the invitation link, and teammate 1 hands it over. [code: `resident-seat.tsx`; the mail templates exist, but only `send-sample-mails.ts` uses them]
 2. The evaluator opens `/register`. *Try*: an empty form, a bad email, a short password. Each field says what is wrong. Core checks the same rules again on its side (`core/frontend/docs/FORM-VALIDATION.md`). Then register for real. [code: zod in the frontend and in Core]
 3. Open the invitation link (`/join#invite=…`) and claim it. The evaluator is now an owner of 3B. Teammate 1 now publishes motion B (Part 2), so 3B is among its voters. [code]
-4. *Try* (WAF): type `' OR '1'='1` into a field the app sends to the server, or run `curl -sk -o /dev/null -w '%{http_code}\n' "https://localhost/login?q=1%27%20OR%20%271%27%3D%271"` → `403`. ModSecurity refuses it before the app sees it. [target: run this exact probe on prod at the rehearsal; `make test-smoke-prod` runs the WAF's probes against prod]
+4. *Try* (WAF): run `curl -sk -o /dev/null -w '%{http_code}\n' "https://localhost/login?q=1%27%20OR%20%271%27%3D%271"` → `403`. ModSecurity refuses it before the app sees it. Typing the same text into the forms of this act shows no 403: the browser checks the email field first, and the WAF does not inspect password fields, which hold any text by design (`infra/nginx/modsec/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`). [target: run this exact probe on prod at the rehearsal; `make test-smoke-prod` runs the WAF's probes against prod]
 
 **Proves:** sign-up with hashed passwords (M11), validation in both places (M12), WAF, organization system ("add users").
 
@@ -90,7 +90,7 @@ One story of about 30 minutes. The evaluator plays a new resident of Sonnenhof 1
 5. Teammate 2, in the terminal: `make superuser`, `l` lists the waiting requests, `a <n>` approves the evaluator's. Explain why approval happens only in the terminal, by design (`docs/OPERATIONS.md`). *Try*: `r <n>` rejects the request of `nobuilding@agora.test` with a reason; signing in as that account shows the reason. [code]
 6. The evaluator reloads. One login now has two buildings: admin of their own, owner in Sonnenhof. The actions differ between the two. [code]
 7. In their own building: add units and invite a second person. In the private window, register that person and claim the link. Two sessions are live at once. [code]
-8. Deletion: an empty building can be deleted (one that never had a resident, with no proposals, clauses or motions past draft). The evaluator's building now has a resident, so "Delete" explains why it is kept. To show a deletion, the evaluator creates a second building through the same request and approval, then deletes it right away, with the typed confirmation. [code: #389, #403; the rule is in `organization-danger-zone.tsx`]
+8. Deletion: an empty building can be deleted (one that never had a resident, with no proposals, clauses or motions past draft). The evaluator's building now has a resident, so "Delete" explains why it is kept. To show a deletion, the evaluator creates a second building through the same request and approval, then deletes it right away, with the typed confirmation. Say before it shows: the console then logs one 403, because the settings page asks for the building list once more before it leaves (open, `core/frontend/docs/BROWSERS.md`). [code: #389, #403; the rule is in `organization-danger-zone.tsx`]
 
 **Proves:** organization system (create, edit, delete; add and remove users; actions inside), roles with different views, several users at once (M7).
 
