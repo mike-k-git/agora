@@ -32,7 +32,7 @@ The proposed list comes to 20 points against a cap of 19, which leaves one spare
 | ELK (Major) | 2 | Act 6 | yes, not yet rehearsed on the evaluation stack | |
 | Multiple languages, 3 (Minor) | 1 | Act 1, then everywhere | yes (en, de, ru) | |
 | Server-side rendering (Minor) | 1 | Act 1 | yes | |
-| Custom-made design system (Minor) | 1 | Act 1 | yes. Whether shadcn primitives and Lucide icons count as "custom-made" is the team's call | |
+| Custom-made design system (Minor) | 1 | Act 1 | yes. The primitives started from the shadcn registry and are restyled with our tokens; the app's own components sit on top, and Lucide supplies the icons (`core/frontend/docs/DESIGN-SYSTEM.md`) | |
 | Additional browsers (Minor) | 1 | Act 7 | yes: Firefox and Brave by automated runs, Safari 26.5 by hand on macOS (`core/frontend/docs/BROWSERS.md`). Brave shares Chrome's engine; Edge is not checked | |
 | Organization system (Major) | 2 | Acts 2, 3 | yes | |
 | Blockchain, Avalanche (Major) | 2 | Act 4 | yes: voting is on in `make evaluate` (#398), not yet rehearsed on the evaluation stack | |
@@ -113,7 +113,7 @@ One story of about 30 minutes. The evaluator plays a new resident of Sonnenhof 1
 3. Sign in again with that account → "Email or password is incorrect.", the same answer as for a wrong password. [code]
 4. What stays after a deletion, and why: the unit's ballots and the pseudonymous voting history (`DATA_RETENTION.md`). [code]
 
-We use the second person, never a seed account and never the evaluator, who is the only admin of their building. No hand-over of the admin role exists yet.
+We use the second person, never a seed account and never the evaluator, who is the only admin of their building. No hand-over of the admin role exists: a building whose last admin leaves keeps working for its members, but nobody can open motions or change its units and residents. A known gap, not claimed by any module.
 
 **Proves:** GDPR (request and export, deletion with confirmation, confirmation mails).
 
