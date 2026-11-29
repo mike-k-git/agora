@@ -27,7 +27,7 @@ The proposed list comes to 20 points against a cap of 19, which leaves one spare
 | --- | --- | --- | --- | --- |
 | Frameworks, frontend + backend (Major) | 2 | Act 6 | yes | |
 | ORM (Minor) | 1 | Act 6 | yes | |
-| Backend as microservices (Major) | 2 | Acts 4, 6 | services and contracts: yes. A live Core → VMS call needs voting on (#398) | |
+| Backend as microservices (Major) | 2 | Acts 4, 6 | yes. Core calls VMS since voting is on in `make evaluate` (#398) | |
 | WAF/ModSecurity + Vault (Major) | 2 | Acts 2, 6 | yes. PL2 may refuse some typed names and addresses until #377 | |
 | ELK (Major) | 2 | Act 6 | yes, not yet rehearsed on the evaluation stack | |
 | Multiple languages, 3 (Minor) | 1 | Act 1, then everywhere | yes (en, de, ru) | |
@@ -35,11 +35,11 @@ The proposed list comes to 20 points against a cap of 19, which leaves one spare
 | Custom-made design system (Minor) | 1 | Act 1 | yes. Whether shadcn primitives and Lucide icons count as "custom-made" is the team's call | |
 | Additional browsers (Minor) | 1 | Act 7 | Firefox and Brave checked. Brave shares Chrome's engine, and Safari has not been run | |
 | Organization system (Major) | 2 | Acts 2, 3 | yes | |
-| Blockchain, Avalanche (Major) | 2 | Act 4 | no: needs voting on the evaluation contract (#398) | |
-| Custom Major: verifiable vote receipts | 2 | Act 4 | no: same as blockchain, plus the README justification (#317) | |
+| Blockchain, Avalanche (Major) | 2 | Act 4 | yes: voting is on in `make evaluate` (#398), not yet rehearsed on the evaluation stack | |
+| Custom Major: verifiable vote receipts | 2 | Act 4 | not yet: runs like blockchain; the README justification is in #317 (draft) | |
 | GDPR (Minor) | 1 | Act 5 | Core side yes. Erasure delivery to VMS is off by default (#195) | |
 
-**Arithmetic.** The ten rows marked "yes" make 15 points: the pass line, with one point of margin. Blockchain and receipts (+4) depend on #398, and GDPR (+1) on observing the erasure delivery. If all three hold, we claim 20 and the cap counts 19.
+**Arithmetic.** The eleven rows marked "yes" make 17 points: the pass line, with three points of margin. Receipts (+2) depend on #317 merging, and GDPR (+1) on observing the erasure delivery. If both hold, we claim 20 and the cap counts 19.
 
 **Not claimed** (not complete on `main`): advanced permissions (no user CRUD for admins, #200), notification system (Core sends a notice only when a motion is published; the subject asks for every create, update and delete), status page and backups (#196), 2FA (#199), WebSockets (#201), advanced search (#202).
 
@@ -51,7 +51,7 @@ The proposed list comes to 20 points against a cap of 19, which leaves one spare
   - The **evaluator** uses Chrome on the evaluation machine, in a normal window, plus a private window later for a second person.
   - **Teammate 1** is the admin of Sonnenhof 12 (`admin.sonnenhof@agora.test`), on a second Chrome profile.
   - **Teammate 2** is the superuser, in a terminal on the machine (`make superuser`).
-- **Prepared before the evaluator sits down** [target: #398, voting on]:
+- **Prepared before the evaluator sits down** [target: rehearse on the evaluation stack]:
   - **Motion A**, closed and sealed at the rehearsal, with votes from `owner1` and `owner2`. It gives the tour a result and a receipt to open at any time.
   - **Motion B**, published so that its window is open during the tour. The window lasts at least 30 minutes (`core/backend/src/modules/motions/voting-window.ts`) and is never shortened for the demo. Seed motions are not built yet (`docs/OPERATIONS.md`: "Motions are not seeded yet"), so teammate 1 creates both through the app.
 - **Open on the screen**: the DevTools console, kept open for the whole tour (no warnings or errors: M5).
@@ -92,17 +92,17 @@ One story of about 30 minutes. The evaluator plays a new resident of Sonnenhof 1
 
 **Proves:** organization system (create, edit, delete; add and remove users; actions inside), roles with different views, several users at once (M7).
 
-### Act 4: a vote, from ballot to blockchain (≈8 min) [target: all of it needs voting on in `make prod`, #398]
+### Act 4: a vote, from ballot to blockchain (≈8 min) [target: rehearse all of it on the evaluation stack; voting is on in `make evaluate` since #398]
 
 > **Evaluation scope (#415).** Admin cancellation is unavailable. The live admin UI hides Cancel motion. Demonstrate the scheduled close and resulting tally.
 
-1. Motion B is open. The evaluator votes, and owner1 votes at the same moment from teammate 1's window. *Try*: change the vote before the close; only the last one counts. [target: #398]
+1. Motion B is open. The evaluator votes, and owner1 votes at the same moment from teammate 1's window. *Try*: change the vote before the close; only the last one counts. [target: rehearse]
 2. The Notifications bell showed motion B when it was published. [code: `MOTION_PUBLISHED`, the one notice Core sends]
-3. Motion A, closed and sealed: the result, and the receipt download for a unit that voted (sign in as `owner1.sonnenhof@agora.test`). [target: #398; code for the routes `GET /motions/:id/result`, `/receipt-units`, `/receipt/:unitId` and the components `sealed-result.tsx`, `receipt-panel.tsx`]
+3. Motion A, closed and sealed: the result, and the receipt download for a unit that voted (sign in as `owner1.sonnenhof@agora.test`). [target: rehearse; code for the routes `GET /motions/:id/result`, `/receipt-units`, `/receipt/:unitId` and the components `sealed-result.tsx`, `receipt-panel.tsx`]
 4. `https://localhost/verify`, no login needed: load the receipt → valid. *Try*: change one character in the file and load it again → rejected. [code for the page; target: an evaluation receipt]
 5. Offline, without our servers: `python3 vms/verifier.py <receipt.json> --rpc https://api.avax-test.network/ext/bc/C/rpc --contract 0x44B93c194EEa884bf963f19298f5E7F939DCc1B9 --chain-id 43113` reads the anchor back from Fuji and compares it. `bash vms/verifier.sh "$(cat receipt.json)"` repeats the offline checks with no Python library but does not check the signature, and we say so. [target: run both on an evaluation receipt]
 6. The chain itself: `https://testnet.snowtrace.io/address/0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` → Events. Each motion has two `Committed` events, the roster at open and the sealed root at seal. [target]
-7. Behind it: `make logs-vms` shows VMS receiving the ballots and the seal from Core, each call signed with a scoped ES256 token. [target: #398]
+7. Behind it: `make logs-vms` shows VMS receiving the ballots and the seal from Core, each call signed with a scoped ES256 token. [target: rehearse]
 
 **Proves:** blockchain (record, retrieve, immutability), the custom receipts module, microservices talking over REST, and concurrent votes with no race (M7).
 
@@ -175,7 +175,7 @@ For the moment an evaluator says "show me how X works". Each card lists the subj
 | M4 | Latest stable Chrome | the whole tour | check the version on the day |
 | M5 | No console warnings or errors | console open throughout | to check on the school computer (meeting 24/11) |
 | M6 | Privacy Policy + Terms, real content | Act 1.3 | done, in three languages |
-| M7 | Several users at once, no conflicts | Acts 3.2, 3.7, 4.1 | done for organisations; concurrent votes need #398 |
+| M7 | Several users at once, no conflicts | Acts 3.2, 3.7, 4.1 | done for organisations; concurrent votes: Act 4.1 [target: rehearse] |
 | M8 | Clear, responsive, accessible; a CSS solution | DevTools device toolbar once, at phone width | Tailwind; layout audited at 1280/768/360 px (BROWSERS.md) |
 | M9 | Credentials in git-ignored `.env`, `.env.example` given | `git check-ignore .env.prod`; Vault | done |
 | M10 | Clear database schema with relations | `schema.prisma` + VMS migrations | diagram in the README: #317 |
@@ -205,10 +205,7 @@ The **operator** is one teammate on the evaluation machine, in the clone the eva
 
 ### T-1: fresh install, as the evaluator would see it
 
-- [ ] Tools: `git`, `make`, `docker compose version` (v2), `jq`, `openssl`, `python3`, `curl` each print a version.
-- [ ] Rootless Docker (school PCs): apply README "Rootless Docker" (clone on `/goinfre`, `data-root`, ports above 1023, `DOCKER_CONTAINERS_DIR`, `DOCKER_SOCKET`). Restart the daemon after each login.
-- [ ] Ports free: `ss -ltn | grep -E ':(80|443|9443|8025|5601) '` prints nothing (on rootless, check the chosen ports instead of 80 and 443).
-- [ ] Clock: `date` matches a phone's time to the minute (tokens and chain timestamps depend on it).
+- [ ] The school PC: `docs/RUNBOOK.md` Part 1, steps 1.1 to 1.6 (tools, a clean Docker daemon, the data root, the old clone, the ports and the clock).
 - [ ] Clone and install: `docs/RUNBOOK.md` Part 2, steps 2.1 to 2.6 (clone, `.env.prod`, certificate, render, wallet balance, `make evaluate`), with `git checkout eval-<date>` after the clone. Store the unseal key and the operator password that `make evaluate` prints **before** answering its first prompt. Sign: "Prod environment running!".
 - [ ] `make superuser-create`, then `make seed-evaluation` (answer `yes`). Sign: every seeded account signs in and the command ends without an error.
 - [ ] `make test-smoke-prod`. Sign: every one of its 14 steps passes. `make health` checks dev only, so it is not a prod check.
