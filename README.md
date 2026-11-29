@@ -33,6 +33,8 @@ Prerequisites, setup, daily commands, Vault and services follow; Troubleshooting
 - OpenSSL
 - jq
 
+Tested with Docker 29.6, Docker Compose 5.2, GNU Make 4.3, Git 2.34, OpenSSL 3.0 and jq 1.6 on Ubuntu 22.04, and on Ubuntu 24.04 in CI.
+
 ## First-time setup
 
 On a rootless Docker daemon, such as on the school PCs, follow
@@ -460,9 +462,9 @@ agora/
 
 | Member | 42 login | Role(s) | Responsibilities |
 | --- | --- | --- | --- |
-| Eduardo | edugonza | Product Owner, Project Manager, Infrastructure | product scope and priorities; infrastructure (Vault, ELK, nginx/WAF), mail service, end-to-end flow tests |
+| Eduardo | edugonza | Project Manager, Infrastructure | planning, progress tracking and team coordination; infrastructure (Vault, ELK, nginx/WAF), mail service, end-to-end flow tests |
 | Mikhail | mkugan | Technical Lead, VMS / Voting Engine, Infrastructure | VMS architecture and the Core–VMS contract; VMS (ballots, OPEN and SEAL, anchor finality and recovery, receipts and inclusion proofs, erasure and export, database roles); the `Anchors` smart contract; the offline verifier `vms/verifier.py`, the `/verify` page and the result view; HTTPS, the WAF and its rules, secrets out of the logs, persistent Vault, rootless Docker |
-| Matthias | mmillhof | Core Backend, Auth, User Management | Core API and data model; accounts, authentication and sessions; organisations, invitations and memberships; motion authoring/publication and lifecycle integration; erasure delivery, concurrency safeguards and provider/consumer contract tests |
+| Matthias | mmillhof | Product Owner, Core Backend, Auth, User Management | Core API and data model; accounts, authentication and sessions; organisations, invitations and memberships; motion authoring/publication and lifecycle integration; erasure delivery, concurrency safeguards and provider/consumer contract tests |
 | Oleksandr | akuzmin | Frontend, BFF | Next.js application, its server-side API layer (BFF), screens and forms, server-side rendering, languages, design system, browser support |
 
 ## Project management
@@ -864,11 +866,9 @@ Built by Oleksandr. Each feature works against Core on the evaluated build, unle
 | Design system | The gallery `/components` and the design file, both checked against the CSS by tests (#406) |
 | Readable refusals | When Core refuses something without naming a reason, the page says why and what to do, in English, German or Russian (#417) |
 | Write protection | The BFF refuses every write that comes from another site (#332) |
-| Building requests | Asking for a new building. *(Status and withdrawal of a request not active yet: Core does not serve them.)* |
-| Dashboard | *(Not active yet: Core does not serve it.)* |
-| Cancelling a motion | *(Demo store only: Core does not serve it, so the motion page on the live stack shows no cancel button, #415, #422.)* |
+| Dashboard | The administrator's estate: units, occupied and vacant units and residents for each building |
+| Building requests | Asking for a new building |
 | Deleting a building | The danger zone states the rule, disables the button while the building has residents, and explains Core's 409 in the page's language (#389, #403) |
-| Bylaws, Proposals, Chat and Search | Screens on the demo store, waiting for their Core routes, and hidden on the live stack until then |
 | Demo mode | `USE_MOCK_DATA=true` shows the whole product on a store shaped like Core |
 
 ### Voting engine and blockchain
@@ -889,7 +889,7 @@ Built by Mikhail.
 | Erasure in the VMS | The VMS sets the user id of an erased account to null in every roster (#93, #144, #149) |
 | Ballots for the export | The VMS returns the ballots of a subject for the account export (#331) |
 | Database roles | A runtime role that inserts rows and updates only two columns, and an owner role without superuser rights (#174, #373) |
-| Cancel | The VMS records a cancelled motion and rejects a cancel after SEAL starts (#122). *(Not active yet: Core does not send it.)* |
+| Cancel | The VMS records a cancelled motion and rejects a cancel after SEAL starts (#122). Core does not send it yet: see Known limitations |
 
 ### Infrastructure
 
@@ -902,6 +902,31 @@ Built by Mikhail.
 | Secrets out of the logs | The WAF audit log does not hold passwords or invite tokens. The nginx log does not hold invite tokens (#130, #215, #372) |
 | Vault | Persistent Vault with one AppRole for each service (#141) |
 | Rootless Docker | The dev and prod stacks start under rootless Docker on the school computers (#356) |
+
+### Secrets, logs, mail and test suite
+
+Built by Eduardo.
+
+| Feature | What it does |
+|---|---|
+| Secrets from Vault | Every database password, token secret and the wallet key reach their service from Vault when it starts; no Compose file holds a secret (#282, #285, #289, #291) |
+| Logs | Logstash puts every service's logs into one format, Kibana searches them behind a password, and the logs are kept for 7 days (#164, #306) |
+| Sign-in limits | nginx limits how often one address may try to sign in or register (#230) |
+| Mail | Core's account mail service; Mailpit shows the mails sent, on the server machine only (#273) |
+| Operator account | A superuser reviews building requests through a port open only on the server machine, created with `make superuser-create` (#247, #248, #250) |
+| Demo data | Demo buildings and accounts for dev and the evaluation (#284) |
+| Legal pages | Privacy Policy and Terms of Service, accepted at sign-up (#243) |
+| Deleting a building | Core deletes a building only while nothing hangs on it; otherwise it refuses with 409 and changes nothing (#389) |
+| Flow test suite | An automatic test suite follows a user from sign-up to joining a building on a throw-away copy of the whole stack; each test was also run against a deliberately broken version (#328) |
+
+### Known limitations
+
+Shown in the interface or built in one service, but not served end to end on the live stack:
+
+- **Dashboard lists:** the open motions, proposals and recent activity on the dashboard come only from the demo store; Core does not serve them yet. The administrator's estate summary works on the live stack.
+- **Building requests:** a request can be sent, but Core does not serve its status or its withdrawal.
+- **Cancelling a motion:** demo store only. Core does not serve it, so the motion page on the live stack shows no cancel button (#415, #422). The VMS already handles a cancel (#122), but Core does not send it.
+- **Bylaws, Proposals, Chat and Search:** screens on the demo store, hidden on the live stack until their Core routes exist.
 
 ## Modules
 
@@ -1044,7 +1069,7 @@ Frontend and BFF: every screen above, the session handling, the languages, serve
 
 ### Mikhail
 
-VMS, blockchain and infrastructure: the features of the last two tables above, the Core–VMS contract in `vms/API.md`, and the tests of the VMS.
+VMS, blockchain and infrastructure: the features of the "Voting engine and blockchain" and "Infrastructure" tables above, the Core–VMS contract in `vms/API.md`, and the tests of the VMS.
 
 **Challenges.**
 - A ballot that arrived during the seal could get 201 and still be absent from the sealed root. Cast, withdraw and seal now take the same row lock on the motion. A ballot is therefore in the count, or the VMS rejects it (#54).
@@ -1055,14 +1080,14 @@ VMS, blockchain and infrastructure: the features of the last two tables above, t
 
 ### Eduardo
 
-Product owner and project manager, and the infrastructure that holds the parts together: the first skeleton of the services, the safe for secrets, the logs, the limits on sign-in, the mail service, the operator account and the demo data, the legal and operational documents, the deletion of a building, and the automatic flow checks.
+Project manager, and the infrastructure that holds the parts together: the first skeleton of the services, the safe for secrets, the logs, the limits on sign-in, the mail service, the operator account and the demo data, the legal and operational documents, the deletion of a building, and the automatic flow test suite.
 
 **Challenges.**
 - Four people built four parts of one product while the plan kept changing. The scope and the priorities were set, the work was split into epics with owners, dated milestones and a clear "done" for each, and the design documents recorded the team's decisions with the reasons behind them. Meetings were organised, and regular summaries said what is built, what is missing against the modules we claim, and who owns each gap. Open risks and blockers were listed with an owner for each. Every change of plan was written down with its reason, so nobody had to guess.
 - A build must give the same result for everyone. The first skeleton came with health checks, issue and pull request templates and automatic checks. Later every tool and image was fixed to an exact version, so a new version cannot break the project overnight.
 - Every password and key had to stay out of the project's files. A safe (Vault) hands each secret to its service when it starts. The hard part was timing: a service that starts before it receives its secrets simply fails. The start order is now explicit, so a system that starts from nothing comes up, a rotated secret reaches the services that use it, and a database must be really ready, not only look ready, before a service uses it.
 - Sign-in and sign-up need protection against guessing. nginx limits how often one address can try. The app sends all its forms through shared web addresses, so the limit had to recognise which action was called, not only which page. A refused person is told so, instead of seeing a form that does nothing.
-- We needed to see, and prove, what the system does without hiding a failure. The services write their logs in different shapes, so there is one common format, a search page for errors and seven days of history, with secrets kept out. Automatic checks follow what a user does, from sign-up to joining a building, on a throw-away copy of the whole system. A log line in the wrong format is kept and marked, not dropped, and a check that cannot fail proves nothing, so each check was also tried against a deliberately broken version.
+- We needed to see, and prove, what the system does without hiding a failure. The services write their logs in different shapes, so there is one common format, a search page for errors and seven days of history, with secrets kept out. An automatic test suite follows what a user does, from sign-up to joining a building, on a throw-away copy of the whole system. A log line in the wrong format is kept and marked, not dropped, and a test that cannot fail proves nothing, so each test was also tried against a deliberately broken version.
 
 ---
 
