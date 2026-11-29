@@ -853,7 +853,7 @@ Built by Oleksandr. Each feature works against Core on the evaluated build, unle
 |---|---|
 | Sign-up and sign-in | Accounts, Terms and Privacy accepted at sign-up, session kept in a cookie and refreshed |
 | Profile | First and last name, edited against Core (#323) |
-| Joining a unit | An invitation link or a bare code. Only the account with the invited email can use it. Someone who already has a building enters the code from Settings, "Join another building" (#368, #412, #417, #426) |
+| Joining a unit | An invitation link or a bare code. Only the account with the invited email can use it. Someone who already has a building enters the code from Settings, "Join another building" (#368, #412, #417, #424, #426) |
 | Building administration | Building name and address, units, inviting owners and tenants, managing residents |
 | Account deletion | Password confirmation, with an honest message when the outcome is unknown (#309) |
 | Account export | Downloads the account's data as a JSON file (#360) |
@@ -927,6 +927,7 @@ Shown in the interface or built in one service, but not served end to end on the
 - **Building requests:** a request can be sent, but Core does not serve its status or its withdrawal.
 - **Cancelling a motion:** demo store only. Core does not serve it, so the motion page on the live stack shows no cancel button (#415, #422). The VMS already handles a cancel (#122), but Core does not send it.
 - **Bylaws, Proposals, Chat and Search:** screens on the demo store, hidden on the live stack until their Core routes exist.
+- **Security settings:** two-factor sign-in and changing the password are drawn in Settings but hidden on every stack, because Core serves neither (#199).
 
 ## Modules
 
