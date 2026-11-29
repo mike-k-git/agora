@@ -52,8 +52,10 @@ The proposed list comes to 20 points against a cap of 19, which leaves one spare
   - **Teammate 1** is the admin of Sonnenhof 12 (`admin.sonnenhof@agora.test`), on a second Chrome profile.
   - **Teammate 2** is the superuser, in a terminal on the machine (`make superuser`).
 - **Prepared before the evaluator sits down** [target: rehearse on the evaluation stack]:
-  - **Motion A**, closed and sealed at the rehearsal, with votes from `owner1` and `owner2`. It gives the tour a result and a receipt to open at any time.
-  - **Motion B**, published so that its window is open during the tour. The window lasts at least 30 minutes (`core/backend/src/modules/motions/voting-window.ts`) and is never shortened for the demo. Seed motions are not built yet (`docs/OPERATIONS.md`: "Motions are not seeded yet"), so teammate 1 creates both through the app.
+  - **Motion A**, closed and sealed, with votes from `owner1` and `owner2`. It gives the tour a result and a receipt to open at any time. The reset after the rehearsal deletes it, so teammate 1 creates it after the last reset, at least 35 minutes before the evaluator sits down: the window lasts at least 30 minutes (`core/backend/src/modules/motions/voting-window.ts`) and is never shortened for the demo, and the seal follows the close.
+  - **Motion B**, saved as a draft only. Teammate 1 publishes it during the tour, right after Act 2.3, with its opening a few minutes ahead and its window covering Act 4. Core fixes the voters when a motion opens, and unit 3B has an owner only once the evaluator claims it.
+  - Both motions use **Owner vote**. The form starts with Tenant vote, and unit 1A has a tenant, so a tenant vote would refuse the ballot of `owner1` (`core/backend/src/modules/motions/eligibility.ts`).
+  - Seed motions are not built yet (`docs/OPERATIONS.md`: "Motions are not seeded yet"), so teammate 1 creates both through the app.
 - **Open on the screen**: the DevTools console, kept open for the whole tour (no warnings or errors: M5).
 
 ## Part 3: the tour
@@ -74,7 +76,7 @@ One story of about 30 minutes. The evaluator plays a new resident of Sonnenhof 1
 
 1. Teammate 1, as Sonnenhof's admin, opens unit 3B and invites the evaluator's address, for example `evaluator@agora.test`. Core sends no invitation mail: the page shows the invitation link, and teammate 1 hands it over. [code: `resident-seat.tsx`; the mail templates exist, but only `send-sample-mails.ts` uses them]
 2. The evaluator opens `/register`. *Try*: an empty form, a bad email, a short password. Each field says what is wrong. Core checks the same rules again on its side (`core/frontend/docs/FORM-VALIDATION.md`). Then register for real. [code: zod in the frontend and in Core]
-3. Open the invitation link (`/join#invite=…`) and claim it. The evaluator is now an owner of 3B. [code]
+3. Open the invitation link (`/join#invite=…`) and claim it. The evaluator is now an owner of 3B. Teammate 1 now publishes motion B (Part 2), so 3B is among its voters. [code]
 4. *Try* (WAF): type `' OR '1'='1` into a field the app sends to the server, or run `curl -sk -o /dev/null -w '%{http_code}\n' "https://localhost/login?q=1%27%20OR%20%271%27%3D%271"` → `403`. ModSecurity refuses it before the app sees it. [target: run this exact probe on prod at the rehearsal; `make test-smoke-prod` runs the WAF's probes against prod]
 
 **Proves:** sign-up with hashed passwords (M11), validation in both places (M12), WAF, organization system ("add users").
@@ -217,7 +219,8 @@ The **operator** is one teammate on the evaluation machine, in the clone the eva
 ### Morning
 
 - [ ] `make evaluate` (unseal key + operator password; `docs/RUNBOOK.md` Part 3). `git describe --tags` prints the frozen tag and `git status --short` prints nothing.
-- [ ] Teammate 1 prepares motions A and B (Part 2).
+- [ ] Teammate 1 creates motion A (Owner vote), and `owner1` and `owner2` vote, at least 35 minutes before the evaluator sits down. Sign: A shows its sealed result before the tour starts.
+- [ ] Teammate 1 saves motion B as a draft (Owner vote), to publish after Act 2.3 (Part 2).
 - [ ] Each presenter has their files open and knows how to rebuild one service: `docker compose -f docker-compose.base.yml -f docker-compose.prod.yml --env-file .env.prod up -d --build <service>`.
 
 ### T-30 minutes
