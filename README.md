@@ -851,20 +851,23 @@ Built by Oleksandr. Each feature works against Core on the evaluated build, unle
 |---|---|
 | Sign-up and sign-in | Accounts, Terms and Privacy accepted at sign-up, session kept in a cookie and refreshed |
 | Profile | First and last name, edited against Core (#323) |
-| Joining a unit | Joining a unit through an invitation link (#368) |
+| Joining a unit | An invitation link or a bare code. Only the account with the invited email can use it. Someone who already has a building enters the code from Settings, "Join another building" (#368, #412, #417, #426) |
 | Building administration | Building name and address, units, inviting owners and tenants, managing residents |
 | Account deletion | Password confirmation, with an honest message when the outcome is unknown (#309) |
 | Account export | Downloads the account's data as a JSON file (#360) |
 | Notifications | A bell with the unread count, a list read in pages, marked read in batches (#360, #365) |
-| Motions | Drafts: create, edit, publish and list (#308, #315) |
-| Ballots | Cast, change and withdraw until the close (#312, #335) |
+| Motions | Drafts: create, edit, publish and list. Under "Passing threshold" the form says what the value typed means: below 50% a motion can pass with more No than Yes, at 50% a tie passes, at 100% one No fails it. A draft whose opening time has passed says so and offers "Edit draft" instead of "Publish" (#308, #315, #417) |
+| Ballots | Cast, change and withdraw until the close. After a reload the page shows how each unit voted in this tab, with its confirmation code. Signing out and deleting the account forget it (#312, #335, #417) |
 | Languages | English, German and Russian, chosen by the saved choice, then the browser, then English; a switcher in the header, the footer and settings (#324) |
 | Public pages | Landing, sign-in, Privacy, Terms and `/verify` rendered on the server, with `robots.txt`, a sitemap and link previews (#335) |
+| Signed-in pages on the server | Every page of the panel arrives as complete HTML and reads without JavaScript (#402, #404) |
+| Design system | The gallery `/components` and the design file, both checked against the CSS by tests (#406) |
+| Readable refusals | When Core refuses something without naming a reason, the page says why and what to do, in English, German or Russian (#417) |
 | Write protection | The BFF refuses every write that comes from another site (#332) |
 | Building requests | Asking for a new building. *(Status and withdrawal of a request not active yet: Core does not serve them.)* |
 | Dashboard | *(Not active yet: Core does not serve it.)* |
-| Cancelling a motion | *(Not active yet: Core does not serve it.)* |
-| Deleting a building | The admin's danger zone sends it to Core, which answers 409 for a building that still has memberships (#389). |
+| Cancelling a motion | *(Demo store only: Core does not serve it, so the motion page on the live stack shows no cancel button, #415, #422.)* |
+| Deleting a building | The danger zone states the rule, disables the button while the building has residents, and explains Core's 409 in the page's language (#389, #403) |
 | Bylaws, Proposals, Chat and Search | Screens on the demo store, waiting for their Core routes, and hidden on the live stack until then |
 | Demo mode | `USE_MOCK_DATA=true` shows the whole product on a store shaped like Core |
 
@@ -959,25 +962,25 @@ An index lifecycle policy deletes the logs after 7 days. A snapshot policy archi
 
 **Why.** One building can have residents with different languages.
 
-**How.** The frontend has an i18n system with typed dictionaries for English, German and Russian (`core/frontend/src/lib/i18n/`). A switcher is in the header, the footer and the settings. The language comes from the saved choice, then the browser, then English.
+**How.** The frontend has an i18n system with typed dictionaries for English, German and Russian (`core/frontend/src/lib/i18n/`). A switcher is in the header, the footer and the settings. The language comes from the saved choice, then the browser, then English. Core answers in English. The BFF puts every refusal into the language of the request, and where Core's sentence names no reason, it gives one and says what to do (#417).
 
 ### Server-Side Rendering (SSR) (Minor, 1)
 
-**Why.** A public page and the text of a motion must be readable before any script runs. A link to them must show a preview in a chat app or a search result.
+**Why.** A page must be readable before any script runs, on a slow phone too. A link to a public page must show a preview in a chat app or a search result.
 
-**How.** Next.js renders the public pages on the server, in the language of the request: `/`, `/login`, `/register`, `/privacy`, `/terms` and `/verify`. Each page carries its title, description and Open Graph data. `robots.txt` and `sitemap.xml` are generated. The motion page reads the motion on the server and sends it with the first HTML, so it opens without a loading state (#335). `core/frontend/docs/SSR.md` lists each page and how to show it with JavaScript switched off.
+**How.** Next.js renders the public pages on the server, in the language of the request: `/`, `/login`, `/register`, `/privacy`, `/terms` and `/verify`. Each page carries its title, description and Open Graph data. `robots.txt` and `sitemap.xml` are generated (#335). Every signed-in page is rendered on the server too (#402): the page reads what its screen shows first with the same functions as the API routes, and hands the answers to the client cache, so the browser does not ask again. With JavaScript off a page shows 96 to 100% of its text. A render never refreshes the session, because Core revokes the whole token family when a refresh token is spent twice and a render cannot write the cookie that keeps the new one (#404). On a phone without JavaScript a row of the sidebar's links replaces the slide-in menu. `core/frontend/docs/SSR.md` lists each page and what it reads on the server.
 
 ### Custom-made design system (Minor, 1)
 
 **Why.** One set of parts keeps every screen consistent in two themes and three languages.
 
-**How.** Colour and type tokens for light and dark in `core/frontend/src/app/globals.css`, with the contrast of the main text pairs against WCAG AA. Four typefaces, one for Cyrillic, one icon set (Lucide) with rules for its use, and the components of `core/frontend/src/components/ui/` with their variants. More than 20 further components are written for Agora: the form fields, the page frame, the record cards, the loading, empty and error states, the badges and the date components. `core/frontend/docs/DESIGN-SYSTEM.md` describes them (#369).
+**How.** A palette of ten colours, each with a light and a dark value, and 28 colour roles in `core/frontend/src/app/globals.css` that point at them. Every text pair reaches WCAG AA, held by a test. Four typefaces with a type scale, one radius base, one icon set (Lucide) with rules for its use, and layout rules from 360 px up. The components of `core/frontend/src/components/ui/` with their variants, and more than 20 components written for Agora: the form fields, the page frame, the record cards, the loading, empty and error states, the badges and the date components (#369, #388). The gallery `/components` shows the system in production, and `core/frontend/design/agora-design-system.figcraft` holds it as a design file with its components and screens in both themes, with a PDF of each page. A test opens the design file and fails when a colour, a role or a radius differs from the CSS (#406). `core/frontend/docs/DESIGN-SYSTEM.md` describes it.
 
 ### Support for additional browsers (Minor, 1)
 
 **Why.** Residents use the browser they already have.
 
-**How.** Firefox, Brave and Safari are checked beside Chrome with the same steps, accounts and data: Firefox and Brave by automated runs, Safari by hand on a Mac. `core/frontend/docs/BROWSERS.md` records the versions, the steps and the known differences of controls that a browser draws itself. `core/frontend/docs/MANUAL-BROWSER-TEST.md` is the procedure to add a browser: 19 steps, each with a "Works" and a "Looks" mark against Chrome (#367). Edge is not checked yet.
+**How.** Firefox, Brave and Safari are checked beside Chrome with the same steps, accounts and data: Firefox and Brave by automated runs, Safari 26.5 by hand on macOS 26. The Safari pass found two faults, both fixed: the date and time joined with "at" made the server's text differ from the browser's and broke the page's hydration, and focus rings in the sidebar were cut off (#407). `core/frontend/docs/BROWSERS.md` records the versions, the steps and the known differences of controls that a browser draws itself, and what Safari does by default (Tab skips links; JavaScript is switched off in the Develop menu). `core/frontend/docs/MANUAL-BROWSER-TEST.md` is the procedure to add a browser: 19 steps, each with a "Works" and a "Looks" mark against Chrome (#367). Edge is not checked yet.
 
 ### GDPR compliance features (Minor, 1)
 
@@ -989,7 +992,7 @@ An index lifecycle policy deletes the logs after 7 days. A snapshot policy archi
 
 **Why.** A building is the organization of Agora. Its admin manages the units and the residents.
 
-**How.** A user requests a building (`POST /organizations/requests`). A superuser approves it. An admin edits the name and the address, adds units, invites owners and tenants, and ends memberships. Every member can read the building and its published motions. Only the admins can read the drafts. An admin can delete a building (`DELETE /organizations/:id`) together with its drafts, invites, units and admin assignments. Core answers 409 when a motion went past draft or when the building has memberships, proposals or clauses.
+**How.** A user requests a building (`POST /organizations/requests`). A superuser approves it. An admin edits the name and the address, adds units, invites owners and tenants, and ends memberships. Every member can read the building and its published motions. Only the admins can read the drafts. An admin can delete a building (`DELETE /organizations/:id`) together with its drafts, invites, units and admin assignments. Core answers 409 when a motion went past draft or when the building has memberships, proposals or clauses. The settings page states this rule, disables the button while the building has residents, and shows Core's refusal in the page's language (#403).
 
 ### Store tournament scores on the Blockchain (Major, 2)
 
@@ -1029,10 +1032,12 @@ An index lifecycle policy deletes the logs after 7 days. A snapshot policy archi
 
 ### Oleksandr
 
-Frontend and BFF: every screen above, the session handling, the languages, server-side rendering, the design system, the browser checks, and the tests that hold the BFF to Core's contract.
+Frontend and BFF: every screen above, the session handling, the languages, server-side rendering of the public and signed-in pages, the design system and its design file, the browser checks, the fixes from the hand test of the stand with voting on (#417), and the tests that hold the BFF to Core's contract. With Matthias, the rehearsal of account erasure end to end on the dev stack, from the export to the VMS tombstone and the receipt check (#419).
 
 **Challenges.**
 - A write can succeed even when its answer never arrives. Telling someone their ballot failed could be false, and resending it could overwrite a co-owner's newer ballot. So the BFF never replays a write, and the screens say plainly when the outcome is unknown.
+- Server-rendering the signed-in pages meant reading Core during a page render, where the session cookie cannot be written. A refresh there would spend the refresh token and lose its successor, and Core would then sign the person out. A render therefore uses only the stored access token, and only with a minute left; everything a render can reach refuses to refresh (#402, #404).
+- Core gives no read of a voter's own ballot, so after a reload a voter could not tell whether their vote was in. The confirmation is now kept in the browser tab, by account, motion and unit, and the page says it knows this tab only. Signing out and deleting the account clear it, so on a shared computer the next person does not see the vote (#417).
 - One server process answers many people at once, so a language cannot be a shared constant. Every screen reads its dictionary from the request, and form errors follow a change of language.
 - Core rotates the refresh credential on every use. Two requests that arrive together would each spend it, and the second would sign the person out. The BFF gives the late request the successor for one minute, and forgets it at sign-out, so an old cookie cannot bring a session back.
 - An invitation link carried its token in the query, so the token reached the nginx log. The link now keeps it in the fragment, which the browser never sends. The token survives a sign-in on the way, and the form takes it out of the address once it has read it (#368).
