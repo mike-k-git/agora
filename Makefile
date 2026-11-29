@@ -162,13 +162,18 @@ init-prod:
 
 # Prod: the four chain settings of .env.prod. Compose accepts a missing and
 # a blank one, and Core then stops at its start without the name of the
-# setting. `make evaluate` runs this first, before it writes a file or calls
-# docker.
+# setting. The second check asks Compose for the four values, because a
+# later line in the form 'NAME: value' replaces a plain line. `make
+# evaluate` runs this first, before it writes a file or starts a container.
 .PHONY: check-chain-prod
 check-chain-prod:
 	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- PROD CHAIN SETTINGS --\033[0m"
 	@ENV_FILE=$(ENV_PROD) sh infra/keys/setup-env.sh prod-chain
+	@set -e; \
+		json=$$(docker compose --env-file $(ENV_PROD) -f infra/keys/chain-probe.yml config --format json 2>/dev/null) \
+		|| { echo "\033[31m >> Compose could not read $(ENV_PROD). A line of the file is not valid. Step 2.4 of docs/RUNBOOK.md prints the error of Compose.\033[0m" >&2; exit 1; }; \
+		printf "%s\n" "$$json" | ENV_FILE=$(ENV_PROD) sh infra/keys/setup-env.sh prod-chain-env
 
 init-certs:
 	@if [ ! -e infra/certs/cert.pem ] && [ ! -e infra/certs/key.pem ]; then \

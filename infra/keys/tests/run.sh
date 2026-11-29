@@ -1,11 +1,13 @@
 #!/bin/sh
 # Tests for the first-time setup and the checks run before every start:
-# infra/keys/setup-env.sh (init, check, prod-id, prod-chain),
+# infra/keys/setup-env.sh (init, check, prod-id, prod-chain, prod-chain-env),
 # infra/certs/check-certs.sh and the `make init-certs`, `make init-prod`
 # and `make evaluate` steps, and the certificate stop of `make prod`.
 # Each case runs in its own temporary folder; nothing of the working
 # copy is read or changed except the scripts under test.
-# Needs openssl, make, awk and jq. Run with `make test-init`.
+# Needs openssl, make, awk, jq and the Docker CLI with Compose. The cases
+# of `make evaluate` run `docker compose config`, which does not need a
+# daemon. Run with `make test-init`.
 set -eu
 
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -21,6 +23,9 @@ unset $CHAIN_VARS
 pass() { printf 'PASS  %s\n' "$1"; }
 bad() { printf 'FAIL  %s\n' "$1"; fails=$((fails + 1)); }
 
+real_docker=$(command -v docker || true)
+"$real_docker" compose version >/dev/null 2>&1 || bad "the Docker CLI with Compose is missing: the cases of make evaluate run 'docker compose config'"
+
 # new_case: a fresh folder with a copy of .env.example as .env.dev
 new_case() {
   n=$((n + 1))
@@ -30,10 +35,11 @@ new_case() {
   export KEYS_DIR="$sb/keys" ENV_FILE="$sb/.env.dev" CERTS_DIR="$sb/infra/certs"
 }
 
-# prod_case: a fresh folder with the Makefile, .env.prod, the two scripts
-# that `make evaluate` and `make prod` call, and a stand-in docker. The
-# stand-in writes each call to docker.log and answers as a Vault that is not
-# initialized. It reports the volume t_core only when has-volume exists.
+# prod_case: a fresh folder with the Makefile, .env.prod, the probe file,
+# the two scripts that `make evaluate` and `make prod` call, and a stand-in
+# docker. The stand-in writes each call to docker.log and answers as a Vault
+# that is not initialized. It gives the probe call of check-chain-prod to
+# the real docker. It reports the volume t_core only when has-volume exists.
 prod_case() {
   new_case
   mkdir -p "$sb/infra/keys" "$sb/shim"
@@ -41,10 +47,12 @@ prod_case() {
   cp "$certs_script" "$sb/infra/certs/check-certs.sh"
   cp "$root/Makefile" "$sb/Makefile"
   cp "$root/.env.example" "$sb/.env.prod"
+  cp "$root/infra/keys/chain-probe.yml" "$sb/infra/keys"
   cat > "$sb/shim/docker" <<'EOF'
 #!/bin/sh
 echo "$@" >> "$SB/docker.log"
 case " $* " in
+  *" infra/keys/chain-probe.yml"*) exec "$REAL_DOCKER" "$@" ;;
   *" config --format json "*) echo '{"volumes":{"core-db-prod-data":{"name":"t_core"},"vms-db-prod-data":{"name":"t_vms"}}}' ;;
   *" volume ls "*t_core*) if [ -f "$SB/has-volume" ]; then echo 't_core'; fi ;;
   *" volume ls "*t_vms*) ;;
@@ -61,7 +69,7 @@ EOF
 # with the stand-in first on the PATH. The exit code is in rc.
 run_make() {
   rc=0
-  SB="$sb" PATH="$sb/shim:$PATH" make -s -C "$sb" "$1" </dev/null >"$sb/out" 2>&1 || rc=$?
+  SB="$sb" REAL_DOCKER="$real_docker" PATH="$sb/shim:$PATH" make -s -C "$sb" "$1" </dev/null >"$sb/out" 2>&1 || rc=$?
 }
 
 # new_pair: a valid certificate and key, made without make
@@ -592,6 +600,70 @@ make_prod_does_not_check_the_chain_lines() {
   pass "make prod does not check the chain lines"
 }
 make_prod_does_not_check_the_chain_lines
+
+probe_json() {
+  jq -n --arg rpc "$1" --arg id "$(value_of BLOCKCHAIN_CHAIN_ID)" --arg contract "$(value_of ANCHOR_CONTRACT_ADDRESS)" --arg writer "$(value_of ANCHOR_WRITER_ADDRESS)" \
+    '{services: {probe: {labels: {BLOCKCHAIN_RPC_URL: $rpc, BLOCKCHAIN_CHAIN_ID: $id, ANCHOR_CONTRACT_ADDRESS: $contract, ANCHOR_WRITER_ADDRESS: $writer}}}}' \
+    > "$sb/probe.json"
+}
+
+chain_env() {
+  keys prod-chain-env < "$sb/probe.json"
+}
+
+# 38. prod-chain-env compares each label with the plain line
+new_case
+ENV_FILE="$sb/.env.prod"
+cp "$root/.env.example" "$ENV_FILE"
+plain_value="$(value_of BLOCKCHAIN_RPC_URL)"
+probe_json "$plain_value"
+if chain_env; then
+  pass "prod-chain-env accepts the values of .env.example"
+else
+  bad "prod-chain-env on the values of .env.example: $(cat "$sb/out")"
+fi
+nl='
+'
+chain_env_stops() {
+  probe_json "$2"
+  expect_fail "$1" "Compose does not use the plain line of BLOCKCHAIN_RPC_URL" chain_env
+}
+
+chain_env_stops "prod-chain-env with a blank label" ""
+chain_env_stops "prod-chain-env with another value" "http://other:1"
+if grep -Fq "http://other:1" "$sb/out"; then bad "prod-chain-env with another value: the message holds the value: $(cat "$sb/out")"; fi
+chain_env_stops "prod-chain-env with a label of one space" " "
+chain_env_stops "prod-chain-env with a part of the value" "http://"
+chain_env_stops "prod-chain-env with a line break after the value" "$plain_value$nl"
+
+jq -n --arg id "$(value_of BLOCKCHAIN_CHAIN_ID)" --arg contract "$(value_of ANCHOR_CONTRACT_ADDRESS)" --arg writer "$(value_of ANCHOR_WRITER_ADDRESS)" \
+    '{services: {probe: {labels: {BLOCKCHAIN_CHAIN_ID: $id, ANCHOR_CONTRACT_ADDRESS: $contract, ANCHOR_WRITER_ADDRESS: $writer}}}}' \
+    > "$sb/probe.json"
+expect_fail "prod-chain-env with a missing label" "Could not read BLOCKCHAIN_RPC_URL" chain_env
+
+# 39. make evaluate with a later line that replaces a chain value, or with
+# a line that Compose cannot read: check-chain-prod asks the real Compose,
+# and the target stops before it starts Vault, creates the certificate or
+# changes .env.prod. The output does not hold the other value.
+make_evaluate_stops_on_an_override() {
+  label="$1" lines="$2" in_the_output="$3" not_in_the_output="${4:-}" to_remove="${5:-}"
+  prod_case
+  if [ -n "$to_remove" ]; then awk "$to_remove" "$sb/.env.prod" >"$sb/env" && mv "$sb/env" "$sb/.env.prod"; fi
+  printf '%b\n' "$lines" >> "$sb/.env.prod"
+  before=$(cksum  "$sb/.env.prod")
+  run_make evaluate
+  if [ "$rc" = 0 ]; then bad "make evaluate with $label: exited 0: $(cat "$sb/out")"; return; fi
+  if ! grep -Fq "$in_the_output" "$sb/out"; then bad "make evaluate with $label: the output does not hold '$in_the_output': $(cat "$sb/out")"; return; fi
+  if [ -n "$not_in_the_output" ] && grep -Fq "$not_in_the_output" "$sb/out"; then bad "make evaluate with $label: the output holds '$not_in_the_output': $(cat "$sb/out")"; return; fi
+  if grep -Fq "up -d vault" "$sb/docker.log"; then bad "make evaluate with $label: reached 'up -d vault': $(cat "$sb/docker.log")"; return; fi
+  if [ -s "$sb/infra/certs/cert.pem" ]; then bad "make evaluate with $label: created the certificate"; return; fi
+  if [ "$(cksum "$sb/.env.prod")" != "$before" ]; then bad "make evaluate with $label: changed .env.prod"; return; fi
+  pass "make evaluate stops on $label before Vault"
+}
+make_evaluate_stops_on_an_override "a later line 'NAME:'" "BLOCKCHAIN_RPC_URL:" "Compose does not use the plain line of BLOCKCHAIN_RPC_URL" "" ""
+make_evaluate_stops_on_an_override "a later line 'NAME: value'" "BLOCKCHAIN_RPC_URL: http://other:1" "Compose does not use the plain line of BLOCKCHAIN_RPC_URL" "http://other:1" ""
+make_evaluate_stops_on_an_override "a plain line inside a quoted value" 'AAA="x\nBLOCKCHAIN_RPC_URL=http://fake:1\n"' "Compose does not use the plain line of BLOCKCHAIN_RPC_URL" "" '/^BLOCKCHAIN_RPC_URL=/ { next } { print }'
+make_evaluate_stops_on_an_override "a line that Compose cannot read" "\"BLOCKCHAIN_RPC_URL\"=s3cr3t-value-123" "Compose could not read" "s3cr3t-value-123" ""
 
 # 20. the VMS and Core database passwords, which operator.sh writes into the
 # dev Vault: a fresh init writes four different 48-digit hex values; an older

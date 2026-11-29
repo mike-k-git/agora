@@ -14,6 +14,12 @@
 #                      check-chain-prod`): stops when one of the four chain
 #                      settings is missing, blank or not a plain line. It
 #                      does not change a file.
+#   setup-env.sh prod-chain-env
+#                      prod only, with ENV_FILE=.env.prod (run by `make
+#                      check-chain-prod`): reads the render of
+#                      infra/keys/chain-probe.yml on its standard input. It
+#                      stops when Compose reads another value for a chain
+#                      setting than the plain line holds. It needs jq.
 # init also fills the dev superuser: a random v4 UUID in SUPERUSER_BOOTSTRAP_ID
 # and a random password in DEV_SUPERUSER_PASSWORD, which the core-seed-dev
 # service turns into an account; and the database passwords,
@@ -334,10 +340,24 @@ cmd_prod_chain() {
   done
 }
 
+cmd_prod_chain_env() {
+  if ! command -v jq >/dev/null 2>&1; then fail "jq is required to check the chain settings."; fi
+  json=$(cat)
+  for name in $CHAIN_VARS; do
+    read_error="Could not read $name in the answer of Compose. infra/keys/chain-probe.yml must hold a label for it."
+    got=$(printf '%s\n' "$json" | jq -r --arg name "$name" '.services.probe.labels[$name] | if . == null then error("missing") else . + "." end' 2>/dev/null) || fail "$read_error"
+    [ -n "$got" ] || fail "$read_error"
+    got=${got%.}
+    want=$(env_value "$name")
+    [ "$got" = "$want" ] || fail "Compose does not use the plain line of $name in $ENV_FILE. Another line sets $name again: Compose also reads the form '$name: value', and the last line decides. Keep only the plain line."
+  done
+}
+
 case ${1:-} in
   init) cmd_init ;;
   check) cmd_check ;;
   prod-id) cmd_prod_id ;;
   prod-chain) cmd_prod_chain ;;
-  *) fail "usage: $0 init|check|prod-id|prod-chain" ;;
+  prod-chain-env) cmd_prod_chain_env ;;
+  *) fail "usage: $0 init|check|prod-id|prod-chain|prod-chain-env" ;;
 esac
