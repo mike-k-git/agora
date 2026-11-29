@@ -104,7 +104,7 @@ One story of about 30 minutes. The evaluator plays a new resident of Sonnenhof 1
 4. `https://localhost/verify`, no login needed: load the receipt → valid. *Try*: change one character in the file and load it again → rejected. [code for the page; target: an evaluation receipt]
 5. Offline, without our servers. The file from the motion page holds the receipt inside an envelope, and both scripts read only the receipt. Take it out first: `jq .receipt receipt-<motion>-<unit>.json > r.json`. `bash vms/verifier.sh "$(cat r.json)" https://api.avax-test.network/ext/bc/C/rpc 0x44B93c194EEa884bf963f19298f5E7F939DCc1B9 43113` rebuilds the sealed root and the digest, and it compares the digest with the anchor on Fuji. It needs `bash`, `jq`, `xxd`, `sha256sum` and `curl`. It does not check the signature, and we say so. `python3 vms/verifier.py r.json --rpc https://api.avax-test.network/ext/bc/C/rpc --contract 0x44B93c194EEa884bf963f19298f5E7F939DCc1B9 --chain-id 43113` also recovers the signer and compares it with `writer()` of the contract. It needs Python 3.14 and `eth_account` on the host. [target: run both on an evaluation receipt]
 6. The chain itself: `https://testnet.snowtrace.io/address/0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` → Events. Each motion has two `Committed` events, the roster at open and the sealed root at seal. [target]
-7. Behind it: `make logs-vms` shows VMS receiving the ballots and the seal from Core, each call signed with a scoped ES256 token. [target: rehearse]
+7. Behind it: `docker logs -f agora-vms-1` shows VMS receiving the ballots and the seal from Core, each call signed with a scoped ES256 token. [target: rehearse]
 
 **Proves:** blockchain (record, retrieve, immutability), the custom receipts module, microservices talking over REST, and concurrent votes with no race (M7).
 
@@ -121,9 +121,11 @@ We use the second person, never a seed account and never the evaluator, who is t
 
 ### Act 6: under the hood (≈6 min, a teammate at the terminal)
 
-1. `make status`: separate containers for the frontend, Core with its database, VMS with its own database, and the ELK, Vault and Mailpit services. [code]
-2. Frameworks: Next.js pages call the frontend's own `/api/...` routes (DevTools → Network). `make logs-core` shows Fastify serving the same requests. VMS is FastAPI. [code]
-3. ORM: `core/backend/prisma/schema.prisma` declares the relations and `make psql-core`, `\d memberships` shows the matching foreign keys. VMS uses SQLAlchemy with Alembic (`make migrate-check-vms`). [code]
+The `make` helpers for logs, status and the databases read `.env.dev`, which the evaluation clone does not have, so this act uses Docker (`docs/RUNBOOK.md` "Logs and status").
+
+1. `docker ps --format 'table {{.Names}}\t{{.Status}}'`: separate containers for the frontend, Core with its database, VMS with its own database, and the ELK, Vault and Mailpit services. [code]
+2. Frameworks: Next.js pages call the frontend's own `/api/...` routes (DevTools → Network). `docker logs --tail 50 agora-core-backend-1` shows Fastify serving the same requests. VMS is FastAPI. [code]
+3. ORM: `core/backend/prisma/schema.prisma` declares the relations, and `\d memberships` in `docker exec -it agora-core-db-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'` shows the matching foreign keys. VMS uses SQLAlchemy with Alembic (`vms/alembic/versions/`). [code]
 4. Microservices: `CONTRACTS.md` and `vms/API.md` define the interface. Each service has its own database and one responsibility, and VMS accepts three ES256 tokens, each scoped to one capability. [code]
 5. Vault: `grep -n -i 'password\|secret' docker-compose*.yml` finds names and Vault paths only, never a value. `make evaluate` asks for the unseal key at every start (`docs/RUNBOOK.md` Part 3). [code: README "Secrets delivered by Vault"]
 6. Kibana, at `https://localhost:5601`: log in as `agora_admin` (a wrong password is refused first). In Discover, `agora-logs-*` holds the tour's own requests from every container. The "WAF blocks" search shows the 403 of Act 2 with its rule ids. As `agora_admin`, deleting an index is refused. Then show retention in the files, because `agora_admin` reads the logs only and holds no cluster privilege to open the policies in Kibana: `infra/elk/elasticsearch/policies/ilm-agora-logs.json` (lifecycle policy `agora-logs`) deletes after 7 days, and `slm-agora-logs.json` (snapshot policy `agora-logs-daily`) archives daily, kept up to day 14. [code: `infra/elk/README.md`, roles in `infra/elk/elasticsearch/setup.sh`; the menu names are a target until the rehearsal]
@@ -163,7 +165,7 @@ For the moment an evaluator says "show me how X works". Each card lists the subj
 | Design system | palette, typography, icons, ≥ 10 reusable components → Act 1.5 | `core/frontend/docs/DESIGN-SYSTEM.md`, `/components`, `design/` (FigCraft file + PDFs), the token test |
 | Browsers | 2 more browsers, tested and fixed, limitations documented, consistent UI → Act 7 | `core/frontend/docs/BROWSERS.md`, `MANUAL-BROWSER-TEST.md` |
 | Organization system | create, edit, delete; add and remove users; actions inside → Acts 2–3 | `core/backend/src/modules/organizations/`, `organization-requests/`, `invitations/` |
-| Blockchain | Avalanche + Solidity on a test chain; record, manage, retrieve; integrity → Act 4.5–4.6. `Anchors.sol` refuses a second write (`AlreadyAnchored`) and any other writer (`Unauthorized`), and `make test-contracts` runs both. We anchor vote results, not tournament scores: README justification | `contracts/vms/`, `infra/anvil/src/Anchors.sol`, `vms/` |
+| Blockchain | Avalanche + Solidity on a test chain; record, manage, retrieve; integrity → Act 4.5–4.6. `Anchors.sol` refuses a second write (`AlreadyAnchored`) and any other writer (`Unauthorized`), and the contract tests run both: `docker build -q -f infra/anvil/Dockerfile.test -t agora-anvil-test infra/anvil && docker run --rm agora-anvil-test -vv`. We anchor vote results, not tournament scores: README justification | `contracts/vms/`, `infra/anvil/src/Anchors.sol`, `vms/` |
 | Verifiable receipts | substantial, README justifies it → Act 4.3–4.5. A ballot leaf names no unit (`commitment = hash(unit_id, salt)`), so the public chain shows no one's vote | `vms/verifier.py`, `vms/verifier.sh`, `core/frontend/src/components/receipt/` |
 | GDPR | request data, deletion with confirmation, readable export, confirmation mails → Act 5 | `core/backend/src/modules/auth/account-export.ts`, `account-erasure-notice.ts`, `DATA_RETENTION.md` |
 
@@ -181,7 +183,7 @@ For the moment an evaluator says "show me how X works". Each card lists the subj
 | M8 | Clear, responsive, accessible; a CSS solution | DevTools device toolbar once, at phone width | Tailwind; layout audited at 1280/768/360 px (BROWSERS.md) |
 | M9 | Credentials in git-ignored `.env`, `.env.example` given | `git check-ignore .env.prod`; Vault | done |
 | M10 | Clear database schema with relations | `schema.prisma` + VMS migrations | diagram in the README: #317 |
-| M11 | Sign-up and login, hashed and salted passwords | Act 2.2; the hash column in `make psql-core` | done |
+| M11 | Sign-up and login, hashed and salted passwords | Act 2.2; the hash column in Core's database (Act 6.3) | done |
 | M12 | Every form validated in frontend and backend | Act 2.2 | done (`core/frontend/docs/FORM-VALIDATION.md`) |
 | M13 | HTTPS everywhere | `curl -sI http://localhost` → redirect to https | done |
 | M14 | README with the required sections | README | #317 (draft) |
