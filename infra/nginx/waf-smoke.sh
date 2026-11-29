@@ -450,6 +450,13 @@ paths() {
   action_probe "/settings" "$action_id" "$(jq -nc --arg n "WEG" --arg a "$attack" '[{name: $n, address: $a}]')"
   controls="$controls $marker"
 
+  next_marker PTH
+  send "$marker" GET "/dashboard" "" "" "Cookie: sid=${kibana_sid}" >/dev/null
+  next_marker PTH
+  send "$marker" GET "/dashboard" "" "" \
+    "Cookie: sid=${kibana_sid}; x=Fe26.2**aa*YPGv7J--gT5X36yNzvYNJw*GAMl_Ca6umQ3QwR-s5q" >/dev/null
+  controls="$controls $marker"
+
   denied=$(denied_markers PTH)
   expected=$(printf '%s\n' "$controls" | tr ' ' '\n' | grep -v '^$' | sort -u)
   [ "$denied" = "$expected" ] || fail "denied_markers PTH" "${denied:-none}"
@@ -560,7 +567,8 @@ browser_ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:157.0) Gecko/201001
 uuid="00000000-0000-4000-8000-000000000001"
 sample="The old system (1998) is not safe. Vote Yes = install a heat pump."
 deny_ids="949110 959100 1012 200002 200003 200004 200005 200007"
-cookies="session=${sentinel}; back=/a/../b"
+kibana_sid="Fe26.2**${sentinel}*YPGv7J--gT5X36yNzvYNJw*GAMl_Ca6umQ3QwR-s5q"
+cookies="session=${sentinel}; sid=${kibana_sid}; back=/a/../b"
 tmp_body=$(mktemp)
 tmp_js=$(mktemp)
 email="smoke-${run_id}@example.com"
