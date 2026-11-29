@@ -45,7 +45,7 @@ The proposed list comes to 20 points against a cap of 19, which leaves one spare
 
 ## Part 2: before the tour
 
-- **The stack**: prod, started from a clean clone with the frozen tag (Part 5). The app is at `https://localhost`. On a rootless Docker the app is at `https://localhost:<NGINX_HTTPS_PORT>` instead (README, "Rootless Docker"). Kibana is at `https://localhost:5601` and Mailpit at `http://localhost:8025`, both reachable from this machine only.
+- **The stack**: prod, started from a clean clone with the frozen tag (Part 5). The app is at `https://localhost`. On a rootless Docker the app is at `https://localhost:<NGINX_HTTPS_PORT>` instead (README, "Rootless Docker"). Kibana is at `https://localhost:5601` and Mailpit at `http://localhost:8025`, both reachable from this machine only. Mailpit answers over plain HTTP on purpose: it is the test viewer for the mails Core sends, not part of the site, and `docker-compose.prod.yml` binds it to `127.0.0.1`, so no request to it leaves the machine. The site and its backend are HTTPS only (M13).
 - **Accounts**: the evaluation seed (`docs/OPERATIONS.md`, "Demo data"). The password of every seed account is `12345678`.
 - **The cast**:
   - The **evaluator** uses Chrome on the evaluation machine, in a normal window, plus a private window later for a second person.
@@ -171,7 +171,7 @@ For the moment an evaluator says "show me how X works". Each card lists the subj
 | --- | --- | --- | --- |
 | M1 | Frontend, backend, database | Act 6.1 | done |
 | M2 | Commits from every member, clear messages | `git shortlog -sn` | to check per member (meeting 24/11: the history moves to the school repo) |
-| M3 | Runs in containers with one command | Part 5, T-1 | `make prod` after `make init-certs` and `make vault-init-prod`; voting needs #398 |
+| M3 | Runs in containers with one command | Part 5, T-1 | `make evaluate` on a new clone, after the `.env.prod` of `docs/RUNBOOK.md` 2.2: it creates the certificate, initializes Vault and starts the stack, voting on Fuji included (RUNBOOK 2.6, run on a school PC 27/11) |
 | M4 | Latest stable Chrome | the whole tour | check the version on the day |
 | M5 | No console warnings or errors | console open throughout | to check on the school computer (meeting 24/11) |
 | M6 | Privacy Policy + Terms, real content | Act 1.3 | done, in three languages |
@@ -194,7 +194,7 @@ The **operator** is one teammate on the evaluation machine, in the clone the eva
 
 - [ ] The module list and the presenters are agreed (Part 1), and each presenter has run their card once.
 - [ ] Every `[target]` is resolved: built and rehearsed, or cut.
-- [ ] #398 has landed: `make prod` starts voting on the evaluation contract.
+- [x] #398 has landed: `make evaluate` starts voting on the evaluation contract (`docs/RUNBOOK.md` 2.4: `coreVoting` is `"true"`).
 
 ### T-2 days: the frozen version
 
@@ -209,7 +209,7 @@ The **operator** is one teammate on the evaluation machine, in the clone the eva
 - [ ] Rootless Docker (school PCs): apply README "Rootless Docker" (clone on `/goinfre`, `data-root`, ports above 1023, `DOCKER_CONTAINERS_DIR`, `DOCKER_SOCKET`). Restart the daemon after each login.
 - [ ] Ports free: `ss -ltn | grep -E ':(80|443|9443|8025|5601) '` prints nothing (on rootless, check the chosen ports instead of 80 and 443).
 - [ ] Clock: `date` matches a phone's time to the minute (tokens and chain timestamps depend on it).
-- [ ] Clone and install: `git clone <repo URL> agora && cd agora && git checkout eval-<date>`, `cp .env.example .env.prod`, `make init-certs`, `make vault-init-prod` (store the two printed values **before** answering its prompt), `make prod`. Sign: "Prod environment running!". [target: the evaluation values come from what #398 settles; until then, `fuji-evaluation/README.md`]
+- [ ] Clone and install: `docs/RUNBOOK.md` Part 2, steps 2.1 to 2.6 (clone, `.env.prod`, certificate, render, wallet balance, `make evaluate`), with `git checkout eval-<date>` after the clone. Store the unseal key and the operator password that `make evaluate` prints **before** answering its first prompt. Sign: "Prod environment running!".
 - [ ] `make superuser-create`, then `make seed-evaluation` (answer `yes`). Sign: every seeded account signs in and the command ends without an error.
 - [ ] `make test-smoke-prod`. Sign: every one of its 14 steps passes. `make health` checks dev only, so it is not a prod check.
 - [ ] Kibana: log in as `agora_admin`; the smoke test's requests are in Discover.
