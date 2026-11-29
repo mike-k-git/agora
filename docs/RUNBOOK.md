@@ -463,6 +463,50 @@ docker logs --tail 50 agora-core-backend-1
 docker logs -f agora-vms-1
 ```
 
+## A vote that does not move
+
+After the close, the motion page shows `Sealing` until Core stores the result. A healthy seal
+takes seconds.
+
+Caution: do not restart `vms-db`, and do not run `make evaluate`, while a motion is open or
+closes. `make evaluate` creates the database containers again. A SEAL that reaches VMS without
+its database gets a 500. Core sends a SEAL again only after a 503, a connection failure or a
+timeout. After a 500, Core stores the SEAL as blocked, and the recovery tool does not resume a
+SEAL. The page then shows `Sealing` without an end.
+
+Measured on a laptop dev stack, 29-11-2026: with `vms-db` stopped, VMS returned 500 for a SEAL
+and 503 on `/health`. With the database started again, the same SEAL returned 200. Not run: the
+blocked state of Core, because the dev stack starts Core with voting off.
+
+Read the reply of VMS to the SEAL. VMS logs under the motion ID of Core. VMS writes its log to
+stderr, and `2>&1` sends that stream to `grep`:
+
+```bash
+docker logs --since 1h agora-vms-1 2>&1 | grep '<motion id>'
+```
+
+The access line holds `POST /motions/<motion id>/seal` and a status.
+
+| Status | Meaning | Action |
+| --- | --- | --- |
+| `200` | VMS sealed and anchored the motion | Read the Core log below. Step 2.7 holds the case of a wrong chain value in Core |
+| `503` | A chain read or the anchor write failed, the wallet cannot pay, or a lock is busy. Core sends again after 10 s | Repair the cause: the RPC, or the funds of the wallet. Do not restart a container |
+| `500`, `401`, `403`, `404` or `422` | Core stored the SEAL as blocked | Stop. Give the motion ID to the Core owner and to the VMS owner. Show a sealed motion and its receipt |
+| `409` | Core and VMS disagree on the state of the motion, or VMS found an integrity conflict | Stop. Give the motion ID to the Core owner and to the VMS owner |
+| no line | Core did not send a SEAL, or the SEAL did not reach VMS | Read the Core log below |
+
+Run `make evaluate` of step 2.7 only when no other motion is open.
+
+Core writes one line for each OPEN that it sends. For each SEAL, Core writes one line with
+`seal_prepare` and one line with `seal`. Each line holds `operation`, `motionId` and `outcome`:
+
+```bash
+docker logs --since 1h agora-core-backend-1 2>&1 | grep 'Voting provider operation settled'
+```
+
+`core/backend/docs/operator-recovery.md`, "Check for motions stuck after close", holds the query
+for stuck motions and the table of the 503, 409 and 500 replies of VMS.
+
 ## Stop and reset
 
 **Stop.** The target removes the containers and keeps the volumes. Part 3 starts the stack again.
