@@ -1071,12 +1071,19 @@ An index lifecycle policy deletes the logs after 7 days. A snapshot policy archi
 - A ballot can change until the close. A row lock orders each ballot change against the seal.
 - Three programs build the same bytes: the VMS, `vms/verifier.py` and the `/verify` page. Shared byte vectors in `contracts/` keep the three equal.
 - The `/verify` page accepts the contract of a receipt only from its own trusted list. `vms/verifier.py` takes the address from its `--contract` option.
+- Core does not trust the VMS for a result. It rebuilds the roster root from its own frozen roster, and it rebuilds the digest from the published figures. It recovers the signer of the digest and reads both slots of the chain. Core stores the result only when all of them agree (`core/backend/src/modules/motions/decision-verifier.ts`).
 
-**Value for the project.** A resident verifies three facts without the servers of Agora. The latest ballot of their unit is in the sealed tree. The published figures rebuild the signed digest. The digest equals the value on the chain. A receipt stays valid after an account erasure, because the VMS keys each ballot by unit.
+**Value for the project.** A resident verifies three facts without the backend of Agora:
 
-**Why it is Major.** The module covers the VMS, Core, the frontend and the contract. It needed its own hash format, a seal protocol and three independent verifiers. The main claim of Agora depends on it.
+- The latest ballot of their unit is in the sealed tree.
+- The published figures rebuild the signed digest.
+- The writer of the contract signed that digest.
 
-**How.** At SEAL, the VMS builds the ballot tree and signs the decision. Core serves the receipt of a unit only to a user who may vote for that unit (#325, #327). The resident downloads it from the motion page. The resident then verifies it on `/verify` or with `vms/verifier.py`.
+The `/verify` page runs each check in the browser. It reads the writer and the anchor from the chain itself, and it does not call the backend of Agora. The two scripts in `vms/` verify the same facts without the page. A receipt stays valid after an account erasure, because the VMS keys each ballot by unit.
+
+**Why it is Major.** The module is separate from the blockchain module. The blockchain module is the contract and the two anchors of a motion. This module is the ballot tree, the inclusion proof, the signed digest, the receipt format and three verifiers. A receipt verifies without the chain: `vms/verifier.py --signer` compares the signer with an address that the caller gives. The module covers the VMS, Core and the frontend, and the main claim of Agora depends on it.
+
+**How.** At SEAL, the VMS builds the ballot tree and signs the decision. Core serves the receipt of a unit only to a user who may vote for that unit (#325, #327). The resident downloads it from the motion page and loads the file on `/verify`. The file holds the receipt inside an envelope, and the two scripts read only the receipt. `jq .receipt <file> > r.json` takes it out. `vms/verifier.py r.json` or `bash vms/verifier.sh "$(cat r.json)"` then verifies it. [`vms/RECEIPT.md`](vms/RECEIPT.md) shows each hash of the check, with one shell command for each.
 
 **Limits.** A receipt does not publish every ballot. It does not prove that the tallies match the ballots. It is therefore not a recount (`vms/verifier.py`, module docstring).
 
