@@ -527,7 +527,7 @@ shell-vms:
 
 psql-core:
 	@echo "\033[33m\n-- OPENING PSQL ON CORE DB --\033[0m"
-	@$(DC_DEV) exec core-db psql -U $${CORE_DB_USER} -d $${CORE_DB_NAME}
+	@$(DC_DEV) exec core-db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
 psql-vms:
 	@echo "\033[33m\n-- OPENING PSQL ON VMS DB --\033[0m"
