@@ -4,7 +4,7 @@ How we present Agora to the evaluators. It is one guided tour of the product, in
 
 Draft for the team. The module list is a proposal, and nothing in this file is decided until the team agrees.
 
-**How it was written.** It was read from the code on `main` at `ea45dac` (26/11). Nothing was run for it. Every step is tagged:
+**How it was written.** It was read from the code on `main` at `ea45dac` (26/11) and brought up to `67cef9d` (29/11). The only run behind it is the console check of M5. Every step is tagged:
 
 - **[code]**: the code on `main` does this.
 - **[target: …]**: not on `main` yet, or not seen working yet. The tag says what is missing. Before the evaluation, each one is either built and rehearsed, or cut from the tour (`grep -n '\[target' docs/EVALUATION.md`).
