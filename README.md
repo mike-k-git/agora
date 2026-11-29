@@ -23,6 +23,8 @@ Full design: `RFC.md` (invariants, decisions), `PRODUCT_ARCHITECTURE.md` (pages 
 
 ## Instructions
 
+**For the evaluation**, start the prod stack with [`docs/RUNBOOK.md`](docs/RUNBOOK.md): Part 1 prepares the school PC (clean Docker daemon, data root, ports), Part 2 clones the repository and runs `make evaluate`, and Part 3 is a later start. The sections below are the development setup.
+
 Prerequisites, setup, daily commands, Vault and services follow; Troubleshooting is at the end.
 
 ## Prerequisites
