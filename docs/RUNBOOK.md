@@ -271,7 +271,13 @@ The same check stops on a line that is not plain `NAME=value`, on a name that th
 times, and on a shell variable with the name of a setting. Each error names the correction. Then
 run `make evaluate` again.
 
-Measured on a laptop, 28-11-2026. Not run on a school PC.
+`make evaluate` then asks Compose for the same four values. A later line in the form
+`NAME: value` replaces a plain line, and Compose does not print a warning. The target stops when
+Compose reads another value than the plain line holds. The check does not prove that a value is
+correct.
+
+Measured on a laptop: the first check on 28-11-2026, and the Compose check on 29-11-2026. Not run
+on a school PC.
 
 When `vms` does not start, Core and nginx stay up, and the target exits with an error. The
 error names one of two causes, an RPC that does not answer or a wrong contract address.
@@ -483,23 +489,47 @@ unseal key when Vault is sealed, and then for the operator password of the first
 
 - The target ends with `Prod environment running!`. The setup of the first run was complete. The
   target asks for the two secrets of step 2.6 when the first run did not store them.
-- The target stops with `The operator login was refused`. Run it again and paste the password
-  again, because a wrong password gives the same message. When the second run also gives that
-  message, the first run stopped before it created the operator login.
-- The target stops with `Could not read the role_id`. The first run created the operator login,
-  and it stopped before it created the last service login. Not run with `make evaluate`.
+- The target stops with `The operator login was refused`. The message has three causes: a wrong
+  password, a Vault that fails after the target read its status, and a first run that stopped
+  before it created the operator login. Run the target again and paste the password again. A
+  second stop with that message does not prove the third cause.
+- The target stops with `Could not read the role_id`. Vault prints its error in the line above
+  that message. One cause is a first run that stopped before it created the last service login.
+  Not run with `make evaluate`.
+- The target stops with `Vault is sealed or not reachable`, or with `Vault listener did not
+  become available within 30 s`. Vault does not answer. The reset below is not for this result.
+  Read `docker logs agora-vault-1`. Not run with `make evaluate`.
 
-The reset is only for the second and the third result. Check first that a prod database volume
-does not exist:
+The reset deletes Vault. It is only for a first start that stopped, with the second or the third
+result. Confirm three facts before the reset. A command proves the first two facts, and you state
+the third.
+
+Fact 1: Vault answers, and it is not sealed.
 
 ```bash
-docker volume ls -q --filter name=agora_core-db-prod-data --filter name=agora_vms-db-prod-data
+docker exec -e VAULT_CLIENT_TIMEOUT=3s agora-vault-1 vault status
 ```
 
-The command does not print anything.
+The table holds `Initialized` `true` and `Sealed` `false`. With `Sealed` `true`, run `make
+evaluate` again and paste the unseal key. An error is an access failure. Do not reset in these two
+cases.
 
-Caution: when the command prints a volume, do not remove Vault. That Vault holds the passwords of
-the database, and a new Vault generates new ones.
+Fact 2: only the Vault volume exists.
+
+```bash
+docker volume ls -q --filter name=-prod-
+```
+
+The command prints only `agora_vault-prod-data`. The filter covers the two database volumes and
+the two Elasticsearch volumes. The services of this Vault then never started, and data does not
+depend on it.
+
+Caution: when the command prints one more volume, do not remove Vault. That Vault holds the
+passwords of the database, and a new Vault generates new ones.
+
+Fact 3: the first `make evaluate` on this Vault stopped before the line `Prod Vault is
+initialized`. You pasted the operator password that this start printed, or it did not print one. A
+command does not prove this fact. When you have a doubt, do not reset.
 
 ```bash
 make clean
@@ -512,8 +542,9 @@ make evaluate
 When the terminal does not show typed text after a stop, run `stty sane`.
 
 Measured on a laptop, 28-11-2026: a stop at the prompt `Vault needs:` with the first result, and
-a stop at the first `Unseal Key` prompt with the second result and the reset. Not run on a school
-PC.
+a stop at the first `Unseal Key` prompt with the second result and the reset. Measured on a
+laptop, 29-11-2026: the commands of fact 1 and fact 2, after a first start that stopped before
+the services started. Not run on a school PC.
 
 **Reset of the data only.** This sequence keeps Vault and its keys. Not run.
 
