@@ -4,7 +4,15 @@
 // the form copies the token into its field and takes it out of the address.
 import { expect, type Page } from "@playwright/test";
 
-import { caseTest, email, open, press, signIn, type World } from "./support";
+import {
+  caseTest,
+  email,
+  notInScope,
+  open,
+  press,
+  signIn,
+  type World,
+} from "./support";
 
 const ORGANISATION = "E2E Residences";
 
@@ -85,9 +93,9 @@ caseTest(
   },
 );
 
-// Red until #219 (invite mail and the email binding exist): today the link joins
-// whoever opens it, whichever account they are signed into (lib/i18n/en.ts,
-// inviteLinkWarning). Level B's 3.4-B is red for the same reason.
+// Core refuses the claim with the same 409 as a spent invite (#424), so the
+// page cannot tell the two apart; the message names both causes (#426,
+// lib/i18n/server-messages.ts). 3.4-B checks that the email is the reason.
 caseTest(
   "3.4",
   "an account with another email cannot claim the invite",
@@ -95,7 +103,9 @@ caseTest(
   async ({ page, world }) => {
     await signIn(page, world.users.other.email);
     await claim(page, world, "ownerInvite");
-    await expect(page.locator("form").getByRole("alert")).toBeVisible();
+    await expect(page.locator("form").getByRole("alert")).toContainText(
+      "If it was sent to another email address, sign in with that address.",
+    );
     await expect(page).not.toHaveURL(/\/dashboard/);
   },
 );
@@ -270,4 +280,10 @@ caseTest(
       page.getByRole("menuitem", { name: ORGANISATION }),
     ).toBeVisible();
   },
+);
+
+notInScope(
+  "3.11",
+  "an invite in capitals is claimed by the lowercase account",
+  "Core compares the two addresses; a page shows only the claim's outcome, as in 3.1; checked at level B (3.11-B)",
 );
