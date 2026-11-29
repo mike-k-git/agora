@@ -37,9 +37,9 @@ The proposed list comes to 20 points against a cap of 19, which leaves one spare
 | Organization system (Major) | 2 | Acts 2, 3 | yes | |
 | Blockchain, Avalanche (Major) | 2 | Act 4 | yes: voting is on in `make evaluate` (#398), not yet rehearsed on the evaluation stack | |
 | Custom Major: verifiable vote receipts | 2 | Act 4 | not yet: runs like blockchain; the README justification is in #317 (draft) | |
-| GDPR (Minor) | 1 | Act 5 | Core side yes. Erasure delivery to VMS is off by default (#195) | |
+| GDPR (Minor) | 1 | Act 5 | yes: export, deletion with the password, and both confirmation mails are Core's. VMS keeps the pseudonymous ballots (Act 5.4); erasure delivery to VMS stays off on the evaluation stack (`docs/RUNBOOK.md` 2.4) | |
 
-**Arithmetic.** The eleven rows marked "yes" make 17 points: the pass line, with three points of margin. Receipts (+2) depend on #317 merging, and GDPR (+1) on observing the erasure delivery. If both hold, we claim 20 and the cap counts 19.
+**Arithmetic.** The twelve rows marked "yes" make 18 points: the pass line, with four points of margin. Receipts (+2) depend on #317 merging. If it holds, we claim 20 and the cap counts 19.
 
 **Not claimed** (not complete on `main`): advanced permissions (no user CRUD for admins, #200), notification system (Core sends a notice only when a motion is published; the subject asks for every create, update and delete), status page and backups (#196), 2FA (#199), WebSockets (#201), advanced search (#202).
 
@@ -199,7 +199,7 @@ The **operator** is one teammate on the evaluation machine, in the clone the eva
 ### T-2 days: the frozen version
 
 - [ ] Tag the commit to show (`git tag eval-<date>` on `main`) once CI is green on it (`smoke`, `smoke-prod`, and `vms` if it ran).
-- [ ] GDPR: run the #195 acceptance checklist on the frozen stack and record the result: the running VMS revision, VMS's erasure verifier matching Core's erasure signer, one erasure seen arriving at VMS, and an anchored result and its receipt that still verify after it. Without that record, GDPR is not claimed (Part 1). [target: #195]
+- [ ] GDPR: run Act 5 once on the frozen stack: the export downloads, a wrong password is refused, the deletion ends the session, both mails arrive in Mailpit, and the deleted account's sign-in is refused.
 - [ ] The Fuji wallet has funds for the day (one transaction per open and per seal). [target: the balance command]
 - [ ] Dress rehearsal: someone outside the team plays the evaluator through the whole of Part 3, console open. Every problem goes on one bug list. Fix what can be fixed; cut the rest from the tour.
 
