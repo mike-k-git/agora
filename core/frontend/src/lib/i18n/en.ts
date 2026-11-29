@@ -60,6 +60,8 @@ export const en = {
     signOut: "Sign out",
     management: "Building management",
     openMenu: "Open account menu",
+    joinBuilding: "Join another building",
+    backToApp: "Back to Agora",
     theme: "Theme",
     themeLight: "Light",
     themeDark: "Dark",
@@ -162,7 +164,9 @@ export const en = {
     passContinue: "Continue voting",
     passFailed: "This ballot could not be opened, so it cannot send a vote yet.",
     stateNotShown:
-      "Each unit has one ballot, and casting again replaces it until voting closes. Agora does not show how a unit voted once you leave this page.",
+      "Each unit has one ballot, and casting again replaces it until voting closes. Your vote is remembered in this tab only, and forgotten when you close it or sign out.",
+    rememberedCast:
+      "Unit {unit}: you voted {choice} on {time}, in this tab. You can change it until voting closes.",
     withdraw: "Withdraw this unit's ballot",
     resend: "Send again",
     castConfirmed: "The ballot for unit {unit} is recorded: {choice}.",
@@ -172,7 +176,8 @@ export const en = {
       invalid: "That ballot could not be sent. Reload the page and try again.",
       signIn: "Your session has expired. Sign in again.",
       forbidden: "This request did not come from an Agora page, so it was refused.",
-      noAccess: "This account has no ballot for that unit on this motion.",
+      noAccess:
+        "This account cannot vote for that unit on this motion. In a tenant vote, a unit with a tenant is voted for by the tenant; its owner votes only for a unit without one.",
       notOpen: "Voting is not open for this motion.",
       passExpired: "Your time on this ballot ran out, and nothing was sent. Open the motion again to vote.",
       locked: "Another ballot for this unit is being processed, and yours was not sent. You can send it again.",
@@ -472,7 +477,16 @@ export const en = {
       editTitle: "Edit draft",
       backToMotion: "Back to the motion",
       noLongerDraft: "This motion is no longer a draft, so it cannot be edited.",
-      fieldPassingHint: "At 50%, a tie passes.",
+      fieldPassingRule:
+        "Passes when the Yes share of the votes cast reaches this value.",
+      passingBelowHalf:
+        "Below 50%, a motion can pass with more No than Yes.",
+      passingTie:
+        "At 50%, a tie passes.",
+      passingMajority:
+        "A tie fails: Yes needs more than half.",
+      passingUnanimous:
+        "Unanimity: a single No fails it.",
       createOutcomeUnknown:
         "We could not confirm whether this draft was saved. Check the Drafts tab before saving it again.",
       fieldTitle: "Title",
@@ -501,6 +515,14 @@ export const en = {
       publishDescription:
         "Publishing is irreversible and notifies every eligible unit. No field can be edited afterward.",
       publishConfirm: "Publish motion",
+      fieldOpensAtHint:
+        "The motion is published before voting opens, so this time must still be ahead when you press Publish.",
+      startPassed:
+        "Voting was set to open at {time}, and that time has passed. A motion can only be published before its voting opens. Edit the draft, move the opening time later, then publish.",
+      publishRefused:
+        "The motion was not published. Its voting must open after the moment you publish it and stay open for at least 30 minutes. Check both times in the draft and try again.",
+      publishConflict:
+        "The motion was not published, because its state does not allow it. The page now shows the motion as it is. If it is still a draft, check it and try again.",
       errorProposedTextRequired: "Provide the proposed wording for the selected clause.",
     },
   },
@@ -636,6 +658,9 @@ export const en = {
     inviteTenant: "Invite tenant",
     removeOwner: "Remove owner",
     removeTenant: "Remove tenant",
+    /** Next to the role, which already names who: the full text is read out. */
+    inviteShort: "Invite",
+    removeShort: "Remove",
     inviteTitle: "Invite a resident",
     inviteDescription:
       "They are sent nothing automatically. Agora creates a one-time link, and you pass it on yourself.",
@@ -648,9 +673,9 @@ export const en = {
     inviteCreatedTitle: "Invitation created",
     inviteCreatedFor: "For {email}, as {role} of this unit.",
     inviteExpires: "Expires {date}.",
-    /** The link is the credential — say so plainly, it is not a formality. */
+    /** Core takes the link only from the account with the invited email (#424). */
     inviteLinkWarning:
-      "Anyone who opens this link joins the unit, whichever account they are signed into. Send it only to the person it is for. It is shown once.",
+      "Only an account with the invited email can use this link. Send it only to the person it is for. It is shown once.",
     inviteCopy: "Copy link",
     inviteCopied: "Copied",
     inviteDone: "Done",
@@ -768,6 +793,8 @@ export const en = {
     saved: "Profile updated.",
     savedNotShown: "Saved, but the new name may take a moment to show everywhere.",
     accessTitle: "Your access",
+    joinHint: "Have an invitation code from a building's administrator? Enter it to join that building.",
+    joinAction: "Enter a code",
     requestBuildingTitle: "Your own building",
     accessAdmin: "Administrator",
     accessNoUnit: "No unit held here",

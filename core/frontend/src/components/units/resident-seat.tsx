@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Check, Copy, UserMinus, UserPlus } from "lucide-react";
@@ -30,6 +30,9 @@ import { fill } from "@/lib/i18n";
 import type { Dictionary } from "@/lib/i18n";
 import { useT } from "@/lib/i18n/provider";
 import { useLocalizedForm } from "@/lib/i18n/use-localized-form";
+
+/** Outlined so it reads as a button, red because it takes someone away. */
+const REMOVING = "text-destructive hover:text-destructive";
 
 const seatCopy = (t: Dictionary) => ({
   owner: {
@@ -161,51 +164,72 @@ export function ResidentSeat({
     add.reset();
   }
 
+  const inviteButton = (
+    <Button
+      variant="outline"
+      size="sm"
+      className="@lg:col-start-4 @lg:row-start-1"
+      aria-label={copy.invite}
+      onClick={() => setInviteOpen(true)}
+    >
+      <UserPlus aria-hidden />
+      {t.units.inviteShort}
+    </Button>
+  );
+
+  const removeUserButton = (occupant: UnitOccupant) => (
+    <Button
+      variant="outline"
+      size="sm"
+      className={`@lg:col-start-3 ${REMOVING}`}
+      aria-label={copy.remove}
+      onClick={() => setRemoving(occupant)}
+    >
+      <UserMinus aria-hidden />
+      {t.units.removeShort}
+    </Button>
+  );
+
   return (
-    <div className="border-b border-border px-4 py-3 last:border-b-0">
-      <div className="flex flex-wrap items-start gap-3">
-        <span className="w-20 shrink-0 pt-1.5 text-xs text-muted-foreground">
+    <div className="@container border-b border-border px-4 py-3 last:border-b-0">
+      {/* Narrow: the address gets the whole width, and the buttons sit under it on
+          the right, side by side; each Remove stays under its person. Wide: one
+          line, role, address, Remove, Invite, in fixed columns, so the buttons
+          line up between the Owner and Tenant rows. A long address ends in "…". */}
+      <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 @lg:grid-cols-[5rem_minmax(0,1fr)_auto_auto] @lg:gap-y-2">
+        <span className="col-start-1 row-start-1 self-start pt-1.5 text-xs text-muted-foreground">
           {copy.label}
         </span>
 
         {/* A list, not a name: a unit can hold more than one active membership
             of a role upstream, and a second owner has to be visible to be
             removable. */}
-        <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1">
-          {occupants.length === 0 ? (
-            <span className="pt-1 text-sm text-muted-foreground">{copy.empty}</span>
-          ) : (
-            occupants.map((occupant) => (
-              <div
-                key={occupant.membershipId}
-                className="flex flex-wrap items-center gap-x-2 gap-y-1"
-              >
-                <span className="min-w-32 flex-1 truncate text-sm">
-                  {occupant.email ?? t.common.notAvailable}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setRemoving(occupant)}
-                >
-                  <UserMinus aria-hidden />
-                  {copy.remove}
-                </Button>
-              </div>
-            ))
-          )}
-        </div>
-
-        <Button variant="outline" size="sm" onClick={() => setInviteOpen(true)}>
-          <UserPlus aria-hidden />
-          {copy.invite}
-        </Button>
+        {occupants.length === 0 ? (
+          <span className="col-start-2 pt-1 text-sm text-muted-foreground">{copy.empty}</span>
+        ) : null}
+        {occupants.map((occupant, index) => (
+          <Fragment key={occupant.membershipId}>
+            <span
+              className="col-start-2 min-w-0 truncate pt-1 text-sm @lg:pt-0"
+              title={occupant.email ?? undefined}
+            >
+              {occupant.email ?? t.common.notAvailable}
+            </span>
+            <div className="col-start-2 flex flex-wrap justify-end gap-2 @lg:contents">
+              {removeUserButton(occupant)}
+              {index === occupants.length - 1 ? inviteButton : null}
+            </div>
+          </Fragment>
+        ))}
+        {occupants.length === 0 ? (
+          <div className="col-start-2 flex justify-end @lg:contents">{inviteButton}</div>
+        ) : null}
       </div>
 
       {pending.map((entry) => (
         <div
           key={entry.inviteId}
-          className="mt-2 flex flex-wrap items-center gap-2 pl-20 text-xs text-muted-foreground"
+          className="mt-2 flex flex-wrap items-center gap-2 pl-23 text-xs text-muted-foreground"
         >
           <span className="rounded-full bg-muted px-2 py-0.5">
             {t.units.invitePending}
@@ -214,8 +238,9 @@ export function ResidentSeat({
             {fill(t.units.invitePendingHint, { email: entry.email })}
           </span>
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
+            className={REMOVING}
             loading={revoke.isPending}
             onClick={() => revoke.mutate(entry.inviteId)}
           >
@@ -225,7 +250,7 @@ export function ResidentSeat({
       ))}
 
       {revoke.isError ? (
-        <FormError className="mt-2 pl-20">{revoke.error.message}</FormError>
+        <FormError className="mt-2 pl-23">{revoke.error.message}</FormError>
       ) : null}
 
       <Dialog

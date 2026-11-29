@@ -26,7 +26,7 @@ A condo/homeowners association management platform with cryptographically verifi
 | Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; a separate HS256 browser session cookie signed by the frontend with `JWT_SECRET`; mandatory TOTP 2FA planned (#199); Google OAuth2 deferred (team meeting 17/10) |
 | Testing | Node test runner (Core); pytest, pytest-asyncio, httpx (VMS) |
 | Logging | ELK Stack |
-| Deployment | Docker Compose – single `docker compose up` |
+| Deployment | Docker Compose – `make evaluate` on a new clone. Its separate steps are `make init-certs`, `make vault-init-prod` and `make prod` |
 
 ### 42 project rules
 
@@ -151,6 +151,10 @@ re-argued in future sessions.
 ---
 
 **D1 — Motion lifecycle**
+
+**Evaluation scope (#415).** Admin cancellation is unavailable in the evaluation.
+The live admin UI hides Cancel motion. The cancellation rules below describe
+the agreed design.
 
 **Decided 19/10, not built yet.** Closing and operator recovery below are the
 agreed direction, not existing runtime capabilities (#189/#192/#223).
@@ -437,6 +441,11 @@ then creates units and assigns owner and tenant accounts.
   create one; an account created from that link with exactly the invited email
   confirms the address and accepts the invite. An account with any other email
   cannot claim the invite. (#219; agreed 19/10)
+  Today an admin's screen shows a one-time link to `/join`, valid for 7 days,
+  and the admin hands it over. Core accepts the claim only from a signed-in
+  account whose email matches the invite. Email delivery and confirmation are
+  still pending under #219. An address that has already held a unit in the
+  building is seated directly, without a holding status or a confirmation.
 - **Units.** A unit can be deleted only while no owner is attached. When an
   admin changes a unit's owner, ownership passes from one owner to the next,
   never back to empty. Account erasure is the exception: it ends the erased

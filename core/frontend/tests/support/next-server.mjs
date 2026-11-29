@@ -6,6 +6,11 @@ export class NextResponse extends Response {
     });
   }
 
+  /** The proxy lets a request through; a test only needs to see that nothing redirected. */
+  static next(init) {
+    return new NextResponse(null, init);
+  }
+
   static redirect(url, init) {
     return new NextResponse(null, {
       status: 307,
@@ -14,3 +19,6 @@ export class NextResponse extends Response {
     });
   }
 }
+
+/** The proxy names it in its imports; tests hand it a plain object of the same shape. */
+export class NextRequest extends Request {}

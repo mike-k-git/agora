@@ -124,7 +124,7 @@ container passes, and 1 when any container fails.
 | --- | --- |
 | `<hash>` | `vms/` matched the commit `<hash>` at the build |
 | `<hash>-dirty` | `vms/` held a changed or untracked file at the build |
-| `unknown` | the build ran outside `make prod` and `make prod-vms`, or outside a git checkout |
+| `unknown` | the build ran outside `make prod`, `make evaluate` and `make prod-vms`, or outside a git checkout |
 | `dev` | the dev image. The command reads the checkout mounted at `/app` |
 
 The command fails for each of these:

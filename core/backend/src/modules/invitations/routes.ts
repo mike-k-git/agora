@@ -233,7 +233,7 @@ export const invitationsRoutes: FastifyPluginAsyncZod<
         operationId: "claimOrganizationInvite",
         summary: "Claim an invitation",
         description:
-          "Claims a pending invitation and creates the caller's membership for the invited unit and role.",
+          "Claims a pending invitation for the caller's email address and creates their membership for the invited unit and role.",
         tags: ["Invitations"],
         security: [{ CoreAccessToken: [] }],
         body: claimInviteBodySchema,

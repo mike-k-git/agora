@@ -177,6 +177,34 @@ describe("claiming an invitation", () => {
     assert.equal(after.memberships.flatMap((m) => m.units).length, before + 1);
   });
 
+  test("another account cannot use the invitation, and it stays for the invited one", () => {
+    const admin = switchPanel(signIn("admin@agora.test"), "admin");
+    const unit = createUnit(toScopedViewer(admin), {
+      orgId: admin.activeOrgId as string,
+      number: "T-502",
+    });
+    const outsider = accountOutside(admin.activeOrgId as string);
+    const created = addResident(toScopedViewer(admin), unit.id, {
+      email: outsider.email,
+      role: "tenant",
+    });
+    assert.equal(created.outcome, "invited");
+    if (created.outcome !== "invited") return;
+
+    // As in Core (#424): the same 409 as a spent invitation, nothing written.
+    assert.throws(
+      () => claimInvite(signIn("marc@agora.test"), created.claimToken),
+      (error: unknown) =>
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.message === "The invite is no longer claimable.",
+    );
+
+    const before = outsider.memberships.flatMap((m) => m.units).length;
+    const after = claimInvite(outsider, created.claimToken);
+    assert.equal(after.memberships.flatMap((m) => m.units).length, before + 1);
+  });
+
   test("a token that means nothing is refused", () => {
     assert.throws(
       () => claimInvite(signIn("marc@agora.test"), "not-a-real-token"),

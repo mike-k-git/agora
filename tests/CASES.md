@@ -61,6 +61,7 @@ Each row is one rule the application must keep, with a stable ID. A test at any 
 | 3.6 | The admin sees every member of the organisation | BC §2.1 | F03 |
 | 3.7 | A resident cannot read the member list or change units | BC §2.1, §3.3 | F03 |
 | 3.8 | The admin's invite list shows each invite's status (PENDING → CLAIMED) | BC §2.1 | F03 |
+| 3.10 | A member of one building joins another with an invitation code, reached from Settings; afterwards they hold both buildings | RFC D10 (Invites); #412, #417 | F03 |
 
 ## Steps 4–9 — no cases yet
 

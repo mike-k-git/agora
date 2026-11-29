@@ -216,3 +216,58 @@ caseTest(
     ).toBeVisible();
   },
 );
+
+// A resident of one building with an invite to a second one. `/welcome` takes a
+// code only from an account with no building, so a member reaches `/join` from
+// Settings (#412 put the entry in the account menu, #417 moved it there). The
+// invite is for the member's own address, so the claim is allowed with or
+// without Core checking the email (#424).
+const SECOND = "E2E Second House";
+const secondBuilding = {
+  users: building.users,
+  organizations: {
+    org: building.organizations.org,
+    second: { name: SECOND, admins: ["admin"], units: { "2B": {} } },
+  },
+  memberships: [
+    { user: "owner", organization: "org", unit: "1A", type: "OWNER" },
+  ],
+  invites: {
+    secondInvite: {
+      organization: "second",
+      unit: "2B",
+      email: email("owner"),
+      role: "OWNER",
+    },
+  },
+};
+
+caseTest(
+  "3.10",
+  "a member joins a second building with a code from Settings",
+  secondBuilding,
+  async ({ page, world }) => {
+    await signIn(page, world.users.owner.email);
+    await open(page, "/dashboard");
+    await expect(page.getByText("Unit 1A — owner")).toBeVisible();
+    // One building: no switcher yet, so its appearance below is the claim's work.
+    const switcher = page.getByRole("button", { name: "Switch building" });
+    await expect(switcher).toHaveCount(0);
+
+    await open(page, "/settings");
+    // A Base UI Button around a Link: the entry reads as a button, not a link.
+    await page.getByRole("button", { name: "Enter a code" }).click();
+    await expect(page).toHaveURL(/\/join$/);
+    const token = world.invites.secondInvite.claimToken;
+    await page.getByLabel("Invitation code").fill(token);
+    await press(page.getByRole("button", { name: "Join the building" }));
+    await expect(page).toHaveURL(/\/dashboard/);
+
+    await expect(switcher).toBeVisible();
+    await switcher.click();
+    await expect(page.getByRole("menuitem", { name: SECOND })).toBeVisible();
+    await expect(
+      page.getByRole("menuitem", { name: ORGANISATION }),
+    ).toBeVisible();
+  },
+);

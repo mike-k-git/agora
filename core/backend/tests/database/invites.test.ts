@@ -54,8 +54,8 @@ function makeClaimInput() {
   };
 }
 
-async function seedUser(database: DatabaseClient, userId: string) {
-  await database.prisma.user.create({ data: { id: userId } });
+async function seedUser(database: DatabaseClient, userId: string, email?: string) {
+  await database.prisma.user.create({ data: { id: userId, email } });
 }
 
 async function seedOrganizationUnit(database: DatabaseClient) {
@@ -169,7 +169,7 @@ test("invite claim waits for the organization roster boundary", async () => {
   const blocker = await localPool.connect();
 
   try {
-    await seedUser(database, claim.userId);
+    await seedUser(database, claim.userId, "waiting@example.com");
     await database.prisma.invite.create({
       data: {
         id: inviteId,
@@ -235,7 +235,7 @@ test("claiming creates the membership exactly once", async () => {
   const userIds = [actorUserId, claim.userId];
 
   try {
-    await seedUser(database, claim.userId);
+    await seedUser(database, claim.userId, first.email);
 
     const claimed = await repository.claimInvite({
       ...claim,
@@ -246,14 +246,13 @@ test("claiming creates the membership exactly once", async () => {
     assert.equal(claimed.membership.type, "OWNER");
     membershipIds.push(claimed.membership.id);
 
-    const secondClaimer = makeClaimInput();
-    await seedUser(database, secondClaimer.userId);
-    userIds.push(secondClaimer.userId);
     const second = await repository.claimInvite({
-      ...secondClaimer,
+      ...claim,
+      membershipId: randomUUID(),
       tokenHash: first.tokenHash,
     });
-    assert.deepEqual(second, { kind: "unclaimable" });
+    assert.deepEqual(second, { kind: "already-member" });
+    assert.equal(await database.prisma.membership.count({ where: { organizationId } }), 1);
 
     const stored = await database.prisma.invite.findUnique({
       where: { id: first.id },
@@ -268,6 +267,51 @@ test("claiming creates the membership exactly once", async () => {
       organizationId,
       unitId,
       userIds,
+    );
+    await database.disconnect();
+  }
+});
+
+test("an email mismatch leaves the invite pending for the matching account", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createInvitationsRepository(database.prisma);
+  const { actorUserId, organizationId, unitId } =
+    await seedOrganizationUnit(database);
+  const invite = await repository.createInvite({
+    ...makeInviteInput(actorUserId),
+    organizationId,
+    unitId,
+    role: "OWNER",
+  });
+  const mismatch = makeClaimInput();
+  const matching = makeClaimInput();
+
+  try {
+    await seedUser(database, mismatch.userId, "other@agora.test");
+    await seedUser(database, matching.userId, invite.email);
+
+    assert.deepEqual(
+      await repository.claimInvite({ ...mismatch, tokenHash: invite.tokenHash }),
+      { kind: "unclaimable" },
+    );
+    assert.deepEqual(await repository.findInviteById(invite.id), invite);
+    assert.equal(await database.prisma.membership.count({ where: { organizationId } }), 0);
+
+    const result = await repository.claimInvite({ ...matching, tokenHash: invite.tokenHash });
+    assert.equal(result.kind, "claimed");
+    assert.equal(result.membership.userId, matching.userId);
+    assert.equal(result.membership.unitId, unitId);
+    const stored = await repository.findInviteById(invite.id);
+    assert.equal(stored?.status, "CLAIMED");
+    assert.equal(stored.claimedByUserId, matching.userId);
+  } finally {
+    await cleanupInviteRows(
+      database,
+      [invite.id],
+      [mismatch.membershipId, matching.membershipId],
+      organizationId,
+      unitId,
+      [actorUserId, mismatch.userId, matching.userId],
     );
     await database.disconnect();
   }
@@ -290,7 +334,7 @@ test("claiming refuses users who already hold an active membership", async () =>
   const userIds = [actorUserId, claim.userId];
 
   try {
-    await seedUser(database, claim.userId);
+    await seedUser(database, claim.userId, first.email);
     await database.prisma.membership.create({
       data: {
         id: randomUUID(),
@@ -351,8 +395,8 @@ test("expired invites and revoked invites cannot be claimed", async () => {
   const userIds = [expiredClaim.userId, revokedClaim.userId];
 
   try {
-    await seedUser(database, expiredClaim.userId);
-    await seedUser(database, revokedClaim.userId);
+    await seedUser(database, expiredClaim.userId, expired.email);
+    await seedUser(database, revokedClaim.userId, revoked.email);
 
     const expiredResult = await repository.claimInvite({
       ...expiredClaim,
@@ -430,7 +474,7 @@ test("revoke distinguishes missing, pending, and claimed invites", async () => {
 
     const claim = makeClaimInput();
     userIds.push(claim.userId);
-    await seedUser(database, claim.userId);
+    await seedUser(database, claim.userId, claimed.email);
     const claimedResult = await repository.claimInvite({
       ...claim,
       tokenHash: claimed.tokenHash,
