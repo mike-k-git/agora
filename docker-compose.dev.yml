@@ -21,6 +21,15 @@ services:
     environment:
       - NODE_ENV=development
       - API_DOCUMENTATION_ENABLED=true
+      # Voting runs in dev against the local Anvil chain, so a published motion
+      # opens, closes and gets a verified result (and `make seed` can show
+      # closed motions). Every value is public: the contract is the one
+      # anvil-deployer creates (same address on every start, the chain keeps
+      # no state), the writer is Anvil's account 0. Restarting anvil erases
+      # the chain under motions already open; `make seed-reset` starts over.
+      - CORE_VOTING_ENABLED=true
+      - CORE_VOTING_RPC_URL=${BLOCKCHAIN_RPC_URL}
+      - 'CORE_VOTING_PROFILE_JSON={"cadenceMs":5000,"stopTimeoutMs":30000,"timeouts":{"openMs":45000,"sealMs":45000,"tallyMs":10000,"ballotMs":10000,"receiptMs":10000},"chain":{"chainId":${BLOCKCHAIN_CHAIN_ID},"contractAddress":"${ANCHOR_CONTRACT_ADDRESS}","writerAddress":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"},"proof":{"timeoutMs":10000,"maxResponseBytes":65536},"capacity":{"prepareOpenBatch":1,"openBatch":1,"closePage":1,"sealPage":1,"resultsPage":1,"maxFrozenUnits":10},"delivery":{"openLeaseSeconds":150,"openMaxBackoffSeconds":15,"sealLeaseSeconds":180,"sealMinimumRemainingSeconds":130,"sealRetryGapSeconds":10}}'
     command: pnpm dev
     depends_on:
       core-seed-dev:
