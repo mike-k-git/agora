@@ -20,18 +20,19 @@ This prototype may only hold test data. Use a made-up name and email address (fo
 
 | What | Why | How long |
 | --- | --- | --- |
-| Your email address | To sign you in, and to send account emails: confirmation, password reset, invitations, data requests (not active yet) | Until you delete your account (see Invitations) |
-| Your first and last name, if you add them | To show who you are to the members of your building | Until you delete your account or change it |
+| Your email address | To sign you in. Agora emails you after you download your data and after you delete your account. We will also send confirmation, password reset and invitation emails (not active yet). The admins of your building see your address in the list of units and on the page of your unit. In this prototype, every email goes to a test mailbox of the team and never reaches you | Until you delete your account (see Invitations). The test mailbox keeps the last 200 emails until the team replaces its container |
+| Your first and last name, if you add them | To show your name to you in your account. Other members and the admins of your building don't see it | Until you delete your account or change it |
 | Your password | Stored only as a salted hash (Argon2id); nobody, including the team, can read it | Until you delete your account or change it |
 | Your second-factor secret and recovery codes (not active yet) | For two-factor sign-in; the recovery codes are stored only as hashes | Until you delete your account |
 | Your sessions | To keep you signed in | 60 minutes without activity in the browser; at most 30 days in total |
 | Your memberships: building, unit, role (owner or tenant), start and end dates | To decide what you may see and on which motions your unit may vote | Kept as the building's history (see "Deleting your account") |
 | Invitations sent to you: your email, the unit and the role | To let you join a building; an invitation can be used for 7 days | Kept as the building's history, marked as used or revoked. When you delete your account, the invitations you used are deleted; an invitation you never used keeps your email address (write to us to have it removed, see "Your rights"). |
 | Requests to create an organisation: its name and address | To let the platform operator approve them | Kept as the organisation's history, until the person who asked deletes their account |
-| Motions, their status history and results | The building's record of what was decided | Kept as the building's history |
+| Motions, their status history and results, with the account numbers of the admins who created and published each motion | The building's record of what was decided | Kept as the building's history |
 | Your unit's ballots (see "About your vote") | To count the vote and give your unit a receipt | Kept as the building's history |
-| Who may vote for your unit on a motion: your account number and your unit | To accept your unit's ballot from you | Your account number: until the vote engine removes it after you delete your account (see "Deleting your account"). The unit stays with the motion's record |
-| Technical logs of requests: time, address, URL, response | To keep the service running and secure | 14 days (not active yet); until then, as long as the test environment runs |
+| Who may vote for your unit on a motion: your account number and your unit | To accept your unit's ballot from you | Kept with the motion's record. The vote engine keeps its own copy of your account number. It removes the copy after you delete your account (not active yet, see "Deleting your account") |
+| Notices about published motions on which you may vote for your unit, and when you opened each one | To tell you about a new vote | Kept as the building's history. When you delete your account, the times you opened them are removed |
+| Technical logs of requests: time, IP address, URL, response, browser and referring page | To keep the service running and secure | Up to 14 days in the log store. The log file of each server container keeps them until the team removes or replaces the container |
 
 We never sell your data, show you advertising, or use analytics or tracking tools.
 
@@ -49,7 +50,7 @@ We never sell your data, show you advertising, or use analytics or tracking tool
 
 You can delete your account at any time from your settings, after confirming your password. We then remove your email address, name, password, second-factor secret, sessions and admin rights at once, end your memberships, and delete the invitations you used. An invitation you never used keeps your email address (see the table above). We also ask the vote engine to remove its own link to your account; that step is not active yet, and once it is, it runs when the vote engine is reachable, so it can take a while.
 
-What stays: an internal account number, the dates of your memberships, and your unit's votes, because they belong to the unit and to the building's record. These no longer name you, but together with your building and unit they may still identify you, so they remain personal data. A record that your account was deleted is also kept, so that a delayed or restored copy of the data can't bring your identity back. Deleting your account doesn't remove what was already written to technical logs.
+What stays: an internal account number, the dates of your memberships, the notices you received, the motions you could vote on, the motions you created or published as an admin, and your unit's votes, because they belong to the unit and to the building's record. These no longer name you, but together with your building and unit they may still identify you, so they remain personal data. A record that your account was deleted is also kept, so that a delayed or restored copy of the data can't bring your identity back. Deleting your account doesn't remove what was already written to technical logs.
 
 You can also download a copy of your data from your settings.
 
