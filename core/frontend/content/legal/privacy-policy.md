@@ -66,7 +66,7 @@ We use up to three cookies. `session` keeps you signed in. `locale` holds the la
 
 ## Who else sees your data
 
-Nobody outside the team, apart from the public fingerprints on the blockchain described above, and one case you start yourself: when you check a receipt at `/verify` on the test network, your browser asks a public Avalanche server for the transaction, which shows that server your IP address and the transaction you are checking. The receipt file itself stays in your browser. Otherwise, fonts are served by Agora itself and the pages load nothing from other sites.
+Nobody outside the team, apart from the public fingerprints on the blockchain described above, and one case you start yourself: when you check a receipt on the test network, at `/verify` or with "Verify vote" on a sealed motion, your browser asks a public Avalanche server for the record of the motion in the Agora contract and for the transaction that wrote it. That server sees your IP address, the identifier of the motion and the hash of the transaction. The receipt file itself stays in your browser. Otherwise, fonts are served by Agora itself and the pages load nothing from other sites.
 
 ## Age
 

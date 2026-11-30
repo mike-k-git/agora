@@ -66,7 +66,7 @@ Wir verwenden bis zu drei Cookies. `session` hält Sie angemeldet. `locale` spei
 
 ## Wer Ihre Daten sonst sieht
 
-Niemand außerhalb des Teams, abgesehen von den oben beschriebenen öffentlichen Fingerabdrücken in der Blockchain und einem Fall, den Sie selbst auslösen: Wenn Sie einen Beleg unter `/verify` im Testnetz prüfen, fragt Ihr Browser einen öffentlichen Avalanche-Server nach der Transaktion, wodurch dieser Server Ihre IP-Adresse und die geprüfte Transaktion sieht. Die Belegdatei selbst bleibt in Ihrem Browser. Ansonsten liefert Agora die Schriften selbst aus, und die Seiten laden nichts von anderen Websites.
+Niemand außerhalb des Teams, abgesehen von den oben beschriebenen öffentlichen Fingerabdrücken in der Blockchain und einem Fall, den Sie selbst auslösen: Wenn Sie einen Beleg im Testnetz prüfen, unter `/verify` oder mit „Stimme prüfen“ bei einem versiegelten Antrag, fragt Ihr Browser einen öffentlichen Avalanche-Server nach dem Eintrag des Antrags im Agora-Vertrag und nach der Transaktion, die ihn geschrieben hat. Dieser Server sieht Ihre IP-Adresse, die Kennung des Antrags und den Hash der Transaktion. Die Belegdatei selbst bleibt in Ihrem Browser. Ansonsten liefert Agora die Schriften selbst aus, und die Seiten laden nichts von anderen Websites.
 
 ## Alter
 
