@@ -19,15 +19,22 @@ current development stack is suitable for real personal data.
 
 - RFC D11's Core erasure operation is implemented through the HTTP endpoint,
   active-account barrier, migration, durable outbox delivery, and Core
-  contract tests. The real-data deployment gate remains active until the VMS
-  consumer, capability lifetime bound, production retention/restore controls,
-  and joint verification are complete.
-- The implemented Core operation removes the documented personal and sign-in
-  fields from the account row, credentials, refresh sessions, and current admin
-  assignments immediately from the live database transaction and closes active
-  memberships. The same transaction queues an immutable VMS erasure event; a
-  successful Core response does not mean VMS has already processed it. The
-  operation does not search unlinked invites or arbitrary free text.
+  contract tests. Real-data deployment requires joint verification of VMS
+  delivery, the capability lifetime bound, and production retention and
+  restore controls.
+- In one live database transaction, Core clears the person's email, name fields,
+  password hash, OAuth identifiers and TOTP secret. It deletes refresh sessions,
+  current organization-admin assignments, invitations claimed by the account,
+  and organization requests submitted by the account.
+- Core ends open memberships and clears notification read timestamps across
+  all memberships of the account, including ended ones. It retains the
+  notification rows and other recipients' read timestamps. Unclaimed
+  invitations remain, including ones addressed to the same email. Core does
+  not search arbitrary free text. See the [Core erasure
+  transaction](core/backend/src/modules/auth/repository.ts) and its
+  [database contract tests](core/backend/tests/database/account-erasure-contract.test.ts).
+- The transaction also queues an immutable VMS erasure event. Core returns
+  success after this transaction commits, independently of VMS delivery.
 - The pseudonymous account row and documented historical governance
   relationships remain and may still be personal data when combined with
   organization or unit records.

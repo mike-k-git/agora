@@ -1,6 +1,10 @@
 # Motion metadata and publication application wiring
 
-3 November 2026. One Core continuation of the existing local wiring, reconciled
+Historical wiring record from 3 November 2026. For current voting route
+registration, see [voting application activation](voting-application-activation.md)
+and the [result and receipt routes](motion-result-receipt-contract.md).
+
+One Core continuation of the existing local wiring, reconciled
 onto main `60a36ff` after #279. The frontend counterpart is merged #308; no new
 frontend implementation or parallel adapter stack is needed. This branch is
 local and awaiting review/publication, not a deployment.

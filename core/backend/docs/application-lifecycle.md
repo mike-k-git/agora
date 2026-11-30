@@ -1,15 +1,17 @@
 # Core application lifecycle
 
-This Core-owned slice prepares the application for the activation queue on #132.
-It does not register governance, ballot, result/receipt or notification candidates,
-select a deployment profile, or depend on pending #345/#347 changes.
+[Core startup](../src/index.ts) owns the HTTP listener, the database pool and
+background services through one application lifecycle. Normal startup
+registers account export and publication notifications. When voting is
+enabled, it also registers ballot and result/receipt routes.
 
 ## Ownership and ordering
 
 `index.ts` gives one `createApplicationLifecycle` instance the HTTP listener,
-refresh cleanup, optional erasure delivery and shared database pool. Background
-owners start only after listen succeeds. A stop arriving during listen prevents
-later worker starts and closes the eventual listener. A partially failed startup
+refresh cleanup, optional erasure delivery, optional voting routine and shared
+database pool. Background owners start only after listen succeeds. A stop
+arriving during listen prevents later worker starts and closes the listener
+once it starts. A partially failed startup
 uses the same shutdown path. Construction failures before lifecycle ownership
 close an already-built app, then disconnect the unused pool.
 
@@ -34,28 +36,19 @@ service/database work. Detached work requires a separately owned background
 service; sending a response or dropping a socket does not make it safe to close
 the pool.
 
-## Gates retained
+## Deployment configuration
 
-There is no application-wide force timer or new environment setting. An owner
-that never completes can keep shutdown pending. Choosing an external kill/grace
-policy and demonstrating durable recovery from it remains a joint deployment
-review, not a guarantee derived from a component timeout. The current cleanup
-and erasure stop wait defaults are unchanged.
+Core's stop waits bound the caller's wait for an owner. A drain still waits
+for actual work. The [production Compose configuration](../../../docker-compose.prod.yml)
+allows Core 60 seconds to shut down before Docker forces a stop.
 
-The existing inactive governance owner remains unchanged and absent from runtime
-imports. Its `stop()` / `drain()` boundary can be owned by this lifecycle when a
-separate reviewed activation slice supplies its trusted profile and cadence.
-Do not enable it or register public voting/result routes as a consequence of
-landing this lifecycle work. Notifications still follow #345's contract review;
-fixture-only #347 does not gate or activate application behavior.
+The supplied stacks enable [voting](voting-application-activation.md).
+Erasure delivery uses its own `ERASURE_DELIVERY_ENABLED` flag, which defaults
+to false. Core still commits and queues erasure when delivery is disabled.
+The [deployed erasure acceptance run](https://github.com/mike-k-git/agora/issues/419)
+remains pending.
 
-Before enabling governance, agree the Core/VMS/infrastructure profile, supported
-capacity, timeout/lease relationships and actual process/container grace; compose
-exactly one owner and scheduler; test admitted transactions, restart/recovery and
-the genuine minimum-duration local voting journey. Browser and Fuji acceptance
-remain separate evidence.
-
-## Verification
+## Lifecycle change verification
 
 The API regressions exercise synchronous all-owner signalling, late completion
 past a stop bound, pending-listen stop, partially failed startup, independent

@@ -399,25 +399,30 @@ Personal account management.
 - **GDPR — Delete Core account:** confirms the current password and immediately
   erases Core credentials and pseudonymizes the retained account. Password
   step-up supports password-backed accounts; provider reauthentication must be
-  added before OAuth accounts are enabled. The confirmation screen explains
-  that erasure is irreversible: registering the same email later creates an
-  unrelated account with no inherited history or authority. It also explains
-  exactly what will and will not be deleted:
-  - **Erased:** email, display name, password hash, OAuth identifiers, TOTP
-    secret, all refresh sessions, and current organization-admin assignments.
+  added before OAuth accounts are enabled. Erasure is irreversible.
+  Registering the same email later creates an unrelated account with no
+  inherited history or authority. Core applies these changes in one transaction:
+  - **Erased:** email, name fields, password hash, OAuth identifiers, TOTP
+    secret, all refresh sessions, current organization-admin assignments,
+    invitations claimed by the account, and organization requests submitted by
+    the account.
   - **Retained:** the pseudonymous account ID and lifecycle timestamps,
-    historical memberships, and governance history, including the unit's
-    voting history. Active memberships end at the erasure timestamp. An
-    immutable Core erasure event and VMS tombstone retain the pseudonymous
-    account ID indefinitely under the pre-MVP policy to prevent delayed commands
-    or restored backups from recreating identity links.
+    membership and governance history, and notification rows. Core ends open
+    memberships at erasure and clears notification read timestamps across the
+    account's current and ended memberships. Other recipients' read state is
+    unaffected. The unit's voting history remains.
+  The immutable Core erasure event and any VMS tombstone retain the
+  pseudonymous account ID indefinitely under the pre-MVP policy to prevent
+  delayed commands or restored backups from recreating identity links.
   No separate record of the erased admin assignments is kept. An organization
   may remain without an admin: no route adds an administrator to an existing
   organization, so its members keep using it, but nobody can open motions or
-  change its units and residents (a known gap, accepted for the evaluation). This flow does not search unlinked invites or free
-  text. Core durably queues VMS identity removal but does not wait for delivery
-  before returning success. Delivery to VMS runs only when
-  `ERASURE_DELIVERY_ENABLED=true`; the default is `false`
+  change its units and residents (a known gap, accepted for the evaluation).
+  Unclaimed invitations remain, including ones addressed to the same email.
+  Core does not search arbitrary free text. Core durably queues VMS identity
+  removal and returns success after committing the local transaction.
+  Delivery to VMS runs only when `ERASURE_DELIVERY_ENABLED=true` and defaults
+  to `false`
   (`docker-compose.base.yml`).
   VMS clears only the person link: frozen unit eligibility and weight remain,
   and erasure itself does not change the unit's current ballot. Another

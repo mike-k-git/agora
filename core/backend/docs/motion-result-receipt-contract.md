@@ -1,6 +1,9 @@
-# B07 Core result and receipt candidates
+# Core result and receipt routes
 
-The projection, access rules and errors were accepted on [#276](https://github.com/mike-k-git/agora/pull/276#issuecomment-6644994987). Tests compose the candidate using the repository, service, provider client and HTTP plugin. Application registration is a separate rollout step.
+The projection, access rules and errors were accepted on [#276](https://github.com/mike-k-git/agora/pull/276#issuecomment-6644994987).
+Core registers these routes when `CORE_VOTING_ENABLED=true`, as in the
+supplied dev and prod Compose profiles. See [voting application
+configuration](voting-application-activation.md).
 
 All routes use Core bearer authentication and derive the actor from it. Paths take UUIDs. Request bodies and query fields are rejected. Responses carry `Cache-Control: private, no-store` and `Vary: Authorization`.
 
@@ -71,4 +74,8 @@ Structured errors use exactly `{ "outcome": "...", "errorCode": "..." }`. A VMS 
 
 ## Composition
 
-Use `createResultReceiptRepository` with the shared Core pool and lifecycle timeouts. Supply `createVmsReceiptClient` with the server VMS base URL, existing service-signing key and a bounded timeout. Construct `createResultReceiptService` with those dependencies and the trusted profile, then explicitly register `motionResultReceiptRoutes` with the Core auth service in candidate acceptance tests. A separate activation review should check deployment configuration and frontend consumer behavior.
+[Voting application wiring](../src/modules/motions/voting-application.ts)
+constructs the repository with Core's shared pool and lifecycle timeouts and
+the VMS client with the service-signing key and the profile's receipt timeout.
+It supplies the trusted chain profile to the service and registers the
+authenticated routes.
