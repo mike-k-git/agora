@@ -1089,8 +1089,6 @@ The `/verify` page runs each check in the browser. It reads the writer and the a
 
 ## Individual contributions
 
-*To be completed by each member: what they built and the challenges they met.*
-
 ### Oleksandr
 
 Frontend and BFF: every screen above, the session handling, the languages, server-side rendering of the public and signed-in pages, the design system and its design file, the browser checks, the fixes from the hand test of the stand with voting on (#417), and the tests that hold the BFF to Core's contract. With Matthias, the rehearsal of account erasure end to end on the dev stack, from the export to the VMS tombstone and the receipt check (#419).
@@ -1124,6 +1122,16 @@ Project manager, and the infrastructure that holds the parts together: the first
 - Every password and key had to stay out of the project's files. A safe (Vault) hands each secret to its service when it starts. The hard part was timing: a service that starts before it receives its secrets simply fails. The start order is now explicit, so a system that starts from nothing comes up, a rotated secret reaches the services that use it, and a database must be really ready, not only look ready, before a service uses it.
 - Sign-in and sign-up need protection against guessing. nginx limits how often one address can try. The app sends all its forms through shared web addresses, so the limit had to recognise which action was called, not only which page. A refused person is told so, instead of seeing a form that does nothing.
 - We needed to see, and prove, what the system does without hiding a failure. The services write their logs in different shapes, so there is one common format, a search page for errors and seven days of history, with secrets kept out. An automatic test suite follows what a user does, from sign-up to joining a building, on a throw-away copy of the whole system. A log line in the wrong format is kept and marked, not dropped, and a test that cannot fail proves nothing, so each test was also tried against a deliberately broken version.
+
+### Matthias
+
+Core backend: the API and the data model, accounts, sign-in and sessions, organisations, invitations and memberships, motions from draft to result, account export and erasure, and Core's side of every contract with the VMS. Prepared the Core acceptance checks and disposable erasure harness. Oleksandr ran the end-to-end erasure rehearsal on the dev stack (#419).
+
+**Challenges.**
+- Core and the VMS agree on many contracts: opening and sealing a vote, ballots, results and receipts, erasure. Each one is checked by fixtures shared by both sides. Core sends its commands through a fenced queue: a worker whose lease has expired cannot complete a command another worker now holds, and closing a vote creates exactly one seal (#142, #147, #148, #264, #268, #347).
+- GDPR meant deciding what an erasure removes and what must stay: Core cleans up the account at once, the VMS drops its identity link later, and the unit's ballot and the pseudonymous history remain. The export includes the ballots held by the VMS, and the erasure notice is sent only after the erasure is committed. Added regression tests that verify passwords and email addresses stay out of Core's auth and erasure logs (#80, #96, #222, #279, #358).
+- Sessions use short access tokens and single-use refresh tokens. A refresh token used twice may have been stolen, so its whole chain of sessions ends; two requests at once cannot both win, and expired sessions are cleaned up without blocking an erasure (#62, #74).
+- The rest of the product's rules live in Core and are tested against a real database: who belongs to which building and when (#143), who may claim an invitation (#424), and when a motion may be published, opened and sealed (#251, #315).
 
 ---
 
