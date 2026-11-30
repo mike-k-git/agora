@@ -34,7 +34,7 @@ Sie müssen mindestens 16 Jahre alt sein. Erstellen Sie nur ein Konto für sich 
 
 - Stimmen gehören Einheiten. Wer für eine Einheit abstimmen darf, kann die Stimme der Einheit abgeben, ändern oder zurückziehen, solange der Antrag offen ist; es zählt die letzte Stimme.
 - Ein Antrag beginnt und endet zu den festgelegten Zeiten; nach dem Ende gesendete Stimmen werden abgelehnt. Die Verwaltung kann einen Antrag nur vor seinem Ende abbrechen.
-- Nach der Versiegelung ist das Ergebnis endgültig und für alle Mitglieder des Gebäudes sichtbar, und mit dem Beleg Ihrer Einheit können Sie prüfen, dass ihre Stimme gezählt wurde.
+- Nach der Versiegelung ist das Ergebnis endgültig und für alle Mitglieder des Gebäudes sichtbar. Alle, die bei diesem Antrag für Ihre Einheit abstimmen durften, können mit dem Beleg prüfen, dass ihre Stimme gezählt wurde.
 
 ## Nutzungsregeln
 
