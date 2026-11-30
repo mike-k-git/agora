@@ -45,7 +45,7 @@ The proposed list comes to 20 points against a cap of 19, which leaves one spare
 
 ## Part 2: before the tour
 
-- **The stack**: prod, started from a clean clone with the frozen tag (Part 5). The app is at `https://localhost`. On a rootless Docker the app is at `https://localhost:<NGINX_HTTPS_PORT>` instead (README, "Rootless Docker"). Kibana is at `https://localhost:5601` and Mailpit at `http://localhost:8025`, both reachable from this machine only. Mailpit answers over plain HTTP on purpose: it is the test viewer for the mails Core sends, not part of the site, and `docker-compose.prod.yml` binds it to `127.0.0.1`, so no request to it leaves the machine. The site and its backend are HTTPS only (M13).
+- **The stack**: prod, started from a clean clone with the frozen tag (Part 5). The school computer runs a rootless Docker, so the stack publishes the app on port 8443 and its HTTP redirect on 8081 (`docs/RUNBOOK.md`, `NGINX_HTTPS_PORT=8443`, `NGINX_HTTP_PORT=8081`): the app is at `https://localhost:8443`, and every address in this playbook carries that port. On a machine that leaves both variables unset, drop `:8443` and use `http://localhost` for the redirect. Kibana is at `https://localhost:5601` and Mailpit at `http://localhost:8025`, both reachable from this machine only. Mailpit answers over plain HTTP on purpose: it is the test viewer for the mails Core sends, not part of the site, and `docker-compose.prod.yml` binds it to `127.0.0.1`, so no request to it leaves the machine. The site and its backend are HTTPS only (M13).
 - **Accounts**: the evaluation seed (`docs/OPERATIONS.md`, "Demo data"). The password of every seed account is `12345678`.
 - **The cast**:
   - The **evaluator** uses Chrome on the evaluation machine, in a normal window, plus a private window later for a second person.
@@ -55,7 +55,7 @@ The proposed list comes to 20 points against a cap of 19, which leaves one spare
   - **Motion A**, closed and sealed, with votes from `owner1` and `owner2`. It gives the tour a result and a receipt to open at any time. The reset after the rehearsal deletes it, so teammate 1 creates it after the last reset, at least 35 minutes before the evaluator sits down: the window lasts at least 30 minutes (`core/backend/src/modules/motions/voting-window.ts`) and is never shortened for the demo, and the seal follows the close.
   - **Motion B**, saved as a draft only. Teammate 1 publishes it during the tour, right after Act 2.3, with its opening a few minutes ahead and its window covering Act 4. Core fixes the voters when a motion opens, and unit 3B has an owner only once the evaluator claims it.
   - Both motions use **Owner vote**. The form starts with Tenant vote, and unit 1A has a tenant, so a tenant vote would refuse the ballot of `owner1` (`core/backend/src/modules/motions/eligibility.ts`).
-  - Seed motions are not built yet (`docs/OPERATIONS.md`: "Motions are not seeded yet"), so teammate 1 creates both through the app.
+  - `make seed-evaluation` leaves Sonnenhof's Owner vote draft "Replace the entrance door", which serves as Motion B: teammate 1 sets its window before publishing it. Closed motions are seeded in dev only (`docs/OPERATIONS.md`, "Demo data"), so teammate 1 creates Motion A through the app.
 - **Open on the screen**: the DevTools console, kept open for the whole tour (no warnings or errors: M5). One 403 is expected after the deletion of Act 3.8, and the presenter names it before it shows.
 
 ## Part 3: the tour
@@ -64,11 +64,11 @@ One story of about 30 minutes. The evaluator plays a new resident of Sonnenhof 1
 
 ### Act 1: the public site (≈3 min)
 
-1. Open `https://localhost`. The landing page is in the browser's language. [code]
+1. Open `https://localhost:8443`. The landing page is in the browser's language. [code]
 2. Switch the language in the header: English, German, Russian. Every label changes, and so do the legal pages. [code: `core/frontend/src/components/layout/language-switcher.tsx`]
 3. Footer → Privacy Policy and Terms of Service: real text in each language. [code]
-4. *Try*: View page source (Ctrl+U) on the landing page or `/login`. The text is in the HTML the server sent. Then DevTools → Disable JavaScript → reload: the page still reads. `curl -k https://localhost/robots.txt` and `/sitemap.xml` answer. With `curl -k -H 'Accept-Language: de' https://localhost/login | grep og:`, the preview metadata is German. [code: `core/frontend/docs/SSR.md`, "How to show it", written for dev's `:8443`]
-5. Open `https://localhost/components`: the design system, live in production. It holds the colour tokens in both themes with their contrast, the four faces, the icons and every primitive in each state. Switch it to dark. [code: #406]
+4. *Try*: View page source (Ctrl+U) on the landing page or `/login`. The text is in the HTML the server sent. Then DevTools → Disable JavaScript → reload: the page still reads. `curl -k https://localhost:8443/robots.txt` and `/sitemap.xml` answer. With `curl -k -H 'Accept-Language: de' https://localhost:8443/login | grep og:`, the preview metadata is German. [code: `core/frontend/docs/SSR.md`, "How to show it", written for dev's `:8443`]
+5. Open `https://localhost:8443/components`: the design system, live in production. It holds the colour tokens in both themes with their contrast, the four faces, the icons and every primitive in each state. Switch it to dark. [code: #406]
 
 **Proves:** languages (switcher, three full translations), SSR, design system, legal pages (M6).
 
@@ -77,7 +77,7 @@ One story of about 30 minutes. The evaluator plays a new resident of Sonnenhof 1
 1. Teammate 1, as Sonnenhof's admin, opens unit 3B and invites the evaluator's address, for example `evaluator@agora.test`. Core sends no invitation mail: the page shows the invitation link, and teammate 1 hands it over. [code: `resident-seat.tsx`; the mail templates exist, but only `send-sample-mails.ts` uses them]
 2. The evaluator opens `/register`. *Try*: an empty form, a bad email, a short password. Each field says what is wrong. Core checks the same rules again on its side (`core/frontend/docs/FORM-VALIDATION.md`). Then register for real. [code: zod in the frontend and in Core]
 3. Open the invitation link (`/join#invite=…`) and claim it. The evaluator is now an owner of 3B. Teammate 1 now publishes motion B (Part 2), so 3B is among its voters. [code]
-4. *Try* (WAF): run `curl -sk -o /dev/null -w '%{http_code}\n' "https://localhost/login?q=1%27%20OR%20%271%27%3D%271"` → `403`. ModSecurity refuses it before the app sees it. Typing the same text into the forms of this act shows no 403: the browser checks the email field first, and the WAF does not inspect password fields, which hold any text by design (`infra/nginx/modsec/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`). [target: run this exact probe on prod at the rehearsal; `make test-smoke-prod` runs the WAF's probes against prod]
+4. *Try* (WAF): run `curl -sk -o /dev/null -w '%{http_code}\n' "https://localhost:8443/login?q=1%27%20OR%20%271%27%3D%271"` → `403`. ModSecurity refuses it before the app sees it. Typing the same text into the forms of this act shows no 403: the browser checks the email field first, and the WAF does not inspect password fields, which hold any text by design (`infra/nginx/modsec/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf`). [target: run this exact probe on prod at the rehearsal; `make test-smoke-prod` runs the WAF's probes against prod]
 
 **Proves:** sign-up with hashed passwords (M11), validation in both places (M12), WAF, organization system ("add users").
 
@@ -101,7 +101,7 @@ One story of about 30 minutes. The evaluator plays a new resident of Sonnenhof 1
 1. Motion B is open. The evaluator votes, and owner1 votes at the same moment from teammate 1's window. *Try*: change the vote before the close; only the last one counts. [target: rehearse]
 2. The Notifications bell showed motion B when it was published. [code: `MOTION_PUBLISHED`, the one notice Core sends]
 3. Motion A, closed and sealed: the result, and the receipt download for a unit that voted (sign in as `owner1.sonnenhof@agora.test`). [target: rehearse; code for the routes `GET /motions/:id/result`, `/receipt-units`, `/receipt/:unitId` and the components `sealed-result.tsx`, `receipt-panel.tsx`]
-4. `https://localhost/verify`, no login needed: load the receipt → valid. *Try*: change one character in the file and load it again → rejected. [code for the page; target: an evaluation receipt]
+4. `https://localhost:8443/verify`, no login needed: load the receipt → valid. *Try*: change one character in the file and load it again → rejected. [code for the page; target: an evaluation receipt]
 5. Offline, without our servers. The file from the motion page holds the receipt inside an envelope, and both scripts read only the receipt. Take it out first: `jq .receipt receipt-<motion>-<unit>.json > r.json`. `bash vms/verifier.sh "$(cat r.json)" https://api.avax-test.network/ext/bc/C/rpc 0x44B93c194EEa884bf963f19298f5E7F939DCc1B9 43113` rebuilds the sealed root and the digest, and it compares the digest with the anchor on Fuji. It needs `bash`, `jq`, `xxd`, `sha256sum` and `curl`. It does not check the signature, and we say so. `python3 vms/verifier.py r.json --rpc https://api.avax-test.network/ext/bc/C/rpc --contract 0x44B93c194EEa884bf963f19298f5E7F939DCc1B9 --chain-id 43113` also recovers the signer and compares it with `writer()` of the contract. It needs Python 3.14 and `eth_account` on the host. [target: run both on an evaluation receipt]
 6. The chain itself: `https://testnet.snowtrace.io/address/0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` → Events. Each motion has two `Committed` events, the roster at open and the sealed root at seal. [target]
 7. Behind it: `docker logs -f agora-vms-1` shows VMS receiving the ballots and the seal from Core, each call signed with a scoped ES256 token. [target: rehearse]
@@ -185,7 +185,7 @@ For the moment an evaluator says "show me how X works". Each card lists the subj
 | M10 | Clear database schema with relations | `schema.prisma` + VMS migrations | diagram in the README: #317 |
 | M11 | Sign-up and login, hashed and salted passwords | Act 2.2; the hash column in Core's database (Act 6.3) | done |
 | M12 | Every form validated in frontend and backend | Act 2.2 | done (`core/frontend/docs/FORM-VALIDATION.md`) |
-| M13 | HTTPS everywhere | `curl -sI http://localhost` → redirect to https | done |
+| M13 | HTTPS everywhere | `curl -sI http://localhost:8081` → redirect to `https://localhost:8443` | done |
 | M14 | README with the required sections | README | #317 (draft) |
 
 ## Part 5: the day
@@ -228,6 +228,6 @@ The **operator** is one teammate on the evaluation machine, in the clone the eva
 ### T-30 minutes
 
 - [ ] `make test-smoke-prod` passes, at least one minute before the evaluator registers (its last step uses up the login limit for a minute).
-- [ ] Chrome: open `https://localhost` and `https://localhost:5601` once and accept the self-signed certificate.
+- [ ] Chrome: open `https://localhost:8443` and `https://localhost:5601` once and accept the self-signed certificate.
 - [ ] Tabs: the app (signed out), Mailpit (emptied), Kibana (signed in), the console open and cleared.
 - [ ] Teammate 2 has a terminal in `agora/`. Start `make superuser` at Act 3.5, not earlier: its session lasts 15 minutes.
