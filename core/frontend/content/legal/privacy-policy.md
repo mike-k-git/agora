@@ -31,7 +31,7 @@ This prototype may only hold test data. Use a made-up name and email address (fo
 | Motions, their status history and results, with the account numbers of the admins who created and published each motion | The building's record of what was decided | Kept as the building's history |
 | Your unit's ballots (see "About your vote") | To count the vote and give your unit a receipt | Kept as the building's history |
 | Who may vote for your unit on a motion: your account number and your unit | To accept your unit's ballot from you | Kept with the motion's record. The vote engine keeps its own copy of your account number. It removes the copy after you delete your account (not active yet, see "Deleting your account") |
-| Notices about published motions on which you may vote for your unit, and when you opened each one | To tell you about a new vote | Kept as the building's history. When you delete your account, the times you opened them are removed |
+| Notices about published motions, sent to each membership that may vote when the motion is published, and when you opened each one | To tell you about a new vote. The list of voters freezes later, when the vote opens, so a notice doesn't guarantee that you may vote | Kept as the building's history. When you delete your account, the times you opened them are removed |
 | Technical logs of requests: time, IP address, URL, response, browser and referring page | To keep the service running and secure | Up to 14 days in the log store. The log file of each server container keeps them until the team removes or replaces the container |
 
 We never sell your data, show you advertising, or use analytics or tracking tools.
