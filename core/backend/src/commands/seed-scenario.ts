@@ -57,8 +57,9 @@ async function main(): Promise<number> {
       superUserIds: environment.SUPERUSER_USER_IDS,
       log,
     });
-    // Closed motions need Core's voting routine, and an insert only dev's
-    // database role may make (closed-motions.ts).
+    // Closed motions need Core's voting routine and an insert that bypasses
+    // Core's services (closed-motions.ts). Core's database role may make that
+    // insert in prod too, so this NODE_ENV check is what keeps it out of prod.
     if (environment.NODE_ENV !== "development") {
       log("no closed motions: they are seeded in dev only");
     } else if (environment.CORE_VOTING_ENABLED !== true) {
