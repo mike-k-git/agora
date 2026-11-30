@@ -63,7 +63,7 @@ Each row is one rule the application must keep, with a stable ID. A test at any 
 | 3.8 | The admin's invite list shows each invite's status (PENDING → CLAIMED) | BC §2.1 | F03 |
 | 3.9 | The admin's dashboard shows, per building, its units (occupied, vacant), residents (owners, tenants) and pending invites, read from Core | BC §2.5; `dashboard-screen.tsx` `Estate` | F03 |
 | 3.10 | A member of one building joins another with an invitation code, reached from Settings; afterwards they hold both buildings | RFC D10 (Invites); #412, #417 | F03 |
-| 3.11 | An invite to an address written in capitals is claimed by the account with the same address in lowercase | RFC D10 (Invites), #424 | F03 |
+| 3.11 | An invite to an address written in capitals is claimed by the account with the same address in lowercase | RFC D10 (Invites); `CONTRACTS.md` Invitations (email lowercased); #424 | F03 |
 
 ## Steps 4–9 — motions (proposed)
 
