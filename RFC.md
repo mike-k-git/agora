@@ -23,7 +23,7 @@ A condo/homeowners association management platform with cryptographically verifi
 | Background jobs | No separate queue: Core's in-process workers claim leased outbox rows in PostgreSQL and retry them |
 | Blockchain | Solidity smart contract on Avalanche Fuji; AsyncWeb3 for anchoring Merkle commitments |
 | Frontend | Next.js 16 (App Router, standalone server) with a BFF in its Route Handlers and Server Actions; React 19, TypeScript, Tailwind 4; installed with npm, outside the pnpm workspace |
-| Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; a separate HS256 browser session cookie signed by the frontend with `JWT_SECRET`; mandatory TOTP 2FA planned (#199); Google OAuth2 deferred (team meeting 17/10) |
+| Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; a separate HS256 browser session cookie signed by the frontend with `JWT_SECRET`; no second factor: 2FA was dropped (#199, closed as not planned on 29/11); Google OAuth2 deferred (team meeting 17/10) |
 | Testing | Node test runner (Core); pytest, pytest-asyncio, httpx (VMS) |
 | Logging | ELK Stack |
 | Deployment | Docker Compose – `make evaluate` on a new clone. Its separate steps are `make init-certs`, `make vault-init-prod` and `make prod` |
@@ -919,22 +919,16 @@ issued VMS capability, and VMS has no JWT denylist or revocation endpoint.
 User capabilities require the bounded lifetime and post-erasure authorization
 semantics defined by D11.
 
-**Email confirmation, reset and 2FA** (agreed 19/10; contracts on #185 and
-#199, built under #219). After the evaluation, password-based accounts will
+**Email confirmation and reset** (agreed 19/10; contracts on #185, built under
+#219). The 2FA part of this decision was dropped on 27/11 (#203), and #199
+closed as not planned. After the evaluation, password-based accounts will
 confirm their email before their first login. Core will enable enforcement
 once the confirmation flow and the migration and rollout for existing
 accounts have been reviewed (#218, 25/11).
 Password reset goes by email and is offered only to confirmed
-accounts; a reset does not confirm an email, keeps the second factor and ends
-every session. The request routes give the same answer whether the account
-exists or not, and are rate-limited per address. A correct password is only
-the first factor: it yields a short, restricted challenge, never a session.
-Every account uses a TOTP authenticator, with ±1 time step, replay rejection
-and 10 one-time recovery codes stored as hashes. An account that loses both
-its authenticator and its recovery codes is not recovered: the infra operator
-erases it, and an admin invites the person again. That operator erasure path
-does not exist yet (D11 is self-service only); it is tracked under #219. OAuth
-sign-in is deferred.
+accounts; a reset does not confirm an email and ends every session. The
+request routes give the same answer whether the account exists or not, and are
+rate-limited per address. OAuth sign-in is deferred.
 
 ---
 

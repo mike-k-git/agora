@@ -70,8 +70,7 @@ everything else is behind authentication (`core/frontend/src/app/(marketing)/`).
 **Contents:**
 
 - Email + password login form
-- TOTP code (not built yet: 2FA is planned, and the settings screen hides its
-  section, `SHOW_SECURITY = false` in `settings-screen.tsx`)
+- No second factor: 2FA was dropped (#199, closed as not planned)
 - Email confirmation before the first login
 - Forgot password (reset by email)
 - Register link — self-registration creates an account; unit assignment
@@ -396,7 +395,6 @@ Personal account management.
 
 - Display name and email
 - Change password
-- TOTP 2FA setup and recovery codes (2FA can't be disabled)
 - Export my data (GDPR)
 - **GDPR — Delete Core account:** confirms the current password and immediately
   erases Core credentials and pseudonymizes the retained account. Password
