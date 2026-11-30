@@ -186,8 +186,8 @@ call, including an idempotent re-open.
 | 500 * | `could not verify roster digest signature` | the engine signed the roster digest and could not recover its own writer address from the signature |
 | 503 | `lock is not available` | tombstone lock or row lock timeout |
 
-\* This error occurs before the anchor. The engine therefore leaves the motion unanchored, not
-half-committed.
+\* The engine returns this error before it sends the roster anchor. This request does not write to
+the chain. The motion keeps its roster and its status.
 
 This route also returns the [anchoring errors](#anchoring-errors).
 
@@ -295,12 +295,12 @@ reached the chain and the proof row did not reach the database, `open` writes th
 "Anchoring errors" describes that case. No route moves the motion back to `open`.
 
 A cancel before the outcome of `open` is known can leave an anchor on the chain with no proof row.
-An `open` attempt is unresolved after a timeout, a connection failure,
-`503 anchoring did not complete` or `503 chain_unavailable`, because its roster transaction can
-still reach the chain. The caller therefore retries `open` until the engine returns 200,
-`409 motion is cancelled` or `409 motion was cancelled during anchoring`. Only then does the caller
-send `cancel`. A `503 anchor wallet has insufficient funds` proves only that its own request did
-not broadcast. The caller sends `cancel` at once only when no older `open` attempt is unresolved.
+An `open` attempt is unresolved after a timeout, a connection failure or any 503 except the
+funds 503, because its transaction can reach the chain. The caller therefore retries
+`open` until the engine returns 200, `409 motion is cancelled` or
+`409 motion was cancelled during anchoring`. Only then does the caller send `cancel`. A
+`503 anchor wallet has insufficient funds` proves only that its own request did not broadcast.
+The caller sends `cancel` at once only when no older `open` attempt is unresolved.
 
 ---
 
@@ -311,8 +311,9 @@ route is idempotent.
 
 **Path:** `motion_id` (UUID). Send no body.
 
-**200** (`TxHash`): `{"tx_hash": "<hex>"}`. A second seal of a `sealed` motion returns the stored
-`decision.anchored_tx`.
+**200** (`TxHash`): `{"tx_hash": "<hex>"}`. A second seal of a `sealed` motion reads the roster
+anchor from the chain again. The engine compares the stored root and the rebuilt roster with that
+anchor. It returns the stored `decision.anchored_tx` only when both match.
 
 **Errors:**
 
@@ -333,8 +334,8 @@ route is idempotent.
 | 503 | `lock is not available` | row lock timeout |
 | 503 | `chain_unavailable` | an RPC failure in the read of the roster anchor. The motion keeps its status. "Anchoring errors" lists the same detail for a chain read before or after the write |
 
-\* This error occurs before the anchor. The engine therefore leaves the motion unanchored, not
-half-committed.
+\* The engine returns this error before it sends the decision anchor. This request does not write
+to the chain. The motion stays in `sealing`.
 
 `seal` compares the roster and the live ballots before it writes `sealing`. A failed comparison
 leaves the status that `seal` read.

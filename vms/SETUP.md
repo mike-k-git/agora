@@ -10,10 +10,11 @@ container. There is no Python installation on the host.
 - Docker, for the stack that `make dev` starts.
 - `infra/keys/user_pub.pem`, `infra/keys/service_pub.pem` and `infra/keys/erasure_pub.pem` present. The
   application loads the public keys of Core at startup. It fails immediately when a key is absent.
-  The files are gitignored. `make init` generates the three ES256 key pairs (`infra/keys/setup-env.sh
-  init`) and writes each private key into `.env.dev`; `make dev` checks that the pairs and the env
-  file agree, so keys made by hand stop it. `scripts/mint_token.py --private-key-file` signs with the
-  private keys. The engine answers 401 to a token signed by any other key.
+  The files are gitignored. `make init` generates each missing ES256 key pair (`infra/keys/setup-env.sh
+  init`) and writes each private key into `.env.dev`. It stops on a pair that is not valid and does not
+  change any file. `make dev` and `make dev-vms` stop when a pair is missing or not valid, or when
+  `.env.dev` does not hold its private key. `scripts/mint_token.py --private-key-file` signs with the
+  private keys. The engine returns 401 for a token that another key signs.
 
 ## 1. Bring up the stack
 
@@ -21,10 +22,13 @@ container. There is no Python installation on the host.
 make dev
 ```
 
-This command starts four services. `vms-db` takes the host port 5433. `vms-migrate` runs
-`alembic upgrade head` against Postgres before `vms` starts. `anvil` takes the host port 8545.
-`anvil-deployer` deploys `Anchors` to the deterministic `ANCHOR_CONTRACT_ADDRESS`. The end-to-end tests
-drive the real chain. Anvil must therefore run, and the contract must be deployed.
+This command starts the whole dev stack in the foreground. `vms` needs four services of it. `vms-db`
+takes the host port 5433. `vms-migrate` runs `alembic upgrade head` against Postgres before `vms`
+starts. `anvil` takes the host port 8545. `anvil-deployer` deploys `Anchors` to the deterministic
+`ANCHOR_CONTRACT_ADDRESS`.
+
+The end-to-end tests send their anchors to Anvil. Anvil must therefore run with the deployed
+contract. `make dev-vms` starts only the part of the stack that `vms` needs, in the background.
 
 ## 2. Run the checks
 
