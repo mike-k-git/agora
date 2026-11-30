@@ -107,7 +107,8 @@ async function castByRequest(page: Page, motionId: string, unitId: string) {
 
 /** Core's refusal, in the BFF's words (`ballots.failure` in i18n/en.ts). */
 const NOT_OPEN = "Voting is not open for this motion.";
-const NO_ACCESS = "This account has no ballot for that unit on this motion.";
+const NO_ACCESS =
+  "This account cannot vote for that unit on this motion. In a tenant vote, a unit with a tenant is voted for by the tenant; its owner votes only for a unit without one.";
 
 let receipt = "";
 
