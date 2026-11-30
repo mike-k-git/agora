@@ -53,7 +53,7 @@ is off. A rule here is the demo's own, not an agreed one.
 | Form | Field | Rule | Why it does not reach Core |
 |---|---|---|---|
 | Proposals, chat, search | text | required | no Core route (`lib/demo-only.ts`) |
-| Delete a building | typed name | must equal the building's name | no `DELETE /organizations/:id`, so Core's 404 reads as not available |
+| Delete a building | typed name | must equal the building's name | a confirmation only: Core's `DELETE /organizations/:id` takes no body and answers 204, or 409 while the building is in use |
 
 ## Not a form rule
 

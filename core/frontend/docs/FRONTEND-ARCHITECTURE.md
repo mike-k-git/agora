@@ -52,7 +52,7 @@ src/
 │   ├── (marketing)/        Public pages. Server components — 'use client' is banned here
 │   ├── (app)/              The signed-in product. Client components, data via TanStack Query
 │   │                       (a motion's page fills that cache on the server first: SSR.md)
-│   ├── (dev)/              Component gallery. 404s in production
+│   ├── (design-system)/    Component gallery at /components, served in production too (#406)
 │   ├── welcome/            Signed in, but part of no building yet
 │   └── api/                THE BFF. One Route Handler per endpoint
 │

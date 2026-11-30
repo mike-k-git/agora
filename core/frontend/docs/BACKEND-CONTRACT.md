@@ -28,10 +28,9 @@ in `docs/INTEGRATION-STATUS.md` §1.
 A real login reaches the app: the account, its name and every building it may act
 in. Building administration works end to end.
 
-**What is missing is governance.** The motion routes are registered (#315), so drafts
-and publication work, but nothing opens a motion yet. The ballot routes are written
-(#300) and not registered.
-Results and receipts wait on B07 (#276).
+**Governance runs end to end.** The motion, ballot, result and receipt routes are
+registered, and Core runs with voting on in dev and prod, so motions open, take
+ballots, close and seal (`core/backend/src/modules/motions/voting-application.ts`).
 Proposals and bylaws have no endpoints, so they exist only in the demo store.
 Notifications run on Core's routes (#345, registered by #362): a notice for each
 published motion, read in pages and marked read in batches.
@@ -274,8 +273,8 @@ is tracked in #219.
 | Topic | Contract | Frontend |
 |---|---|---|
 | Drafts, editing, list, publication | `core/backend/docs/motion-frontend-handoff.md` | `src/lib/schemas/motion-draft.ts`, `src/lib/api/motions.ts` |
-| Cast, change, withdraw | `core/backend/docs/resident-ballot-route-candidate.md`, routes not registered | `src/lib/schemas/ballot.ts`, `src/lib/api/ballots.ts` |
-| Results, receipt download | `core/backend/docs/motion-result-receipt-contract.md`, routes not registered | `src/lib/schemas/motion-result.ts`, `src/lib/api/motion-result.ts` |
+| Cast, change, withdraw | `core/backend/docs/resident-ballot-route-candidate.md`, routes registered | `src/lib/schemas/ballot.ts`, `src/lib/api/ballots.ts` |
+| Results, receipt download | `core/backend/docs/motion-result-receipt-contract.md`, routes registered | `src/lib/schemas/motion-result.ts`, `src/lib/api/motion-result.ts` |
 
 Rules from those contracts that the screens rely on:
 
@@ -518,5 +517,5 @@ and report an unavailable route, so each works once its route exists.
 | `GET /organizations/requests/mine` → `{items, canRequestMore}` | a requester reads their own requests |
 | `DELETE /organizations/requests/{id}` | withdraw a pending request |
 | up to 2 pending requests per account | RFC D10 and Core allow one today |
-| `DELETE /organizations/{id}` → 204, or 202 `{scheduledDeletionAt}` | delete an organization under Core's rules |
+| 202 `{scheduledDeletionAt}` on `DELETE /organizations/{id}` | a delayed deletion; Core serves the route today with 204 or 409 only |
 | `deletionScheduledAt` on `GET /organizations/{id}` | keep a waiting state after a reload |

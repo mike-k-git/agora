@@ -6,6 +6,13 @@ in `docs/BACKEND-CONTRACT.md`.
 Read from source on 2026-11-04 against `origin/main` (`cc417bb`) plus the ballot work
 on `feat/191-ballot-cast-withdraw`.
 
+**Since then (checked 2026-11-30 on `main` `8078062`):** Core runs with voting on in dev
+and prod (`CORE_VOTING_ENABLED=true` in `docker-compose.dev.yml` and
+`docker-compose.prod.yml`). The ballot, result and receipt routes are registered
+(`core/backend/src/modules/motions/voting-application.ts`), and Core serves
+`DELETE /organizations/{id}`. The tables below are updated for these; the rest of the
+page is still the 2026-11-04 reading.
+
 ---
 
 ## 1. What Core serves
@@ -15,7 +22,8 @@ on `feat/191-ballot-cast-withdraw`.
 | Module | Endpoints |
 |---|---|
 | `auth` | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/account-erasure`, `/auth/account-export`, `GET`/`PATCH /auth/me` |
-| `organizations` | `GET /organizations`, `GET`/`PATCH /organizations/{id}`, `POST /organizations/{id}/units`, `PATCH`/`DELETE /units/{id}` |
+| `organizations` | `GET /organizations`, `GET`/`PATCH`/`DELETE /organizations/{id}`, `POST /organizations/{id}/units`, `PATCH`/`DELETE /units/{id}` |
+| `motions` | `POST`/`GET /motions`, `GET`/`PATCH /motions/{id}`, `POST /motions/{id}/publish`, `POST /motions/{id}/ballots`, `DELETE /motions/{id}/ballots/{unitId}`, `GET /motions/{id}/result`, `/receipt-units`, `/receipt/{unitId}` |
 | `memberships` | `POST /organizations/{id}/memberships`, `PATCH /memberships/{id}` |
 | `notifications` | `GET /notifications?cursor=`, `POST /notifications/read` (#362) |
 | `invitations` | `POST`/`GET /organizations/{id}/invites`, `DELETE /invites/{id}`, `POST /invites/claim`, `GET /organizations/{id}/memberships` |
@@ -23,16 +31,8 @@ on `feat/191-ballot-cast-withdraw`.
 
 Plus `/health` and `/ready`.
 
-**Written but not registered, so they answer 404:**
-
-| Routes | Where | State |
-|---|---|---|
-| `POST`/`GET /motions`, `GET`/`PATCH /motions/{id}`, `POST /motions/{id}/publish` | `motions/catalog-routes.ts`, `publication-routes.ts` | registered by #315; publication does not open a vote |
-| `POST /motions/{id}/ballots`, `DELETE /motions/{id}/ballots/{unitId}` | `motions/ballot-routes.ts`, merged in #300 | frontend agreement given; registration needs the #132 gates |
-
-Results and the receipt download have no Core route yet. Their contract is B07 on
-#276. Proposals, bylaws, search, settings, the dashboard and chat have no
-endpoints at all.
+Proposals, bylaws, search, the dashboard and chat have no endpoints at all. Core has
+no route to cancel a motion.
 
 ---
 
@@ -55,7 +55,7 @@ Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 de
 | `addResident` | `POST /api/units/{unitId}` | `/memberships` **or** `/invites` | ✅ seats a known account, invites an unknown one |
 | `revokeInvite`, `endMembership` | `/api/units/{unitId}/…` | `DELETE /invites/{id}`, `PATCH /memberships/{id}` | ✅ |
 | `getEstate`, `updateBuilding` | `/api/estate` | `GET`/`PATCH /organizations/{id}` + reads | ✅ organization settings and the dashboard |
-| `deleteOrganization` | `DELETE /api/organizations/{orgId}` | `DELETE /organizations/{id}` | 🟡 proposed, not accepted |
+| `deleteOrganization` | `DELETE /api/organizations/{orgId}` | `DELETE /organizations/{id}` | ✅ Core serves it (`organizations/routes.ts`) |
 | `getSettings` | `GET /api/settings` | `GET /auth/me` | ✅ the stored name parts. If they cannot be read, the page still renders with the form off |
 | `updateProfile` | `PATCH /api/settings` | `PATCH /auth/me` | ✅ only the parts that changed |
 | `getMotionPage` | `GET /api/motions` | `GET /motions` | ✅ one building, by cursor |
@@ -64,9 +64,10 @@ Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 de
 | `saveMotionDraft` | `PATCH /api/motions/{id}` | `PATCH /motions/{id}` | ✅ only what changed |
 | `publishMotion` | `POST /api/motions/{id}/publish` | `POST /motions/{id}/publish` with `{}` | ✅ |
 | `openBallotPass` | `POST /api/motions/{id}/ballots/pass` | — | ✅ BFF only: a ten-minute pass for this ballot, checked by the two routes below (428 without it). Through nginx and the WAF on 2026-11-06 |
-| `castBallot` | `POST /api/motions/{id}/ballots` | `POST /motions/{id}/ballots` | 🟡 `salt` stops at the BFF; 501 until the route is registered |
-| `withdrawBallot` | `POST /api/motions/{id}/ballots/withdrawal` | `DELETE /motions/{id}/ballots/{unitId}` | 🟡 the unit stays out of nginx's log; 501 until the route is registered |
-| `getMotionShowroom`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 demo only; results wait for B07 |
+| `castBallot` | `POST /api/motions/{id}/ballots` | `POST /motions/{id}/ballots` | ✅ `salt` stops at the BFF |
+| `withdrawBallot` | `POST /api/motions/{id}/ballots/withdrawal` | `DELETE /motions/{id}/ballots/{unitId}` | ✅ the unit stays out of nginx's log |
+| `getMotionShowroom`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 demo only |
+| result, receipt units, receipt | `/api/motions/{id}/result`, `/receipt-units`, `/receipt/{unitId}` | `GET /motions/{id}/result`, `/receipt-units`, `/receipt/{unitId}` | ✅ `src/lib/api/motion-result.ts` |
 | `getNotifications` | `GET /api/notifications?cursor=` | `GET /notifications?cursor=` | ✅ Core's page `{items, nextCursor}` becomes the app's notices; one outside the buildings in scope is left out. Through nginx and the WAF on 2026-11-14: 55 notices in two pages, "Load more" reads the second |
 | `markNotificationsRead` | `POST /api/notifications` | `POST /notifications/read` | ✅ `{notificationIds}`, 1 to 50, all or none. Opened notices queue in the browser and go out together: after 10 s, at 50, when the page is hidden (`keepalive`), and on the next load. Through nginx and the WAF on 2026-11-14: one opened notice stays read after a reload, and "mark all" sends 53 ids as batches of 50 and 3 |
 | `exportAccount` | `POST /api/account/export` | `POST /auth/account-export` | ✅ Core's file as a `private, no-store` attachment. Through nginx and the WAF on 2026-11-14: an owner's file with the unit's ballot, an account without a building, and both confirmation mails in Mailpit |

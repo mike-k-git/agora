@@ -13,7 +13,7 @@ read before forwarding it upstream.
 ```sh
 npm run dev                      # against a real Core backend
 USE_MOCK_DATA=true npm run dev   # against the in-process demo store
-npm run check                    # lint + typecheck; there is no test runner
+npm run check                    # lint + typecheck + unit tests (npm test)
 ```
 
 The demo store is a second full implementation of the same rules, not a set of

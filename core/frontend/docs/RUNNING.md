@@ -190,17 +190,18 @@ you paste it on `/welcome`.
 | Units directory and unit detail | ✅ assembled from the organization, membership and invite reads |
 | Add or delete a unit, invite, withdraw, end a tenure | ✅ |
 | Request a building, rename it in organization settings | ✅ |
-| Withdraw a request, delete an organization | 🟡 sends the request; Core's routes are proposed, not accepted |
+| Delete an organization | ✅ Core's `DELETE /organizations/{id}` |
+| Withdraw a request | 🟡 sends the request; Core's route is proposed, not accepted |
 | Accept an invitation | ✅ from `/welcome`, by link or pasted code |
-| Motion drafts, editing, list, publishing | 🟡 written to the contract; routes not registered yet |
-| Voting, results, receipts | 🟡 "not available yet"; contracts on #300 and #276 |
+| Motion drafts, editing, list, publishing | ✅ |
+| Voting, results, receipts | ✅ Core runs with voting on in dev and prod |
 | Notifications | ✅ a notice for each published motion |
 | Bylaws, proposals, search, dashboard | ❌ no endpoints exist |
 
-Two things to know before you use invitations: **nothing sends the link** —
-invitations do not use Core's mail service yet, so the administrator copies it —
-and **the link is a credential**, because Core does not check the invited address
-when it is claimed.
+One thing to know before you use invitations: **nothing sends the link** —
+invitations do not use Core's mail service yet, so the administrator copies it.
+Core accepts a claim only from the account whose email is the invited address
+(`core/backend/src/modules/invitations/repository.ts`).
 
 ### Acceptance checklist
 
