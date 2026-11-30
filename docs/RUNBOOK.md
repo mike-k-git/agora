@@ -463,6 +463,124 @@ docker logs --tail 50 agora-core-backend-1
 docker logs -f agora-vms-1
 ```
 
+## A vote that does not move
+
+After the close, the motion page shows `Sealing` until Core stores the result. A healthy SEAL on
+Fuji takes about 15 s. Start this section when the page still shows `Sealing` 2 min after the
+close. The motion ID is the last part of the page address,
+`https://localhost:8443/motions/<motion id>`. Put that ID in place of `<motion id>` in each
+command below.
+
+Caution: do not restart `vms-db` while a motion is open or closes. Do not run `make evaluate` or
+`make prod-vms` in that time. Both targets create `vms` and `vms-db` again.
+
+A SEAL that reaches VMS without its database gets a 500. Core sends a SEAL again only after one
+of four known 503 replies, a connection failure or a timeout. After a 500, Core stores the SEAL
+as blocked. The recovery tool of `core/backend/docs/operator-recovery.md` does not send a blocked
+SEAL again. The page then shows `Sealing` without an end.
+
+Measured on a laptop dev stack, 29-11-2026: with `vms-db` stopped, VMS returned 500 for a SEAL
+and 503 on `/health`. With the database started again, the same SEAL returned 200. Not run: the
+blocked state of Core, because the dev stack starts Core with voting off.
+
+First, save both logs. A new start of the stack creates the containers again without their
+earlier lines. The cause of a VMS 500 is in a line without the motion ID:
+
+```bash
+docker logs agora-core-backend-1 > ~/core-backend.log 2>&1
+docker logs agora-vms-1 > ~/vms.log 2>&1
+```
+
+Kibana keeps the lines of each container for 7 days. A new start does not remove them. Open
+`https://localhost:5601` and log in as `agora_admin`. In Discover, select the data view
+`Agora Logs` and the last 24 hours. Search for the motion ID:
+
+```text
+message: "<motion id>"
+```
+
+The result holds the lines of Core and the access lines of VMS. The cause of a VMS 500 does not
+hold the motion ID. The saved search `Error Logs` shows it at the time of the SEAL.
+
+Read the lines of Core for the motion. Core writes one line for each OPEN that it sends. For each
+SEAL attempt, Core writes one line with `seal_prepare`. Core writes one line with `seal` when the
+send ends. Each of these lines holds `operation`, `motionId` and `outcome`.
+
+A SEAL `200` gives Core the anchor receipt. Core then reads the tally from VMS, verifies it on the
+chain and stores the result. Core writes a result line only when it does not store the result.
+Each result line holds `motionId` and `errorCode`:
+
+```bash
+docker logs agora-core-backend-1 2>&1 | grep '<motion id>' \
+  | grep -e 'Voting provider operation settled' -e 'Result verification will be retried' \
+    -e 'Result pass requires operator review'
+```
+
+Then read the SEAL command that Core stored. With `pending`, Core sends the SEAL again. With
+`delivered`, Core holds the receipt of VMS. With `blocked`, Core does not send the SEAL again.
+`last_error_code` holds the code of the last failure:
+
+```bash
+docker exec -i agora-core-db-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT status, attempt_count, last_error_code FROM motion_commands
+WHERE type = 'seal' AND motion_id = '<motion id>';
+SQL
+```
+
+Last, read the reply of VMS. VMS logs under the motion ID of Core. VMS writes its log to stderr.
+`2>&1` sends that stream to `grep`:
+
+```bash
+docker logs agora-vms-1 2>&1 | grep '<motion id>'
+```
+
+The access line ends with the status, for example `"POST /motions/<motion id>/seal HTTP/1.1" 500`.
+
+To check the RPC, run the read of step 2.5. When the read reports an error, the RPC does not
+answer. Run the read again after 1 min. When the error stays, give the motion ID to the VMS owner.
+
+Take the `outcome` of the last `seal_prepare` or `seal` line of Core. Find it in the first column
+of the table below. A code after "with" in the first column is a value of `last_error_code`. With
+`documented-retry` and `transport-unknown`, Core sends the SEAL again 10 s or more after it
+stores the failure.
+
+Caution: do not restart a container for a row of this table.
+
+| Last outcome of Core | VMS status | Meaning | Action |
+| --- | --- | --- | --- |
+| `anchor-receipt` on the `seal` line | `200` | VMS sealed and anchored the motion | With `delivered`, read the result lines below. With `pending`, wait 4 min. With `blocked`, stop. Give the motion ID and the `last_error_code` to the Core owner |
+| `documented-retry`, with `lock_unavailable` | `503` | VMS did not get the lock of the motion | Wait |
+| `documented-retry`, with `anchoring_incomplete` | `503` | The anchor write or the finality wait did not complete | Wait. When the code repeats, check the RPC. Stop every other stack with the wallet of step 2.6 |
+| `documented-retry`, with `chain_unavailable` | `503` | A read of the chain failed | Check the RPC |
+| `documented-retry`, with `anchor_insufficient_funds` | `503` | The wallet cannot pay for the anchor | Read the balance with step 2.5. Give the balance and the motion ID to the VMS owner |
+| `transport-unknown` | any status, or no line | Core did not read a complete reply. The cause is a failed connection, a failed read, or a wait of more than 45 s. VMS can still finish that SEAL without an access line | Wait for the next attempt. When the outcome repeats, run the `docker ps` command of "Logs and status". When `agora-vms-1` does not show `Up`, give the motion ID to the VMS owner. Otherwise check the RPC |
+| `operator-required` | `500`, `409`, an unknown `503`, a `200` with an invalid body, or another status | Core stored the SEAL as blocked | Stop. Give the motion ID and the `last_error_code` to the Core owner and to the VMS owner. Show a motion that closed earlier, with its receipt |
+| `reconcile-required` | `409` | Core and VMS disagree on the state of the motion. Core stored the SEAL as blocked | Stop. Give the motion ID and the `last_error_code` to the Core owner and to the VMS owner. Show a motion that closed earlier, with its receipt |
+| `not-sent`, on the `seal_prepare` or the `seal` line | no line | Core did not send the SEAL and stored it as blocked | Stop. Give the motion ID and the `last_error_code` to the Core owner. Show a motion that closed earlier, with its receipt |
+| `prepared` on the `seal_prepare` line, without a later `seal` line | any status, or no line | Core sends the SEAL now or sends it on a later pass. The command stays `pending` | Wait 4 min. When a `seal` line does not follow, give the motion ID to the Core owner |
+| no `seal_prepare` line | no line | Core did not start a SEAL, or a later start created the container again | Search the saved logs and Kibana for the motion ID. Without a line there, act on the `status` of the query as in the row `anchor-receipt`. Without a row, or with `attempt_count` 0, give the motion ID to the Core owner |
+
+Caution: do not run step 2.7 while another motion is open or closes. A motion with a `delivered`
+SEAL is not at risk. VMS sealed it already. Core reads its result again after the start.
+
+Step 2.7 starts Core again with corrected values. Run it only when a value of the running Core
+differs from the table of step 2.4. This command prints the RPC and the chain values of the
+running Core:
+
+```bash
+docker exec agora-core-backend-1 printenv CORE_VOTING_RPC_URL CORE_VOTING_PROFILE_JSON
+```
+
+| Result line | Meaning | Action |
+| --- | --- | --- |
+| `Result verification will be retried` | Core reads the chain again on a later pass. Core writes this line at most one time each minute for each `errorCode` | With `anchor_not_final_yet`, wait 2 min. With `decision_rpc_unavailable`, check the RPC. When the line repeats, compare the running values with step 2.4 |
+| `Result pass requires operator review`, with `tally_transport_failure` or `tally_upstream_failure` | Core did not get the tally from VMS. Core reads the tally again on a later pass | Run the `docker ps` command of "Logs and status". When `agora-vms-1` or `agora-vms-db-1` does not show `Up`, give the motion ID to the VMS owner. When both show `Up` and the line repeats, give the motion ID and the `errorCode` to both owners |
+| `Result pass requires operator review`, with `wrong_decision_chain`, `wrong_decision_writer` or `invalid_decision_chain_evidence` | A chain value of Core can be wrong. An unexpected reply of the RPC also gives `invalid_decision_chain_evidence` | Compare the running values with step 2.4. Correct a wrong value with step 2.7. When the values are correct and the line repeats, stop. Give the motion ID and the `errorCode` to the Core owner and to the VMS owner |
+| `Result pass requires operator review`, with another `errorCode` | Core did not store the result. Core writes this line again on a later pass | Stop. Give the motion ID and the `errorCode` to the Core owner and to the VMS owner |
+
+`core/backend/docs/operator-recovery.md`, "Check for motions stuck after close", holds the query
+for stuck motions and the table of the 503, 409 and 500 replies of VMS.
+
 ## Stop and reset
 
 **Stop.** The target removes the containers and keeps the volumes. Part 3 starts the stack again.
