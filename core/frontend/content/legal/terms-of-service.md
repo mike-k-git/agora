@@ -33,7 +33,7 @@ You must be at least 16 years old. Create one account for yourself only.
 ## Voting
 
 - Votes belong to units. Anyone allowed to vote for a unit may cast, change or withdraw the unit's ballot while the motion is open; the latest ballot counts.
-- A motion opens and closes at its scheduled times; ballots sent after the closing time are refused. An admin may cancel a motion only before its closing time.
+- A motion opens and closes at its scheduled times; ballots sent after the closing time are refused. An admin can't cancel a motion. If the vote of a motion never opened, the team may cancel the motion after its closing time.
 - After the seal, the result is final and visible to every member of the building. Anyone who could vote for your unit on that motion can check with the receipt that its ballot was counted.
 
 ## Rules of use
