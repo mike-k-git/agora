@@ -22,6 +22,9 @@ run on a school PC says "Not run".
 - A Kibana password of 12 characters or more
 - An email and a password for the superuser account
 
+`vms/verifier.py --signer` rejects the writer address in lowercase. Give it the EIP-55 form,
+`0xd5b953d7b4Dc5EEf1085C087D1Ca5A0282A57626`.
+
 ## Part 1: the school PC
 
 Run every command of this runbook as the login that runs the evaluation.
