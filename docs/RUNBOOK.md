@@ -491,6 +491,17 @@ docker logs agora-core-backend-1 > ~/core-backend.log 2>&1
 docker logs agora-vms-1 > ~/vms.log 2>&1
 ```
 
+Kibana keeps the lines of each container for 7 days. A new start does not remove them. Open
+`https://localhost:5601` and log in as `agora_admin`. In Discover, select the data view
+`Agora Logs` and the last 24 hours. Search for the motion ID:
+
+```text
+message: "<motion id>"
+```
+
+The result holds the lines of Core and the access lines of VMS. The cause of a VMS 500 does not
+hold the motion ID. The saved search `Error Logs` shows it at the time of the SEAL.
+
 Read the lines of Core for the motion. Core writes one line for each OPEN that it sends. For each
 SEAL attempt, Core writes one line with `seal_prepare`. Core writes one line with `seal` when the
 send ends. Each of these lines holds `operation`, `motionId` and `outcome`.
@@ -547,7 +558,7 @@ Caution: do not restart a container for a row of this table.
 | `reconcile-required` | `409` | Core and VMS disagree on the state of the motion. Core stored the SEAL as blocked | Stop. Give the motion ID and the `last_error_code` to the Core owner and to the VMS owner. Show a motion that closed earlier, with its receipt |
 | `not-sent`, on the `seal_prepare` or the `seal` line | no line | Core did not send the SEAL and stored it as blocked | Stop. Give the motion ID and the `last_error_code` to the Core owner. Show a motion that closed earlier, with its receipt |
 | `prepared` on the `seal_prepare` line, without a later `seal` line | any status, or no line | Core sends the SEAL now or sends it on a later pass. The command stays `pending` | Wait 4 min. When a `seal` line does not follow, give the motion ID to the Core owner |
-| no `seal_prepare` line | no line | Core did not start a SEAL, or a later start created the container again | Search the saved logs for the motion ID. Without a line there, act on the `status` of the query as in the row `anchor-receipt`. Without a row, or with `attempt_count` 0, give the motion ID to the Core owner |
+| no `seal_prepare` line | no line | Core did not start a SEAL, or a later start created the container again | Search the saved logs and Kibana for the motion ID. Without a line there, act on the `status` of the query as in the row `anchor-receipt`. Without a row, or with `attempt_count` 0, give the motion ID to the Core owner |
 
 Caution: do not run step 2.7 while another motion is open or closes. A motion with a `delivered`
 SEAL is not at risk. VMS sealed it already. Core reads its result again after the start.
