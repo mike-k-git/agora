@@ -401,12 +401,9 @@ clean:
 	@echo "\033[32m\n ----- Containers removed! -----\033[0m"
 
 clean-volumes:
-	@echo "\033[41m\n-- WARNING: REMOVING ALL VOLUMES (data will be lost) --\033[0m"
+	@echo "\033[41m\n-- WARNING: REMOVING DEV VOLUMES (dev data will be lost) --\033[0m"
 	@if [ -f $(ENV_DEV) ]; then \
 		$(DC_DEV) down -v; \
-	fi
-	@if [ -f $(ENV_PROD) ]; then \
-		$(DC_PROD) down -v; \
 	fi
 	@if [ -f infra/vault/unseal.key ] || [ -f infra/vault/setup.done ]; then \
 		$(remove_dev_vault); \
@@ -508,8 +505,6 @@ logs-nginx:
 logs-elk:
 	@$(DC_DEV) logs -f elasticsearch logstash kibana
 
-logs-blockchain:
-	@$(DC_DEV) logs -f local-blockchain
 ############## LOG TARGETS ##############
 
 ############## SHELL TARGETS ##############
@@ -527,7 +522,7 @@ shell-vms:
 
 psql-core:
 	@echo "\033[33m\n-- OPENING PSQL ON CORE DB --\033[0m"
-	@$(DC_DEV) exec core-db psql -U $${CORE_DB_USER} -d $${CORE_DB_NAME}
+	@$(DC_DEV) exec core-db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
 psql-vms:
 	@echo "\033[33m\n-- OPENING PSQL ON VMS DB --\033[0m"
@@ -933,13 +928,13 @@ help:
 	@echo ""
 	@echo "\033[33mRebuild:\033[0m"
 	@echo "  \033[32mre\033[0m                Stop, remove containers, restart dev (data preserved)"
-	@echo "  \033[32mre-hard\033[0m           Stop, remove containers + volumes, restart dev (data wiped)"
+	@echo "  \033[32mre-hard\033[0m           Stop, remove dev containers + volumes, restart dev (dev data wiped)"
 	@echo ""
 	@echo "\033[33mStop / Clean:\033[0m"
 	@echo "  \033[32mstop\033[0m              Stop containers without removing them"
 	@echo "  \033[32mclean\033[0m             Stop and remove containers"
-	@echo "  \033[32mclean-volumes\033[0m     Stop and remove containers and volumes, then the dev Vault key (data lost)"
-	@echo "  \033[32mfclean\033[0m            Full reset: containers, volumes, images, cache"
+	@echo "  \033[32mclean-volumes\033[0m     Stop and remove dev containers and volumes, then the dev Vault key (dev data lost)"
+	@echo "  \033[32mfclean\033[0m            Full dev reset: dev volumes, Agora images, cache"
 	@echo "  \033[32mprune-all\033[0m         Prune entire Docker system"
 	@echo ""
 	@echo "\033[33mMigrations:\033[0m"
@@ -957,7 +952,6 @@ help:
 	@echo "  \033[32mlogs-vms-db\033[0m       Stream VMS DB logs"
 	@echo "  \033[32mlogs-nginx\033[0m        Stream nginx logs"
 	@echo "  \033[32mlogs-elk\033[0m          Stream ELK stack logs"
-	@echo "  \033[32mlogs-blockchain\033[0m   Stream local blockchain logs"
 	@echo ""
 	@echo "\033[33mShells:\033[0m"
 	@echo "  \033[32mshell-core\033[0m        Open shell in core backend"
@@ -1053,7 +1047,7 @@ hooks:
 				re re-hard \
 				migrate migrate-core migrate-vms migrate-check-vms \
 				logs logs-core logs-frontend logs-vms logs-core-db \
-				logs-vms-db logs-nginx logs-elk logs-blockchain \
+				logs-vms-db logs-nginx logs-elk \
 				shell-core shell-frontend shell-vms psql-core psql-vms \
 				status health help \
 				test test-ci test-core test-core-db test-vms test-logs test-init test-superuser test-mail test-rate-limit test-vault lint-vms typecheck-vms \
