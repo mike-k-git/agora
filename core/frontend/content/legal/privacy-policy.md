@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Version: 2026-11-05
+Version: 2026-11-30
 
 Agora is a student project of 42 Berlin: a prototype for running votes in residential buildings. This version covers the prototype as it runs for the team and for the 42 evaluation, with test accounts and test data. It will be rewritten before the service opens to the public.
 

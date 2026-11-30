@@ -1,6 +1,6 @@
 # Nutzungsbedingungen
 
-Version: 2026-10-20
+Version: 2026-11-30
 
 Diese Bedingungen gelten, wenn Sie Agora nutzen. Mit der Erstellung eines Kontos akzeptieren Sie sie zusammen mit der [Datenschutzerklärung](/privacy).
 

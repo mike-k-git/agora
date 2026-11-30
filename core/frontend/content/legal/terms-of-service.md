@@ -1,6 +1,6 @@
 # Terms of Service
 
-Version: 2026-10-20
+Version: 2026-11-30
 
 These terms apply when you use Agora. By creating an account you accept them, together with the [Privacy Policy](/privacy).
 

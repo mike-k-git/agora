@@ -1,6 +1,6 @@
 # Datenschutzerklärung
 
-Version: 2026-11-05
+Version: 2026-11-30
 
 Agora ist ein Studierendenprojekt von 42 Berlin: ein Prototyp für Abstimmungen in Wohngebäuden. Diese Fassung gilt für den Prototyp, wie er für das Team und für die Bewertung bei 42 läuft, mit Testkonten und Testdaten. Vor einer Öffnung für die Allgemeinheit wird sie neu geschrieben.
 
