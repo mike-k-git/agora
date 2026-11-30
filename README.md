@@ -159,7 +159,7 @@ make migrate-core # reapply pending Core Prisma migrations
 make migrate-vms  # reapply pending VMS Alembic migrations
 make down         # stop without removing containers
 make re           # restart without wiping data
-make re-hard      # restart and wipe all data (fresh DB)
+make re-hard      # restart and wipe the dev data (fresh DB)
 make vault-reset  # remove only the dev Vault, its data and its key
 ```
 
@@ -1176,8 +1176,14 @@ A valid password, token or session cookie can match a CRS rule. ModSecurity
 3.0.14 cannot redact a matched value. Without an exclusion, the audit record
 on stdout holds the credential. Rules 1000 to 1003 in that file remove the
 credential fields and the raw body from the CRS rules on their routes. Rule
-1004 removes the `session` cookie and the whole `Cookie` header on every
-route.
+1004 removes the `session` cookie, Kibana's `sid` cookie and the whole
+`Cookie` header on every route.
+
+Kibana and the app both run on `localhost`. A browser does not keep cookies
+apart by port. After a Kibana login, each request to the app carries `sid`.
+Its value is a Kibana credential. The app must not read a cookie named `sid`,
+because CRS does not inspect it. The leak checks of `waf-smoke.sh` also send a
+made-up `sid`.
 
 Rule 1006 applies on every path outside `/api/`. It removes `password`,
 `passwordConfirmation`, `inviteCode`, `token` and the raw body of a
@@ -1241,13 +1247,18 @@ in the building address and in the organization request address. The sample
 in `orgId`, a field outside the rules, also gets 403. `make test-smoke` runs
 it as check 17.
 
+`flows` also sends two GET requests with a made-up Kibana `sid`. The WAF
+must pass the request with `sid` alone. A similar seal in a second cookie must
+get 403. The control fails when a CRS update no longer matches the seal.
+
 `make test-waf-standalone` is the first check after an edit of a rule or of an
 nginx conf. It does not need the stack. For each of the two confs, the target
 builds the nginx image, runs `nginx -t` and starts nginx alone. The
 `standalone` mode of the script then sends the `paranoia` request and the leak
-checks that do not need Next. It also sends the two rejected methods, and the
-path forms and the script tags of rules 1020 to 1026. nginx returns 502 for a
-request that the WAF passes, because it does not have an upstream.
+checks that do not need Next. It also sends the two rejected methods, the path
+forms and the script tags of rules 1020 to 1026, and the two `sid` requests.
+nginx returns 502 for a request that the WAF passes, because it does not have
+an upstream.
 
 A run that fails after the start keeps its container,
 `agora-waf-standalone-dev` or `agora-waf-standalone-prod`, with the audit
@@ -1319,7 +1330,7 @@ it in `docker-compose.dev.yml`.
 
 **Full reset**
 ```bash
-make fclean   # removes Agora containers, images, volumes
+make fclean   # removes dev containers and volumes, Agora images
 make vault-init
 make dev
 ```
