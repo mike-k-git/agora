@@ -61,12 +61,69 @@ Each row is one rule the application must keep, with a stable ID. A test at any 
 | 3.6 | The admin sees every member of the organisation | BC §2.1 | F03 |
 | 3.7 | A resident cannot read the member list or change units | BC §2.1, §3.3 | F03 |
 | 3.8 | The admin's invite list shows each invite's status (PENDING → CLAIMED) | BC §2.1 | F03 |
+| 3.9 | The admin's dashboard shows, per building, its units (occupied, vacant), residents (owners, tenants) and pending invites, read from Core | BC §2.5; `dashboard-screen.tsx` `Estate` | F03 |
 | 3.10 | A member of one building joins another with an invitation code, reached from Settings; afterwards they hold both buildings | RFC D10 (Invites); #412, #417 | F03 |
-| 3.11 | An invite to an address written in capitals is claimed by the account with the same address in lowercase | RFC D10 (Invites), #424 | F03 |
+| 3.11 | An invite to an address written in capitals is claimed by the account with the same address in lowercase | RFC D10 (Invites); `CONTRACTS.md` Invitations (email lowercased); #424 | F03 |
 
-## Steps 4–9 — no cases yet
+## Steps 4–9 — motions (proposed)
 
-The PR that builds a step adds its cases here and its level B checks in `tests/e2e/steps/` (epic DoDs). #267 aliases: 4 draft F04, 5 publish/open F05, 6 voting F06 (V01–V06), 7 closing/results F07 (V07–V09, O01–O05), 8 verify F08, 9 notices/history F09. Fault cases R01–R20 attach to the step they break.
+Rows proposed ahead of the owners' PRs (#188–#194); the PR that builds or changes a step may reword its rows. Notifications, proposals and search are not covered by this catalogue. Fault cases R01–R20 attach to the step they break.
+
+## Step 4 — Motion drafts (#188 · #267 F04)
+
+| ID | Rule | Source | #267 |
+| --- | --- | --- | --- |
+| 4.1 | The admin creates a motion; it is saved as DRAFT and nothing else happens (no publication, no notices) | MH §1; BC §2.2 | F04 |
+| 4.2 | A voting window under 30 minutes is refused; exactly 30 minutes is accepted | RFC D1 (Window and admission); MH §1 | F04 |
+| 4.3 | Thresholds are four-decimal ratio strings: passing above 0 up to 1, quorum 0 up to 1; other values are refused | MH §1 | F04 |
+| 4.4 | The admin edits a draft; the organisation cannot be changed | MH §1 | F04 |
+| 4.5 | Drafts are admin-only: a resident neither lists nor reads one (404) | MH §1 (scopes, errors) | F04 |
+
+## Step 5 — Publish and open (#189 · #267 F05)
+
+| ID | Rule | Source | #267 |
+| --- | --- | --- | --- |
+| 5.1 | Publishing a draft makes it PUBLISHED with a publication time; it does not open voting | RFC D1; MH §1 | F05 |
+| 5.2 | A published motion cannot be edited (409) | RFC I3; MH §1 | F05 |
+| 5.3 | Members of the organisation read a published motion; it carries no vote, turnout or result fields | MH §1; BC §2.2 | F05 |
+| 5.4 | Voting opens only when VMS confirms OPEN with the roster (eligible units and weights) frozen; reaching the opening time alone does not open it | RFC D1, I4 | F05 |
+| 5.5 | The vote type decides who votes for a unit: OWNER_VOTING the owner only; TENANT_VOTING the tenant, or the owner when the unit has no tenant | RFC D2 | F05 |
+| 5.6 | The admin cancels a PUBLISHED or OPEN motion before close; it ends CANCELLED_BY_ADMIN with no result | RFC D1 (Cancellation) | F05 |
+
+## Step 6 — Cast (#191 · #267 F06, V01–V06)
+
+| ID | Rule | Source | #267 |
+| --- | --- | --- | --- |
+| 6.1 | A resident with frozen authority for a unit casts YES or NO for it while the motion is OPEN and gets an action receipt | RFC D5; BR | F06 |
+| 6.2 | A unit has one ballot: casting again replaces the earlier choice, whichever authorised account casts it (latest wins) | RFC D3 | F06 |
+| 6.3 | A unit can withdraw its ballot and cast again while OPEN; a withdrawn unit counts toward neither quorum nor tally | RFC D5 | F06 |
+| 6.4 | A ballot for a unit the account has no frozen authority for is refused (403) | BR | F06 |
+| 6.5 | No ballot is accepted before OPEN or at or after the close time | RFC D1 (Window and admission); BR | F06 |
+| 6.6 | While the motion is OPEN nobody, the admin included, sees a tally or turnout | RFC I7, D19; BC §3.5 | F06 |
+| 6.7 | Membership changes after OPEN change neither eligibility nor weight for that motion | RFC I4 | F06 |
+
+## Step 7 — Close, seal and results (#192 · #267 F07, V07–V09, O01–O05)
+
+| ID | Rule | Source | #267 |
+| --- | --- | --- | --- |
+| 7.1 | At close the motion is sealed: quorum met and YES ≥ passing threshold × (YES + NO) gives CLOSED_YES, otherwise CLOSED_NO (at 50% a tie passes); with no YES or NO weight (no live ballot) it is CLOSED_NO, also at quorum 0 | RFC D1; MH §1 | F07 |
+| 7.2 | Participation below the quorum threshold gives CANCELLED_NO_QUORUM, whatever the YES/NO split | RFC D4; BC §2.2 | F07 |
+| 7.3 | After the seal every member of the organisation sees the result: outcome, tallies, thresholds, eligible and voting unit counts | RFC D19; RR (result) | F07 |
+| 7.4 | A unit's receipt shows its latest live ballot and is readable by every account with frozen authority for the unit; admin standing or current tenure alone gives no access | RFC D19; RR (receipt, receipt-units) | F07 |
+| 7.5 | No screen or route shows another unit's ballot or whether it voted | RFC D19 | F07 |
+
+## Step 8 — Receipt check page (#193 · #267 F08)
+
+| ID | Rule | Source | #267 |
+| --- | --- | --- | --- |
+| 8.1 | The public `/verify` page checks a downloaded receipt against the chain and reports it counted | #193; RR (receipt) | F08 |
+| 8.2 | A receipt whose ballot or result does not match the sealed decision on the chain is reported not counted; one naming another chain or contract is reported as unable to verify; its `writer` and `anchored_tx` fields are not compared (the transaction link shows only when `anchored_tx` matches) | #193 | F08 |
+
+## Step 9 — Past motions (#194 · #267 F09)
+
+| ID | Rule | Source | #267 |
+| --- | --- | --- | --- |
+| 9.1 | A closed or cancelled motion is listed under past motions with its outcome | MH §1 (scopes); #194 | F09 |
 
 ## Step 10 — Account export and erasure (#195 · #267 F10)
 

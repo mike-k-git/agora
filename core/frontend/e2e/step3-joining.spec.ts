@@ -16,6 +16,11 @@ import {
 
 const ORGANISATION = "E2E Residences";
 
+/** A unit row's `Owner:`/`Tenant:` line on /units. The space after the colon is
+ * CSS (#417), so the page text may read `Owner:address`. */
+const seat = (role: "Owner" | "Tenant", address: string) =>
+  new RegExp(`${role}:\\s*${address.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
+
 const building = {
   users: {
     admin: { email: email("admin") },
@@ -150,10 +155,10 @@ caseTest(
     await signIn(page, world.users.admin.email);
     await open(page, "/units");
     await expect(
-      page.getByText(`Owner: ${world.users.owner.email}`),
+      page.getByText(seat("Owner", world.users.owner.email)),
     ).toBeVisible();
     await expect(
-      page.getByText(`Tenant: ${world.users.tenant.email}`),
+      page.getByText(seat("Tenant", world.users.tenant.email)),
     ).toBeVisible();
   },
 );
@@ -222,7 +227,7 @@ caseTest(
     ).toHaveCount(0);
     await open(page, "/units");
     await expect(
-      page.getByText(`Owner: ${world.users.owner.email}`),
+      page.getByText(seat("Owner", world.users.owner.email)),
     ).toBeVisible();
   },
 );

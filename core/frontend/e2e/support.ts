@@ -62,6 +62,8 @@ export interface World {
   organizations: Record<string, { id: string; units: Record<string, string> }>;
   invites: Record<string, { id: string; claimToken: string }>;
   requests: Record<string, { id: string }>;
+  /** closesAt: ISO time the voting window ends (tests/e2e/fixtures/fixture.ts). */
+  motions: Record<string, { id: string; closesAt: string }>;
 }
 
 /** Resets Core's database and writes the records a test starts from. */
@@ -325,6 +327,20 @@ export interface CaseArgs {
 }
 
 /**
+ * In place of a spec: the test starts from what the test before it in the same
+ * file left, without a reset. For cases that share records Core changes over
+ * time (a motion it opens and closes), in a file run with
+ * `test.describe.configure({ mode: "serial" })`.
+ */
+export const SAME_WORLD = "same world as the test before";
+// Each SAME_WORLD test belongs to the test with a spec declared before it in
+// its file (`owner`, fixed when the file loads), and starts only from that
+// test's records: one worker runs every file in turn, and -g can leave the
+// owner out.
+let declaredOwner: string | undefined;
+let last: { owner: string; world: World } | undefined;
+
+/**
  * One level C test of one case (`id`, e.g. "1.4"): `spec` says what exists
  * before it runs (see given), `fn` gets the page and what the fixtures made.
  * The title carries "<id>-C" so the report finds it (tests/e2e/cases.mjs).
@@ -332,16 +348,28 @@ export interface CaseArgs {
 export function caseTest(
   id: string,
   title: string,
-  spec: object | (() => object),
+  spec: object | (() => object) | typeof SAME_WORLD,
   fn: (args: CaseArgs) => Promise<void>,
 ): void {
   if (!knownCases.has(id))
     throw new Error(`case ${id} is not in tests/CASES.md; add it there first`);
-  test(`${id}-C ${title}`, async ({ page, browser }) => {
+  const name = `${id}-C ${title}`;
+  const owner = spec === SAME_WORLD ? declaredOwner : name;
+  if (spec !== SAME_WORLD) declaredOwner = name;
+  test(name, async ({ page, browser }) => {
     await throttleActions(page.context());
     let world: World;
     try {
-      world = given(typeof spec === "function" ? spec() : spec);
+      if (spec === SAME_WORLD) {
+        if (owner === undefined || last?.owner !== owner) {
+          throw new Error(`setup failed: ${owner ?? "no earlier test"} did not run first and set up the records this one starts from`);
+        }
+        world = last.world;
+      } else {
+        last = undefined;
+        world = given(typeof spec === "function" ? spec() : spec);
+        last = { owner: name, world };
+      }
     } catch (error) {
       // The assertion never ran: BLOCKED, not FAIL (same rule as level B, lib.mjs).
       test.info().annotations.push({
