@@ -59,9 +59,9 @@ make dev-detach
 
 It is safe to run again: a second run changes nothing. It never repairs a key or a certificate. A pair with one half missing, two halves that do not belong together, a key that is not P-256 or a certificate made for another key stops it with an error, and nothing is changed: something touched files that nothing should touch, and a new key would hide that.
 
-`make dev`, `make dev-detach` and `make dev-vms` run the same checks before every start: each pair matches, `.env.dev` holds exactly those private keys, and the certificate matches its key. `make test-init` tests all of this.
+`make dev`, `make dev-detach` and `make dev-vms` run the same checks before every start: each pair matches and `.env.dev` holds exactly those private keys. `make dev` and `make dev-detach` also check that the certificate matches its key. `make test-init` tests all of this.
 
-VMS verifies each token against its own `*_pub.pem` (already referenced by `.env.example`'s `*_TOKEN__PUBLIC_KEY_FILE` entries); Core signs each token with the matching `*_priv.pem`. `VMS_USER_PRIVATE_KEY_BASE64` has no caller yet (see `core/backend/src/modules/motions/vms-user-token.ts`); `make init` sets it anyway, so the key is already in place once a ballot bridge starts using it.
+VMS verifies each token against its own `*_pub.pem` (already referenced by `.env.example`'s `*_TOKEN__PUBLIC_KEY_FILE` entries); Core signs each token with the matching `*_priv.pem`. With voting on, Core signs the token of each ballot it forwards to the VMS with `VMS_USER_PRIVATE_KEY_BASE64` (`core/backend/src/modules/motions/vms-user-token.ts`).
 
 To rotate one key, delete both of its files (`*_priv.pem` and `*_pub.pem`) and run `make init-keys`: it creates a new pair and updates only that line. To do it by hand instead, for example for `service` (the same for `user` and `erasure`):
 
@@ -97,7 +97,7 @@ When all containers are up, verify the stack:
 make test-smoke
 ```
 
-All 16 checks should pass. If anything fails, see Troubleshooting below.
+All 17 checks should pass. If anything fails, see Troubleshooting below.
 
 ---
 
@@ -157,7 +157,7 @@ make seed         # add demo buildings and an account per role (password 1234567
 make seed-reset   # empty Core's dev database, then seed again
 make migrate-core # reapply pending Core Prisma migrations
 make migrate-vms  # reapply pending VMS Alembic migrations
-make down         # stop without removing containers
+make stop         # stop without removing containers
 make re           # restart without wiping data
 make re-hard      # restart and wipe the dev data (fresh DB)
 make vault-reset  # remove only the dev Vault, its data and its key
@@ -293,13 +293,15 @@ recreates the containers that read it:
 | `VMS_USER_PRIVATE_KEY_BASE64`, `VMS_SERVICE_PRIVATE_KEY_BASE64`, `VMS_ERASURE_PRIVATE_KEY_BASE64` | a new pair; the public file is replaced | core-backend, vms |
 | `KIBANA_ADMIN_PASSWORD` | asked, as above; also the way back from a lost one | elasticsearch-setup, which sets it in Elasticsearch: log in to Kibana with the new password to confirm |
 
-It refuses two kinds of value. `ANCHOR_WALLET_PRIVATE_KEY`: the anchor
+It refuses three kinds of value. `ELASTIC_PASSWORD`, `KIBANA_SYSTEM_PASSWORD`
+and `LOGSTASH_ES_PASSWORD`: see [infra/elk/README.md](infra/elk/README.md#access).
+`ANCHOR_WALLET_PRIVATE_KEY`: the anchor
 contract accepts writes only from the wallet that deployed it
 (`infra/anvil/src/Anchors.sol`), so a new key needs a new contract first
 (new `ANCHOR_CONTRACT_ADDRESS`, `ANCHOR_WRITER_ADDRESS` and `ANCHOR_DEPLOY_BLOCK`
 in `.env.prod`), then the new key in Vault. The database passwords: the database
 must be changed at the same time (`ALTER USER ... PASSWORD`), or every login
-fails. Neither is automated.
+fails. This command rotates none of the three.
 
 Prod keeps its data in volumes of its own: `vault-prod-data`,
 `core-db-prod-data`, `vms-db-prod-data`, `es-prod-data` and
@@ -360,7 +362,7 @@ On every start (`make dev`, `make dev-detach`, `make dev-vms`, `make prod`,
 2. `infra/vault/operator.sh` logs in as the operator and writes the secrets
    to `secret/<service>/db` (database passwords) and `secret/<service>/app`
    (the others). Dev takes them from `.env.dev` (`make init` generates the
-   passwords and keys). Prod generates them inside Vault, or asks for the two
+   passwords and keys). Prod generates them inside Vault, or asks for the values
    it cannot generate (see Prod). A database password already in Vault is
    never changed; a different one stops the start with an error. In dev the
    other values follow `.env.dev`; in prod a value in Vault is kept.
@@ -972,7 +974,7 @@ Shown in the interface or built in one service, but not served end to end on the
 - **Building requests:** a request can be sent, but Core does not serve its status or its withdrawal.
 - **Cancelling a motion:** demo store only. Core does not serve it, so the motion page on the live stack shows no cancel button (#415, #422). The VMS already handles a cancel (#122), but Core does not send it.
 - **Bylaws, Proposals, Chat and Search:** screens on the demo store, hidden on the live stack until their Core routes exist.
-- **Security settings:** two-factor sign-in and changing the password are drawn in Settings but hidden on every stack, because Core serves neither (#199).
+- **Security settings:** two-factor sign-in and changing the password are drawn in Settings but hidden on every stack, because Core serves neither. Two-factor sign-in was dropped from the scope of the evaluation (#199).
 
 ## Modules
 
@@ -1340,7 +1342,8 @@ Check what's using a port:
 ```bash
 sudo lsof -i :81
 sudo lsof -i :8443
-sudo lsof -i :5432
+sudo lsof -i :5433
+sudo lsof -i :5434
 ```
 For port 81, set `NGINX_HTTP_PORT` in `.env.dev`. For another port, update
 it in `docker-compose.dev.yml`.
