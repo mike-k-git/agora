@@ -871,7 +871,24 @@ The runtime role of the VMS has `SELECT` and `INSERT` on the six tables. It has 
 
 ## Features list
 
-*To be completed: each feature with the member(s) who built it.*
+### Core
+
+Built by Matthias.
+
+| Feature | What it does |
+|---|---|
+| Accounts | Sign up and sign in with email and password. Core hashes passwords with Argon2 (#56) |
+| Sessions | Use short-lived access tokens and single-use refresh tokens. Reusing a refresh token revokes its session chain (#62) |
+| Buildings | Manage organisations, units, invitations and memberships, and request a new building (#90, #98) |
+| Access by date | Membership starts and ends govern access to the building and unit (#143) |
+| Invitations | Only a signed-in account with the invited email can claim the invitation. A mismatch leaves the invitation available (#424) |
+| Motions | Create, edit and publish drafts. With voting enabled, scheduled jobs send OPEN and SEAL to the VMS (#148, #251, #264, #315) |
+| Results and receipts | Core verifies the signed tally and the OPEN and SEAL commitments before storing the result. It serves unit receipts to accounts authorized by the frozen roster (#325, #327) |
+| Notifications | Eligible residents receive a notice when a motion is published (#345, #362) |
+| Profile | Edit your first and last name (#319) |
+| Account export | Download account data as JSON, including the unit ballot history supplied by the VMS (#336, #358) |
+| Account erasure | Confirm with the current password. Core commits the erasure before sending the confirmation mail. When erasure delivery is enabled, Core also sends the VMS an event to clear the account's roster links (#84, #96, #97, #110, #279) |
+| Log redaction | Core omits passwords and email addresses from the auth and erasure logs covered by its regression tests (#222) |
 
 ### Frontend
 
@@ -1081,9 +1098,9 @@ An index lifecycle policy deletes the logs after 7 days. A snapshot policy archi
 
 The `/verify` page runs each check in the browser. It reads the writer and the anchor from the chain itself, and it does not call the backend of Agora. With `--rpc`, `--contract` and `--chain-id`, `vms/verifier.py` verifies the same three facts without the page. `vms/verifier.sh` verifies the first two facts. It does not check the signature. A receipt stays valid after an account erasure, because the VMS keys each ballot by unit.
 
-**Why it is Major.** The module is separate from the blockchain module. The blockchain module is the contract and the two anchors of a motion. This module is the ballot tree, the inclusion proof, the signed digest, the receipt format and three verifiers. A receipt verifies without the chain. `vms/verifier.py --signer` compares the signer with an address that the caller gives. The module covers the VMS, Core and the frontend, and the main claim of Agora depends on it.
+**Why it is Major.** The module is separate from the blockchain module. The blockchain module is the contract and the two anchors of a motion. This module is the ballot tree, the inclusion proof, the signed digest, the receipt format and three verifiers. The ballot inclusion path and decision digest can be checked offline. With `--signer`, `vms/verifier.py` also checks the signature against a trusted address supplied by the caller. Verifying the on-chain commitment and the contract writer requires a chain read. The module covers the VMS, Core and the frontend, and the main claim of Agora depends on it.
 
-**How.** At SEAL, the VMS builds the ballot tree and signs the decision. Core serves the receipt of a unit only to a user who may vote for that unit (#325, #327). The resident downloads it from the motion page and loads the file on `/verify`. The file holds the receipt inside an envelope, and the two scripts read only the receipt. `jq .receipt <file> > r.json` takes it out. `python3 vms/verifier.py r.json --signer <address>` or `bash vms/verifier.sh "$(cat r.json)"` then verifies it. [`vms/RECEIPT.md`](vms/RECEIPT.md) shows each hash of the check, with one shell command for each.
+**How.** At SEAL, the VMS builds the ballot tree and signs the decision. Core serves a unit receipt to a signed-in account authorized for that unit in the motion's frozen roster (#325, #327). The resident downloads it from the motion page and loads the file on `/verify`. The file holds the receipt inside an envelope, and the two scripts read only the receipt. Save the download as `receipt-download.json` and extract it with `jq -e .receipt receipt-download.json > r.json`. Run `bash vms/verifier.sh "$(cat r.json)"` to check the inclusion path and digest locally. For the signature check, set `TRUSTED_SIGNER` to the writer address obtained independently of the download, then run `python3 vms/verifier.py r.json --signer "$TRUSTED_SIGNER"`. [`vms/RECEIPT.md`](vms/RECEIPT.md) shows each hash of the check, with one shell command for each.
 
 **Limits.** A receipt does not publish every ballot. It does not prove that the tallies match the ballots. It is therefore not a recount (`vms/verifier.py`, module docstring).
 
@@ -1129,7 +1146,7 @@ Core backend: the API and the data model, accounts, sign-in and sessions, organi
 
 **Challenges.**
 - Core and the VMS agree on many contracts: opening and sealing a vote, ballots, results and receipts, erasure. Each one is checked by fixtures shared by both sides. Core sends its commands through a fenced queue: a worker whose lease has expired cannot complete a command another worker now holds, and closing a vote creates exactly one seal (#142, #147, #148, #264, #268, #347).
-- GDPR meant deciding what an erasure removes and what must stay: Core cleans up the account at once, the VMS drops its identity link later, and the unit's ballot and the pseudonymous history remain. The export includes the ballots held by the VMS, and the erasure notice is sent only after the erasure is committed. Added regression tests that verify passwords and email addresses stay out of Core's auth and erasure logs (#80, #96, #222, #279, #358).
+- GDPR meant deciding what an erasure removes and what must stay: Core cleans up the account at once. When erasure delivery is enabled, the VMS drops the account's roster link later. The unit's ballot and the pseudonymous history remain. The export includes the ballots held by the VMS, and the erasure notice is sent only after the erasure is committed. Added regression tests that verify passwords and email addresses stay out of Core's auth and erasure logs (#80, #96, #222, #279, #358).
 - Sessions use short access tokens and single-use refresh tokens. A refresh token used twice may have been stolen, so its whole chain of sessions ends; two requests at once cannot both win, and expired sessions are cleaned up without blocking an erasure (#62, #74).
 - The rest of the product's rules live in Core and are tested against a real database: who belongs to which building and when (#143), who may claim an invitation (#424), and when a motion may be published, opened and sealed (#251, #315).
 

@@ -1,8 +1,8 @@
 # Rebuild a receipt by hand
 
 A receipt proves that the ballot of one unit is in the sealed result. This file shows each hash
-of that proof. A resident can run the steps with common shell tools, or give this file and the
-receipt to an AI assistant.
+of that proof. A resident can check a receipt locally with common shell tools. Use the synthetic
+fixture below for a shared example. A downloaded receipt includes the unit ID and ballot choice.
 
 The steps are those of `vms/verifier.sh`. The byte vectors in `contracts/vms/0.5.0/vectors/`
 hold a tested command for each hash.
@@ -27,10 +27,10 @@ flowchart TD
 The steps need `bash`, `jq`, `xxd`, `sha256sum` and `cut`.
 
 The motion page downloads the file `receipt-<motion>-<unit>.json`. The file holds the receipt
-inside an envelope. Take the receipt out first:
+inside an envelope. Save the download as `receipt-download.json` and extract the receipt:
 
-```
-jq .receipt receipt-<motion>-<unit>.json > r.json
+```bash
+jq -e .receipt receipt-download.json > r.json
 ```
 
 The example below is the receipt of `core/frontend/tests/unit/fixtures/receipt-3-units.json`. It
@@ -138,9 +138,9 @@ Get the contract address from the operator or from the README. Do not take it fr
 
 ## What the steps prove
 
-The steps prove that the ballot of the unit is in the sealed set, and that the published
-figures give the signed digest. They do not prove the sum of the ballots. A receipt is not a
-recount.
+Steps 1–5 check the ballot's inclusion path against the supplied root and rebuild the decision
+digest. Step 6 checks the signature against a trusted signer and can confirm the anchor with a
+chain read. They do not prove the sum of the ballots. A receipt is not a recount.
 
 The signature does not cover `leaf_index` and `leaf_count`. Two positions can give the same
 root: index 2 of 3 and index 1 of 2 fold in the same way. A receipt therefore does not prove the
