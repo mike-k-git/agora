@@ -300,7 +300,7 @@ memberships to administrators only).
 - Edit unit: invite an owner or tenant by email (held until they
   confirm); ownership passes from one owner to the next, never back to
   empty (account erasure is the exception, D11); a unit can be deleted only
-  while no owner is attached
+  while no membership, current or ended, and no invite refers to it
 - All changes to the unit list (additions, removals) trigger a
   building-wide notification
 
@@ -363,8 +363,8 @@ Full notification history for this unit.
 - Chronological list of all notifications
 - Read / unread state; unread count shown on the bell icon in the header
 - Each notification links to the relevant page
-- New notifications appear live (WebSocket); missed ones are there after
-  reconnecting
+- No live updates: a WebSocket channel is out of scope for the evaluation
+  (not built)
 
 **Notification types:**
 
@@ -412,8 +412,9 @@ Personal account management.
     account ID indefinitely under the pre-MVP policy to prevent delayed commands
     or restored backups from recreating identity links.
   No separate record of the erased admin assignments is kept. An organization
-  may remain without an admin indefinitely until a platform operator manually
-  assigns one out of band. This flow does not search unlinked invites or free
+  may remain without an admin: no route adds an administrator to an existing
+  organization, so its members keep using it, but nobody can open motions or
+  change its units and residents (a known gap, accepted for the evaluation). This flow does not search unlinked invites or free
   text. Core durably queues VMS identity removal but does not wait for delivery
   before returning success. Delivery to VMS runs only when
   `ERASURE_DELIVERY_ENABLED=true`; the default is `false`

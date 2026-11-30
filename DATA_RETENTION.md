@@ -57,9 +57,13 @@ current development stack is suitable for real personal data.
   queue for another.
 - Application-log ingestion into Logstash or Elasticsearch is prohibited for
   environments containing real personal data.
-- The existing Elasticsearch volume and `agora-logs-*` indices are for
-  synthetic development data only. They have no approved production retention
-  period and must not be reused for production data.
+- The Elasticsearch volume and `agora-logs-*` indices are for synthetic data
+  only. Their approved retention is 7 days (30/11): the lifecycle policy
+  `agora-logs` deletes an index 7 days after it is created
+  (`infra/elk/elasticsearch/policies/ilm-agora-logs.json`). The snapshot policy
+  `agora-logs-daily` takes a snapshot at 03:01 each day and expires it after 6
+  days (`slm-agora-logs.json`), so a log line can remain in a snapshot until
+  about day 14. They must not be reused for real personal data.
 
 ## Mail and Mailpit
 

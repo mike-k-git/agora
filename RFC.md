@@ -454,7 +454,9 @@ then creates units and assigns owner and tenant accounts.
   account whose email matches the invite. Email delivery and confirmation are
   still pending under #219. An address that has already held a unit in the
   building is seated directly, without a holding status or a confirmation.
-- **Units.** A unit can be deleted only while no owner is attached. When an
+- **Units.** A unit can be deleted only while no membership, current or
+  ended, and no invite refers to it
+  (`core/backend/src/modules/organizations/repository.ts`). When an
   admin changes a unit's owner, ownership passes from one owner to the next,
   never back to empty. Account erasure is the exception: it ends the erased
   account's memberships (D11). If the unit is left with no active owner, it is
@@ -463,7 +465,10 @@ then creates units and assigns owner and tenant accounts.
   leaves the unit active, and rosters already frozen do not change. Memberships
   are never deleted; they end with `valid_to`, so tenure history is kept.
 - **Organization deletion** is allowed only when no motion went past `DRAFT`
-  and no unit has an owner; otherwise an organization is not deleted. (19/10)
+  and the organization has no membership, proposal or clause; otherwise it is
+  not deleted. Deletion removes its draft motions, invites, units and
+  administrator assignments (`core/backend/src/modules/organizations/repository.ts`).
+  (19/10; the code's rule kept on 30/11)
 
 ---
 
@@ -519,9 +524,10 @@ timestamp while retaining the membership row, and inserts one immutable
 UUID, schema version, retained Core subject UUID, and erasure timestamp. If the
 event cannot be inserted, the whole transaction rolls back. No separate
 admin-erasure history is stored. An organization may have no administrator.
-Erasure is not blocked on replacement; the organization can
-remain unadministered indefinitely until a platform operator performs the same
-manual out-of-band assignment described by D10. The transaction acquires no
+Erasure is not blocked on replacement, and no route adds an administrator to an
+existing organization: an unadministered organization keeps working for its
+members, but nobody can open motions or change its units and residents. A known
+gap, accepted for the evaluation (30/11). The transaction acquires no
 family locks and performs no network call.
 
 The Core implementation tracked by issue #60 owns the erasure-event schema,
@@ -703,11 +709,10 @@ issued access JWTs. Processing real personal data is additionally gated by
 
 ---
 
-**D12 — No delegation in MVP**
+**D12 — No delegation**
 
-Per-motion vote delegation is out of scope for v1. The `delegation`
-table should be created empty in a migration so the feature can be built
-without a schema change. See Growth Opportunities.
+Per-motion vote delegation is dropped (30/11): no `delegation` table and no
+planned feature.
 
 ---
 
@@ -727,7 +732,8 @@ motion's status changes, live over WebSocket (#201): status changes go on a
 channel shared by the organization's members, and a personal notification
 goes only to its recipient. On reconnect the page catches up from the stored
 rows. The channel
-never carries a tally or turnout before the seal (I7). Notifications are not
+never carries a tally or turnout before the seal (I7). Not built: live updates
+are out of scope for the evaluation (30/11), so no WebSocket channel exists. Notifications are not
 sent by email, SMS or push; Core's only emails are account mails (D18).
 (agreed 19/10)
 
@@ -1158,26 +1164,6 @@ Notifications are stored per recipient membership.
 
 ---
 
-**Future-proofing: delegation**
-
-```
-delegation(
-id,
-motion_id,
-from_unit_id,
-to_unit_id,
-created_at,
-revoked_at  -- nullable
-)
-```
-
-Table created empty in v1 migration. No application logic reads it in
-v1. When delegation is built, the seal job reads this table before
-computing the final ballot per unit. Delegation depth is limited to 1
-(no transitive chains).
-
----
-
 **Future-proofing: formal notices**
 
 ```
@@ -1276,14 +1262,6 @@ explicit admin confirmation.
 Features designed, discussed, and deliberately deferred. The schema and
 invariants above are written to accommodate them without breaking
 changes.
-
----
-
-**Vote delegation** _(D12)_
-Per-motion delegation where a unit assigns its vote to another unit for
-a specific motion. Table pre-created empty. When built: seal job reads
-`delegation` table, applies delegated weight. Delegation depth limited
-to 1 — if the delegate also delegates, the original vote is void.
 
 ---
 
