@@ -28,11 +28,9 @@ Sie müssen mindestens 16 Jahre alt sein. Erstellen Sie nur ein Konto für sich 
 
 - Jede Person mit einem Konto kann eine Organisation (ein Gebäude) beantragen. Der Plattformbetreiber entscheidet über die Genehmigung; die antragstellende Person wird die erste Verwaltung.
 - Die Verwaltung fügt Einheiten hinzu und lädt Eigentümer und Mieter ein. Derzeit gibt die Verwaltung den Einladungslink selbst weiter; der Versand per E-Mail ist (noch nicht aktiv).
-- Eine Einladung gilt für eine E-Mail-Adresse: Nur ein Konto mit genau dieser Adresse kann sie annehmen, und bis zur Annahme haben Sie keinen Zugriff auf das Gebäude und können nicht abstimmen (noch nicht aktiv).
+- Eine Einladung gilt für eine E-Mail-Adresse: Nur ein Konto mit genau dieser Adresse kann sie annehmen, und bis zur Annahme haben Sie keinen Zugriff auf das Gebäude und können nicht abstimmen.
 
 ## Abstimmungen
-
-Die Abstimmung ist noch nicht aktiv; diese Regeln gelten, sobald sie es ist.
 
 - Stimmen gehören Einheiten. Wer für eine Einheit abstimmen darf, kann die Stimme der Einheit abgeben, ändern oder zurückziehen, solange der Antrag offen ist; es zählt die letzte Stimme.
 - Ein Antrag beginnt und endet zu den festgelegten Zeiten; nach dem Ende gesendete Stimmen werden abgelehnt. Die Verwaltung kann einen Antrag nur vor seinem Ende abbrechen.
