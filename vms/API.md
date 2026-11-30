@@ -15,7 +15,9 @@ The last section gives the adoption status.
 
 ## Routing
 
-The edge serves vms under `/api/vms/`. `infra/nginx/nginx.conf` maps `location /api/vms/` to
+In dev, the edge serves vms under `/api/vms/`. Prod's nginx has no route to vms
+(`infra/nginx/nginx.prod.conf`; `docker-compose.base.yml` says so at the nginx service): only Core
+calls it, over the internal network. In dev, `infra/nginx/nginx.conf` maps `location /api/vms/` to
 `proxy_pass http://vms/`. The map removes the prefix. The service therefore receives the paths
 below without `/api/vms`. A browser calls `/api/vms/motions/<id>/tally`. The engine handles
 `/motions/<id>/tally`.
@@ -32,7 +34,7 @@ pins `JWT_ALGORITHMS` to `["ES256"]` as the defence against `alg:none`.
 
 | Token | Typ | Aud | Public key (dev) | Sent by | Guards |
 | --- | --- | --- | --- | --- | --- |
-| user | `voting-user+jwt` | `cast-withdraw` | `infra/keys/user_pub.pem` | a resident who votes | `POST`/`DELETE` on `…/ballots…` |
+| user | `voting-user+jwt` | `cast-withdraw` | `infra/keys/user_pub.pem` | Core, for a resident who votes (`core/backend/src/modules/motions/vms-user-token.ts`) | `POST`/`DELETE` on `…/ballots…` |
 | service | `voting-service+jwt` | `open-seal` | `infra/keys/service_pub.pem` | Core | `open`, `seal`, `cancel`, every `GET` under `/motions`, and `GET …/subjects/{subject_id}/ballots` |
 | erasure | `voting-erasure+jwt` | `account-erasure` | `infra/keys/erasure_pub.pem` | Core's erasure job | `PUT …/account-erasures/{event_id}` |
 
@@ -923,12 +925,13 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Adoption status
 
-- **Six Core clients, on seven routes.** Core calls the engine from `core/backend/src/modules/`:
+- **Eight Core clients, on nine routes.** Core calls the engine from `core/backend/src/modules/`:
   `auth/vms-erasure-client.ts` (`PUT …/account-erasures/{event_id}`, with the erasure token),
   `motions/vms-open-client.ts` (`open`), `motions/vms-seal-client.ts` (`seal`),
   `motions/vms-state-client.ts` (`GET /motions/{motion_id}`), `motions/vms-tally-client.ts`
-  (`/tally`) and `motions/vms-ballot-client.ts` (`cast` and `withdraw`). Core does not call
-  `cancel`, `/receipt`, `/roster` or the subject ballots route yet. The shapes above are the
+  (`/tally`), `motions/vms-ballot-client.ts` (`cast` and `withdraw`),
+  `motions/vms-receipt-client.ts` (`/receipt`) and `auth/export-unit-ballots.ts` (the subject
+  ballots route). Core does not call `cancel` or `/roster` yet. The shapes above are the
   declaration of the engine. `contracts/vms/0.5.0/` holds the cases that Core and VMS share.
 - **Breaking changes in #119** (issue #36), against the previous engine surface: withdrawal moved
   from `DELETE /motions/{motion_id}/ballots` to `DELETE /motions/{motion_id}/ballots/{unit_id}`,
@@ -941,8 +944,8 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
   `test_lifecycle.py`, `test_state.py`, `test_subject_ballots.py`, `test_openapi_gate.py`
   and `test_health.py` pin the status codes on the paths that they exercise. The provider test of
   `contracts/vms/0.5.0/` pins the whole response of every case. Not every `detail` string above has
-  a test. `unknown motion` and the roster and receipt 500s are documented from the code, and not
-  from a test.
+  a test. `unknown motion` is documented from the code, and not from a test. The roster and receipt
+  500s have cases in `contracts/vms/0.5.0/motions-roster/` and `motions-receipt/` (`500-*.json`).
 
 ---
 

@@ -14,8 +14,9 @@ for each unit. It then publishes receipts that a caller can verify without help.
 
 ## How it fits the stack
 
-The service runs behind Nginx at `/api/vms`. Core drives vms with three ES256 tokens. The **service
-token** guards `open`, `seal`, and the `GET` routes. The **user token** guards `cast` and `withdraw`.
+In dev the service runs behind Nginx at `/api/vms`; prod's nginx has no route to it, and only Core
+calls it. Core drives vms with three ES256 tokens. The **service
+token** guards `open`, `seal`, `cancel`, and the `GET` routes. The **user token** guards `cast` and `withdraw`.
 The **erasure token** guards the GDPR sink.
 
 vms keeps its own PostgreSQL instance, `vms-db`. It anchors to an EVM chain. It uses **Anvil** in
@@ -142,7 +143,8 @@ verification profile.
 ## Minting a token by hand
 
 Every token in the test suite comes from a pytest fixture. `scripts/mint_token.py` is the same
-minting path. There are no default dev keys. Generate them under `infra/keys/`.
+minting path. `make init` generates the dev key pairs under `infra/keys/`
+(`infra/keys/setup-env.sh init`).
 The commands run from the monorepo root.
 
 ```bash
