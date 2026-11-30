@@ -270,7 +270,7 @@ superuser:
 	@sh infra/superuser/superuser.sh $(SUPERUSER_URL)
 
 # Declared here, not in the list at the end: other branches add to that list.
-.PHONY: seed seed-reset seed-evaluation
+.PHONY: seed seed-reset seed-evaluation test-seed-rerun
 
 # Demo buildings, units and an account per role (password 12345678); safe to
 # run again. seed-reset empties dev's Core database first.
@@ -281,6 +281,12 @@ seed:
 seed-reset:
 	$(call check_env,$(ENV_DEV))
 	@sh infra/seed/seed.sh reset
+
+# Dev only, about 8 minutes: a rerun keeps closed motions only while they are
+# real. Deletes Core's dev database and restarts anvil and the dev stack.
+test-seed-rerun:
+	$(call check_env,$(ENV_DEV))
+	@sh infra/seed/rerun-check.sh
 
 # Prod, for the evaluation, after `make prod` and `make superuser-create`
 seed-evaluation:
