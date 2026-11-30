@@ -61,7 +61,7 @@ Wir verarbeiten Ihre Daten, um den von Ihnen gewählten Dienst bereitzustellen (
 
 ## Cookies und Browserspeicher
 
-Wir verwenden bis zu zwei Cookies. `session` hält Sie angemeldet. `locale` speichert die von Ihnen gewählte Sprache für ein Jahr und besteht nur, wenn Sie eine wählen. Beide können von den Skripten der Seite nicht gelesen werden und werden nur an Agora gesendet. Außerdem speichern wir Ihre Wahl des hellen oder dunklen Designs in Ihrem Browser. Es gibt keine weiteren Cookies und nichts von Dritten.
+Wir verwenden bis zu drei Cookies. `session` hält Sie angemeldet. `locale` speichert die von Ihnen gewählte Sprache für ein Jahr und besteht nur, wenn Sie eine wählen. `ballot-pass` erlaubt einem geöffneten Stimmzettel, Ihre Stimme 10 Minuten lang zu senden, und Ihr Browser sendet es nur mit den Stimmen dieses einen Antrags. Keines davon kann von den Skripten der Seite gelesen werden, und alle werden nur an Agora gesendet. Ihr Browser speichert außerdem drei Dinge für Agora. Er speichert Ihre Wahl des hellen oder dunklen Designs. Er speichert die Benachrichtigungen, die Sie geöffnet haben, bis Agora sie annimmt oder ablehnt. Der geöffnete Tab speichert jede Stimme, die er abgegeben hat, mit ihrer Wahl, bis Sie den Tab schließen, die Stimme zurückziehen oder sich abmelden. Es gibt keine weiteren Cookies und nichts von Dritten.
 
 ## Wer Ihre Daten sonst sieht
 
