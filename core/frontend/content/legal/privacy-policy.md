@@ -62,7 +62,7 @@ We process your data to provide the service you signed up for (GDPR Art. 6(1)(b)
 
 ## Cookies and browser storage
 
-We use up to three cookies. `session` keeps you signed in. `locale` holds the language you chose, for one year, and exists only if you choose one. `ballot-pass` lets an open ballot send your vote for 10 minutes, and your browser sends it only with the ballots of that one motion. The page's scripts can't read any of them, and your browser sends them only to Agora. Your browser also keeps three things for Agora. It keeps your light or dark theme choice. It keeps the notices you opened until Agora accepts or rejects them. The open tab keeps each ballot it cast, with the choice, until you close the tab, withdraw the ballot or sign out. There are no other cookies, and nothing from third parties.
+We use three types of cookies. `session` keeps you signed in. `locale` holds the language you chose, for one year, and exists only if you choose one. `ballot-pass` lets an open ballot send your vote for 10 minutes. Each one belongs to one motion, and your browser sends it only with the ballots of that motion. Your browser can hold one for each open ballot. The page's scripts can't read any of them, and your browser sends them only to Agora. Your browser also keeps three things for Agora. It keeps your light or dark theme choice. It keeps the notices you opened until Agora accepts or rejects them. The open tab keeps each ballot it cast, with the choice, the time and a fingerprint of the ballot, until you close the tab, withdraw the ballot, sign out or delete your account. There are no other cookies, and nothing from third parties.
 
 ## Who else sees your data
 
