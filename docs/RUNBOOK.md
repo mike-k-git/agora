@@ -469,10 +469,12 @@ After the close, the motion page shows `Sealing` until Core stores the result. A
 takes seconds.
 
 Caution: do not restart `vms-db`, and do not run `make evaluate`, while a motion is open or
-closes. `make evaluate` creates the database containers again. A SEAL that reaches VMS without
-its database gets a 500. Core sends a SEAL again only after a 503, a connection failure or a
-timeout. After a 500, Core stores the SEAL as blocked, and the recovery tool does not resume a
-SEAL. The page then shows `Sealing` without an end.
+closes. `make evaluate` creates the database containers again.
+
+A SEAL that reaches VMS without its database gets a 500. Core sends a SEAL again only after one
+of four known 503 replies, a connection failure or a timeout. After a 500, Core stores the SEAL
+as blocked. The recovery tool does not resume a SEAL. The page then shows `Sealing` without an
+end.
 
 Measured on a laptop dev stack, 29-11-2026: with `vms-db` stopped, VMS returned 500 for a SEAL
 and 503 on `/health`. With the database started again, the same SEAL returned 200. Not run: the
@@ -489,20 +491,35 @@ The access line holds `POST /motions/<motion id>/seal` and a status.
 
 | Status | Meaning | Action |
 | --- | --- | --- |
-| `200` | VMS sealed and anchored the motion | Read the Core log below. Step 2.7 holds the case of a wrong chain value in Core |
-| `503` | A chain read or the anchor write failed, the wallet cannot pay, or a lock is busy. Core sends again after 10 s | Repair the cause: the RPC, or the funds of the wallet. Do not restart a container |
+| `200` | VMS sealed and anchored the motion | Read the result lines of Core below |
+| `503`, and the Core `seal` line below holds `documented-retry` | VMS returned a known reply: the chain is unavailable, the anchoring did not complete, the wallet has insufficient funds, or the lock is unavailable. Core sends the SEAL again 10 s or more after it stores the failure | Repair the cause: the RPC, or the funds of the wallet. Do not restart a container |
+| `503`, and the Core `seal` line below holds `transport-unknown` | Core did not read the reply within 45 s. Core sends the SEAL again 10 s or more after it stores the failure | Repair the cause: the RPC, or the funds of the wallet. Do not restart a container |
+| `503`, and the Core `seal` line below holds `operator-required` | Core did not recognize the reply and stored the SEAL as blocked | Stop. Give the motion ID to the Core owner and to the VMS owner. Show a sealed motion and its receipt |
 | `500`, `401`, `403`, `404` or `422` | Core stored the SEAL as blocked | Stop. Give the motion ID to the Core owner and to the VMS owner. Show a sealed motion and its receipt |
 | `409` | Core and VMS disagree on the state of the motion, or VMS found an integrity conflict | Stop. Give the motion ID to the Core owner and to the VMS owner |
 | no line | Core did not send a SEAL, or the SEAL did not reach VMS | Read the Core log below |
 
-Run `make evaluate` of step 2.7 only when no other motion is open.
+Read the lines of Core for the same motion ID. Core writes one line for each OPEN that it sends.
+For each SEAL attempt, Core writes one line with `seal_prepare`. Core writes one line with `seal`
+only when it sends the SEAL. Each of these lines holds `operation`, `motionId` and `outcome`.
 
-Core writes one line for each OPEN that it sends. For each SEAL, Core writes one line with
-`seal_prepare` and one line with `seal`. Each line holds `operation`, `motionId` and `outcome`:
+A SEAL `200` gives Core the anchor receipt. Core then reads the tally from VMS, verifies it on the
+chain and stores the result. Core writes a result line only when it does not store the result.
+Each result line holds `motionId` and `errorCode`:
 
 ```bash
-docker logs --since 1h agora-core-backend-1 2>&1 | grep 'Voting provider operation settled'
+docker logs --since 1h agora-core-backend-1 2>&1 | grep '<motion id>' \
+  | grep -e 'Voting provider operation settled' -e 'Result verification will be retried' \
+    -e 'Result pass requires operator review'
 ```
+
+Caution: do not run `make evaluate` of step 2.7 while another motion is open or closes.
+
+| Result line | Meaning | Action |
+| --- | --- | --- |
+| `Result verification will be retried` | Core reads the chain again on a later pass. Core writes this line at most once a minute for each `errorCode` | With `decision_rpc_unavailable`, repair the RPC or correct the RPC value of Core with step 2.7. With `anchor_not_final_yet`, wait |
+| `Result pass requires operator review`, with `wrong_decision_chain`, `wrong_decision_writer` or `invalid_decision_chain_evidence` | Core holds a wrong chain value. An address without a contract gives `invalid_decision_chain_evidence` | Correct the value with step 2.7. When the values of step 2.4 are correct, stop. Give the motion ID to the Core owner and to the VMS owner |
+| `Result pass requires operator review`, with another `errorCode` | Core did not store the result. Core writes this line again on a later pass | Stop. Give the motion ID to the Core owner and to the VMS owner |
 
 `core/backend/docs/operator-recovery.md`, "Check for motions stuck after close", holds the query
 for stuck motions and the table of the 503, 409 and 500 replies of VMS.
