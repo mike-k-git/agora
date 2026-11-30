@@ -481,7 +481,8 @@ SEAL again. The page then shows `Sealing` without an end.
 
 Measured on a laptop dev stack, 29-11-2026: with `vms-db` stopped, VMS returned 500 for a SEAL
 and 503 on `/health`. With the database started again, the same SEAL returned 200. Not run: the
-blocked state of Core, because the dev stack starts Core with voting off.
+blocked state of Core. The dev stack starts Core with voting on (`docker-compose.dev.yml`,
+`CORE_VOTING_ENABLED=true`), so it can be run there.
 
 First, save both logs. A new start of the stack creates the containers again without their
 earlier lines. The cause of a VMS 500 is in a line without the motion ID:
