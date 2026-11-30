@@ -32,7 +32,9 @@ current development stack is suitable for real personal data.
   relationships remain and may still be personal data when combined with
   organization or unit records.
 - VMS must retain an erased-subject tombstone so delayed commands cannot
-  recreate the identity link. It clears copied roster identity but preserves
+  recreate the identity link. Core delivers the erasure to VMS only when
+  `ERASURE_DELIVERY_ENABLED=true`; the default is `false`
+  (`docker-compose.base.yml`). It clears copied roster identity but preserves
   frozen unit eligibility, ballot data, proofs, and decisions. Capability JWTs
   are not revoked; authorization converges when VMS applies the tombstone, and
   the enforced 330-second maximum acceptance window bounds pre-convergence use.

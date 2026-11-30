@@ -63,14 +63,15 @@ Persistent header, visible on all authenticated pages:
 
 ### Login / Register
 
-Entry point for all users. No public-facing page exists — everything
-is behind authentication.
+Entry point for all users. The public pages are the landing page, login,
+registration, the privacy policy, the terms and the receipt check (`/verify`);
+everything else is behind authentication (`core/frontend/src/app/(marketing)/`).
 
 **Contents:**
 
 - Email + password login form
-- TOTP code, always required (2FA is mandatory; the first login asks to
-  set it up)
+- TOTP code (not built yet: 2FA is planned, and the settings screen hides its
+  section, `SHOW_SECURITY = false` in `settings-screen.tsx`)
 - Email confirmation before the first login
 - Forgot password (reset by email)
 - Register link — self-registration creates an account; unit assignment
@@ -104,7 +105,7 @@ The primary governance surface.
 
 #### Motion list
 
-Two tabs: **Active** (status `PUBLISHED`, `OPEN`, or `SEAL_IN_PROGRESS`, shown as "finalising results") and
+Two tabs: **Active** (status `PUBLISHED`, `OPEN`, `SEAL_IN_PROGRESS` shown as "finalising results", or `SEAL_FAILED`; `core/backend/src/modules/motions/catalog-service.ts`) and
 **Past** (all closed or cancelled motions). `DRAFT` and `IN_PROGRESS` are
 admin-only preparation states.
 
@@ -179,9 +180,9 @@ Form fields:
 Actions:
 
 - **Save as draft** — motion saved in `DRAFT`, not visible to residents
-- **Publish** — irreversible; confirmation dialog required. Motion moves
-  through `IN_PROGRESS` while publication preparation runs, then to
-  `PUBLISHED`, and a notification is sent to all eligible units.
+- **Publish** — irreversible; confirmation dialog required. The draft moves
+  to `PUBLISHED` in one step (no `IN_PROGRESS`; RFC.md, lifecycle), and a
+  notification is sent to all eligible units.
 
 Once published, no field can be edited. If a correction is needed, the
 motion must be cancelled and a new one created.
@@ -274,7 +275,9 @@ can inspire a motion but the admin creates the motion independently.
 
 ### Residents
 
-Building directory, transparent to all residents.
+Building directory, visible to administrators only (`resident:view` is an
+admin capability in `core/frontend/src/lib/auth/permissions.ts`, and Core lists
+memberships to administrators only).
 
 #### Resident list
 
@@ -369,11 +372,14 @@ Full notification history for this unit.
 | Type | Trigger | Recipients |
 |---|---|---|
 | Motion published | Admin publishes a motion | All eligible units |
-| Voting opens | Motion transitions to `OPEN` | All eligible units |
+| Voting opens (not built yet) | Motion transitions to `OPEN` | All eligible units |
 | Voting closing soon (not built yet) | 10 minutes before close | All eligible units |
-| Motion result | Motion sealed | All units in the building |
-| Proposal archived (postponed) | Admin archives a proposal | All units in the building |
-| Unit list changed | Admin adds or removes a unit | All currently active units |
+| Motion result (not built yet) | Motion sealed | All units in the building |
+| Proposal archived (postponed) (not built yet) | Admin archives a proposal | All units in the building |
+| Unit list changed (not built yet) | Admin adds or removes a unit | All currently active units |
+
+Core writes only the "Motion published" notification today
+(`core/backend/src/modules/notifications/schema.ts`, `MOTION_PUBLISHED`).
 
 "Voting closing soon" goes to every eligible unit, whether or not it has
 voted. Choosing the recipients by who voted would reveal who took part (D19),
@@ -411,7 +417,9 @@ Personal account management.
   may remain without an admin indefinitely until a platform operator manually
   assigns one out of band. This flow does not search unlinked invites or free
   text. Core durably queues VMS identity removal but does not wait for delivery
-  before returning success.
+  before returning success. Delivery to VMS runs only when
+  `ERASURE_DELIVERY_ENABLED=true`; the default is `false`
+  (`docker-compose.base.yml`).
   VMS clears only the person link: frozen unit eligibility and weight remain,
   and erasure itself does not change the unit's current ballot. Another
   authorized co-owner may still change that ballot before sealing. An
