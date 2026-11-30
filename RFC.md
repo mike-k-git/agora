@@ -156,8 +156,11 @@ re-argued in future sessions.
 The live admin UI hides Cancel motion. The cancellation rules below describe
 the agreed design.
 
-**Decided 19/10, not built yet.** Closing and operator recovery below are the
-agreed direction, not existing runtime capabilities (#189/#192/#223).
+**Decided 19/10.** Closing, seal and result finalization run as scheduled Core
+workers (`core/backend/src/modules/motions/voting-application.ts`). Operator
+cancellation of a never-opened motion is the `recovery cancel-motion` command
+(`core/backend/src/modules/delivery/recovery-cli.ts`); operator recovery of a
+failed SEAL or result is not built yet (#189/#192/#223).
 
 ```
 DRAFT → PUBLISHED → OPEN → SEAL_IN_PROGRESS
@@ -226,7 +229,8 @@ answer is not proof that VMS received nothing. An already-cancelled response
 reconciles cancellation without another CANCEL. Unresolved older attempts or
 contradictory evidence stop unsafe progress. Use `CANCELLED_BY_ADMIN`, with no fake admin user or
 rewritten admin request. Core proposes a NULL journal actor with separate trusted
-execution audit; its schema/fences remain to review. These commands are not built.
+execution audit; its schema/fences remain to review. Operator cancellation is
+built as `recovery cancel-motion` (`core/backend/src/modules/delivery/recovery-cli.ts`).
 
 Before operator cancellation, the frontend cannot distinguish never-opened from
 genuine finalisation and may show "Finalising results". This gap was accepted for
@@ -321,7 +325,11 @@ that will be applied to them.
 At seal time, another Merkle tree is built. Each leaf is derived from one
 final ballot event:
 
-```leaf = hash(prefix + motion_id + unit_id + salt + choice + weight)```
+```leaf = sha256(0x00 + motion_id + sha256(unit_id + salt) + choice + weight)```
+
+The unit and salt enter as one commitment, `sha256(unit_id + salt)`, and
+`weight` is the decimal string with four places (`vms/app/merkle.py`,
+`commitment` and `ballot_leaf`).
 
 `salt` is 32 random bytes generated server-side at ballot submission
 time and stored alongside the vote. Its purpose is to prevent
@@ -521,10 +529,10 @@ atomic enqueue, replayable journal, and at-least-once dispatcher. The VMS
 endpoint, tombstone, roster/ballot migration, VMS locking, and capability
 policy are tracked separately by issue #81.
 
-The issue #60 persistence migration must change
+The issue #60 persistence migration changed
 `refresh_tokens.user_id -> users.id` from `ON DELETE NO ACTION` to `ON DELETE
-CASCADE` as defense in depth. Until that migration lands, the current schema
-correctly rejects a hard delete with PostgreSQL `23503`; normal D11 erasure
+CASCADE` as defense in depth (`core/backend/prisma/schema.prisma`). Before that
+migration, the schema rejected a hard delete with PostgreSQL `23503`; normal D11 erasure
 retains the user row and explicitly deletes refresh rows in either case. Other
 user-linked foreign keys keep their explicit relationship policies.
 
@@ -582,21 +590,25 @@ This can make quorum harder to reach, but changing the denominator would
 violate I4. Erasure does not assign a replacement voter for the unit.
 
 Core delivers each `core.account-erased.v1` event at least once, always reusing
-its event ID, to the planned service-authenticated VMS command
-`PUT /internal/v1/account-erasures/{event_id}`. Each event is scheduled and
+its event ID, to the VMS command `PUT /internal/v1/account-erasures/{event_id}`
+(`vms/app/routers/erasure.py`). Delivery runs only when
+`ERASURE_DELIVERY_ENABLED=true`; the default is `false`
+(`docker-compose.base.yml`, `.env.example`). Each event is scheduled and
 claimed independently; a blocked event never prevents later subjects from
 being delivered. `pending` contains only deliveries eligible for retry.
-Connection failures, timeouts, and `5xx` responses remain pending with bounded
-backoff. A `204` becomes terminal `delivered`; `409 subject_already_erased`
-becomes terminal `duplicate` and alerts once; `409 event_id_conflict` and other
-non-retryable `4xx` responses become `blocked`, alert separately, and require
-operator resolution before explicit requeue. Terminal rows are excluded from
+Connection failures, timeouts, and a `503` lock error remain pending with
+bounded backoff. A `204` becomes terminal `delivered`. Every `409`, `401`,
+`403`, `422` and `500`, and any other unexpected answer, becomes `blocked`,
+alerts, and requires operator resolution before explicit requeue
+(`core/backend/src/modules/auth/vms-erasure-client.ts`). The delivery path never
+sets `duplicate`; the status exists in the outbox and the recovery tool. Terminal rows are excluded from
 normal claims, and monitoring reports pending, duplicate, and blocked counts
 separately. No subject UUID or event payload is written to application logs.
 
-The command uses the existing ES256 service signing key and `typ=voting-service+jwt`
-with a separate `aud=account-erasure` policy. No second signing key is added;
-the existing `aud=open-seal` capability is not valid for this operation.
+The command uses its own ES256 erasure signing key, `typ=voting-erasure+jwt`
+and `aud=account-erasure`. It is the third key pair next to the user and service
+keys, so a leak of one cannot forge tokens for another; the `aud=open-seal`
+capability is not valid for this operation.
 
 The path event ID is a lowercase UUID. The request body is strict JSON with no
 additional fields and exactly this versioned shape:
@@ -950,10 +962,12 @@ Voting engine and CRUD endpoints.
 Request and response bodies are JSON.
 All endpoints require authentication unless noted. Errors follow `{ "detail": "..." }` FastAPI convention.
 
-Core paths use no proxy prefix when registered. Through Nginx they are exposed
-below `/api/core`, for example `/api/core/auth/refresh`. The table contains
-implemented paths and accepted contracts for upcoming paths; the VMS
-account-erasure consumer remains planned separately under issue #81.
+Core paths use no proxy prefix when registered. The development nginx exposes
+them below `/api/core`, for example `/api/core/auth/refresh`
+(`infra/nginx/nginx.conf`). Production nginx has no `/api/core` route on the
+public port; only the superuser server on `127.0.0.1:9443` opens five of them
+(`infra/nginx/nginx.prod.conf`). The table contains implemented paths and
+accepted contracts for upcoming paths.
 
 | Method | Path | Authentication | Contract |
 |---|---|---|---|
@@ -972,8 +986,8 @@ the accepted access token is not the failed credential.
 Rate limiting is required before public internet exposure but is a separate
 operational slice.
 
-VMS also has this accepted internal command contract, planned separately under
-issue #81:
+VMS also has this internal command, built under issue #81
+(`vms/app/routers/erasure.py`):
 
 | Method | Path | Authentication | Contract |
 |---|---|---|---|
