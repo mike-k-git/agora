@@ -960,6 +960,7 @@ Built by Eduardo.
 | Logs | Logstash puts every service's logs into one format, Kibana searches them behind a password, and the logs are kept for 7 days (#164, #306) |
 | Sign-in limits | nginx limits how often one address may try to sign in or register (#230) |
 | Mail | Core's account mail service; Mailpit shows the mails sent, on the server machine only (#273) |
+| Building requests | Requesters can see the status and rejection reason after signing back in, and withdraw their own pending request (#439) |
 | Operator account | A superuser reviews building requests through a port open only on the server machine, created with `make superuser-create` (#247, #248, #250) |
 | Demo data | Demo buildings and accounts for dev and the evaluation (#284) |
 | Legal pages | Privacy Policy and Terms of Service, accepted at sign-up (#243) |
@@ -971,7 +972,6 @@ Built by Eduardo.
 Shown in the interface or built in one service, but not served end to end on the live stack:
 
 - **Dashboard lists:** the open motions, proposals and recent activity on the dashboard come only from the demo store; Core does not serve them yet. The administrator's estate summary works on the live stack.
-- **Building requests:** a request can be sent, but Core does not serve its status or its withdrawal.
 - **Cancelling a motion:** demo store only. Core does not serve it, so the motion page on the live stack shows no cancel button (#415, #422). The VMS already handles a cancel (#122), but Core does not send it.
 - **Bylaws, Proposals, Chat and Search:** screens on the demo store, hidden on the live stack until their Core routes exist.
 - **Security settings:** two-factor sign-in and changing the password are drawn in Settings but hidden on every stack, because Core serves neither. Two-factor sign-in was dropped from the scope of the evaluation (#199).

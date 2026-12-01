@@ -25,12 +25,9 @@ import { useT } from "@/lib/i18n/provider";
  * and an expired access token has to be able to renew its cookie, which a
  * server component cannot do while rendering.
  *
- * While Core has no read route the list is unknown (`readable: false`). What was
- * sent from this page is kept in `sent`, so it is shown until a reload, and the
- * form then stands in for the list and Core's 409 refuses a second request.
- *
- * Withdrawing is always offered and always sends its request, so it works the
- * moment Core serves the route. Until then the answer is shown as it came.
+ * Core supplies the request history, whether another request can be submitted,
+ * and the withdrawal action for pending requests. If an older Core lacks the
+ * read route, `sent` keeps requests submitted from this page visible until reload.
  *
  * `initialView` is the list as the server read it for the first HTML. With it
  * the section renders at once and the browser does not ask again; without it

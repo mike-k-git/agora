@@ -173,6 +173,57 @@ test("reviewRequest approves one request and rejects another against Postgres", 
   }
 });
 
+test("listForRequester returns the newest submission before an older rejection", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createOrganizationRequestsRepository(database.prisma);
+  const requesterUserId = randomUUID();
+  const reviewerUserId = randomUUID();
+  const firstId = randomUUID();
+  const secondId = randomUUID();
+  const firstCreatedAt = new Date("2026-08-19T12:00:00.000Z");
+  const reviewedAt = new Date("2026-08-20T12:00:00.000Z");
+  const secondCreatedAt = new Date("2026-08-21T12:00:00.000Z");
+
+  try {
+    await seedRequestingUser(database, requesterUserId);
+    await seedRequestingUser(database, reviewerUserId);
+    await repository.createRequest({
+      id: firstId,
+      requesterUserId,
+      organizationName: "Atlas Tower",
+      address: null,
+      createdAt: firstCreatedAt,
+      updatedAt: firstCreatedAt,
+    });
+    const rejection = await repository.reviewRequest(firstId, {
+      status: "REJECTED",
+      reviewedByUserId: reviewerUserId,
+      reviewedAt,
+      rejectionReason: "Address is incomplete.",
+      organizationId: null,
+      adminId: null,
+      createdAt: reviewedAt,
+      updatedAt: reviewedAt,
+    });
+    assert.equal(rejection.kind, "reviewed");
+
+    await repository.createRequest({
+      id: secondId,
+      requesterUserId,
+      organizationName: "Atlas Tower Annex",
+      address: "12 Harbor Road",
+      createdAt: secondCreatedAt,
+      updatedAt: secondCreatedAt,
+    });
+
+    const requests = await repository.listForRequester(requesterUserId);
+    assert.deepEqual(requests.map(({ id }) => id), [secondId, firstId]);
+  } finally {
+    await cleanupRows(database, [firstId, secondId], [requesterUserId], [], [], [reviewerUserId]);
+    await database.disconnect();
+  }
+});
+
 test("withdrawal and approval cannot both claim a pending request in Postgres", async () => {
   const database = createDatabaseClient(databaseUrl);
   const repository = createOrganizationRequestsRepository(database.prisma);
