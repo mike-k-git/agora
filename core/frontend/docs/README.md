@@ -11,10 +11,13 @@ Each document answers a different question.
 | [SSR.md](./SSR.md) | **What the server renders, and how to show it.** Public pages, crawler files, the motion page, and the one rule that keeps a render from signing anyone out |
 | [FORM-VALIDATION.md](./FORM-VALIDATION.md) | **What each form accepts, and whether Core agrees.** Field by field, on all three levels. |
 | [DESIGN-SYSTEM.md](./DESIGN-SYSTEM.md) | **What every screen is built from.** Colour tokens with their contrast, type, icons, spacing, and the components with their variants |
+| [BROWSERS.md](./BROWSERS.md) | **Which browsers are supported and tested.** Versions, checks and known engine differences |
+| [MANUAL-BROWSER-TEST.md](./MANUAL-BROWSER-TEST.md) | **How to run the manual browser checklist.** Steps, seeded accounts and how to record results |
 
 Accepted contracts owned by Core live with Core, and win over anything here:
-`core/backend/docs/motion-frontend-handoff.md` for motions and
-`core/backend/docs/resident-ballot-route-candidate.md` for ballots.
+`core/backend/docs/motion-frontend-handoff.md` for motions,
+`core/backend/docs/resident-ballot-route-candidate.md` for ballots, and
+`core/backend/docs/motion-result-receipt-contract.md` for results and receipts.
 
 Everything here is written in English so the whole team can read it. All of them
 are kept current by hand: if you change behaviour these describe, change them

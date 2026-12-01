@@ -22,7 +22,7 @@ Core publishes an accepted contract for a domain, that contract wins (§2.2).
 
 ## Where things stand
 
-Last checked against `origin/main` (`c772feb`) on 2026-11-03. The endpoint list is
+Last checked against Core's routes on 2026-12-01. The endpoint list is
 in `docs/INTEGRATION-STATUS.md` §1.
 
 A real login reaches the app: the account, its name and every building it may act
@@ -53,6 +53,8 @@ the account **and every building it may act in**:
 {
   "id": "uuid",
   "name": "string | null",
+  "firstName": "string | null",
+  "lastName": "string | null",
   "email": "string",
   "organizations": [
     {
@@ -192,6 +194,7 @@ from the session.
 |---|---|---|
 | `GET /organizations` | the building list | only buildings the caller belongs to |
 | `GET /organizations/{id}` | the unit spine of the directory — every unit, including empty ones | administrator or member only |
+| `PATCH` / `DELETE /organizations/{id}` | renaming/updating a building, or deleting an empty shell (`204` or `409`) | administrator of that organization |
 | `GET /organizations/{id}/memberships` | who occupies those units | **administrator only** — a resident of the same building must not receive it |
 | `POST /organizations/{id}/units` | building setup | |
 | `PATCH` / `DELETE /units/{id}` | editing and retiring a unit | administrator of that unit's organization |
@@ -261,8 +264,7 @@ is tracked in #219.
 - `GET /units/{unitId}` — `PATCH` and `DELETE` on that path exist, the read does
   not. The frontend assembles the unit from the organization detail plus the
   membership and invite lists, so this is a cost rather than a blocker. The
-  unit's participation history has no source at all and depends on motions
-  (§2.2) existing.
+  unit's participation history still has no Core endpoint.
 - `POST /organizations/{id}/admins` — granting administrator rights. The table
   is there, no endpoint writes it.
 
@@ -519,3 +521,4 @@ and report an unavailable route, so each works once its route exists.
 | up to 2 pending requests per account | RFC D10 and Core allow one today |
 | 202 `{scheduledDeletionAt}` on `DELETE /organizations/{id}` | a delayed deletion; Core serves the route today with 204 or 409 only |
 | `deletionScheduledAt` on `GET /organizations/{id}` | keep a waiting state after a reload |
+| `POST /motions/{id}/cancel` | administrator cancellation of a published or open motion; Core has no route and the live UI hides the button (`RFC.md` D1, #422) |

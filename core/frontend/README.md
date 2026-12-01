@@ -17,14 +17,14 @@ npm run check                    # lint + typecheck + unit tests (npm test)
 ```
 
 The demo store is a second full implementation of the same rules, not a set of
-fixtures: it is the only way to see motions, bylaws and proposals, which Core
-does not serve yet. Sign in with any account listed on the sign-in page.
+fixtures: it is the only way to see bylaws, proposals, search and chat, which
+Core does not serve. Sign in with any account listed on the sign-in page.
 
 `npm run check` is the entire automatic safety net. Run it before every commit.
 
 ## Documentation
 
-[docs/README.md](./docs/README.md) says which of the five documents answers
+[docs/README.md](./docs/README.md) says which document answers
 which question. If you are here to run the app and it looks broken, start with
 [docs/RUNNING.md](./docs/RUNNING.md) — most of what looks like breakage is the
 current state of the integration.

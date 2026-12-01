@@ -112,7 +112,7 @@ text that can hold long words uses `wrap-anywhere`.
 
 ## Icons
 
-One set: Lucide (`lucide-react`). 66 icons across 46 files. Rules:
+One set: Lucide (`lucide-react`). 70 icons across 47 files. Rules:
 
 - An icon next to a label is decoration and carries `aria-hidden`.
 - An icon alone in a button gets an `aria-label` on the button.

@@ -3,15 +3,12 @@
 What is wired today, endpoint by endpoint. A point-in-time reading: the rules are
 in `docs/BACKEND-CONTRACT.md`.
 
-Read from source on 2026-11-04 against `origin/main` (`cc417bb`) plus the ballot work
-on `feat/191-ballot-cast-withdraw`.
-
-**Since then (checked 2026-11-30 on `main` `8078062`):** Core runs with voting on in dev
-and prod (`CORE_VOTING_ENABLED=true` in `docker-compose.dev.yml` and
-`docker-compose.prod.yml`). The ballot, result and receipt routes are registered
-(`core/backend/src/modules/motions/voting-application.ts`), and Core serves
-`DELETE /organizations/{id}`. The tables below are updated for these; the rest of the
-page is still the 2026-11-04 reading.
+Checked against source on 2026-12-01 (`docs/accuracy`). Core runs with voting on
+in dev and prod (`CORE_VOTING_ENABLED=true` in `docker-compose.dev.yml` and
+`docker-compose.prod.yml`). The motion, ballot, result and receipt routes are
+registered (`core/backend/src/modules/motions/voting-application.ts`), Core
+serves `DELETE /organizations/{id}`, and `POST /invites/claim` checks the
+invited email address.
 
 ---
 
@@ -66,12 +63,13 @@ Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 de
 | `openBallotPass` | `POST /api/motions/{id}/ballots/pass` | — | ✅ BFF only: a ten-minute pass for this ballot, checked by the two routes below (428 without it). Through nginx and the WAF on 2026-11-06 |
 | `castBallot` | `POST /api/motions/{id}/ballots` | `POST /motions/{id}/ballots` | ✅ `salt` stops at the BFF |
 | `withdrawBallot` | `POST /api/motions/{id}/ballots/withdrawal` | `DELETE /motions/{id}/ballots/{unitId}` | ✅ the unit stays out of nginx's log |
-| `getMotionShowroom`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 demo only |
+| `getMotionShowroom`, `cancelMotion`, `sealMotion` | `/api/motions/{id}/…` | — | 🎭 demo UI only (`POST /api/motions/{id}/cancel` forwards upstream if called directly, returning 501 because Core has no cancel route; the live motion page hides both admin buttons inside `MotionShowroom`) |
 | result, receipt units, receipt | `/api/motions/{id}/result`, `/receipt-units`, `/receipt/{unitId}` | `GET /motions/{id}/result`, `/receipt-units`, `/receipt/{unitId}` | ✅ `src/lib/api/motion-result.ts` |
 | `getNotifications` | `GET /api/notifications?cursor=` | `GET /notifications?cursor=` | ✅ Core's page `{items, nextCursor}` becomes the app's notices; one outside the buildings in scope is left out. Through nginx and the WAF on 2026-11-14: 55 notices in two pages, "Load more" reads the second |
 | `markNotificationsRead` | `POST /api/notifications` | `POST /notifications/read` | ✅ `{notificationIds}`, 1 to 50, all or none. Opened notices queue in the browser and go out together: after 10 s, at 50, when the page is hidden (`keepalive`), and on the next load. Through nginx and the WAF on 2026-11-14: one opened notice stays read after a reload, and "mark all" sends 53 ids as batches of 50 and 3 |
 | `exportAccount` | `POST /api/account/export` | `POST /auth/account-export` | ✅ Core's file as a `private, no-store` attachment. Through nginx and the WAF on 2026-11-14: an owner's file with the unit's ballot, an account without a building, and both confirmation mails in Mailpit |
-| proposals, bylaws, search, dashboard, chat | `/api/…` | — | 🎭 no upstream |
+| `deleteAccount` (action) | — | `POST /auth/account-erasure` | ✅ password step-up, clears session and tab-local ballot memory |
+| proposals, bylaws, search, dashboard, chat | `/api/…` | — | 🎭 no upstream (`bylaws`, `proposals`, `search`, `chat` hidden against Core; live dashboard shows unit access / `GET /api/estate` counts) |
 
 🟡 needs no frontend change once the route exists. Until then the BFF answers
 `501` and the screen says "not available yet (HTTP 404)". Registering a
@@ -85,10 +83,10 @@ accepted shape, and the old shape is gone.
 a unit in the building can be seated at once. Nothing turns an arbitrary email
 into a user, so a stranger is invited instead.
 
-Two things to know: invite tokens are not delivered (Core has a mail service, but
-invitations do not use it yet, so the administrator passes the link on by hand),
-and `claimInvite` does not compare the invited address with the caller's (#219),
-so the link is a bearer credential. The UI says so.
+One thing to know: invite tokens are not emailed yet (Core has a mail service,
+but invitations do not use it yet, so the administrator passes the link or code
+on by hand). `POST /invites/claim` requires the signed-in account's email to
+match the invited address (`#424`, `#426`).
 
 ---
 
@@ -98,20 +96,19 @@ so the link is a bearer credential. The UI says so.
 |---|---|---|
 | The language choice is a cookie, not an account field | It stays on one device | `locale` on `/auth/me` in Core |
 | Core answers in English, and its emails are English | Known sentences are translated at the BFF. A new one stays English until it is added to `lib/i18n/server-messages.ts` | That table, and Core for the emails |
-| Motions stop at `PUBLISHED` | Drafts, edits and publication ran through nginx and the WAF on 2026-11-04, but nothing opens a motion yet, so no ballot appears on the live stack | OPEN and governance (#132) |
-| A ballot on a live motion says "not available yet", and results and receipts show nothing | Honest, but no vote can finish in the browser yet | ballot registration (#132), #276 |
-| Ballots have not run against a registered Core route | The contract was checked by running the real `ballot-routes.ts` in the Core container, against a synthetic ballot service | #132, then a live run |
-| No CSP or `frame-ancestors` | Another site can frame the app. Writes are safe: every mutating `/api/*` needs our `Origin` (`src/proxy.ts`), Server Actions get Next's own check | security headers work, before live voting |
-| No timeout on BFF → Core calls | A hung Core means a long wait. A ballot that loses its connection already counts as unknown | once #132 G2 has measured what a ballot may take |
-| WAF refuses `<script>`, `onload=` and `../` in free text | Motion text with those gets a 403, and the form explains it. Other tags such as `<b>`, apostrophes, `select`, `union`, `&`, `<` and long text pass (checked on the dev stack, 2026-11-04) | infra's decision; the screen explains the refusal |
+| Own open ballot is remembered only in `sessionStorage` (`ballot-memory.ts`) | Signing out or switching device clears the in-panel confirmation while a motion is still open | post-evaluation read route in Core (#438) |
+| No CSP or `frame-ancestors` | Another site can frame the app. Writes are safe: every mutating `/api/*` needs our `Origin` (`src/proxy.ts`), Server Actions get Next's own check | security headers work |
+| No timeout on BFF → Core calls | A hung Core means a long wait. A ballot that loses its connection already counts as unknown | BFF upstream timeout |
+| WAF refuses level-1 attack signatures in free text | ModSecurity runs OWASP CRS at paranoia level 2 with free-text exclusions `1020`–`1026` (removing level-2 rules plus `933160`/`932235`). Remaining level-1 rules still refuse `<script>`, `onload=`, `../` and similar patterns with a `403`, and the form explains it. Ordinary text (including `<b>`, apostrophes, `&`, `<`) passes | infra's decision; the screen explains the refusal |
 | Refresh collapse is per Node process | Several instances can race; the worst case is a forced sign-in | if the deployment scales out |
 | API types are hand-written | Two services can drift until a schema parse fails | Core publishes OpenAPI; generating types is open |
-| Dashboard reads the rich demo shape | No live dashboard | its own Core endpoints |
-| A building waiting for deletion is locked only on its settings page | The rest of the app needs Core's rules first | if Core accepts a waiting period |
+| Live dashboard has no governance feed | Admin building counts (`GET /api/estate`) and resident access render live; open motions, proposals and the action log are demo-only | `GET /dashboard` in Core |
+| Building deletion waiting state is demo/proposed only | Core's `DELETE /organizations/{id}` deletes immediately (`204`) or refuses (`409`) and never returns `202 {scheduledDeletionAt}` or `deletionScheduledAt`; the waiting-state screen is reached only in the demo store (or if Core adopts a grace period later) | if Core accepts a waiting period |
 
 Already right, and worth keeping: the Core token never reaches client JavaScript;
 a tampered cookie is a `401`; developer hints cannot leak from a production
-bundle; the dev gallery is a 404 in production; login is rate-limited in nginx.
+bundle; `/components` serves the design-system gallery in production with no
+session and `noindex`; login is rate-limited in nginx.
 
 ---
 
@@ -121,20 +118,18 @@ bundle; the dev gallery is a 404 in production; login is rate-limited in nginx.
 
 | | |
 |---|---|
-| 1 | Open motions: roster, OPEN and governance (#132) |
-| 2 | Register the ballot routes, once the #132 gates are met |
-| 3 | Scoped result and receipt routes, after B07 (#276) |
-| 4 | Check the invited address on claim (#219) |
-| 5 | A saved language on the account: `locale` on `GET` and `PATCH /auth/me` |
+| 1 | Read the unit's current open ballot after sign-in (#438) |
+| 2 | Administrator motion cancellation route (`POST /motions/{id}/cancel`, #422) |
+| 3 | Password change (`POST /auth/password`) and reset |
+| 4 | A saved language on the account: `locale` on `GET` and `PATCH /auth/me` |
 
 ### Frontend
 
 | | |
 |---|---|
-| 1 | A live run of ballots, once Core registers the routes |
-| 2 | Security headers, before live voting |
-| 3 | Clean console and validation table (#198) |
-| 4 | Browser flow tests on the runner from #270 (#197) |
+| 1 | Replace `ballot-memory.ts` with Core's ballot read once #438 lands |
+| 2 | Security headers (CSP / `frame-ancestors`) |
+| 3 | Restore the cancel button on live motions once Core serves cancellation |
 
 ### Both
 
