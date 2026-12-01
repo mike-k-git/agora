@@ -195,11 +195,12 @@ describe("the legal texts", () => {
     });
   }
 
-  test("the privacy policy names both cookies in each language", async () => {
+  test("the privacy policy names all three cookies in each language", async () => {
     for (const locale of SUPPORTED_LOCALES) {
       const text = await readLegalDocument("privacy-policy", locale);
       assert.match(text, /`session`/, locale);
       assert.match(text, /`locale`/, locale);
+      assert.match(text, /`ballot-pass`/, locale);
     }
   });
 });

@@ -300,9 +300,9 @@ export async function updateOrganization(
 }
 
 /**
- * Asks Core to delete a building. PROPOSED route: until Core serves it,
- * `proxyJson` reports it as not available yet. When and whether it happens is
- * Core's decision, so the answer is passed on as it came.
+ * Asks Core to delete a building (`DELETE /organizations/:id`, #389). Core
+ * answers 204 when it deletes, and 409 when a motion went past draft or the
+ * building has members, proposals or clauses. The answer is passed on as it came.
  */
 export async function requestOrganizationDeletion(
   membership: OrgMembership,

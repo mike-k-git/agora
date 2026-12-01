@@ -48,6 +48,15 @@ const organizationRequestSchema = z
   })
   .strict();
 
+const ownOrganizationRequestSchema = organizationRequestSchema.pick({
+  id: true,
+  organizationName: true,
+  address: true,
+  status: true,
+  rejectionReason: true,
+  createdAt: true,
+});
+
 function serializeRequest(request: OrganizationRequestRecord) {
   return {
     id: request.id,
@@ -109,6 +118,89 @@ export const organizationRequestsRoutes: FastifyPluginAsyncZod<
       );
 
       return reply.code(201).send(serializeRequest(organizationRequest));
+    },
+  );
+
+  app.get(
+    "/organizations/requests/mine",
+    {
+      onRequest: async (_request, reply) => {
+        reply.header("cache-control", "private, no-store").header("vary", "Authorization");
+      },
+      preHandler: authenticate,
+      schema: {
+        operationId: "listOwnCoreOrganizationRequests",
+        summary: "List your organization requests",
+        tags: ["Organizations"],
+        security: [{ CoreAccessToken: [] }],
+        querystring: z.strictObject({}),
+        response: {
+          200: z.strictObject({
+            items: z.array(ownOrganizationRequestSchema),
+            canRequestMore: z.boolean(),
+          }),
+          400: detailErrorSchema,
+          401: detailErrorSchema,
+        },
+      },
+    },
+    async (request) => {
+      if (request.authentication === null) {
+        throw new Error(
+          "Authentication pre-handler did not set request identity",
+        );
+      }
+
+      const { items, canRequestMore } = await organizationRequests.listOwnRequests(
+        request.authentication.userId,
+      );
+
+      return {
+        items: items.map(({ id, organizationName, address, status, rejectionReason, createdAt }) => ({
+          id,
+          organizationName,
+          address,
+          status,
+          rejectionReason,
+          createdAt: createdAt?.toISOString() ?? null,
+        })),
+        canRequestMore,
+      };
+    },
+  );
+
+  app.delete(
+    "/organizations/requests/:requestId",
+    {
+      preHandler: authenticate,
+      schema: {
+        operationId: "withdrawOwnCoreOrganizationRequest",
+        summary: "Withdraw your pending organization request",
+        tags: ["Organizations"],
+        security: [{ CoreAccessToken: [] }],
+        params: z.object({ requestId: requestIdSchema }).strict(),
+        response: {
+          204: z.null(),
+          400: detailErrorSchema,
+          401: detailErrorSchema,
+          404: detailErrorSchema,
+          409: detailErrorSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      if (request.authentication === null) {
+        throw new Error(
+          "Authentication pre-handler did not set request identity",
+        );
+      }
+
+      await organizationRequests.withdrawOwnRequest(
+        request.authentication.userId,
+        request.params.requestId,
+      );
+
+      return reply.code(204).send(null);
     },
   );
 

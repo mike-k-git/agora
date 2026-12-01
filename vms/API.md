@@ -849,34 +849,36 @@ and the address that you call did not come from the receipt.
 
 #### Worked example
 
-This example reads the same motion back from the chain that anchored it. It calls anvil of
-`make dev` at `http://localhost:8545`:
+This example reads the seal of motion `ad42c6e5-c68e-4601-9a12-e6e937fd0d4b` on Fuji.
+`vms/receipt-example.json` holds a receipt of that motion from a Fuji run (#414). The call goes to
+the public Fuji RPC, at the `finalized` block:
 
 ```sh
-M=a11ed189-d332-4163-8362-3e76ed33c249
+M=ad42c6e5-c68e-4601-9a12-e6e937fd0d4b
 SUBJ=$(printf '%-64s' "${M//-/}" | tr ' ' '0')
 DATA="0x4a50fef1${SUBJ}$(printf '%064x' 1)"
 
-curl -s -X POST http://localhost:8545 -H 'content-type: application/json' -d "{
+curl -s -X POST https://api.avax-test.network/ext/bc/C/rpc -H 'content-type: application/json' -d "{
   \"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"eth_call\",
   \"params\": [{
-    \"to\": \"0x5FbDB2315678afecb367f032d93F642f64180aa3\",
+    \"to\": \"0x44B93c194EEa884bf963f19298f5E7F939DCc1B9\",
     \"data\": \"$DATA\"
-  }, \"latest\"]
+  }, \"finalized\"]
 }"
 ```
 
 ```json
 {"jsonrpc":"2.0","id":1,
- "result":"0x54ccc83c5f37e8242053a7cb0a1e443a5678638a12526c9d0b33f938dcf5aa55"}
+ "result":"0x1c6854f90832da19efbc81eeaeec70c75e9d64ae86c71c7487c4cef3d2d50325"}
 ```
 
-The word after `0x` is the digest that recipe 1 rebuilt. The whole toolchain is `curl`, `printf` and
-`tr`. It needs no library, no ABI encoder and no key material.
+The word after `0x` is the `signed_decision.primitive` of that receipt. The whole toolchain is
+`curl`, `printf` and `tr`. It needs no library, no ABI encoder and no key material.
 
-The same call shape works on Fuji, against `0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` with chain
-id 43113. This file quotes no value for Fuji. The one sealed slot on Fuji holds a Merkle root that
-\#78 anchored, before the digest existed, and no seal happens there now
+On Anvil of `make dev`, the same call goes to `http://localhost:8545` and
+`0x5FbDB2315678afecb367f032d93F642f64180aa3`, at the `latest` block. Anvil starts with an empty
+chain at each start. Only a motion that this chain sealed therefore gives a digest. A slot without
+a write returns `0x` and 64 zeros.
 
 ### 3 – Rebuild the roster root
 

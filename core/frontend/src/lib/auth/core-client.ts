@@ -285,14 +285,14 @@ export async function coreCreateOrganizationRequest(
   });
 }
 
-/** PROPOSED: Core does not serve this yet, and answers 404 until it does. */
+/** Reads the signed-in requester’s own organization requests. */
 export async function coreListOwnOrganizationRequests(
   accessToken: string | undefined,
 ): Promise<unknown> {
   return proxyJson<unknown>("/organizations/requests/mine", { accessToken });
 }
 
-/** PROPOSED: Core does not serve this yet. */
+/** Withdraws one pending request owned by the signed-in requester. */
 export async function coreWithdrawOrganizationRequest(
   accessToken: string | undefined,
   requestId: string,
