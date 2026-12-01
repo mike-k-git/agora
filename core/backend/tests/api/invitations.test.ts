@@ -55,6 +55,9 @@ const unusedOrganizationRequests: OrganizationRequestsService = {
   async createRequest() {
     throw new Error("OrganizationRequests should not be used by invitations tests");
   },
+  async listOwnRequests() {
+    throw new Error("Requester history should not be used by this test");
+  },
   async listRequests() {
     throw new Error("OrganizationRequests should not be used by invitations tests");
   },

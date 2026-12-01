@@ -69,6 +69,7 @@ export interface OrganizationRequestsRepository {
   createRequest(
     input: CreateOrganizationRequestInput,
   ): Promise<OrganizationRequestRecord>;
+  listForRequester(requesterUserId: string): Promise<OrganizationRequestRecord[]>;
   findRequestById(requestId: string): Promise<OrganizationRequestRecord | null>;
   listRequests(
     status: OrganizationRequestStatusValue,
@@ -154,6 +155,19 @@ export function createOrganizationRequestsRepository(
 
         throw error;
       }
+    },
+    listForRequester(requesterUserId) {
+      return withActiveUserLifecycle(
+        prisma,
+        requesterUserId,
+        (transaction) =>
+          transaction.organizationRequest.findMany({
+            where: { requesterUserId },
+            select: requestSelect,
+            orderBy: [{ createdAt: { sort: "desc", nulls: "last" } }, { id: "desc" }],
+          }),
+        lifecycleTimeouts,
+      );
     },
     findRequestById(requestId) {
       return prisma.organizationRequest.findUnique({

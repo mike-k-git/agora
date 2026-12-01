@@ -144,6 +144,10 @@ class MemoryOrganizationRequestsRepository
     return request;
   }
 
+  async listForRequester(requesterUserId: string): Promise<OrganizationRequestRecord[]> {
+    return [...this.requests.values()].filter((request) => request.requesterUserId === requesterUserId);
+  }
+
   async findRequestById(requestId: string): Promise<OrganizationRequestRecord | null> {
     return this.requests.get(requestId) ?? null;
   }
@@ -244,6 +248,7 @@ test("organization-request endpoints require a bearer token", async () => {
         url: "/organizations/requests",
         payload: { name: "Atlas Tower" },
       },
+      { method: "GET", url: "/organizations/requests/mine" },
       { method: "GET", url: "/organization-requests" },
       {
         method: "PATCH",
@@ -288,6 +293,67 @@ test("2.1-A: an authenticated user can request an organization", async () => {
     assert.equal(created.rejectionReason, null);
     assert.equal(typeof created.createdAt, "string");
     assert.equal(typeof created.updatedAt, "string");
+  });
+});
+
+test("requesters can read their own status and rejection reason after review", async () => {
+  await withTestApp(async ({ app, requesterId, strangerId, superUserId }) => {
+    const ownUrl = "/organizations/requests/mine";
+    const submit = (userId: string, name: string) => app.inject({
+      method: "POST",
+      url: "/organizations/requests",
+      headers: bearer(userId),
+      payload: { name },
+    });
+    const read = (userId: string) => app.inject({
+      method: "GET",
+      url: ownUrl,
+      headers: bearer(userId),
+    });
+
+    assert.deepEqual((await read(requesterId)).json(), { items: [], canRequestMore: true });
+    const submitted = await submit(requesterId, "Atlas Tower");
+    assert.equal(submitted.statusCode, 201);
+    const { id, createdAt } = submitted.json();
+    const other = await submit(strangerId, "Other Tower");
+    assert.equal(other.statusCode, 201);
+
+    const item = {
+      id,
+      createdAt,
+      organizationName: "Atlas Tower",
+      address: null,
+      status: "PENDING",
+      rejectionReason: null,
+    };
+    const pending = await read(requesterId);
+    assert.equal(pending.statusCode, 200);
+    assert.equal(pending.headers["cache-control"], "private, no-store");
+    assert.equal(pending.headers.vary, "Authorization");
+    assert.deepEqual(pending.json(), { items: [item], canRequestMore: false });
+
+    const rejected = await app.inject({
+      method: "PATCH",
+      url: `/organization-requests/${id}`,
+      headers: bearer(superUserId),
+      payload: { status: "REJECTED", rejectionReason: "Address is incomplete." },
+    });
+    assert.equal(rejected.statusCode, 200);
+    assert.deepEqual((await read(requesterId)).json(), {
+      items: [{ ...item, status: "REJECTED", rejectionReason: "Address is incomplete." }],
+      canRequestMore: true,
+    });
+    assert.deepEqual((await read(superUserId)).json(), { items: [], canRequestMore: true });
+    assert.deepEqual((await read(strangerId)).json().items.map((entry: { id: string }) => entry.id), [
+      other.json().id,
+    ]);
+    const spoofed = await app.inject({
+      method: "GET",
+      url: `${ownUrl}?requesterUserId=${requesterId}`,
+      headers: bearer(strangerId),
+    });
+    assert.equal(spoofed.statusCode, 400);
+    assert.equal((await submit(requesterId, "Atlas Tower corrected")).statusCode, 201);
   });
 });
 

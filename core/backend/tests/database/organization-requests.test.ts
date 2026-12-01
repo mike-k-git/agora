@@ -145,6 +145,17 @@ test("reviewRequest approves one request and rejects another against Postgres", 
     assert.equal(rejected.request.reviewedByUserId, reviewerUserId);
     assert.equal(rejected.request.rejectionReason, "Address is incomplete.");
 
+    const approvedHistory = await repository.listForRequester(requesterUserId);
+    assert.deepEqual(approvedHistory.map(({ id, status }) => ({ id, status })), [
+      { id: approvedRequestId, status: "APPROVED" },
+    ]);
+
+    const rejectedHistory = await repository.listForRequester(secondRequesterUserId);
+    assert.deepEqual(rejectedHistory.map(({ id, rejectionReason }) => ({ id, rejectionReason })), [
+      { id: rejectedRequestId, rejectionReason: "Address is incomplete." },
+    ]);
+    assert.deepEqual(await repository.listForRequester(reviewerUserId), []);
+
     const organizationCount = await database.prisma.organization.count({
       where: { id: organizationId },
     });

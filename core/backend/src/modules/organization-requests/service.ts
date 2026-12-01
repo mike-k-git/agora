@@ -26,6 +26,10 @@ export interface OrganizationRequestsService {
     userId: string,
     input: CreateOrganizationRequestInput,
   ): Promise<OrganizationRequestRecord>;
+  listOwnRequests(userId: string): Promise<{
+    items: OrganizationRequestRecord[];
+    canRequestMore: boolean;
+  }>;
   listRequests(
     actorUserId: string,
     status: OrganizationRequestStatusValue,
@@ -120,6 +124,10 @@ export function createOrganizationRequestsService({
 
         throw error;
       }
+    },
+    async listOwnRequests(userId) {
+      const items = await repository.listForRequester(userId);
+      return { items, canRequestMore: !items.some((item) => item.status === "PENDING") };
     },
     async listRequests(actorUserId, status) {
       requireSuperUser(actorUserId);

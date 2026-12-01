@@ -48,6 +48,15 @@ const organizationRequestSchema = z
   })
   .strict();
 
+const ownOrganizationRequestSchema = organizationRequestSchema.pick({
+  id: true,
+  organizationName: true,
+  address: true,
+  status: true,
+  rejectionReason: true,
+  createdAt: true,
+});
+
 function serializeRequest(request: OrganizationRequestRecord) {
   return {
     id: request.id,
@@ -109,6 +118,54 @@ export const organizationRequestsRoutes: FastifyPluginAsyncZod<
       );
 
       return reply.code(201).send(serializeRequest(organizationRequest));
+    },
+  );
+
+  app.get(
+    "/organizations/requests/mine",
+    {
+      onRequest: async (_request, reply) => {
+        reply.header("cache-control", "private, no-store").header("vary", "Authorization");
+      },
+      preHandler: authenticate,
+      schema: {
+        operationId: "listOwnCoreOrganizationRequests",
+        summary: "List your organization requests",
+        tags: ["Organizations"],
+        security: [{ CoreAccessToken: [] }],
+        querystring: z.strictObject({}),
+        response: {
+          200: z.strictObject({
+            items: z.array(ownOrganizationRequestSchema),
+            canRequestMore: z.boolean(),
+          }),
+          400: detailErrorSchema,
+          401: detailErrorSchema,
+        },
+      },
+    },
+    async (request) => {
+      if (request.authentication === null) {
+        throw new Error(
+          "Authentication pre-handler did not set request identity",
+        );
+      }
+
+      const { items, canRequestMore } = await organizationRequests.listOwnRequests(
+        request.authentication.userId,
+      );
+
+      return {
+        items: items.map(({ id, organizationName, address, status, rejectionReason, createdAt }) => ({
+          id,
+          organizationName,
+          address,
+          status,
+          rejectionReason,
+          createdAt: createdAt?.toISOString() ?? null,
+        })),
+        canRequestMore,
+      };
     },
   );
 
