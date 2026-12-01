@@ -160,6 +160,7 @@ make seed-reset   # empty Core's dev database, then seed again
 make migrate-core # reapply pending Core Prisma migrations
 make migrate-vms  # reapply pending VMS Alembic migrations
 make stop         # stop without removing containers
+make stop-dev     # stop dev; refuses unless the running Core is dev (`make stop` stops prod too)
 make re           # restart without wiping data
 make re-hard      # restart and wipe the dev data (fresh DB)
 make vault-reset  # remove only the dev Vault, its data and its key

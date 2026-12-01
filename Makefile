@@ -142,10 +142,10 @@ endef
 ############## HELPER FUNCTIONS ##############
 
 ############## SETUP TARGETS ##############
-init: init-keys init-certs vault-init
+init: init-keys init-certs vault-init ## Setup | First-time setup: dev keys, cert, Vault (skips what already exists)
 	@echo "\033[32m\n ----- Dev environment initialized! Review $(ENV_DEV), then run 'make dev-detach' -----\033[0m"
 
-init-keys:
+init-keys: ## Setup | Create missing dev signing keys and write them into .env.dev
 	$(call check_env,$(ENV_DEV))
 	@echo "\033[33m\n-- DEVELOPMENT SIGNING KEYS --\033[0m"
 	@ENV_FILE=$(ENV_DEV) sh infra/keys/setup-env.sh init
@@ -155,7 +155,7 @@ init-keys:
 
 # Prod: the superuser's id, so Core lists it from its first start and
 # `make superuser-create` can create the account later without a restart
-init-prod:
+init-prod: ## Setup | Write the prod superuser id into .env.prod if empty (run by prod)
 	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- PROD SUPERUSER ID --\033[0m"
 	@ENV_FILE=$(ENV_PROD) sh infra/keys/setup-env.sh prod-id
@@ -166,7 +166,7 @@ init-prod:
 # later line in the form 'NAME: value' replaces a plain line. `make
 # evaluate` runs this first, before it writes a file or starts a container.
 .PHONY: check-chain-prod
-check-chain-prod:
+check-chain-prod: ## Setup | Stop when a chain setting of .env.prod is missing or blank (run by evaluate)
 	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- PROD CHAIN SETTINGS --\033[0m"
 	@ENV_FILE=$(ENV_PROD) sh infra/keys/setup-env.sh prod-chain
@@ -175,7 +175,7 @@ check-chain-prod:
 		|| { echo "\033[31m >> Compose could not read $(ENV_PROD). A line of the file is not valid. Step 2.4 of docs/RUNBOOK.md prints the error of Compose.\033[0m" >&2; exit 1; }; \
 		printf "%s\n" "$$json" | ENV_FILE=$(ENV_PROD) sh infra/keys/setup-env.sh prod-chain-env
 
-init-certs:
+init-certs: ## Setup | Create the certificate only if it is missing, then check it
 	@if [ ! -e infra/certs/cert.pem ] && [ ! -e infra/certs/key.pem ]; then \
 		$(MAKE) --no-print-directory certs; \
 	else \
@@ -183,7 +183,7 @@ init-certs:
 	fi
 	@sh infra/certs/check-certs.sh
 
-certs:
+certs: ## Setup | Generate certificate (CERT_SAN=... adds names)
 	@echo "\033[33m\n-- GENERATING CERTIFICATE --\033[0m"
 	@openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
 		-keyout infra/certs/key.pem -out infra/certs/cert.pem \
@@ -191,7 +191,7 @@ certs:
 		-addext "subjectAltName = $(CERT_SAN)"
 	@echo "\033[32m\n ----- Certificate is generated! -----\033[0m"
 
-vault-init:
+vault-init: ## Setup | Initialize the dev Vault and write its unseal key
 	$(call check_env,$(ENV_DEV))
 	$(check_jq)
 	@echo "\033[33m\n-- INITIALIZING DEV VAULT --\033[0m"
@@ -223,7 +223,7 @@ vault-init:
 		touch infra/vault/setup.done; \
 		echo "\033[32m\n ----- Dev Vault is initialized! The unseal key is in infra/vault/unseal.key, the operator password in infra/vault/operator.pw -----\033[0m"
 
-vault-init-prod:
+vault-init-prod: ## Setup | Initialize the prod Vault and print its unseal key once (stops beside old prod data volumes)
 	$(check_jq)
 	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- INITIALIZING PROD VAULT --\033[0m"
@@ -246,7 +246,7 @@ vault-init-prod:
 	OPERATOR_PASSWORD="$$password" $(call vault_operator,$(DC_PROD),prod)
 	@echo "\033[32m\n ----- Prod Vault is initialized, with the service secrets generated inside it! -----\033[0m"
 
-vault-unseal-prod:
+vault-unseal-prod: ## Setup | Ask for the key and unseal the prod Vault
 	$(call check_env,$(ENV_PROD))
 	@echo "\033[33m\n-- UNSEALING PROD VAULT --\033[0m"
 	@[ -t 0 ] || { echo "vault-unseal-prod needs a terminal to ask for the unseal key" >&2; exit 1; }
@@ -257,7 +257,7 @@ vault-unseal-prod:
 	@$(call unseal_prompt,$(DC_PROD))
 	@echo "\033[32m\n ----- Prod Vault is unsealed! -----\033[0m"
 
-vault-reset:
+vault-reset: ## Setup | Remove the dev Vault, its data and its key
 	$(call check_env,$(ENV_DEV))
 	$(check_jq)
 	@echo "\033[33m\n-- RESETTING DEV VAULT --\033[0m"
@@ -266,31 +266,42 @@ vault-reset:
 		echo "\033[32m\n ----- Dev Vault is reset! -----\033[0m"
 
 # The superuser's session (docs/OPERATIONS.md); prod port by default
-superuser:
+superuser: ## Setup | Review organisation requests as the superuser (SUPERUSER_URL=... for dev)
 	@sh infra/superuser/superuser.sh $(SUPERUSER_URL)
 
 # Declared here, not in the list at the end: other branches add to that list.
-.PHONY: seed seed-reset seed-evaluation
+.PHONY: seed seed-reset seed-evaluation test-seed-rerun test-seed-guard
 
 # Demo buildings, units and an account per role (password 12345678); safe to
 # run again. seed-reset empties dev's Core database first.
-seed:
+seed: ## Dev | Add the demo buildings and accounts (password 12345678); safe to rerun
 	$(call check_env,$(ENV_DEV))
 	@sh infra/seed/seed.sh dev
 
-seed-reset:
+seed-reset: ## Dev | Empty dev's Core database, then seed
 	$(call check_env,$(ENV_DEV))
 	@sh infra/seed/seed.sh reset
 
+# Dev only, about 8 minutes: a rerun keeps closed motions only while they are
+# real. Deletes Core's dev database and restarts anvil and the dev stack.
+test-seed-rerun:
+	$(call check_env,$(ENV_DEV))
+	@sh infra/seed/rerun-check.sh
+
+# No stack, a few seconds: the dev-only and stop-on-failure guards of
+# test-seed-rerun, against stand-in docker and make commands.
+test-seed-guard:
+	@sh infra/seed/tests/rerun-guard.sh
+
 # Prod, for the evaluation, after `make prod` and `make superuser-create`
-seed-evaluation:
+seed-evaluation: ## Prod | Add the demo buildings and accounts to prod (asks for yes)
 	$(call check_env,$(ENV_PROD))
 	@ENV_FILE=$(ENV_PROD) sh infra/seed/seed.sh prod
 
 ############## SETUP TARGETS ##############
 
 ############## DEV TARGETS ##############
-dev:
+dev: ## Dev | Build and start dev environment (attached)
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
 	$(check_certs)
@@ -301,7 +312,7 @@ dev:
 	@$(DC_DEV) up --force-recreate
 	@echo "\033[32m\n ----- Dev environment running! -----\033[0m"
 
-dev-detach:
+dev-detach: ## Dev | Build and start dev environment (background)
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
 	$(check_certs)
@@ -312,7 +323,7 @@ dev-detach:
 	@$(DC_DEV) up -d
 	@echo "\033[32m\n ----- Dev environment running in background -----\033[0m"
 
-dev-vms:
+dev-vms: ## Dev | Build and start vms, vms-db, anvil and anvil-deployer (background)
 	$(call check_env,$(ENV_DEV))
 	$(check_dev_keys)
 	@$(MAKE) --no-print-directory vault-init
@@ -324,7 +335,7 @@ dev-vms:
 ############## DEV TARGETS ##############
 
 ############## PROD TARGETS ##############
-prod: init-prod
+prod: init-prod ## Prod | Build and start prod environment (background)
 	$(call check_env,$(ENV_PROD))
 	$(check_certs)
 	@$(MAKE) --no-print-directory vault-unseal-prod
@@ -334,11 +345,11 @@ prod: init-prod
 	$(prod_services)
 
 # Prod, on the server: the superuser account under SUPERUSER_BOOTSTRAP_ID
-superuser-create:
+superuser-create: ## Prod | Create the prod superuser account (asks for email and password)
 	$(call check_env,$(ENV_PROD))
 	@ENV_FILE=$(ENV_PROD) sh infra/superuser/create.sh
 
-prod-vms:
+prod-vms: ## Prod | Build and start vms and vms-db (background)
 	$(call check_env,$(ENV_PROD))
 	@$(MAKE) --no-print-directory vault-unseal-prod
 	@echo "\033[33m\n-- STARTING PROD VMS SUBGRAPH (detached) --\033[0m"
@@ -363,7 +374,7 @@ vault-rotate-prod:
 # initializes a Vault that is not initialized, and starts the stack with its
 # own recipe.
 .PHONY: evaluate
-evaluate: check-chain-prod init-prod init-certs
+evaluate: check-chain-prod init-prod init-certs ## Prod | New clone: create the certificate, initialize Vault, then start the stack
 	$(check_jq)
 	$(call check_env,$(ENV_PROD))
 	@$(DC_PROD) up -d vault
@@ -388,19 +399,36 @@ evaluate: check-chain-prod init-prod init-certs
 ############## PROD TARGETS ##############
 
 ############## STOP TARGETS ##############
-stop:
+# A stack whose env file is missing was never set up here: it is skipped.
+# Anything else that fails stops the target, before the success line.
+stop: ## Stop / Clean | Stop containers without removing them
 	@echo "\033[33m\n-- STOPPING CONTAINERS --\033[0m"
-	@$(DC_DEV) stop 2>/dev/null || true
-	@$(DC_PROD) stop 2>/dev/null || true
+	@set -e; \
+		if [ -f $(ENV_DEV) ]; then $(DC_DEV) stop; else echo "dev skipped: no $(ENV_DEV)"; fi; \
+		if [ -f $(ENV_PROD) ]; then $(DC_PROD) stop; else echo "prod skipped: no $(ENV_PROD)"; fi
 	@echo "\033[32m\n ----- Containers stopped! -----\033[0m"
 
-clean:
+# Dev and prod share their containers (one Compose project), so this stops
+# only after checking that the running Core is dev; with prod up it refuses
+# and stops nothing. The seed's way back after an anvil restart uses this one
+# (docs/OPERATIONS.md, Seed).
+.PHONY: stop-dev
+stop-dev: ## Stop / Clean | Stop the dev containers; refuses unless the running Core is dev
+	@sh infra/make/require-dev.sh "To stop every container, dev's or prod's, run 'make stop'."
+	@echo "\033[33m\n-- STOPPING THE DEV CONTAINERS --\033[0m"
+	@$(DC_DEV) stop
+	@echo "\033[32m\n ----- Dev containers stopped! -----\033[0m"
+
+# --remove-orphans: also the containers of services no longer in the
+# Compose files (a renamed or deleted service), which plain down leaves.
+clean: ## Stop / Clean | Stop and remove containers
 	@echo "\033[33m\n-- STOPPING AND REMOVING CONTAINERS --\033[0m"
-	@$(DC_DEV) down 2>/dev/null || true
-	@$(DC_PROD) down 2>/dev/null || true
+	@set -e; \
+		if [ -f $(ENV_DEV) ]; then $(DC_DEV) down --remove-orphans; else echo "dev skipped: no $(ENV_DEV)"; fi; \
+		if [ -f $(ENV_PROD) ]; then $(DC_PROD) down --remove-orphans; else echo "prod skipped: no $(ENV_PROD)"; fi
 	@echo "\033[32m\n ----- Containers removed! -----\033[0m"
 
-clean-volumes:
+clean-volumes: ## Stop / Clean | Stop and remove dev containers and volumes, then the dev Vault key (dev data lost)
 	@echo "\033[41m\n-- WARNING: REMOVING DEV VOLUMES (dev data will be lost) --\033[0m"
 	@if [ -f $(ENV_DEV) ]; then \
 		$(DC_DEV) down -v; \
@@ -410,14 +438,14 @@ clean-volumes:
 	fi
 	@echo "\033[32m\n ----- Volumes removed! -----\033[0m"
 
-fclean:
+fclean: ## Stop / Clean | Full dev reset: dev volumes, Agora images, cache
 	@$(MAKE) --no-print-directory clean-volumes
 	@echo "\033[41m\n-- REMOVING AGORA IMAGES AND CACHE --\033[0m"
 	@docker images --filter "reference=agora*" -q | xargs docker rmi -f 2>/dev/null || true
 	@docker builder prune -f --filter "label=project=agora"
 	@echo "\033[32m\n ----- Full clean complete! -----\033[0m"
 
-prune-all:
+prune-all: ## Stop / Clean | Prune entire Docker system
 	@echo "\033[41m\n-- WARNING: PRUNING ENTIRE DOCKER SYSTEM --\033[0m"
 	@echo "\033[41m-- This affects ALL projects, not just Agora --\033[0m"
 	@docker system prune -af --volumes
@@ -426,32 +454,32 @@ prune-all:
 ############## STOP TARGETS ##############
 
 ############## REBUILD TARGETS ##############
-re:
+re: ## Rebuild | Stop, remove containers, restart dev (data preserved)
 	@$(MAKE) --no-print-directory clean
 	@$(MAKE) --no-print-directory dev
 
-re-hard:
+re-hard: ## Rebuild | Stop, remove dev containers + volumes, restart dev (dev data wiped)
 	@$(MAKE) --no-print-directory clean-volumes
 	@$(MAKE) --no-print-directory vault-init
 	@$(MAKE) --no-print-directory dev
 ############## REBUILD TARGETS ##############
 
 ############## MIGRATION TARGETS ##############
-migrate-core:
+migrate-core: ## Migrations | Run Core DB migrations only
 	@echo "\033[33m\n-- RUNNING CORE MIGRATIONS --\033[0m"
 	@$(DC_DEV) build core-migrate
 	@set -e; $(vault_dev_ready)
 	@$(DC_DEV) run --rm core-migrate
 	@echo "\033[32m\n ----- Core migrations complete! -----\033[0m"
 
-migrate-vms:
+migrate-vms: ## Migrations | Run VMS DB migrations (alembic)
 	@echo "\033[33m\n-- RUNNING VMS MIGRATIONS --\033[0m"
 	@$(DC_DEV) build vms-migrate
 	@set -e; $(vault_dev_ready)
 	@$(DC_DEV) run --rm vms-migrate
 	@echo "\033[32m\n ----- VMS migrations complete! -----\033[0m"
 
-migrate-check-vms:
+migrate-check-vms: ## Migrations | Run VMS DB migrations check
 	@echo "\033[33m\n-- CHECKING VMS MIGRATION --\033[0m"
 	@$(DC_DEV) build vms-migrate
 	@set -e; $(vault_dev_ready)
@@ -474,63 +502,63 @@ migrate-check-vms:
 		alembic upgrade head'
 	@echo "\033[32m\n ----- VMS migration check complete! -----\033[0m"
 
-migrate: migrate-core migrate-vms
+migrate: migrate-core migrate-vms ## Migrations | Run all migrations (core + vms)
 ############## MIGRATION TARGETS ##############
 
 ############## LOG TARGETS ##############
-logs:
+logs: ## Logs | Stream all service logs
 	@$(DC_DEV) logs -f
 
 logs-dump:
 	@$(DC_DEV) logs --no-color --tail=all
 
-logs-core:
+logs-core: ## Logs | Stream core backend logs
 	@$(DC_DEV) logs -f core-backend
 
-logs-frontend:
+logs-frontend: ## Logs | Stream frontend logs
 	@$(DC_DEV) logs -f core-frontend
 
-logs-vms:
+logs-vms: ## Logs | Stream VMS logs
 	@$(DC_DEV) logs -f vms
 
-logs-core-db:
+logs-core-db: ## Logs | Stream core DB logs
 	@$(DC_DEV) logs -f core-db
 
-logs-vms-db:
+logs-vms-db: ## Logs | Stream VMS DB logs
 	@$(DC_DEV) logs -f vms-db
 
-logs-nginx:
+logs-nginx: ## Logs | Stream nginx logs
 	@$(DC_DEV) logs -f nginx
 
-logs-elk:
+logs-elk: ## Logs | Stream ELK stack logs
 	@$(DC_DEV) logs -f elasticsearch logstash kibana
 
 ############## LOG TARGETS ##############
 
 ############## SHELL TARGETS ##############
-shell-core:
+shell-core: ## Shells | Open shell in core backend
 	@echo "\033[33m\n-- OPENING SHELL IN CORE BACKEND --\033[0m"
 	@$(DC_DEV) exec core-backend sh /usr/local/bin/with-secrets.sh sh
 
-shell-frontend:
+shell-frontend: ## Shells | Open shell in frontend
 	@echo "\033[33m\n-- OPENING SHELL IN CORE FRONTEND --\033[0m"
 	@$(DC_DEV) exec core-frontend sh /usr/local/bin/with-secrets.sh sh
 
-shell-vms:
+shell-vms: ## Shells | Open shell in VMS
 	@echo "\033[33m\n-- OPENING SHELL IN VMS --\033[0m"
 	@$(DC_DEV) exec vms sh /usr/local/bin/with-secrets.sh bash
 
-psql-core:
+psql-core: ## Shells | Open psql on core DB
 	@echo "\033[33m\n-- OPENING PSQL ON CORE DB --\033[0m"
 	@$(DC_DEV) exec core-db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
-psql-vms:
+psql-vms: ## Shells | Open psql on VMS DB
 	@echo "\033[33m\n-- OPENING PSQL ON VMS DB --\033[0m"
 	@$(DC_DEV) exec vms-db sh -c 'psql -U "$$POSTGRES_OWNER_DB_USER" -d "$$POSTGRES_DB"'
 ############## SHELL TARGETS ##############
 
 ############## STATUS TARGETS ##############
-status:
+status: ## Status | Show containers, volumes, networks
 	@echo "\033[33m\n-- CONTAINERS --\033[0m"
 	@$(DC_DEV) ps
 	@echo "\033[33m\n-- VOLUMES --\033[0m"
@@ -538,7 +566,7 @@ status:
 	@echo "\033[33m\n-- NETWORKS --\033[0m"
 	@docker network ls | grep agora
 
-health:
+health: ## Status | Ping all service health endpoints
 	@echo "\033[33m\n-- CHECKING SERVICE HEALTH --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
 	@$(CURL_TLS) -sf $(NGINX_URL)/api/core/ready | python3 -m json.tool 2>/dev/null \
@@ -553,7 +581,7 @@ health:
 ############## STATUS TARGETS ##############
 
 ############## TEST TARGETS ##############
-test-smoke:
+test-smoke: ## Tests | Run infrastructure smoke tests
 	@echo "\033[33m\n-- RUNNING SMOKE TESTS --\033[0m"
 
 	@echo "\n\033[33m[1/17] Core backend readiness...\033[0m"
@@ -646,7 +674,7 @@ test-smoke:
 
 	@echo "\033[32m\n ----- All smoke tests passed! -----\033[0m"
 
-test-smoke-prod:
+test-smoke-prod: ## Tests | Smoke-test the running prod edge
 	@echo "\033[33m\n-- RUNNING PROD SMOKE TESTS --\033[0m"
 
 	@echo "\n\033[33m[1/14] Frontend over HTTPS...\033[0m"
@@ -733,7 +761,7 @@ test-smoke-prod:
 	@echo "\033[32m\n ----- All prod smoke tests passed! -----\033[0m"
 
 # Separate target if you want to see the actual responses
-test-smoke-verbose:
+test-smoke-verbose: ## Tests | Show full responses from all services
 	@echo "\033[33m\n-- SMOKE TEST RESPONSES --\033[0m"
 	@echo "\n\033[33mCore backend:\033[0m"
 	@$(CURL_TLS) -s $(NGINX_URL)/api/core/ready | python3 -m json.tool
@@ -748,7 +776,7 @@ test-core:
 	@$(MAKE) --no-print-directory test-core-db
 	@echo "\033[32m\n ----- Core tests complete! -----\033[0m"
 
-test-core-db:
+test-core-db: ## Tests | Run Core migration and schema tests
 	@echo "\033[33m\n-- RUNNING CORE DATABASE TESTS --\033[0m"
 	@$(DC_DEV) --profile test build core-db-test
 	@set -e; $(vault_dev_ready)
@@ -757,14 +785,14 @@ test-core-db:
 		$(DC_DEV) --profile test rm -sf core-test-db core-test-db-vault core-db-test-vault >/dev/null; \
 		exit $$status
 
-test-init:
+test-init: ## Tests | Run the tests of make init and the start checks (keys, certificate, Vault wait, health wait)
 	@echo "\033[33m\n-- RUNNING SETUP AND START-CHECK TESTS --\033[0m"
 	@sh infra/keys/tests/run.sh
 	@sh infra/vault/tests/wait.sh
 	@sh infra/smoke/tests/healthy.sh
 	@echo "\033[32m\n ----- Setup tests complete! -----\033[0m"
 
-test-superuser:
+test-superuser: ## Tests | Test the superuser session: the password prompt never shows it, no request hangs
 	@echo "\033[33m\n-- RUNNING THE SUPERUSER SESSION TESTS --\033[0m"
 	@sh infra/superuser/tests/prompt.sh
 	@sh infra/superuser/tests/timeouts.sh
@@ -772,14 +800,14 @@ test-superuser:
 
 # Not part of test-smoke: CI and `make test` run test-smoke more than once, and
 # this check uses up this client's login and register limit for a minute.
-test-vault:
+test-vault: ## Tests | Check the prod operator steps in throwaway Vaults, and on the running dev stack that every secret comes from Vault only
 	@echo "\033[33m\n-- CHECKING THAT THE SECRETS COME FROM VAULT --\033[0m"
 	@sh infra/vault/tests/prompt.sh
 	@sh infra/vault/tests/prod.sh
 	@sh infra/vault/tests/delivery.sh
 	@echo "\033[32m\n ----- Vault delivery test complete! -----\033[0m"
 
-test-rate-limit:
+test-rate-limit: ## Tests | Test the login and register rate limit (uses it up for a minute)
 	@echo "\033[33m\n-- RUNNING THE LOGIN AND REGISTER RATE LIMIT TEST --\033[0m"
 	@sh infra/nginx/tests/action-id.sh
 	@infra/nginx/rate-limit-smoke.sh $(NGINX_URL)
@@ -788,13 +816,13 @@ test-rate-limit:
 # Declared here, not in the list at the end: other branches add to that list.
 .PHONY: test-waf-standalone
 
-test-waf-standalone:
+test-waf-standalone: ## Tests | Run the WAF checks on nginx alone, without the stack
 	@echo "\033[33m\n-- RUNNING THE WAF CHECKS IN A STANDALONE CONTAINER --\033[0m"
 	@infra/nginx/waf-standalone.sh dev
 	@infra/nginx/waf-standalone.sh prod
 	@echo "\033[32m\n ----- Standalone WAF checks complete! -----\033[0m"
 
-test-mail:
+test-mail: ## Tests | Send one mail of each kind to Mailpit and check links and logs
 	@echo "\033[33m\n-- RUNNING THE MAIL SERVICE TEST --\033[0m"
 	@sh infra/mail/tests/mail-smoke.sh "$(DC_DEV)" $(NGINX_URL)
 	@echo "\033[32m\n ----- Mail test complete! -----\033[0m"
@@ -803,21 +831,21 @@ test-mail:
 # (stop the dev stack first) and reset its database before every check.
 .PHONY: e2e-up e2e-down test-e2e test-e2e-flow test-e2e-browser
 
-e2e-up:
+e2e-up: ## Tests | Start the throwaway stack for the flow tests (dev stack stopped)
 	@sh tests/e2e/stack.sh up
 
-e2e-down:
+e2e-down: ## Tests | Remove the throwaway stack, its volumes and its clone
 	@sh tests/e2e/stack.sh down
 
-test-e2e:
+test-e2e: ## Tests | Run every case check, the journey, then the browser tests (level C)
 	@echo "\033[33m\n-- RUNNING THE END-TO-END FLOW TESTS (LEVELS A, B, C) --\033[0m"
 	@sh tests/e2e/run.sh
 
-test-e2e-flow:
+test-e2e-flow: ## Tests | Run only the journey (steps 1–3 in one run)
 	@echo "\033[33m\n-- RUNNING THE JOURNEY TEST --\033[0m"
 	@sh tests/e2e/run.sh flow
 
-test-e2e-browser:
+test-e2e-browser: ## Tests | Run only the browser tests (level C, needs Playwright's Chromium)
 	@echo "\033[33m\n-- RUNNING THE BROWSER TESTS (LEVEL C) --\033[0m"
 	@sh tests/e2e/run.sh browser
 
@@ -825,32 +853,32 @@ test-e2e-browser:
 .PHONY: test-elk-access
 
 # On the running dev stack: who can reach the ELK services (infra/elk/README.md, Access)
-test-elk-access:
+test-elk-access: ## Tests | Check who can reach Elasticsearch, Logstash and Kibana (running dev stack)
 	@echo "\033[33m\n-- CHECKING ACCESS TO THE ELK SERVICES --\033[0m"
 	@sh infra/elk/tests/access.sh
 	@echo "\033[32m\n ----- ELK access test complete! -----\033[0m"
 
-test-logs:
+test-logs: ## Tests | Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)
 	@echo "\033[33m\n-- RUNNING LOG PIPELINE TESTS --\033[0m"
 	@sh infra/elk/tests/run.sh
 	@sh infra/elk/tests/collect.sh
 	@echo "\033[32m\n ----- Log pipeline tests complete! -----\033[0m"
 
-test-vms:
+test-vms: ## Tests | Run VMS tests
 	@echo "\033[33m\n-- RUNNING VMS TESTS --\033[0m"
 	@$(DC_DEV) exec vms sh /usr/local/bin/with-secrets.sh pytest
 	@echo "\033[32m\n ----- VMS tests complete! -----\033[0m"
 
-lint-vms:
+lint-vms: ## Tests | Run VMS linting
 	@echo "\033[33m\n-- LINTING VMS --\033[0m"
 	@$(DC_DEV) exec $(EXEC_FLAGS) vms ruff check .
 	@$(DC_DEV) exec $(EXEC_FLAGS) vms ruff format --check
 
-typecheck-vms:
+typecheck-vms: ## Tests | Run VMS type-checking
 	@echo "\033[33m\n-- TYPE-CHECKING VMS --\033[0m"
 	@$(DC_DEV) exec $(EXEC_FLAGS) vms basedpyright
 
-schemas-vms:
+schemas-vms: ## Tests | Write the VMS contract schemas
 	@echo "\033[33m\n-- WRITING VMS SCHEMAS --\033[0m"
 	@set -e; \
 		version=$$($(DC_DEV) exec -T vms sh /usr/local/bin/with-secrets.sh python -c "from app.main import app;print(app.version)"); \
@@ -860,7 +888,7 @@ schemas-vms:
 		$(DC_DEV) exec -T vms rm -r $$tmp
 	@echo "\033[32m\n ----- VMS schemas are written! -----\033[0m"
 
-constraints-vms:
+constraints-vms: ## Tests | Generate VMS constraints
 	@echo "\033[33m\n-- CREATING VMS CONSTRAINTS --\033[0m"
 	@docker run --rm -v "$(CURDIR)/vms/":/src:ro python:3.14-slim sh -c 'set -e; \
 		mkdir /build; \
@@ -873,7 +901,7 @@ constraints-vms:
 		|| (rm -f .tmp.constraints.txt; exit 1)
 	@echo "\033[32m\n ----- VMS constraints are created! -----\033[0m"
 
-test-ci:
+test-ci: ## Tests | Run all tests (CI mode)
 	@echo "\033[33m\n-- RUNNING ALL TESTS (CI MODE) --\033[0m"
 	@$(MAKE) --no-print-directory test-waf-standalone
 	@$(MAKE) --no-print-directory test-smoke
@@ -895,115 +923,12 @@ test: test-waf-standalone test-smoke test-core test-contracts abi-check receipt-
 ############## TEST TARGETS ##############
 
 ############## HELP TARGET ##############
-help:
-	@echo ""
-	@echo "\033[1mAgora — Available targets\033[0m"
-	@echo ""
-	@echo "\033[33mSetup:\033[0m"
-	@echo "  \033[32minit\033[0m              First-time setup: dev keys, cert, Vault (skips what already exists)"
-	@echo "  \033[32minit-keys\033[0m         Create missing dev signing keys and write them into .env.dev"
-	@echo "  \033[32minit-certs\033[0m        Create the certificate only if it is missing, then check it"
-	@echo "  \033[32mcerts\033[0m             Generate certificate (CERT_SAN=... adds names)"
-	@echo "  \033[32mvault-init\033[0m        Initialize the dev Vault and write its unseal key"
-	@echo "  \033[32minit-prod\033[0m         Write the prod superuser id into $(ENV_PROD) if empty (run by prod)"
-	@echo "  \033[32mcheck-chain-prod\033[0m  Stop when a chain setting of $(ENV_PROD) is missing or blank (run by evaluate)"
-	@echo "  \033[32mvault-init-prod\033[0m   Initialize the prod Vault and print its unseal key once (stops beside old prod data volumes)"
-	@echo "  \033[32mvault-unseal-prod\033[0m Ask for the key and unseal the prod Vault"
-	@echo "  \033[32mvault-reset\033[0m       Remove the dev Vault, its data and its key"
-	@echo "  \033[32msuperuser\033[0m         Review organisation requests as the superuser (SUPERUSER_URL=... for dev)"
-	@echo ""
-	@echo "\033[33mDev:\033[0m"
-	@echo "  \033[32mdev\033[0m               Build and start dev environment (attached)"
-	@echo "  \033[32mdev-detach\033[0m        Build and start dev environment (background)"
-	@echo "  \033[32mdev-vms\033[0m           Build and start vms, vms-db, anvil and anvil-deployer (background)"
-	@echo "  \033[32mseed\033[0m              Add the demo buildings and accounts (password 12345678); safe to rerun"
-	@echo "  \033[32mseed-reset\033[0m        Empty dev's Core database, then seed"
-	@echo ""
-	@echo "\033[33mProd:\033[0m"
-	@echo "  \033[32mprod\033[0m              Build and start prod environment (background)"
-	@echo "  \033[32mevaluate\033[0m          New clone: create the certificate, initialize Vault, then start the stack"
-	@echo "  \033[32msuperuser-create\033[0m  Create the prod superuser account (asks for email and password)"
-	@echo "  \033[32mseed-evaluation\033[0m   Add the demo buildings and accounts to prod (asks for yes)"
-	@echo "  \033[32mprod-vms\033[0m          Build and start vms and vms-db (background)"
-	@echo ""
-	@echo "\033[33mRebuild:\033[0m"
-	@echo "  \033[32mre\033[0m                Stop, remove containers, restart dev (data preserved)"
-	@echo "  \033[32mre-hard\033[0m           Stop, remove dev containers + volumes, restart dev (dev data wiped)"
-	@echo ""
-	@echo "\033[33mStop / Clean:\033[0m"
-	@echo "  \033[32mstop\033[0m              Stop containers without removing them"
-	@echo "  \033[32mclean\033[0m             Stop and remove containers"
-	@echo "  \033[32mclean-volumes\033[0m     Stop and remove dev containers and volumes, then the dev Vault key (dev data lost)"
-	@echo "  \033[32mfclean\033[0m            Full dev reset: dev volumes, Agora images, cache"
-	@echo "  \033[32mprune-all\033[0m         Prune entire Docker system"
-	@echo ""
-	@echo "\033[33mMigrations:\033[0m"
-	@echo "  \033[32mmigrate\033[0m           Run all migrations (core + vms)"
-	@echo "  \033[32mmigrate-core\033[0m      Run Core DB migrations only"
-	@echo "  \033[32mmigrate-vms\033[0m       Run VMS DB migrations (alembic)"
-	@echo "  \033[32mmigrate-check-vms\033[0m Run VMS DB migrations check"
-	@echo ""
-	@echo "\033[33mLogs:\033[0m"
-	@echo "  \033[32mlogs\033[0m              Stream all service logs"
-	@echo "  \033[32mlogs-core\033[0m         Stream core backend logs"
-	@echo "  \033[32mlogs-frontend\033[0m     Stream frontend logs"
-	@echo "  \033[32mlogs-vms\033[0m          Stream VMS logs"
-	@echo "  \033[32mlogs-core-db\033[0m      Stream core DB logs"
-	@echo "  \033[32mlogs-vms-db\033[0m       Stream VMS DB logs"
-	@echo "  \033[32mlogs-nginx\033[0m        Stream nginx logs"
-	@echo "  \033[32mlogs-elk\033[0m          Stream ELK stack logs"
-	@echo ""
-	@echo "\033[33mShells:\033[0m"
-	@echo "  \033[32mshell-core\033[0m        Open shell in core backend"
-	@echo "  \033[32mshell-frontend\033[0m    Open shell in frontend"
-	@echo "  \033[32mshell-vms\033[0m         Open shell in VMS"
-	@echo "  \033[32mpsql-core\033[0m         Open psql on core DB"
-	@echo "  \033[32mpsql-vms\033[0m          Open psql on VMS DB"
-	@echo ""
-	@echo "\033[33mStatus:\033[0m"
-	@echo "  \033[32mstatus\033[0m            Show containers, volumes, networks"
-	@echo "  \033[32mhealth\033[0m            Ping all service health endpoints"
-	@echo ""
-	@echo "\033[33mInfo:\033[0m"
-	@echo "  \033[32mhelp\033[0m              Show this message"
-	@echo ""
-	@echo "\033[33mAnchors ABI:\033[0m"
-	@echo "  \033[32mabi\033[0m               Generate Anchors ABI into vms/app/"
-	@echo "  \033[32mabi-check\033[0m         Compare committed ABI with freshly generated"
-	@echo ""
-	@echo "\033[33mTests:\033[0m"
-	@echo "  \033[32mtest-smoke\033[0m        Run infrastructure smoke tests"
-	@echo "  \033[32mtest-smoke-verbose\033[0m  Show full responses from all services"
-	@echo "  \033[32mtest-smoke-prod\033[0m   Smoke-test the running prod edge"
-	@echo "  \033[32mtest-core-db\033[0m      Run Core migration and schema tests"
-	@echo "  \033[32mtest-vms\033[0m          Run VMS tests"
-	@echo "  \033[32mtest-logs\033[0m         Run the log pipeline tests (Logstash filter, Error Logs search, Filebeat selection)"
-	@echo "  \033[32mtest-elk-access\033[0m   Check who can reach Elasticsearch, Logstash and Kibana (running dev stack)"
-	@echo "  \033[32mtest-init\033[0m         Run the tests of make init and the start checks (keys, certificate, Vault wait, health wait)"
-	@echo "  \033[32mtest-mail\033[0m         Send one mail of each kind to Mailpit and check links and logs"
-	@echo "  \033[32mtest-vault\033[0m        Check the prod operator steps in throwaway Vaults, and on the running dev stack that every secret comes from Vault only"
-	@echo "  \033[32mtest-rate-limit\033[0m   Test the login and register rate limit (uses it up for a minute)"
-	@echo "  \033[32mtest-waf-standalone\033[0m  Run the WAF checks on nginx alone, without the stack"
-	@echo "  \033[32mtest-superuser\033[0m    Test the superuser session: the password prompt never shows it, no request hangs"
-	@echo "  \033[32mtest-contracts\033[0m    Run contracts tests"
-	@echo "  \033[32mtest-ci\033[0m           Run all tests (CI mode)"
-	@echo "  \033[32me2e-up\033[0m            Start the throwaway stack for the flow tests (dev stack stopped)"
-	@echo "  \033[32mtest-e2e\033[0m          Run every case check, the journey, then the browser tests (level C)"
-	@echo "  \033[32mtest-e2e-flow\033[0m     Run only the journey (steps 1–3 in one run)"
-	@echo "  \033[32mtest-e2e-browser\033[0m  Run only the browser tests (level C, needs Playwright's Chromium)"
-	@echo "  \033[32me2e-down\033[0m          Remove the throwaway stack, its volumes and its clone"
-	@echo "  \033[32mlint-vms\033[0m          Run VMS linting"
-	@echo "  \033[32mtypecheck-vms\033[0m     Run VMS type-checking"
-	@echo "  \033[32mschemas-vms\033[0m       Write the VMS contract schemas"
-	@echo "  \033[32mconstraints-vms\033[0m   Generate VMS constraints"
-	@echo ""
-	@echo "\033[33mHooks:\033[0m"
-	@echo "  \033[32mhooks\033[0m             Install pre-push hooks at .githooks"
-	@echo ""
+help: ## Info | Show this message
+	@awk -f infra/make/help.awk Makefile
 ############## HELP TARGET ##############
 
 
-abi:
+abi: ## Anchors ABI | Generate Anchors ABI into vms/app/
 	@$(DC_DEV) build anvil-deployer
 	@$(DC_DEV) run --rm --no-deps -T --entrypoint forge anvil-deployer \
 		inspect src/Anchors.sol:Anchors abi --json \
@@ -1011,7 +936,7 @@ abi:
 		&& mv .tmp.abi.json vms/app/Anchors.abi.json \
 		|| (rm -f .tmp.abi.json; exit 1)
 
-abi-check:
+abi-check: ## Anchors ABI | Compare committed ABI with freshly generated
 	@echo "\033[33m\n-- RUNNING ABI CHECK --\033[0m"
 	@$(DC_DEV) build anvil-deployer
 	@$(DC_DEV) run --rm --no-deps -T --entrypoint forge anvil-deployer \
@@ -1025,7 +950,7 @@ receipt-fixture-check:
 	@cmp core/frontend/tests/unit/fixtures/receipt-3-units.json core/backend/tests/fixtures/receipt-3-units.json \
 		|| { echo "Receipt fixtures differ or are missing. Refresh both copies together; see core/frontend/docs/RUNNING.md." >&2; exit 1; }
 
-test-contracts:
+test-contracts: ## Tests | Run contracts tests
 	@echo "\033[33m\n-- RUNNING CONTRACT TESTS --\033[0m"
 	@$(DC_DEV) --profile test run --build --rm -T anvil-test -vv
 	@echo "\033[32m\n ----- Contract tests complete! -----\033[0m"
@@ -1035,7 +960,7 @@ test-contracts:
 require-vms:
 	@$(DC_DEV) ps --status running -q vms | grep -q .
 
-hooks:
+hooks: ## Hooks | Install pre-push hooks at .githooks
 	@echo "\033[33m\n-- INSTALLING PRE-PUSH HOOKS --\033[0m"
 	@git config core.hooksPath .githooks
 	@echo "\033[32m\n ----- Pre-push hooks are set up at .githooks -----\033[0m"
