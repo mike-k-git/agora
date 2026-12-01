@@ -93,11 +93,8 @@ three() {
   fi
 }
 
-dc exec -T core-backend true </dev/null >/dev/null 2>&1 \
-  || fail "the dev core-backend is not running. Start dev with 'make dev-detach' first."
-node_env=$(dc exec -T core-backend printenv NODE_ENV </dev/null 2>/dev/null) || node_env=""
-[ "$node_env" = development ] \
-  || fail "the running core-backend is not the dev one (NODE_ENV=${node_env:-unset}); nothing was changed. This check runs on dev only: start dev with 'make dev-detach' first."
+sh "$root/infra/make/require-dev.sh" \
+  "This check runs on dev only: start dev with 'make dev-detach' first." || exit 1
 printf 'Outputs in %s\n' "$logs"
 
 run 1-reset "$make" seed-reset

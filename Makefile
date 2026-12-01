@@ -408,10 +408,13 @@ stop: ## Stop / Clean | Stop containers without removing them
 		if [ -f $(ENV_PROD) ]; then $(DC_PROD) stop; else echo "prod skipped: no $(ENV_PROD)"; fi
 	@echo "\033[32m\n ----- Containers stopped! -----\033[0m"
 
-# Dev only: `stop` stops prod as well. The seed's way back after an anvil
-# restart uses this one (docs/OPERATIONS.md, Seed).
+# Dev and prod share their containers (one Compose project), so this stops
+# only after checking that the running Core is dev; with prod up it refuses
+# and stops nothing. The seed's way back after an anvil restart uses this one
+# (docs/OPERATIONS.md, Seed).
 .PHONY: stop-dev
-stop-dev: ## Stop / Clean | Stop the dev containers only, without removing them
+stop-dev: ## Stop / Clean | Stop the dev containers; refuses unless the running Core is dev
+	@sh infra/make/require-dev.sh "To stop every container, dev's or prod's, run 'make stop'."
 	@echo "\033[33m\n-- STOPPING THE DEV CONTAINERS --\033[0m"
 	@$(DC_DEV) stop
 	@echo "\033[32m\n ----- Dev containers stopped! -----\033[0m"
