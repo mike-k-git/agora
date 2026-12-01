@@ -63,20 +63,22 @@ Persistent header, visible on all authenticated pages:
 
 ### Login / Register
 
-Entry point for all users. No public-facing page exists — everything
-is behind authentication.
+Entry point for all users. The public pages are the landing page, login,
+registration, the privacy policy, the terms and the receipt check (`/verify`);
+everything else is behind authentication (`core/frontend/src/app/(marketing)/`).
 
 **Contents:**
 
 - Email + password login form
-- TOTP code, always required (2FA is mandatory; the first login asks to
-  set it up)
-- Email confirmation before the first login
-- Forgot password (reset by email)
+- No second factor: 2FA was dropped (#199, closed as not planned)
+- Email confirmation before the first login — not built (#219)
+- Forgot password (reset by email) — not built (#219)
 - Register link — self-registration creates an account; unit assignment
   is completed by the admin afterward. An invite link pre-fills the
   invited email, locked; registering from it confirms the email and joins
-  the unit
+  the unit. Not built: registration takes no invite; the new account claims
+  the invite on `/welcome` or `/join`, and Core accepts it only when the
+  account's email is the invited address
 - Google OAuth sign-in is deferred
 
 ---
@@ -96,6 +98,10 @@ Personal overview and entry point to everything relevant today.
   to Proposals page) — postponed with proposals
 - Quick links to all main sections
 
+Against Core, the dashboard shows the identity card and the buildings the
+account belongs to. The motion, notification and proposal summaries come only
+from the demo store: Core serves no dashboard route.
+
 ---
 
 ### Motions
@@ -104,7 +110,7 @@ The primary governance surface.
 
 #### Motion list
 
-Two tabs: **Active** (status `PUBLISHED`, `OPEN`, or `SEAL_IN_PROGRESS`, shown as "finalising results") and
+Two tabs: **Active** (status `PUBLISHED`, `OPEN`, `SEAL_IN_PROGRESS` shown as "finalising results", or `SEAL_FAILED`; `core/backend/src/modules/motions/catalog-service.ts`) and
 **Past** (all closed or cancelled motions). `DRAFT` and `IN_PROGRESS` are
 admin-only preparation states.
 
@@ -169,7 +175,7 @@ Form fields:
 - Motion type (`TENANT_VOTING` / `OWNER_VOTING`)
 - Quorum threshold (percentage)
 - Passing threshold (percentage)
-- Scheduled publish date/time
+- Scheduled publish date/time — not built: publishing is the admin's action
 - Scheduled open date/time
 - Scheduled close date/time — at least 30 minutes after opening
 - Clause reference (optional): select an existing clause, paste
@@ -179,9 +185,9 @@ Form fields:
 Actions:
 
 - **Save as draft** — motion saved in `DRAFT`, not visible to residents
-- **Publish** — irreversible; confirmation dialog required. Motion moves
-  through `IN_PROGRESS` while publication preparation runs, then to
-  `PUBLISHED`, and a notification is sent to all eligible units.
+- **Publish** — irreversible; confirmation dialog required. The draft moves
+  to `PUBLISHED` in one step (no `IN_PROGRESS`; RFC.md, lifecycle), and a
+  notification is sent to all eligible units.
 
 Once published, no field can be edited. If a correction is needed, the
 motion must be cancelled and a new one created.
@@ -274,7 +280,9 @@ can inspire a motion but the admin creates the motion independently.
 
 ### Residents
 
-Building directory, transparent to all residents.
+Building directory, visible to administrators only (`resident:view` is an
+admin capability in `core/frontend/src/lib/auth/permissions.ts`, and Core lists
+memberships to administrators only).
 
 #### Resident list
 
@@ -298,7 +306,7 @@ Building directory, transparent to all residents.
 - Edit unit: invite an owner or tenant by email (held until they
   confirm); ownership passes from one owner to the next, never back to
   empty (account erasure is the exception, D11); a unit can be deleted only
-  while no owner is attached
+  while no membership, current or ended, and no invite refers to it
 - All changes to the unit list (additions, removals) trigger a
   building-wide notification
 
@@ -337,7 +345,8 @@ this page.
 
 ### Search Results
 
-Unified results for the global header search.
+Unified results for the global header search. Not built: Core has no search
+route, and the frontend hides search against Core.
 
 **Contents:**
 
@@ -361,19 +370,22 @@ Full notification history for this unit.
 - Chronological list of all notifications
 - Read / unread state; unread count shown on the bell icon in the header
 - Each notification links to the relevant page
-- New notifications appear live (WebSocket); missed ones are there after
-  reconnecting
+- No live updates: a WebSocket channel is out of scope for the evaluation
+  (not built)
 
 **Notification types:**
 
 | Type | Trigger | Recipients |
 |---|---|---|
 | Motion published | Admin publishes a motion | All eligible units |
-| Voting opens | Motion transitions to `OPEN` | All eligible units |
+| Voting opens (not built yet) | Motion transitions to `OPEN` | All eligible units |
 | Voting closing soon (not built yet) | 10 minutes before close | All eligible units |
-| Motion result | Motion sealed | All units in the building |
-| Proposal archived (postponed) | Admin archives a proposal | All units in the building |
-| Unit list changed | Admin adds or removes a unit | All currently active units |
+| Motion result (not built yet) | Motion sealed | All units in the building |
+| Proposal archived (postponed) (not built yet) | Admin archives a proposal | All units in the building |
+| Unit list changed (not built yet) | Admin adds or removes a unit | All currently active units |
+
+Core writes only the "Motion published" notification today
+(`core/backend/src/modules/notifications/schema.ts`, `MOTION_PUBLISHED`).
 
 "Voting closing soon" goes to every eligible unit, whether or not it has
 voted. Choosing the recipients by who voted would reveal who took part (D19),
@@ -389,29 +401,36 @@ Personal account management.
 **Contents:**
 
 - Display name and email
-- Change password
-- TOTP 2FA setup and recovery codes (2FA can't be disabled)
+- Change password — not built: Core has no route, and the control is hidden
 - Export my data (GDPR)
 - **GDPR — Delete Core account:** confirms the current password and immediately
   erases Core credentials and pseudonymizes the retained account. Password
   step-up supports password-backed accounts; provider reauthentication must be
-  added before OAuth accounts are enabled. The confirmation screen explains
-  that erasure is irreversible: registering the same email later creates an
-  unrelated account with no inherited history or authority. It also explains
-  exactly what will and will not be deleted:
-  - **Erased:** email, display name, password hash, OAuth identifiers, TOTP
-    secret, all refresh sessions, and current organization-admin assignments.
+  added before OAuth accounts are enabled. Erasure is irreversible.
+  Registering the same email later creates an unrelated account with no
+  inherited history or authority. Core applies these changes in one transaction:
+  - **Erased:** email, name fields, password hash, OAuth identifiers, TOTP
+    secret, all refresh sessions, current organization-admin assignments,
+    invitations claimed by the account, and organization requests submitted by
+    the account.
   - **Retained:** the pseudonymous account ID and lifecycle timestamps,
-    historical memberships, and governance history, including the unit's
-    voting history. Active memberships end at the erasure timestamp. An
-    immutable Core erasure event and VMS tombstone retain the pseudonymous
-    account ID indefinitely under the pre-MVP policy to prevent delayed commands
-    or restored backups from recreating identity links.
+    membership and governance history, and notification rows. Core ends open
+    memberships at erasure and clears notification read timestamps across the
+    account's current and ended memberships. Other recipients' read state is
+    unaffected. The unit's voting history remains.
+  The immutable Core erasure event and any VMS tombstone retain the
+  pseudonymous account ID indefinitely under the pre-MVP policy to prevent
+  delayed commands or restored backups from recreating identity links.
   No separate record of the erased admin assignments is kept. An organization
-  may remain without an admin indefinitely until a platform operator manually
-  assigns one out of band. This flow does not search unlinked invites or free
-  text. Core durably queues VMS identity removal but does not wait for delivery
-  before returning success.
+  may remain without an admin: no route adds an administrator to an existing
+  organization, so its members keep using it, but nobody can open motions or
+  change its units and residents (a known gap, accepted for the evaluation).
+  Unclaimed invitations remain, including ones addressed to the same email.
+  Core does not search arbitrary free text. Core durably queues VMS identity
+  removal and returns success after committing the local transaction.
+  Delivery to VMS runs only when `ERASURE_DELIVERY_ENABLED=true` and defaults
+  to `false`
+  (`docker-compose.base.yml`).
   VMS clears only the person link: frozen unit eligibility and weight remain,
   and erasure itself does not change the unit's current ballot. Another
   authorized co-owner may still change that ballot before sealing. An
@@ -435,6 +454,10 @@ Admins see all resident pages with additional controls surfaced inline
 - Recent admin action log (unit added, motion published, proposal
   archived)
 - `SEAL_FAILED` alert banner if any motion is in that state
+
+Against Core, the admin home shows each building's unit counts
+(`GET /api/estate`). The motion count, the action log and the banner come only
+from the demo store.
 
 ### Seal failure recovery
 

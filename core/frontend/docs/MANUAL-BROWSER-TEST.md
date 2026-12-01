@@ -95,9 +95,8 @@ The dev accounts come from `make seed`, see `docs/OPERATIONS.md`.
 | 18 | Dev | As the administrator: Organization settings, the deletion section, in English and in Russian | The section states which buildings can be deleted. Sonnenhof 12 has residents, so the delete button is disabled and a sentence says why | The section is laid out as in Chrome, and the disabled button looks disabled |
 | 19 | Dev | Turn JavaScript off (Safari 17 and later: Develop, Developer Settings, Disable JavaScript; Firefox: `about:config`, `javascript.enabled`). Reload the dashboard, Motions, Units, Settings. At 360 px, use the links under the header | Each page shows its content, with no loading placeholder, and the links open the pages | The pages are laid out as with JavaScript, without the dialogs and menus |
 
-Steps 13 and 14 run in the demo store because the dev stack keeps voting
-switched off, and only a stack with voting gives out receipts. On such a stack,
-do steps 13 and 14 there, download the receipt of your unit from the sealed
+The dev stack runs with voting on (`docker-compose.dev.yml`), so steps 13 and 14
+can run against it: do them there, download the receipt of your unit from the sealed
 motion, and use that file in step 15.
 
 ## Record the result

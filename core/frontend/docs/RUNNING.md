@@ -67,8 +67,12 @@ yet.** That is correct — see below.
 
 ### Check a receipt at /verify
 
-Core does not serve the receipt file yet. The block below opens a motion with
-three voters on anvil, seals it and writes one receipt file.
+On a sealed motion, you can download an available receipt for a unit if Core
+recorded your account’s access for that unit when it froze the voting roster
+(`GET /motions/{id}/receipt/{unitId}`). Current membership or administrator
+status alone does not grant receipt access. The block below generates a
+synthetic receipt directly through VMS against Anvil to refresh the unit-test
+fixture.
 
 Do not stop or restart anvil after the block. Anvil starts without `--state`
 (`infra/anvil/Dockerfile:7`), so a stop clears the chain and every receipt.
@@ -172,10 +176,13 @@ you paste it on `/welcome`.
   cookie
 - an administrator can run the building: add units, invite residents, withdraw
   an invitation, end a tenure
-- motion screens are written to Core's contract and say "not available yet"
-  until Core registers those routes
-- bylaws, proposals, search and the dashboard answer `501`,
-  because Core has no endpoints for them. They run only in the demo store
+- motion screens run end to end against Core (drafts, publishing, voting,
+  sealed results and receipt downloads); motion cancellation by an admin has no
+  Core route, so the cancel button is hidden against Core
+- bylaws, proposals, search and chat have no Core endpoints and redirect to the
+  dashboard on a Core stack (`src/lib/demo-only.ts`); on the live dashboard,
+  the active unit / building access and admin building counts come from Core,
+  while the governance summary feed runs only in the demo store
 
 ---
 
@@ -190,17 +197,20 @@ you paste it on `/welcome`.
 | Units directory and unit detail | ✅ assembled from the organization, membership and invite reads |
 | Add or delete a unit, invite, withdraw, end a tenure | ✅ |
 | Request a building, rename it in organization settings | ✅ |
-| Withdraw a request, delete an organization | 🟡 sends the request; Core's routes are proposed, not accepted |
-| Accept an invitation | ✅ from `/welcome`, by link or pasted code |
-| Motion drafts, editing, list, publishing | 🟡 written to the contract; routes not registered yet |
-| Voting, results, receipts | 🟡 "not available yet"; contracts on #300 and #276 |
+| Delete an organization | ✅ Core's `DELETE /organizations/{id}` |
+| Request status and withdrawal | ✅ signed-in requesters can see their status and rejection reasons after signing back in and withdraw their own pending request |
+| Accept an invitation | ✅ from `/welcome`, or from `/join` (Settings → "Join another building"), by link or pasted code |
+| Motion drafts, editing, list, publishing | ✅ |
+| Voting, results, receipts | ✅ Core runs with voting on in dev and prod |
 | Notifications | ✅ a notice for each published motion |
-| Bylaws, proposals, search, dashboard | ❌ no endpoints exist |
+| Profile, account export and erasure | ✅ `GET`/`PATCH /auth/me`, `POST /auth/account-export`, `POST /auth/account-erasure` |
+| Dashboard | ✅ live building counts (admin) and unit access (resident); governance summary feed is demo-only |
+| Bylaws, proposals, search, chat | ❌ no endpoints exist (hidden against Core) |
 
-Two things to know before you use invitations: **nothing sends the link** —
-invitations do not use Core's mail service yet, so the administrator copies it —
-and **the link is a credential**, because Core does not check the invited address
-when it is claimed.
+One thing to know before you use invitations: **nothing sends the link** —
+invitations do not use Core's mail service yet, so the administrator copies it.
+Core accepts a claim only from the account whose email is the invited address
+(`core/backend/src/modules/invitations/repository.ts`).
 
 ### Acceptance checklist
 
@@ -254,8 +264,10 @@ make seed`. That deletes all dev data.
 disk is over 90% full, so Elasticsearch places no index. The app is fine. Free
 space with `docker builder prune -f`.
 
-**A save answers "The security filter refused this text".** The WAF refused HTML
-tags, `onload=` or a `../` path in the text. It is not an app failure.
+**A save answers "The security filter refused this text".** ModSecurity (OWASP
+CRS at paranoia level 2, with free-text exclusions `1020`–`1026` keeping
+level-1 checks active) refused patterns such as `<script>`, `onload=` or a
+`../` path in the text. It is not an app failure.
 
 **A session cookie outlives a deploy.** It lives up to an idle hour, so a
 change to what the session carries leaves an old cookie verifying but useless —

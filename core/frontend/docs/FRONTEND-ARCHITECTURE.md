@@ -50,9 +50,11 @@ Three consequences worth internalising:
 src/
 ├── app/                    Next.js App Router
 │   ├── (marketing)/        Public pages. Server components — 'use client' is banned here
-│   ├── (app)/              The signed-in product. Client components, data via TanStack Query
-│   │                       (a motion's page fills that cache on the server first: SSR.md)
-│   ├── (dev)/              Component gallery. 404s in production
+│   ├── (app)/              The signed-in product. Server `page.tsx` prefetches initial queries
+│   │                       into TanStack Query and renders a sibling `*-screen.tsx` client
+│   │                       component (SSR.md)
+│   ├── (design-system)/    Component gallery at /components, served in production too (#406)
+│   ├── join/               Invite-claim entry point (link fragment or pasted code)
 │   ├── welcome/            Signed in, but part of no building yet
 │   └── api/                THE BFF. One Route Handler per endpoint
 │
@@ -62,7 +64,8 @@ src/
 │   ├── ui/                 shadcn primitives. Do not hand-write an equivalent
 │   ├── layout/             Shell, header, providers
 │   ├── sidebar/            Navigation, building switcher, panel switcher
-│   └── <domain>/           motions/, bylaws/, proposals/, units/, organization/, notifications/
+│   └── <domain>/           auth/, bylaws/, legal/, motions/, notifications/, organization/,
+│                           proposals/, receipt/, settings/, units/
 │
 ├── config/nav.ts           Navigation is generated from here, never written in JSX
 ├── context/auth-context.tsx  Session → panel, active building, role. Client side
@@ -73,10 +76,20 @@ src/
     │   ├── client.ts       Browser → /api/**. Every call the UI can make
     │   ├── handler.ts      withSession / withScope. Wraps every Route Handler
     │   ├── upstream.ts     BFF → Core. proxyJson, error translation
+    │   ├── same-origin.ts  Origin check for mutating /api/* requests
     │   ├── motions.ts      Gateway: every motion operation, Core or demo store, one mapper
     │   ├── motion-cache.ts What a motion write makes stale, and when to read back
+    │   ├── motion-render.ts Server-render read for /motions/{id} without refreshing session
+    │   ├── motion-result.ts Gateway for sealed results, receipt units and receipt downloads
+    │   ├── ballots.ts      Ballot cast/withdraw gateway + ballot-pass guard
+    │   ├── ballot-pass.ts  Ten-minute signed httpOnly ballot pass cookie
+    │   ├── ballot-client.ts Browser helper for ballot submission and pass expiry
+    │   ├── notifications.ts Gateway for paginated notifications and batched reads
+    │   ├── profile.ts      Profile read/update gateway
+    │   ├── reads.ts        Shared server reads used by Route Handlers and SSR prefetch
+    │   ├── render.ts       prefetchForRender / readForRender under withRenderCredential
     │   ├── unit-cache.ts   What a resident change makes stale
-    │   ├── core-units.ts  Adapter: Core's organization/membership/invite reads → units
+    │   ├── core-units.ts   Adapter: Core's organization/membership/invite reads → units
     │   ├── ordering.ts     Cross-building sorting, shared by both data paths
     │   └── data-mode.ts    The USE_MOCK_DATA switch
     │
@@ -85,13 +98,27 @@ src/
     │   ├── secret.ts       Cookie name, TTL, signing secret. Edge-runtime safe
     │   ├── provider.ts     Who decides whether a password is right, and what a session carries
     │   ├── identity.ts     selectScope: which panel and which building, shared by both providers
-    │   ├── core-client.ts  Core auth: login, register, refresh, logout, me, claim
-    │   ├── actions.ts      Server Actions: login, register, logout, claim, switches
+    │   ├── core-client.ts  Core auth: login, register, refresh, logout, me, claim, erasure
+    │   ├── actions.ts      Server Actions: login, register, logout, claim, switches, requests
+    │   ├── client-actions.ts Client wrappers around Server Actions
+    │   ├── safe-action.ts  Error boundary for Server Actions
+    │   ├── schemas.ts      Auth form validation schemas
+    │   ├── redirect.ts     Same-origin post-login redirect validation
+    │   ├── account-erasure.ts Account erasure helper
+    │   ├── organization-requests.ts Building request helpers
     │   ├── viewer.ts       Session → Viewer / ScopedViewer for one request
     │   └── permissions.ts  THE capability matrix. Server and client read the same one
     │
-    ├── mock/               The demo store: seed.ts (fixtures) + store.ts (selectors)
+    ├── ballot-memory.ts    Tab-local sessionStorage confirmation of own open ballots
+    ├── demo-only.ts        Paths hidden against Core (bylaws, proposals, chat, search)
+    ├── design-tokens.ts    Colour tokens and contrast pairs checked against globals.css
     ├── i18n/               en, de, ru dictionaries and which one a request gets. No UI string in JSX
+    ├── invites.ts          Invite link/code parsing
+    ├── legal.ts            Markdown legal documents (privacy policy, terms of service)
+    ├── metadata.ts         Request-aware absolute URLs for metadata, sitemap and robots
+    ├── mock/               The demo store: seed.ts (fixtures) + store.ts (selectors)
+    ├── notifications/      Client read-queue batching and list-view helpers
+    ├── receipt/            Offline and on-chain receipt verification for /verify
     ├── schemas/            zod: forms, Core DTOs, UI models and their mappers
     └── routes.ts           Every path in the app. No string literal paths in JSX
 ```
@@ -106,7 +133,7 @@ Follow `/motions` from click to pixel. Every screen works this way.
 |---|---|---|
 | 1 | `src/proxy.ts` | Runs before anything. Verifies the cookie, redirects if absent, refuses admin-panel paths to a resident session |
 | 2 | `src/app/(app)/layout.tsx` | Server component. Reads the session again and hands it to `<Providers>` — so no client render ever happens without an identity |
-| 3 | `src/app/(app)/motions/page.tsx` | `'use client'`. `useInfiniteQuery` on `queryKeys.motions(orgId, scope)` |
+| 3 | `src/app/(app)/motions/page.tsx` → `motions-screen.tsx` | Server `page.tsx` prefetches the first page into `RenderedQueries`; `'use client'` `motions-screen.tsx` reads `useInfiniteQuery` on `queryKeys.motions(orgId, scope)` |
 | 4 | `src/lib/api/client.ts` | `api.getMotionPage(query)` → `fetch("/api/motions?organizationId=…&scope=…")` |
 | 5 | `src/app/api/motions/route.ts` | `withScope(...)`: resolves the session into a `ScopedViewer`, validates the query |
 | 6 | `src/lib/api/motions.ts` | Checks the building, then asks the demo store if `USE_MOCK_DATA=true`, otherwise Core through `proxyJson` |
@@ -195,7 +222,7 @@ Breaking these is a review comment, not a preference.
 
 `loading` / `empty` / `error` / `content`. `src/components/states.tsx` has
 `LoadingState`, `EmptyState` and `ErrorState` — use them rather than inventing
-a spinner. `src/app/(app)/units/page.tsx` is the canonical example.
+a spinner. `src/app/(app)/units/units-screen.tsx` is the canonical example.
 
 ---
 
@@ -384,8 +411,8 @@ Adding a screen? In this order:
 1. `src/lib/api/types.ts` — what shape you are rendering
 2. `src/lib/auth/permissions.ts` — who is allowed to see it
 3. `src/app/api/<domain>/route.ts` — the closest existing handler
-4. `src/app/(app)/units/page.tsx` — a page with all four states and
-   cross-building rendering handled
+4. `src/app/(app)/units/units-screen.tsx` — a page with all four states and
+   cross-building rendering handled (wrapped by server `page.tsx`)
 
 Two files repay reading even when you are not changing them:
 `src/lib/api/upstream.ts` (how failures are classified) and

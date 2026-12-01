@@ -2,7 +2,7 @@
 // #191–#194). Level C checks of cases 6.x–9.x in tests/CASES.md.
 //
 // One real vote on Core's voting routine and the chain (Anvil): the first test
-// has the fixtures insert three motions whose 30-minute windows end WINDOW_S
+// has the fixtures insert four motions whose 30-minute windows end WINDOW_S
 // seconds later (state OPENING, as `make seed` does); the routine opens them
 // within seconds, the tests vote while they are open, then wait for the routine
 // to close, seal and verify them. So the tests share those records and run in
@@ -26,6 +26,7 @@ test.describe.configure({ mode: "serial" });
 // Time left in each window when the fixtures insert it; the votes of 6.1–6.6
 // must land inside it. Measured 27/11 on the e2e stack (Linux, WSL2): they took
 // 20–27 s in five runs; twice the longest, rounded up to a whole minute.
+// Measured with three such motions; runs with four passed on 28/11 and 30/11.
 const WINDOW_S = 60;
 // After the window: the routine closed, sealed and verified within 2–5 s in the
 // same measurement. A ceiling, not a wait: the checks poll and stop as soon as

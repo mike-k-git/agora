@@ -15,7 +15,9 @@ The last section gives the adoption status.
 
 ## Routing
 
-The edge serves vms under `/api/vms/`. `infra/nginx/nginx.conf` maps `location /api/vms/` to
+In dev, the edge serves vms under `/api/vms/`. Prod's nginx has no route to vms
+(`infra/nginx/nginx.prod.conf`; `docker-compose.base.yml` says so at the nginx service): only Core
+calls it, over the internal network. In dev, `infra/nginx/nginx.conf` maps `location /api/vms/` to
 `proxy_pass http://vms/`. The map removes the prefix. The service therefore receives the paths
 below without `/api/vms`. A browser calls `/api/vms/motions/<id>/tally`. The engine handles
 `/motions/<id>/tally`.
@@ -32,7 +34,7 @@ pins `JWT_ALGORITHMS` to `["ES256"]` as the defence against `alg:none`.
 
 | Token | Typ | Aud | Public key (dev) | Sent by | Guards |
 | --- | --- | --- | --- | --- | --- |
-| user | `voting-user+jwt` | `cast-withdraw` | `infra/keys/user_pub.pem` | a resident who votes | `POST`/`DELETE` on `…/ballots…` |
+| user | `voting-user+jwt` | `cast-withdraw` | `infra/keys/user_pub.pem` | Core, for a resident who votes (`core/backend/src/modules/motions/vms-user-token.ts`) | `POST`/`DELETE` on `…/ballots…` |
 | service | `voting-service+jwt` | `open-seal` | `infra/keys/service_pub.pem` | Core | `open`, `seal`, `cancel`, every `GET` under `/motions`, and `GET …/subjects/{subject_id}/ballots` |
 | erasure | `voting-erasure+jwt` | `account-erasure` | `infra/keys/erasure_pub.pem` | Core's erasure job | `PUT …/account-erasures/{event_id}` |
 
@@ -184,8 +186,8 @@ call, including an idempotent re-open.
 | 500 * | `could not verify roster digest signature` | the engine signed the roster digest and could not recover its own writer address from the signature |
 | 503 | `lock is not available` | tombstone lock or row lock timeout |
 
-\* This error occurs before the anchor. The engine therefore leaves the motion unanchored, not
-half-committed.
+\* The engine returns this error before it sends the roster anchor. This request does not write to
+the chain. The motion keeps its roster and its status.
 
 This route also returns the [anchoring errors](#anchoring-errors).
 
@@ -293,12 +295,12 @@ reached the chain and the proof row did not reach the database, `open` writes th
 "Anchoring errors" describes that case. No route moves the motion back to `open`.
 
 A cancel before the outcome of `open` is known can leave an anchor on the chain with no proof row.
-An `open` attempt is unresolved after a timeout, a connection failure,
-`503 anchoring did not complete` or `503 chain_unavailable`, because its roster transaction can
-still reach the chain. The caller therefore retries `open` until the engine returns 200,
-`409 motion is cancelled` or `409 motion was cancelled during anchoring`. Only then does the caller
-send `cancel`. A `503 anchor wallet has insufficient funds` proves only that its own request did
-not broadcast. The caller sends `cancel` at once only when no older `open` attempt is unresolved.
+An `open` attempt is unresolved after a timeout, a connection failure or any 503 except the
+funds 503, because its transaction can reach the chain. The caller therefore retries
+`open` until the engine returns 200, `409 motion is cancelled` or
+`409 motion was cancelled during anchoring`. Only then does the caller send `cancel`. A
+`503 anchor wallet has insufficient funds` proves only that its own request did not broadcast.
+The caller sends `cancel` at once only when no older `open` attempt is unresolved.
 
 ---
 
@@ -309,8 +311,9 @@ route is idempotent.
 
 **Path:** `motion_id` (UUID). Send no body.
 
-**200** (`TxHash`): `{"tx_hash": "<hex>"}`. A second seal of a `sealed` motion returns the stored
-`decision.anchored_tx`.
+**200** (`TxHash`): `{"tx_hash": "<hex>"}`. A second seal of a `sealed` motion reads the roster
+anchor from the chain again. The engine compares the stored root and the rebuilt roster with that
+anchor. It returns the stored `decision.anchored_tx` only when both match.
 
 **Errors:**
 
@@ -331,8 +334,8 @@ route is idempotent.
 | 503 | `lock is not available` | row lock timeout |
 | 503 | `chain_unavailable` | an RPC failure in the read of the roster anchor. The motion keeps its status. "Anchoring errors" lists the same detail for a chain read before or after the write |
 
-\* This error occurs before the anchor. The engine therefore leaves the motion unanchored, not
-half-committed.
+\* The engine returns this error before it sends the decision anchor. This request does not write
+to the chain. The motion stays in `sealing`.
 
 `seal` compares the roster and the live ballots before it writes `sealing`. A failed comparison
 leaves the status that `seal` read.
@@ -925,12 +928,13 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
 
 ## Adoption status
 
-- **Six Core clients, on seven routes.** Core calls the engine from `core/backend/src/modules/`:
+- **Eight Core clients, on nine routes.** Core calls the engine from `core/backend/src/modules/`:
   `auth/vms-erasure-client.ts` (`PUT …/account-erasures/{event_id}`, with the erasure token),
   `motions/vms-open-client.ts` (`open`), `motions/vms-seal-client.ts` (`seal`),
   `motions/vms-state-client.ts` (`GET /motions/{motion_id}`), `motions/vms-tally-client.ts`
-  (`/tally`) and `motions/vms-ballot-client.ts` (`cast` and `withdraw`). Core does not call
-  `cancel`, `/receipt`, `/roster` or the subject ballots route yet. The shapes above are the
+  (`/tally`), `motions/vms-ballot-client.ts` (`cast` and `withdraw`),
+  `motions/vms-receipt-client.ts` (`/receipt`) and `auth/export-unit-ballots.ts` (the subject
+  ballots route). Core does not call `cancel` or `/roster` yet. The shapes above are the
   declaration of the engine. `contracts/vms/0.5.0/` holds the cases that Core and VMS share.
 - **Breaking changes in #119** (issue #36), against the previous engine surface: withdrawal moved
   from `DELETE /motions/{motion_id}/ballots` to `DELETE /motions/{motion_id}/ballots/{unit_id}`,
@@ -943,8 +947,8 @@ flat field, and not a nested `signed_decision`, because no tally exists to commi
   `test_lifecycle.py`, `test_state.py`, `test_subject_ballots.py`, `test_openapi_gate.py`
   and `test_health.py` pin the status codes on the paths that they exercise. The provider test of
   `contracts/vms/0.5.0/` pins the whole response of every case. Not every `detail` string above has
-  a test. `unknown motion` and the roster and receipt 500s are documented from the code, and not
-  from a test.
+  a test. `unknown motion` is documented from the code, and not from a test. The roster and receipt
+  500s have cases in `contracts/vms/0.5.0/motions-roster/` and `motions-receipt/` (`500-*.json`).
 
 ---
 

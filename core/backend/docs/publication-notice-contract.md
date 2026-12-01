@@ -1,8 +1,8 @@
 # Publication notices — #194 / #168
 
 Core registers the agreed #345 routes during normal startup. The frontend
-adapter landed in #360. Enabling the frontend page and live browser acceptance
-are tracked in #168.
+uses the #360 adapter for paged reads and #365 for marking displayed notices
+as read. Core emits a notice when a motion is published.
 
 ## Existing agreement and current consumer
 
@@ -60,20 +60,14 @@ on #345. Erasure revokes account access, ends open tenures and clears read timin
 The retained notices keep their recipient membership, as documented in
 `notice-read-state-erasure.md`. Notices confer no right to read a motion after membership access changes; a destination may refuse access.
 
-## Owner decisions before registration
+## Accepted scope
 
 Oleksandr accepted the paged envelope, ordering/page size, session-derived unit
-labels/links, ended-tenure history, 204 and 404 behavior, and error UX on #345.
-This revision implements his requested title field and explicit atomic batches.
-The BFF still needs its adapter, paged loading and displayed-ID submission; its
-current bare-array/null proxy is not compatible. Request a fresh review of the
-amended contract and implementation. Registration and browser acceptance remain
-separate; no frontend or runtime wiring is changed by this revision.
-
-Only existing publication notices are covered here. Opening/closing fanout,
-WebSockets (#201), dashboard composition, generic legacy notices and broader
-retention changes are out of scope. No buildApp/index/environment imports,
-frontend edits, worker activation, VMS change or outbound message is introduced.
+labels and links, ended-tenure history, 204 and 404 behavior, and error UX on
+#345. The accepted contract includes the title field and explicit atomic
+batches. It covers publication notices. Opening and closing notices,
+WebSockets (#201), dashboard composition and generic legacy notices are
+outside this API.
 
 
 ## Initial candidate validation (before contract adjustments)

@@ -22,6 +22,9 @@ run on a school PC says "Not run".
 - A Kibana password of 12 characters or more
 - An email and a password for the superuser account
 
+`vms/verifier.py --signer` rejects the writer address in lowercase. Give it the EIP-55 form,
+`0xd5b953d7b4Dc5EEf1085C087D1Ca5A0282A57626`.
+
 ## Part 1: the school PC
 
 Run every command of this runbook as the login that runs the evaluation.
@@ -481,7 +484,8 @@ SEAL again. The page then shows `Sealing` without an end.
 
 Measured on a laptop dev stack, 29-11-2026: with `vms-db` stopped, VMS returned 500 for a SEAL
 and 503 on `/health`. With the database started again, the same SEAL returned 200. Not run: the
-blocked state of Core, because the dev stack starts Core with voting off.
+blocked state of Core. The dev stack starts Core with voting on (`docker-compose.dev.yml`,
+`CORE_VOTING_ENABLED=true`), so it can be run there.
 
 First, save both logs. A new start of the stack creates the containers again without their
 earlier lines. The cause of a VMS 500 is in a line without the motion ID:

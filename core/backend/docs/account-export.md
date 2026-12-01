@@ -44,7 +44,8 @@ best-effort confirmation email after handing the prepared file to the HTTP
 reply. The email contains no file or access link. Mail failure does not fail
 the download.
 
-For evaluation, connect Settings to this route and use synthetic accounts.
-Open the readable file, show the export and deletion confirmations in Mailpit,
-verify the erased account can no longer sign in, and verify VMS erasure and the
-retained unit proof on the evaluation stack.
+The Settings export action calls this route. In the evaluation, use a synthetic
+account to open the JSON download and show the export and deletion confirmations
+in Mailpit. VMS erasure delivery stays off for the demo. The separate
+[deployed erasure acceptance](https://github.com/mike-k-git/agora/issues/419)
+tracks delivery, the tombstone and preservation of the unit's proof.

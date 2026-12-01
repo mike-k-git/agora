@@ -5,9 +5,10 @@
 There are exactly two reasons for a folder to exist here.
 
 **A product domain** — a section of the app's navigation: `motions`, `bylaws`,
-`proposals`, `units`, `notifications`, `auth`. The folder exists even when
-it holds one file. It is a slot that matches a section of the product, so
-"where is the component about proposals" has one answer, always.
+`proposals`, `units`, `organization`, `notifications`, `settings`, `receipt`,
+`legal`, `auth`. The folder exists even when it holds one file. It is a slot
+that matches a section of the product, so "where is the component about
+proposals" has one answer, always.
 
 **A technical layer** — `ui` (primitives that know nothing about the domain),
 `layout` (the application shell), `sidebar` (navigation).
@@ -40,8 +41,9 @@ A file under `ui/` that imports something domain-aware is a bug.
 Several components have exactly one consumer. That is not a smell when the
 component is an extracted section of a long page — `ballot-panel`,
 `motion-result`, `resident-seat` and their neighbours exist so that
-`motions/[motionId]` is 165 lines instead of 600. Reuse is one reason to pull
-something out; readability is another.
+`components/motions/motion-detail.tsx` stays readable instead of growing to
+600 lines (and `app/(app)/motions/[motionId]/page.tsx` stays a small server
+wrapper). Reuse is one reason to pull something out; readability is another.
 
 ## shadcn: what is safe to regenerate
 

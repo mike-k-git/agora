@@ -5,7 +5,14 @@ Two rounds, because the app has two implementations and they must agree.
 | | Runs against | Needs |
 |---|---|---|
 | `npm test` | pure logic and the demo store, in-process | nothing |
-| `npm run test:live` | the running stack at `:81` | `make dev-detach`, an administrator account |
+| `AGORA_LIVE=1 npm run test:live` | a running Core API (skipped without `AGORA_LIVE=1`) | `make dev-detach`, an administrator account and URL overrides if not using the defaults |
+
+`tests/live/core.test.ts` defaults to `http://localhost:81/api/core` and
+`admin@agora.test` / `demo1234`, which predate the HTTPS redirect on `:81`
+(`infra/nginx/nginx.conf` redirects to `https://localhost:8443`) and `make seed`
+(`admin.sonnenhof@agora.test` / `12345678`). Override with `AGORA_LIVE_URL`,
+`AGORA_LIVE_ADMIN` and `AGORA_LIVE_PASSWORD` (and a trusted CA or direct Core
+URL for the self-signed dev certificate).
 
 `npm test` fails below **80%** of lines, branches and functions across
 `src/lib/**`. `tests/unit/coverage-imports.test.ts` imports every library file

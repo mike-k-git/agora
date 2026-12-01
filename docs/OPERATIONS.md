@@ -89,4 +89,4 @@ make superuser SUPERUSER_URL=https://localhost:8443/api/core
 
 **Requirements:** `curl` and `jq` on the server, and the stack's certificate at `infra/certs/cert.pem` (the script trusts exactly that certificate; set `SUPERUSER_CACERT` to use another file).
 
-**Not yet:** the superuser's sign-in has no second factor; it gets one with two-factor authentication (#199).
+The superuser's sign-in has no second factor: two-factor authentication was dropped (#199, closed as not planned).

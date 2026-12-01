@@ -234,8 +234,9 @@ A value describes one command, one event, one voter action or one read. The orde
 commands follows contract v2, section 2. For `open`, `retry` means that Core retries until VMS
 returns a `success` or `cancelled` response. Core sends `cancel` only after a `success`. After
 `cancelled`, Core does not send `cancel`. An `open` attempt is unresolved after a timeout, a
-connection failure or `503 anchoring did not complete`, until a later `open` returns a `success`
-or `cancelled` response. For `seal`, `retry` does not allow `cancel`.
+connection failure or a 503 other than `anchor wallet has insufficient funds`. It stays
+unresolved until a later `open` returns a `success` or `cancelled` response. For `seal`,
+`retry` does not allow `cancel`.
 
 ### Corrections to contract v2
 

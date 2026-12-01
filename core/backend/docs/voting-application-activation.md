@@ -1,16 +1,17 @@
 # Voting application activation
 
-Core now has one opt-in application composition in `voting-application.ts`.
-`CORE_VOTING_ENABLED` defaults to false: no voting routes, OpenAPI entries,
-workers, signing, database queries or provider requests are added by it.
-Publication and existing application services retain their own lifecycle.
+Core composes voting in `voting-application.ts`. The Core flag
+`CORE_VOTING_ENABLED` defaults to false. Both the
+[dev](../../../docker-compose.dev.yml) and [prod](../../../docker-compose.prod.yml)
+Compose profiles set it to true. Publication is registered independently.
+Core-to-VMS erasure delivery uses its own flag and defaults to disabled.
 
 With explicit enablement, startup validates every setting before listening.
 It registers the accepted ballot and result/receipt adapters, then starts one
 parent cadence after HTTP listen. The parent runs OPEN preparation/delivery,
 close preparation, SEAL delivery and verified result finalization sequentially.
-Children are never started independently. Notification candidate #345 and the
-provider model follow-up are not prerequisites or imported runtime components.
+The parent owns all five stages. Publication notifications are registered
+separately during Core startup.
 
 ## Configuration and ownership gate
 
@@ -41,15 +42,14 @@ Required profile fields (all numbers are integers):
 
 Existing constructors additionally enforce compatible lease/request/token
 budgets and proof bounds. Passing validation is not acceptance of deployment
-values. `tests/helpers/voting-profile.ts` is a synthetic constructor fixture,
-not a demo profile. This change supplies no Compose values or deployment defaults.
-Fuji finalized acknowledgements remain **false**, with no profile override.
+values. `tests/helpers/voting-profile.ts` supplies the synthetic constructor
+fixture. The Compose profiles provide runtime settings.
+The internal `fujiAcknowledgementsFinalized` option is false and has no
+profile override.
 
-Before enabling a demo: Core/VMS owners agree the profile and deployed chain
-addresses/finality behavior; infrastructure matches both signing roles to VMS
-verification keys, RPC, migrations and shutdown grace; frontend verifies the
-live browser mapping. Demo profile agreement is still pending. No live Anvil,
-Fuji or production acceptance is claimed by this PR.
+See the [evaluation runbook](../../../docs/RUNBOOK.md) for the deployed profile,
+chain settings and host checks. Browser and chain rehearsal evidence is
+recorded separately from the source verification below.
 
 ## Shutdown and diagnostics
 

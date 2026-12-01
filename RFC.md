@@ -23,7 +23,7 @@ A condo/homeowners association management platform with cryptographically verifi
 | Background jobs | No separate queue: Core's in-process workers claim leased outbox rows in PostgreSQL and retry them |
 | Blockchain | Solidity smart contract on Avalanche Fuji; AsyncWeb3 for anchoring Merkle commitments |
 | Frontend | Next.js 16 (App Router, standalone server) with a BFF in its Route Handlers and Server Actions; React 19, TypeScript, Tailwind 4; installed with npm, outside the pnpm workspace |
-| Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; a separate HS256 browser session cookie signed by the frontend with `JWT_SECRET`; mandatory TOTP 2FA planned (#199); Google OAuth2 deferred (team meeting 17/10) |
+| Authentication | Email/password; HS256 Core access JWTs; opaque rotating refresh tokens; a separate HS256 browser session cookie signed by the frontend with `JWT_SECRET`; no second factor: 2FA was dropped (#199, closed as not planned on 29/11); Google OAuth2 deferred (team meeting 17/10) |
 | Testing | Node test runner (Core); pytest, pytest-asyncio, httpx (VMS) |
 | Logging | ELK Stack |
 | Deployment | Docker Compose – `make evaluate` on a new clone. Its separate steps are `make init-certs`, `make vault-init-prod` and `make prod` |
@@ -156,8 +156,11 @@ re-argued in future sessions.
 The live admin UI hides Cancel motion. The cancellation rules below describe
 the agreed design.
 
-**Decided 19/10, not built yet.** Closing and operator recovery below are the
-agreed direction, not existing runtime capabilities (#189/#192/#223).
+**Decided 19/10.** Closing, seal and result finalization run as scheduled Core
+workers (`core/backend/src/modules/motions/voting-application.ts`). Operator
+cancellation of a never-opened motion is the `recovery cancel-motion` command
+(`core/backend/src/modules/delivery/recovery-cli.ts`); operator recovery of a
+failed SEAL or result is not built yet (#189/#192/#223).
 
 ```
 DRAFT → PUBLISHED → OPEN → SEAL_IN_PROGRESS
@@ -199,8 +202,10 @@ close. This is not a guarantee that a remote commit occurs before `closesAt`.
 samples its database clock after the required locks and completion checks.
 Strictly before `closesAt` is timely; equality or later is late. A timely sample
 still takes normal closing if the transaction commits after close (E3). This is
-not a promise about physical commit time or usable voting time. The write-once
-storage of that first accepted confirmation remains implementation work.
+not a promise about physical commit time or usable voting time. Core stores that
+first accepted confirmation once: `motion_commands.first_confirmed_at` and
+`first_confirmation_timely` keep their first value, and a database trigger
+refuses any later change (migration `20261022160000_open_confirmation_and_operator_cancel`).
 
 A timely first OPEN confirmation uses only the remaining window. With less than
 30 minutes left, warn the admin, who may cancel before close and before Core has
@@ -226,7 +231,8 @@ answer is not proof that VMS received nothing. An already-cancelled response
 reconciles cancellation without another CANCEL. Unresolved older attempts or
 contradictory evidence stop unsafe progress. Use `CANCELLED_BY_ADMIN`, with no fake admin user or
 rewritten admin request. Core proposes a NULL journal actor with separate trusted
-execution audit; its schema/fences remain to review. These commands are not built.
+execution audit; its schema/fences remain to review. Operator cancellation is
+built as `recovery cancel-motion` (`core/backend/src/modules/delivery/recovery-cli.ts`).
 
 Before operator cancellation, the frontend cannot distinguish never-opened from
 genuine finalisation and may show "Finalising results". This gap was accepted for
@@ -321,7 +327,11 @@ that will be applied to them.
 At seal time, another Merkle tree is built. Each leaf is derived from one
 final ballot event:
 
-```leaf = hash(prefix + motion_id + unit_id + salt + choice + weight)```
+```leaf = sha256(0x00 + motion_id + sha256(unit_id + salt) + choice + weight)```
+
+The unit and salt enter as one commitment, `sha256(unit_id + salt)`, and
+`weight` is the decimal string with four places (`vms/app/merkle.py`,
+`commitment` and `ballot_leaf`).
 
 `salt` is 32 random bytes generated server-side at ballot submission
 time and stored alongside the vote. Its purpose is to prevent
@@ -427,7 +437,8 @@ then creates units and assigns owner and tenant accounts.
 - Units without an owner account are inactive and excluded from rosters.
 - Tenant assignment is optional.
 - Admin changes to the unit list (additions or removals) trigger a
-  notification to all current active units.
+  notification to all current active units. Not built: Core writes only the
+  "Motion published" notification.
 - Ownership and occupancy changes do not trigger building-wide
   notifications.
 - The superuser approves or rejects requests from a terminal, through Core's
@@ -446,7 +457,9 @@ then creates units and assigns owner and tenant accounts.
   account whose email matches the invite. Email delivery and confirmation are
   still pending under #219. An address that has already held a unit in the
   building is seated directly, without a holding status or a confirmation.
-- **Units.** A unit can be deleted only while no owner is attached. When an
+- **Units.** A unit can be deleted only while no membership, current or
+  ended, and no invite refers to it
+  (`core/backend/src/modules/organizations/repository.ts`). When an
   admin changes a unit's owner, ownership passes from one owner to the next,
   never back to empty. Account erasure is the exception: it ends the erased
   account's memberships (D11). If the unit is left with no active owner, it is
@@ -455,7 +468,10 @@ then creates units and assigns owner and tenant accounts.
   leaves the unit active, and rosters already frozen do not change. Memberships
   are never deleted; they end with `valid_to`, so tenure history is kept.
 - **Organization deletion** is allowed only when no motion went past `DRAFT`
-  and no unit has an owner; otherwise an organization is not deleted. (19/10)
+  and the organization has no membership, proposal or clause; otherwise it is
+  not deleted. Deletion removes its draft motions, invites, units and
+  administrator assignments (`core/backend/src/modules/organizations/repository.ts`).
+  (19/10; the code's rule kept on 30/11)
 
 ---
 
@@ -494,8 +510,8 @@ transaction-local timeouts before the first lock. Defaults are
 adapter's 5000ms client-side `query_timeout`; deployments may lower but not
 remove them. A lock or statement timeout rolls the whole transaction back and
 returns a generic retryable `503`, with no partial erasure, roster snapshot, or
-outbox event. This applies to erasure and to future roster-snapshot transactions
-that lock multiple users.
+outbox event. This applies to erasure and to the roster-snapshot transaction,
+which locks multiple users.
 
 `users.anonymized_at IS NULL` is the active-account predicate. Erasure takes
 the user row `FOR UPDATE` and, in one transaction, nulls email, first and last
@@ -511,9 +527,10 @@ timestamp while retaining the membership row, and inserts one immutable
 UUID, schema version, retained Core subject UUID, and erasure timestamp. If the
 event cannot be inserted, the whole transaction rolls back. No separate
 admin-erasure history is stored. An organization may have no administrator.
-Erasure is not blocked on replacement; the organization can
-remain unadministered indefinitely until a platform operator performs the same
-manual out-of-band assignment described by D10. The transaction acquires no
+Erasure is not blocked on replacement, and no route adds an administrator to an
+existing organization: an unadministered organization keeps working for its
+members, but nobody can open motions or change its units and residents. A known
+gap, accepted for the evaluation (30/11). The transaction acquires no
 family locks and performs no network call.
 
 The Core implementation tracked by issue #60 owns the erasure-event schema,
@@ -521,10 +538,10 @@ atomic enqueue, replayable journal, and at-least-once dispatcher. The VMS
 endpoint, tombstone, roster/ballot migration, VMS locking, and capability
 policy are tracked separately by issue #81.
 
-The issue #60 persistence migration must change
+The issue #60 persistence migration changed
 `refresh_tokens.user_id -> users.id` from `ON DELETE NO ACTION` to `ON DELETE
-CASCADE` as defense in depth. Until that migration lands, the current schema
-correctly rejects a hard delete with PostgreSQL `23503`; normal D11 erasure
+CASCADE` as defense in depth (`core/backend/prisma/schema.prisma`). Before that
+migration, the schema rejected a hard delete with PostgreSQL `23503`; normal D11 erasure
 retains the user row and explicitly deletes refresh rows in either case. Other
 user-linked foreign keys keep their explicit relationship policies.
 
@@ -562,9 +579,9 @@ motion ID, unit ID, and weight. Likewise, ballot leaves, proofs, receipts,
 tallies, and decisions contain no Core-user identity; issue #35 removed the
 unused `ballot_event.user_id` column without changing those artifacts.
 
-A future Core roster-snapshot transaction must hold shared lifecycle locks for
-every included account, acquired in UUID order, while it durably commits the
-snapshot and an idempotent VMS command or outbox record. The locks are released
+The Core roster-snapshot transaction holds shared lifecycle locks for every
+included account, acquired in UUID order, while it durably commits the snapshot
+and its `OPEN` command (`core/backend/src/modules/motions/repository.ts`). The locks are released
 before network delivery to VMS. If erasure acquires its exclusive lock first,
 the closed membership is excluded; if the durable Core snapshot commits first,
 erasure waits and that motion keeps its frozen roster even if VMS processes the
@@ -582,21 +599,25 @@ This can make quorum harder to reach, but changing the denominator would
 violate I4. Erasure does not assign a replacement voter for the unit.
 
 Core delivers each `core.account-erased.v1` event at least once, always reusing
-its event ID, to the planned service-authenticated VMS command
-`PUT /internal/v1/account-erasures/{event_id}`. Each event is scheduled and
+its event ID, to the VMS command `PUT /internal/v1/account-erasures/{event_id}`
+(`vms/app/routers/erasure.py`). Delivery runs only when
+`ERASURE_DELIVERY_ENABLED=true`; the default is `false`
+(`docker-compose.base.yml`, `.env.example`). Each event is scheduled and
 claimed independently; a blocked event never prevents later subjects from
 being delivered. `pending` contains only deliveries eligible for retry.
-Connection failures, timeouts, and `5xx` responses remain pending with bounded
-backoff. A `204` becomes terminal `delivered`; `409 subject_already_erased`
-becomes terminal `duplicate` and alerts once; `409 event_id_conflict` and other
-non-retryable `4xx` responses become `blocked`, alert separately, and require
-operator resolution before explicit requeue. Terminal rows are excluded from
+Connection failures, timeouts, and a `503` lock error remain pending with
+bounded backoff. A `204` becomes terminal `delivered`. Every `409`, `401`,
+`403`, `422` and `500`, and any other unexpected answer, becomes `blocked`,
+alerts, and requires operator resolution before explicit requeue
+(`core/backend/src/modules/auth/vms-erasure-client.ts`). The delivery path never
+sets `duplicate`; the status exists in the outbox and the recovery tool. Terminal rows are excluded from
 normal claims, and monitoring reports pending, duplicate, and blocked counts
 separately. No subject UUID or event payload is written to application logs.
 
-The command uses the existing ES256 service signing key and `typ=voting-service+jwt`
-with a separate `aud=account-erasure` policy. No second signing key is added;
-the existing `aud=open-seal` capability is not valid for this operation.
+The command uses its own ES256 erasure signing key, `typ=voting-erasure+jwt`
+and `aud=account-erasure`. It is the third key pair next to the user and service
+keys, so a leak of one cannot forge tokens for another; the `aud=open-seal`
+capability is not valid for this operation.
 
 The path event ID is a lowercase UUID. The request body is strict JSON with no
 additional fields and exactly this versioned shape:
@@ -655,10 +676,11 @@ verification leeway, the maximum effective acceptance window is 330 seconds.
 
 Issuing a VMS user capability is an authority-bearing operation even though
 signing does not write application data. The issuer holds the subject's shared
-Core lifecycle lock through active-state and authority checks and through JWT
-signing. If issuance wins that lock race, erasure waits and the already-issued
-token follows the bounded convergence behavior above; if erasure wins, signing
-does not occur.
+Core lifecycle lock through the active-state and authority checks, and releases
+it before JWT signing (`core/backend/src/modules/motions/ballot-authorization.ts`).
+If erasure wins that lock race, the checks refuse and signing does not occur. If
+erasure commits after the checks and before signing, that one token is still
+issued and follows the bounded convergence behavior above.
 
 The Core erasure event is both an outbox item and an immutable replay journal;
 delivery metadata may change, but its event ID and payload never do. Delivered
@@ -670,10 +692,13 @@ shared by Core and VMS so a coordinated restore cannot resurrect identities.
 
 The platform operator is a Core account listed in `SUPERUSER_USER_IDS` (D10).
 It has no screen: from a terminal on the server it signs in through Core's
-login endpoint and calls the review routes with the token it gets, through
-nginx, which accepts those paths only from inside the stack's Docker network,
-agora-network (not built yet, #186). The rest of Core's API stays behind the
-frontend. Core applies the same active-account check as for any account, so
+login endpoint and calls the review routes with the token it gets, through a
+second nginx server on port 9443 that is published on `127.0.0.1` only
+(`infra/nginx/nginx.prod.conf`, `docker-compose.prod.yml`; #247). That server
+passes five routes, each with one method (`POST /auth/login`, `POST /auth/logout`,
+`GET /auth/me`, `GET /organization-requests`, `PATCH /organization-requests/{id}`),
+and answers 404 to every other path. `make superuser` opens that session. The
+rest of Core's API stays behind the frontend. Core applies the same active-account check as for any account, so
 erasing that account ends its review authority. The `super_user` table only
 records which accounts have reviewed requests; it is not a separate login.
 
@@ -691,11 +716,10 @@ issued access JWTs. Processing real personal data is additionally gated by
 
 ---
 
-**D12 — No delegation in MVP**
+**D12 — No delegation**
 
-Per-motion vote delegation is out of scope for v1. The `delegation`
-table should be created empty in a migration so the feature can be built
-without a schema change. See Growth Opportunities.
+Per-motion vote delegation is dropped (30/11): no `delegation` table and no
+planned feature.
 
 ---
 
@@ -715,7 +739,8 @@ motion's status changes, live over WebSocket (#201): status changes go on a
 channel shared by the organization's members, and a personal notification
 goes only to its recipient. On reconnect the page catches up from the stored
 rows. The channel
-never carries a tally or turnout before the seal (I7). Notifications are not
+never carries a tally or turnout before the seal (I7). Not built: live updates
+are out of scope for the evaluation (30/11), so no WebSocket channel exists. Notifications are not
 sent by email, SMS or push; Core's only emails are account mails (D18).
 (agreed 19/10)
 
@@ -724,6 +749,8 @@ sent by email, SMS or push; Core's only emails are account mails (D18).
 **D15 — Search**
 
 **Status (17/10):** bylaws are postponed, so search covers motions and residents only.
+**Status (01/12):** not built. Core has no search route, and the frontend hides
+search against Core.
 
 A single global search endpoint across bylaws (clause text), motions
 (title + description), and residents (name + unit identifier). Results
@@ -913,22 +940,16 @@ issued VMS capability, and VMS has no JWT denylist or revocation endpoint.
 User capabilities require the bounded lifetime and post-erasure authorization
 semantics defined by D11.
 
-**Email confirmation, reset and 2FA** (agreed 19/10; contracts on #185 and
-#199, built under #219). After the evaluation, password-based accounts will
+**Email confirmation and reset** (agreed 19/10; contracts on #185, built under
+#219). The 2FA part of this decision was dropped on 27/11 (#203), and #199
+closed as not planned. After the evaluation, password-based accounts will
 confirm their email before their first login. Core will enable enforcement
 once the confirmation flow and the migration and rollout for existing
 accounts have been reviewed (#218, 25/11).
 Password reset goes by email and is offered only to confirmed
-accounts; a reset does not confirm an email, keeps the second factor and ends
-every session. The request routes give the same answer whether the account
-exists or not, and are rate-limited per address. A correct password is only
-the first factor: it yields a short, restricted challenge, never a session.
-Every account uses a TOTP authenticator, with ±1 time step, replay rejection
-and 10 one-time recovery codes stored as hashes. An account that loses both
-its authenticator and its recovery codes is not recovered: the infra operator
-erases it, and an admin invites the person again. That operator erasure path
-does not exist yet (D11 is self-service only); it is tracked under #219. OAuth
-sign-in is deferred.
+accounts; a reset does not confirm an email and ends every session. The
+request routes give the same answer whether the account exists or not, and are
+rate-limited per address. OAuth sign-in is deferred.
 
 ---
 
@@ -956,10 +977,14 @@ Voting engine and CRUD endpoints.
 Request and response bodies are JSON.
 All endpoints require authentication unless noted. Errors follow `{ "detail": "..." }` FastAPI convention.
 
-Core paths use no proxy prefix when registered. Through Nginx they are exposed
-below `/api/core`, for example `/api/core/auth/refresh`. The table contains
-implemented paths and accepted contracts for upcoming paths; the VMS
-account-erasure consumer remains planned separately under issue #81.
+Core paths use no proxy prefix when registered. The development nginx exposes
+them below `/api/core`, for example `/api/core/auth/refresh`
+(`infra/nginx/nginx.conf`). Production nginx has no `/api/core` route on the
+public port; only the superuser server on `127.0.0.1:9443` opens five of them
+(`infra/nginx/nginx.prod.conf`). The table contains implemented paths and
+accepted contracts for upcoming paths. It lists the auth and erasure routes
+only; Core's OpenAPI description (`core/backend/src/openapi.ts`) covers every
+registered route, including `GET /notifications` and `POST /notifications/read`.
 
 | Method | Path | Authentication | Contract |
 |---|---|---|---|
@@ -967,7 +992,7 @@ account-erasure consumer remains planned separately under issue #81.
 | `POST` | `/auth/login` | Public | Starts an independent 30-day family and returns `{ accessToken, refreshToken, tokenType: "Bearer", expiresIn: 900, refreshExpiresAt }`, where `refreshExpiresAt` is ISO-8601; uses `Cache-Control: no-store` |
 | `POST` | `/auth/refresh` | Refresh credential in strict JSON body | Atomically rotates one generation and returns the same token bundle with the unchanged family expiry and `Cache-Control: no-store`; invalid credentials return a generic `401` |
 | `POST` | `/auth/logout` | Refresh credential in strict JSON body | Idempotently revokes the identified family and returns `204`; other login families and issued access tokens are unchanged |
-| `GET` | `/auth/me` | Core access token | Returns the token subject's current identity and complete organization access: `{ id, name, email, organizations[] }`, with one organization entry per current organization access and every current `OWNER`/`TENANT` membership nested under its organization |
+| `GET` | `/auth/me` | Core access token | Returns the token subject's current identity and complete organization access: `{ id, name, firstName, lastName, email, organizations[] }`, with one organization entry per current organization access and every current `OWNER`/`TENANT` membership nested under its organization |
 | `POST` | `/auth/account-erasure` | Core access token and current password in strict JSON body | For a password-backed account, synchronously pseudonymizes the token subject, closes active memberships, removes refresh sessions and current admin assignments, durably queues VMS erasure, and returns `204` with `Cache-Control: no-store` |
 
 Missing access bearer credentials use the `Bearer realm="agora-core"`
@@ -975,11 +1000,11 @@ challenge. Unreadable, expired, or otherwise invalid access tokens add
 `error="invalid_token"`. Refresh failures do not return a bearer challenge.
 An account-erasure password failure also returns no bearer challenge because
 the accepted access token is not the failed credential.
-Rate limiting is required before public internet exposure but is a separate
-operational slice.
+Production nginx limits login and Server Action requests per client address
+(`infra/nginx/nginx.prod.conf`, #230).
 
-VMS also has this accepted internal command contract, planned separately under
-issue #81:
+VMS also has this internal command, built under issue #81
+(`vms/app/routers/erasure.py`):
 
 | Method | Path | Authentication | Contract |
 |---|---|---|---|
@@ -1069,16 +1094,18 @@ ballot_event(
 id,
 motion_id,
 unit_id,
-choice,      -- YES | NO | WITHDRAWN
+choice,      -- yes | no | withdrawn
+weight,
 salt,
 leaf_hash,
-created_at
+cast_at,
+seq          -- insertion order
 )
 ```
 
-Append-only. To change a vote, a new row is inserted. The final vote for
-a unit is the most recent `ballot_event` row for `(motion_id, unit_id)`
-at seal time. `WITHDRAWN` does not count toward quorum or tally.
+Append-only (`vms/app/models.py`). To change a vote, a new row is inserted.
+The final vote for a unit is the `ballot_event` row with the highest `seq` for
+`(motion_id, unit_id)` at seal time. `WITHDRAWN` does not count toward quorum or tally.
 
 ---
 
@@ -1156,26 +1183,6 @@ Notifications are stored per recipient membership.
 
 ---
 
-**Future-proofing: delegation**
-
-```
-delegation(
-id,
-motion_id,
-from_unit_id,
-to_unit_id,
-created_at,
-revoked_at  -- nullable
-)
-```
-
-Table created empty in v1 migration. No application logic reads it in
-v1. When delegation is built, the seal job reads this table before
-computing the final ballot per unit. Delegation depth is limited to 1
-(no transitive chains).
-
----
-
 **Future-proofing: formal notices**
 
 ```
@@ -1224,7 +1231,8 @@ The Merkle commitment proves post-seal tamper-evidence only. It does not
 prove that the roster or ballots were honest before the tree was built.
 Documented in README. Partially mitigated by: audit trail visible to all
 residents; roster published to all residents before voting opens so
-eligibility is verifiable before any ballot is cast.
+eligibility is verifiable before any ballot is cast. Not built: Core serves no
+roster to residents; each resident sees only whether their own unit is eligible.
 
 ---
 
@@ -1248,7 +1256,7 @@ explicit admin confirmation.
 
 | Term | Definition |
 |---|---|
-| **motion** | A formal proposal put to a vote. Equivalent to "poll" in the codebase. |
+| **motion** | A formal proposal put to a vote. |
 | **unit** | A single property (flat, lot) within an organization. The atomic voting unit. |
 | **roster** | The frozen set of eligible units and their weights for a specific motion. A mutable account link may authorize a person to act for a unit but is not part of the frozen roster. |
 | **roster_commitment** | A Merkle root over the motion, unit, and weight roster leaves plus one policy leaf, anchored on-chain before voting opens. Proves unit eligibility, weight and the decision rule were fixed before any ballot was cast. |
@@ -1256,7 +1264,7 @@ explicit admin confirmation.
 | **leaf** | A single node at the bottom of the Merkle tree, derived from one ballot_event. |
 | **salt** | 32 random bytes generated server-side at ballot submission. Included in the leaf formula to prevent brute-forcing the vote choice from the public leaf hash. |
 | **receipt** | The data package given to a voter after sealing: their ballot preimage, Merkle inclusion path, every value the decision digest covers, and the server's signed digest. Allows client-side verification. |
-| **seal** | The process of building the Merkle tree, computing the decision digest, signing it, and anchoring it on-chain at poll close. |
+| **seal** | The process of building the Merkle tree, computing the decision digest, signing it, and anchoring it on-chain when voting closes. |
 | **decision_digest** | A SHA-256 hash over the motion id, both Merkle roots, the decision rule, the tally and the outcome. The value anchored at seal. |
 | **signed_decision** | The decision digest, the server's secp256k1 signature over it, and the `preimage_version` the digest was built under. |
 | **anchored_tx** | The blockchain transaction hash of an on-chain anchor call. |
@@ -1274,14 +1282,6 @@ explicit admin confirmation.
 Features designed, discussed, and deliberately deferred. The schema and
 invariants above are written to accommodate them without breaking
 changes.
-
----
-
-**Vote delegation** _(D12)_
-Per-motion delegation where a unit assigns its vote to another unit for
-a specific motion. Table pre-created empty. When built: seal job reads
-`delegation` table, applies delegated weight. Delegation depth limited
-to 1 — if the delegate also delegates, the original vote is void.
 
 ---
 

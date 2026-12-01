@@ -115,8 +115,8 @@ Two faults were found and fixed in this branch:
   bottom edge and the links lost an edge. The rings are drawn inside the
   element now (`ring-inset`, `src/components/sidebar/`).
 
-Not checked: a receipt, because the dev stack keeps voting off and only a
-stack with voting gives one out.
+Not checked: a receipt. The dev stack runs with voting on now
+(`docker-compose.dev.yml`), so it can be checked there.
 
 Open, not a browser difference: right after a building is deleted, the
 settings page asks once more for the building list before it leaves, and Core

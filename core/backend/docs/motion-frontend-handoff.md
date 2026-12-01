@@ -1,6 +1,10 @@
 # Frontend handoff: draft/edit/read/page and publication
 
-3 November 2026 — Core application-wiring follow-up to #157/#159 and
+Historical handoff from 3 November 2026. For current route registration, see
+[voting application activation](voting-application-activation.md) and the
+[result and receipt routes](motion-result-receipt-contract.md).
+
+Core application-wiring follow-up to #157/#159 and
 #168/#169/#233. The request/metadata/replay/error and per-membership notice
 boundaries have [frontend acceptance](https://github.com/mike-k-git/agora/pull/159#pullrequestreview-5613077475),
 including [publication](https://github.com/mike-k-git/agora/pull/169#pullrequestreview-5616370630).
@@ -174,7 +178,7 @@ browser checks and their limits are recorded in
 [motion-application-wiring.md](motion-application-wiring.md). Do not relabel a
 subset of the matrix as full F1–F11 or gateway/deployed acceptance.
 
-## 4. Current integration boundary
+## 4. Integration boundary at the time of the handoff
 
 Use #308 as the frontend implementation and this single Core application-wiring
 branch as its counterpart. Base DTO and publication acceptance are already

@@ -10,18 +10,11 @@ container. There is no Python installation on the host.
 - Docker, for the stack that `make dev` starts.
 - `infra/keys/user_pub.pem`, `infra/keys/service_pub.pem` and `infra/keys/erasure_pub.pem` present. The
   application loads the public keys of Core at startup. It fails immediately when a key is absent.
-  The three files are gitignored. Generate three throwaway ES256 keypairs locally when you do not
-  hold the keys of Core. `scripts/mint_token.py --private-key-file` signs with them. The engine
-  answers 401 to a token signed by any other key.
-
-```bash
-openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/user_priv.pem \
-  && openssl ec -in infra/keys/user_priv.pem -pubout -out infra/keys/user_pub.pem
-openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/service_priv.pem \
-  && openssl ec -in infra/keys/service_priv.pem -pubout -out infra/keys/service_pub.pem
-openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/erasure_priv.pem \
-  && openssl ec -in infra/keys/erasure_priv.pem -pubout -out infra/keys/erasure_pub.pem
-```
+  The files are gitignored. `make init` generates each missing ES256 key pair (`infra/keys/setup-env.sh
+  init`) and writes each private key into `.env.dev`. It stops on a pair that is not valid and does not
+  change any file. `make dev` and `make dev-vms` stop when a pair is missing or not valid, or when
+  `.env.dev` does not hold its private key. `scripts/mint_token.py --private-key-file` signs with the
+  private keys. The engine returns 401 for a token that another key signs.
 
 ## 1. Bring up the stack
 
@@ -29,10 +22,13 @@ openssl ecparam -name prime256v1 -genkey -noout -out infra/keys/erasure_priv.pem
 make dev
 ```
 
-This command starts four services. `vms-db` takes the host port 5433. `vms-migrate` runs
-`alembic upgrade head` against Postgres before `vms` starts. `anvil` takes the host port 8545.
-`anvil-deployer` deploys `Anchors` to the deterministic `ANCHOR_CONTRACT_ADDRESS`. The end-to-end tests
-drive the real chain. Anvil must therefore run, and the contract must be deployed.
+This command starts the whole dev stack in the foreground. `vms` needs four services of it. `vms-db`
+takes the host port 5433. `vms-migrate` runs `alembic upgrade head` against Postgres before `vms`
+starts. `anvil` takes the host port 8545. `anvil-deployer` deploys `Anchors` to the deterministic
+`ANCHOR_CONTRACT_ADDRESS`.
+
+The end-to-end tests send their anchors to Anvil. Anvil must therefore run with the deployed
+contract. `make dev-vms` starts only the part of the stack that `vms` needs, in the background.
 
 ## 2. Run the checks
 
@@ -44,8 +40,8 @@ make typecheck-vms  # basedpyright
 
 All three exec into the running `vms` container. The dev image installs the `[dev]` extras. It also
 installs the shell tools that `verifier.sh` needs, which are `bash`, `jq`, `xxd`, `sha256sum`, and `curl`.
-No test is therefore skipped, and nothing is installed on the host. `TEST_DATABASE_URL` reaches
-the container from `.env.dev` through the dev overlay.
+No test is therefore skipped, and nothing is installed on the host. `TEST_DATABASE_URL` is
+rendered into the container by the Vault agent (`infra/vault/agents/vms.ctmpl`, dev only).
 
 On a new `vms-db` volume, `db-init/00-owner.sh` runs `db-init/test-db.sql`, which creates the
 `agora_vms_test` database as the owner. `conftest.py` reads `TEST_DATABASE_URL` directly, and not
@@ -86,7 +82,7 @@ make abi-check      # the ABI in vms/app/ matches the compiled contract
 make test-contracts # the Forge tests for Anchors
 ```
 
-`make abi-check` builds `anvil-deployer`, inspects `scr/Anchors.sol:Anchors`, and compares the result
+`make abi-check` builds `anvil-deployer`, inspects `src/Anchors.sol:Anchors`, and compares the result
 to `vms/app/Anchors.abi.json`. A difference fails the check. Run it after any change to the contract.
 
 `make test-contracts` runs the Forge tests under the `test` profile, in a one-shot container.
@@ -135,7 +131,7 @@ until the shell closes. The shell reads the file as shell code, so a value with 
 a space needs single quotes:
 
 ```bash
-DATABASE_URL='postgresql://vms:<password>@localhost:5433/vms?connect_timeout=5&sslmode=disable'
+DATABASE_URL='postgresql://agora_vms_app:<password>@localhost:5433/agora_vms?connect_timeout=5&sslmode=disable'
 ```
 
 Without the quotes, bash loses or changes the value, and zsh stops reading the file at that line.

@@ -27,9 +27,11 @@ GET /motions/{id}
       session? token good for 60 s more?   no → null
       readMotion(viewer, id, { accessToken })   the same mapper the BFF route uses
       any failure → null
-    QueryClient.setQueryData(["motions", "detail", id], motion)
-    <HydrationBoundary state={dehydrate(...)}>
-      <MotionDetail motionId={id} />  client component, unchanged useQuery
+    (demo mode also prefetches motionShowroom via prefetchForRender)
+    <RenderedQueries queries={…}>    src/components/rendered-queries.tsx
+      QueryClient.setQueryData(["motions", "detail", id], motion)
+      <HydrationBoundary state={dehydrate(queryClient)}>
+        <MotionDetail motionId={id} />  client component, unchanged useQuery
 ```
 
 `MotionDetail` reads the motion through TanStack Query as before. With the server's
