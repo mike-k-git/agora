@@ -1,0 +1,33 @@
+{
+  "chain_id": 43113,
+  "contract": "0x44b93c194eea884bf963f19298f5e7f939dcc1b9",
+  "writer": "0xd5b953d7b4dc5eef1085c087d1ca5a0282a57626",
+  "receipt": {
+    "motion_id": "ad42c6e5-c68e-4601-9a12-e6e937fd0d4b",
+    "unit_id": "29b659da-4f9b-4fa4-ba58-bce969661ed1",
+    "choice": "yes",
+    "weight": "1.0000",
+    "salt": "bd0947dbcce303c3d91a9be29db4ac23aa15a66cfc73ecf54897683ba47cf335",
+    "leaf_index": 0,
+    "leaf_count": 4,
+    "merkle_path": [
+      "324e1f6e07813a22ea483580d8dc8475d844f4a61c45eb4f781fd16e96d27289",
+      "9633e1fef5dc90809cc1f90e04c81703d6b2256c79d0b3b9b109df42b80c3c93"
+    ],
+    "signed_decision": {
+      "primitive": "1c6854f90832da19efbc81eeaeec70c75e9d64ae86c71c7487c4cef3d2d50325",
+      "signature": "60add2bd9f63eccefd9bd2a21f589725aa6e7363d41f75c53602b75a6ca57a284a564a834225bcf69fe803f31c5e83fd46886069c475add6ab9c61a17c3e2e2b1b",
+      "preimage_version": 1
+    },
+    "sealed_root": "7703750357ea77492519f6262e4da7abc3924d00ad9ae536b8b8ad82610abfd2",
+    "roster_root": "78d5a65f7d9ab9a8170a8f1eb446b89775606f0db61d63ee0632b334f4b83946",
+    "threshold": "0.5000",
+    "quorum_basis": "headcount",
+    "quorum_threshold": "0.5000",
+    "tally_yes": "3.0000",
+    "tally_no": "1.0000",
+    "quorum_met": true,
+    "outcome": "passed"
+  },
+  "anchored_tx": "1352a622d83fd37a7c8915c585e7e547781c7551e586a57c032c39cddd05e5d8"
+}

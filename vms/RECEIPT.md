@@ -2,8 +2,9 @@
 
 A receipt proves that the ballot of one unit is in the sealed result. This file shows each hash
 of that proof and the reason for each step. A resident can check a receipt locally with common
-shell tools. The signature check of step 6 also needs Python. Use the synthetic fixture below for
-a shared example. A downloaded receipt includes the unit ID and ballot choice.
+shell tools. The signature check of step 6 also needs Python. The example is
+`vms/receipt-example.json`, a receipt from a test run on Fuji (#414). The database of that run no
+longer exists. A downloaded receipt includes the unit ID and ballot choice.
 
 Steps 1–5 and the chain read of step 6 follow `vms/verifier.sh`. Step 1 also rejects `withdrawn`,
 which the script accepts. The byte vectors in `contracts/vms/0.5.0/vectors/` hold a tested command
@@ -63,20 +64,28 @@ inside an envelope. Save the download as `receipt-download.json` and extract the
 jq -e .receipt receipt-download.json > r.json
 ```
 
-The example below is the receipt of `core/frontend/tests/unit/fixtures/receipt-3-units.json`. It
-is the ballot at index 2 of 3. The index starts at 0. Each command prints one line of 64 hex
-digits.
+The example is a download too. Run each command from the root of the repository, and extract its
+receipt in the same way:
+
+```bash
+jq -e .receipt vms/receipt-example.json > r.json
+```
+
+The table below holds the values of the example. The ballot is at index 0 of 4. The index starts
+at 0. The VMS wrote the digest into the seal slot of the contract in the Fuji transaction
+[`1352a622…e5d8`](https://testnet.snowtrace.io/tx/0x1352a622d83fd37a7c8915c585e7e547781c7551e586a57c032c39cddd05e5d8?chainid=43113).
 
 | Field | Value |
 | --- | --- |
-| `motion_id` | `0cc8e449-6eb7-49bc-89e7-98a8fa236441` |
-| `unit_id` | `bbf50778-a074-44e5-be5f-d87c94473e8a` |
+| `motion_id` | `ad42c6e5-c68e-4601-9a12-e6e937fd0d4b` |
+| `unit_id` | `29b659da-4f9b-4fa4-ba58-bce969661ed1` |
 | `choice` | `yes` |
 | `weight` | `1.0000` |
-| `salt` | `38355906e5c938b84c3e72b058a88cd445ebe3e7204f62560b4f6d5d4d5b74cc` |
-| `leaf_index`, `leaf_count` | `2`, `3` |
-| `merkle_path` | `ea5f1d8f448c6108ebe28d5957a22dc2c5d3ed49781d1633a56bc8a99edd5516` |
-| `sealed_root` | `73f751e711164add7b09ccbb2496ca20bd7d06a2a837bb5f1f49afd43a5ee2bc` |
+| `salt` | `bd0947dbcce303c3d91a9be29db4ac23aa15a66cfc73ecf54897683ba47cf335` |
+| `leaf_index`, `leaf_count` | `0`, `4` |
+| `merkle_path[0]` | `324e1f6e07813a22ea483580d8dc8475d844f4a61c45eb4f781fd16e96d27289` |
+| `merkle_path[1]` | `9633e1fef5dc90809cc1f90e04c81703d6b2256c79d0b3b9b109df42b80c3c93` |
+| `sealed_root` | `7703750357ea77492519f6262e4da7abc3924d00ad9ae536b8b8ad82610abfd2` |
 
 ## Step 1 – check `choice` and `weight`
 
@@ -103,10 +112,10 @@ Input:
 - `salt`, as 32 raw bytes. `xxd -r -p` turns the hex digits into bytes.
 
 ```bash
-{ printf '%s' bbf50778-a074-44e5-be5f-d87c94473e8a; printf '%s' 38355906e5c938b84c3e72b058a88cd445ebe3e7204f62560b4f6d5d4d5b74cc | xxd -r -p; } | sha256sum | cut -d' ' -f1
+{ printf '%s' 29b659da-4f9b-4fa4-ba58-bce969661ed1; printf '%s' bd0947dbcce303c3d91a9be29db4ac23aa15a66cfc73ecf54897683ba47cf335 | xxd -r -p; } | sha256sum | cut -d' ' -f1
 ```
 
-It prints `71cab3c0587164bc1ce7b24d87503c7ae900360587c4f59aa7f76306beac7fe6`. Step 3 uses this
+It prints `241520b24fd1991cc14bc66af8bbecf3d80c01c6fdb2e094f91cc86c405525de`. Step 3 uses this
 value.
 
 ## Step 3 – the leaf
@@ -123,10 +132,10 @@ Input, in this order:
 - `weight`, as text
 
 ```bash
-{ printf '%s' 00 | xxd -r -p; printf '%s' 0cc8e449-6eb7-49bc-89e7-98a8fa236441; printf '%s' 71cab3c0587164bc1ce7b24d87503c7ae900360587c4f59aa7f76306beac7fe6 | xxd -r -p; printf '%s' yes; printf '%s' 1.0000; } | sha256sum | cut -d' ' -f1
+{ printf '%s' 00 | xxd -r -p; printf '%s' ad42c6e5-c68e-4601-9a12-e6e937fd0d4b; printf '%s' 241520b24fd1991cc14bc66af8bbecf3d80c01c6fdb2e094f91cc86c405525de | xxd -r -p; printf '%s' yes; printf '%s' 1.0000; } | sha256sum | cut -d' ' -f1
 ```
 
-It prints `ecf1c44ed8b137dddccd91c83bbc3dee6d92ec9385136c7d9048cf4061001253`.
+It prints `07ee6c5ed486da006f776faff2a0639f627948a5543f0a8b77eda813c7ac34df`.
 
 ## Step 4 – fold the path to the root
 
@@ -142,16 +151,17 @@ The VMS sorts the leaves by their hash before it builds the tree. The index ther
 give the order of the votes.
 
 ```
-level 2          sealed_root = node(A, leaf 2)
-                  /                        \
-level 1   A = node(leaf 0, leaf 1)        leaf 2
-            /            \                   |
-level 0   leaf 0       leaf 1             leaf 2   <- the receipt
+level 2           sealed_root = node(h1, B)
+                  /                       \
+level 1   h1 = node(leaf 0, A)     B = node(leaf 2, leaf 3)
+            /         \               /         \
+level 0   leaf 0    A = leaf 1     leaf 2     leaf 3
+          ^ the receipt
 ```
 
-Level 0 holds three leaves. Leaf 0 and leaf 1 form a pair. Leaf 2 does not have a sibling and
-moves up to level 1 unchanged. On level 1, its sibling is `A`, on the left. `A` is the one
-element of `merkle_path`. The receipt does not show leaf 0 or leaf 1.
+Level 0 holds four leaves in two pairs. The receipt is leaf 0, and its sibling `A` is on the
+right. On level 1, the sibling of `h1` is `B`, also on the right. `merkle_path` holds `A`, then
+`B`. The receipt does not show leaf 2 or leaf 3.
 
 ### What `merkle_path` holds
 
@@ -186,14 +196,26 @@ when one of the two fails.
 
 In the example:
 
-- Level 0: `i` is 2 and `n` is 3. Rule 1 moves the leaf up. Then `i` is 1 and `n` is 2.
-- Level 1: `i` is 1, which is odd. `h` becomes the node of `A` and `h`. Then `n` is 1.
+- Level 0: `i` is 0, which is even, and `n` is 4. `h` becomes the node of `h` and `A`. Then `i`
+  is 0 and `n` is 2.
+- Level 1: `i` is 0, which is even, and `n` is 2. `h` becomes the node of `h` and `B`. Then `n`
+  is 1.
+
+Level 0, the node of the leaf and `A`:
 
 ```bash
-{ printf '%s' 01 | xxd -r -p; printf '%s' ea5f1d8f448c6108ebe28d5957a22dc2c5d3ed49781d1633a56bc8a99edd5516 | xxd -r -p; printf '%s' ecf1c44ed8b137dddccd91c83bbc3dee6d92ec9385136c7d9048cf4061001253 | xxd -r -p; } | sha256sum | cut -d' ' -f1
+{ printf '%s' 01 | xxd -r -p; printf '%s' 07ee6c5ed486da006f776faff2a0639f627948a5543f0a8b77eda813c7ac34df | xxd -r -p; printf '%s' 324e1f6e07813a22ea483580d8dc8475d844f4a61c45eb4f781fd16e96d27289 | xxd -r -p; } | sha256sum | cut -d' ' -f1
 ```
 
-It prints `73f751e711164add7b09ccbb2496ca20bd7d06a2a837bb5f1f49afd43a5ee2bc`, the `sealed_root`
+It prints `2848a57e88c9ac4dea1a50e9224c669bd27d510b4c2dc2f0a7fbbedc01380d3f`, the node `h1`.
+
+Level 1, the node of `h1` and `B`:
+
+```bash
+{ printf '%s' 01 | xxd -r -p; printf '%s' 2848a57e88c9ac4dea1a50e9224c669bd27d510b4c2dc2f0a7fbbedc01380d3f | xxd -r -p; printf '%s' 9633e1fef5dc90809cc1f90e04c81703d6b2256c79d0b3b9b109df42b80c3c93 | xxd -r -p; } | sha256sum | cut -d' ' -f1
+```
+
+It prints `7703750357ea77492519f6262e4da7abc3924d00ad9ae536b8b8ad82610abfd2`, the `sealed_root`
 of the receipt.
 
 ### A larger tree
@@ -238,15 +260,15 @@ Input: the twelve fields of the table below. Each field becomes one word of 32 b
 
 | # | Field | Rule | Value in the example | Word |
 | --- | --- | --- | --- | --- |
-| 1 | `motion_id` | uuid | `0cc8e449-6eb7-…` | `0cc8e4496eb749bc89e798a8fa236441` and 32 zeros |
+| 1 | `motion_id` | uuid | `ad42c6e5-c68e-…` | `ad42c6e5c68e46019a12e6e937fd0d4b` and 32 zeros |
 | 2 | the kind, `1` for the seal slot | integer | `1` | `printf '%064x' 1` |
 | 3 | `signed_decision.preimage_version` | integer | `1` | `printf '%064x' 1` |
-| 4 | `roster_root`, the root of the units, the weights and the policy at OPEN | hash | `ec2681c1…` | as it is |
-| 5 | `sealed_root`, the root of step 4 | hash | `73f751e7…` | as it is |
+| 4 | `roster_root`, the root of the units, the weights and the policy at OPEN | hash | `78d5a65f…` | as it is |
+| 5 | `sealed_root`, the root of step 4 | hash | `77037503…` | as it is |
 | 6 | `threshold` | decimal | `0.5000` | `printf '%064x' 5000` |
 | 7 | `quorum_basis` | text | `headcount` | `68656164636f756e74` and 46 zeros |
 | 8 | `quorum_threshold` | decimal | `0.5000` | `printf '%064x' 5000` |
-| 9 | `tally_yes` | decimal | `3.5000` | `printf '%064x' 35000` |
+| 9 | `tally_yes` | decimal | `3.0000` | `printf '%064x' 30000` |
 | 10 | `tally_no` | decimal | `1.0000` | `printf '%064x' 10000` |
 | 11 | `quorum_met` | integer | `true` | `printf '%064x' 1` |
 | 12 | `outcome` | text | `passed` | `706173736564` and 52 zeros |
@@ -255,10 +277,10 @@ The command writes the twelve words in this order. `xxd -r -p` turns them into 3
 `sha256sum` hashes the bytes.
 
 ```bash
-{ printf '%s' 0cc8e4496eb749bc89e798a8fa23644100000000000000000000000000000000; printf '%064x' 1; printf '%064x' 1; printf '%s' ec2681c1510100addbdf67d1a515aee99059f9da678cc1a529bf1efe8db827bb; printf '%s' 73f751e711164add7b09ccbb2496ca20bd7d06a2a837bb5f1f49afd43a5ee2bc; printf '%064x' 5000; printf '%s' 68656164636f756e740000000000000000000000000000000000000000000000; printf '%064x' 5000; printf '%064x' 35000; printf '%064x' 10000; printf '%064x' 1; printf '%s' 7061737365640000000000000000000000000000000000000000000000000000; } | xxd -r -p | sha256sum | cut -d' ' -f1
+{ printf '%s' ad42c6e5c68e46019a12e6e937fd0d4b00000000000000000000000000000000; printf '%064x' 1; printf '%064x' 1; printf '%s' 78d5a65f7d9ab9a8170a8f1eb446b89775606f0db61d63ee0632b334f4b83946; printf '%s' 7703750357ea77492519f6262e4da7abc3924d00ad9ae536b8b8ad82610abfd2; printf '%064x' 5000; printf '%s' 68656164636f756e740000000000000000000000000000000000000000000000; printf '%064x' 5000; printf '%064x' 30000; printf '%064x' 10000; printf '%064x' 1; printf '%s' 7061737365640000000000000000000000000000000000000000000000000000; } | xxd -r -p | sha256sum | cut -d' ' -f1
 ```
 
-It prints `3ee89b1957cb0de112850c8ddcbfdb083ff3dcc7080896f55319c24d6250bff3`, the
+It prints `1c6854f90832da19efbc81eeaeec70c75e9d64ae86c71c7487c4cef3d2d50325`, the
 `signed_decision.primitive` of the receipt. Stop when the two differ.
 
 `vms/API.md`, "Verifying a decision", recipe 1, gives the same table with the ABI types.
