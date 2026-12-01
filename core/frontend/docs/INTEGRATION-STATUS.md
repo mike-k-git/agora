@@ -24,7 +24,7 @@ invited email address.
 | `memberships` | `POST /organizations/{id}/memberships`, `PATCH /memberships/{id}` |
 | `notifications` | `GET /notifications?cursor=`, `POST /notifications/read` (#362) |
 | `invitations` | `POST`/`GET /organizations/{id}/invites`, `DELETE /invites/{id}`, `POST /invites/claim`, `GET /organizations/{id}/memberships` |
-| `organization-requests` | `POST /organizations/requests`, `GET /organization-requests`, `PATCH /organization-requests/{id}` |
+| `organization-requests` | `POST /organizations/requests`, `GET /organizations/requests/mine`, `DELETE /organizations/requests/{id}`, `GET /organization-requests`, `PATCH /organization-requests/{id}` |
 
 Plus `/health` and `/ready`.
 

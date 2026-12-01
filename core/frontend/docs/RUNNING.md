@@ -67,10 +67,12 @@ yet.** That is correct — see below.
 
 ### Check a receipt at /verify
 
-Core serves receipts on sealed motions (`GET /motions/{id}/receipt/{unitId}`),
-so you can download a receipt directly from any sealed motion in the app. The
-block below generates a synthetic receipt directly through VMS against Anvil,
-which is also how the unit-test fixture is refreshed.
+On a sealed motion, you can download an available receipt for a unit if Core
+recorded your account’s access for that unit when it froze the voting roster
+(`GET /motions/{id}/receipt/{unitId}`). Current membership or administrator
+status alone does not grant receipt access. The block below generates a
+synthetic receipt directly through VMS against Anvil to refresh the unit-test
+fixture.
 
 Do not stop or restart anvil after the block. Anvil starts without `--state`
 (`infra/anvil/Dockerfile:7`), so a stop clears the chain and every receipt.
@@ -196,7 +198,7 @@ you paste it on `/welcome`.
 | Add or delete a unit, invite, withdraw, end a tenure | ✅ |
 | Request a building, rename it in organization settings | ✅ |
 | Delete an organization | ✅ Core's `DELETE /organizations/{id}` |
-| Withdraw a request | 🟡 sends the request; Core's route is proposed, not accepted |
+| Request status and withdrawal | ✅ signed-in requesters can see their status and rejection reasons after signing back in and withdraw their own pending request |
 | Accept an invitation | ✅ from `/welcome`, or from `/join` (Settings → "Join another building"), by link or pasted code |
 | Motion drafts, editing, list, publishing | ✅ |
 | Voting, results, receipts | ✅ Core runs with voting on in dev and prod |
