@@ -2,6 +2,7 @@ import json
 import secrets
 from copy import deepcopy
 from decimal import Decimal
+from pathlib import Path
 from typing import cast, get_args
 
 import pytest
@@ -15,7 +16,7 @@ from tests.payloads import (
     ReceiptResponseBody,
     SignedDecisionResponseBody,
 )
-from tests.shell import needs_shell, run_shell_verifier
+from tests.shell import needs_shell, run_python_verifier, run_shell_verifier
 from tests.vectors import (
     DIGEST_VECTORS,
     VECTORS,
@@ -510,3 +511,21 @@ def test_commitment_vector(row: VectorsCommitment):
     receipt = receipt_for(DIGEST_VECTORS["decision_digest"][0])
     receipt["unit_id"], receipt["salt"] = row["unit_id"], row["salt_hex"]
     assert commitment(receipt).hex() == row["expected_hex"]
+
+
+EXAMPLE = Path(__file__).parent / "receipt-example.json"
+# The EIP-55 form of the writer in docs/RUNBOOK.md, never the envelope's writer.
+WRITER = "0xd5b953d7b4Dc5EEf1085C087D1Ca5A0282A57626"
+
+
+async def test_example_receipt_verifies(tmp_path: Path) -> None:
+    envelope = cast(dict[str, object], json.loads(EXAMPLE.read_text()))
+    out, err, code = await run_python_verifier(
+        json.dumps(envelope["receipt"]), tmp_path, "--signer", WRITER
+    )
+    assert (
+        out
+        == b"PASS -- Sealed root match\nPASS -- Digest match\nPASS -- Signature match\n"
+    )
+    assert err == b""
+    assert code == 0
