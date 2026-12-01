@@ -302,7 +302,10 @@ Input:
 - the writer address of the contract
 
 Get the three values from the operator. Do not take them from the file. The README gives the
-contract address and the chain id of the Fuji deployment.
+contract address and the chain id of the Fuji deployment. For the example, the contract is
+`0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` and the chain id is 43113. The writer is
+`0xd5b953d7b4Dc5EEf1085C087D1Ca5A0282A57626`, in its EIP-55 form (`docs/RUNBOOK.md`). The envelope
+of the example names the same three values.
 
 - **The signature.** `signed_decision.signature` is a secp256k1 signature over the EIP-191
   envelope of the digest of step 5. With `--signer`, `vms/verifier.py` verifies the signature
@@ -310,17 +313,45 @@ contract address and the chain id of the Fuji deployment.
   EIP-55 checksum form. Recipe 1 of `vms/API.md` gives the EIP-191 envelope.
 
   ```bash
+  TRUSTED_SIGNER=0xd5b953d7b4Dc5EEf1085C087D1Ca5A0282A57626
   python3 vms/verifier.py r.json --signer "$TRUSTED_SIGNER"
   ```
 
+  For the example, the command prints three lines and exits 0. This check runs offline.
+
+  ```text
+  PASS -- Sealed root match
+  PASS -- Digest match
+  PASS -- Signature match
+  ```
 - **The chain.** The contract holds the same digest in its seal slot, which accepts one write.
   Only the writer of the contract can write it. Recipe 2 of `vms/API.md` reads the slot with one
   `eth_call`. `vms/verifier.sh` does the same with three more arguments. `vms/verifier.py` does it
   with `--rpc`, `--contract` and `--chain-id` in place of `--signer`. The `/verify` page does it
   in the browser.
 
+  With the values of the example, both commands read the public Fuji RPC. `vms/verifier.py` prints
+  five lines and exits 0.
+
   ```bash
-  bash vms/verifier.sh "$(cat r.json)" <rpc_url> <contract_address> <chain_id>
+  python3 vms/verifier.py r.json --rpc https://api.avax-test.network/ext/bc/C/rpc --contract 0x44B93c194EEa884bf963f19298f5E7F939DCc1B9 --chain-id 43113
+  ```
+
+  ```text
+  PASS -- Sealed root match
+  PASS -- Digest match
+  PASS -- Chain id match
+  PASS -- Signature match
+  PASS -- Commitment match
+  ```
+  `vms/verifier.sh` prints one line and exits 0.
+
+  ```bash
+  bash vms/verifier.sh "$(cat r.json)" https://api.avax-test.network/ext/bc/C/rpc 0x44B93c194EEa884bf963f19298f5E7F939DCc1B9 43113
+  ```
+
+  ```text
+  sealed root, digest and on-chain commitment are verified
   ```
 
 ## What the steps prove
