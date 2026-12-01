@@ -47,7 +47,7 @@ Legend: ✅ working · 🟡 written to the contract, waiting for Core · 🎭 de
 | `refreshAccess`, switches (actions) | — | `GET /auth/me` | ✅ read at login, on each switch, on opening the app and on return to the tab |
 | `claimInvite` (action) | — | `POST /invites/claim` | ✅ |
 | `requestOrganization` (action) | — | `POST /organizations/requests` | ✅ one pending request; a second gets Core's 409 |
-| `listOrganizationRequests`, `withdrawOrganizationRequest` (actions) | — | `/organizations/requests/mine`, `/organizations/requests/{id}` | 🟡 proposed, not accepted (`BACKEND-CONTRACT.md` §5) |
+| `listOrganizationRequests`, `withdrawOrganizationRequest` (actions) | — | `GET /organizations/requests/mine`, `DELETE /organizations/requests/{id}` | ✅ live Core. Signed-in requesters can read their own status and withdraw a pending request (`BACKEND-CONTRACT.md` §5) |
 | `getSession` | `/api/session` | — | ✅ local, reads the cookie |
 | `getUnits`, `getUnit` | `/api/units` | `GET /organizations/{id}` + `/memberships` + `/invites` | ✅ assembled; no weight and no name |
 | `createUnit` | `POST /api/units` | `POST /organizations/{id}/units` | ✅ |

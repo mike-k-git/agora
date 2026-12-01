@@ -508,6 +508,15 @@ So `POST /organizations` is never called by this app, and no review dashboard is
 planned, which also removes the need for `GET /auth/me` to report superuser status.
 The request form is on `/welcome` (#186).
 
+### Requester status and withdrawal
+
+| Core route | Response and access |
+|---|---|
+| `GET /organizations/requests/mine` | `200 {items, canRequestMore}`. Uses the signed-in account and returns its requests newest first, including rejection reasons. |
+| `DELETE /organizations/requests/{id}` | `204` withdraws the signed-in requester’s pending request. `404` for a missing request or one owned by another user. `409` if the requester’s request has already been reviewed. |
+
+Core allows one pending request per account.
+
 ### Proposed, and not accepted by Core
 
 Core's review of #305 confirmed these are proposals. The screens send the requests
@@ -515,8 +524,6 @@ and report an unavailable route, so each works once its route exists.
 
 | Proposed | Purpose |
 |---|---|
-| `GET /organizations/requests/mine` → `{items, canRequestMore}` | a requester reads their own requests |
-| `DELETE /organizations/requests/{id}` | withdraw a pending request |
 | up to 2 pending requests per account | RFC D10 and Core allow one today |
 | `DELETE /organizations/{id}` → 204, or 202 `{scheduledDeletionAt}` | delete an organization under Core's rules |
 | `deletionScheduledAt` on `GET /organizations/{id}` | keep a waiting state after a reload |

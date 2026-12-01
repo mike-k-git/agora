@@ -58,7 +58,7 @@ export const coreOrganizationRequestSchema = z.object({
 export type CoreOrganizationRequest = z.infer<typeof coreOrganizationRequestSchema>;
 
 /**
- * PROPOSED, not served by Core yet: `GET /organizations/requests/mine`.
+ * Core’s response to `GET /organizations/requests/mine`.
  *
  * `canRequestMore` is an answer rather than a limit, so the number of pending
  * requests an account may hold stays a backend rule that can change without a
@@ -116,8 +116,8 @@ export type OrganizationRequestsView = {
   /** Whether the form is offered. Decided by Core, not by counting here. */
   canRequestMore: boolean;
   /**
-   * False while Core serves no read route: the list is unknown rather than
-   * empty, and withdrawing is unavailable for the same reason.
+   * False when the connected Core version lacks the read route and the list
+   * is unknown.
    */
   readable: boolean;
 };

@@ -2413,7 +2413,7 @@ export function createOrganizationRequest(
   return request;
 }
 
-/** The proposed `GET /organizations/requests/mine`, newest first. */
+/** Mirrors Core’s requester history, newest first. */
 export function listOwnOrganizationRequests(identity: AuthIdentity): {
   items: seed.OrganizationRequestRecord[];
   canRequestMore: boolean;

@@ -46,10 +46,8 @@ notInScope(
   "the review has no screen, so a person has nothing to press (docs/OPERATIONS.md); checked at level B (2.2-B)",
 );
 
-// The requester asks through the real form. Core has no route that returns an
-// account's own requests (only the superuser's list), so the page can show the
-// request only until a reload (organization-requests.tsx); the review below finds
-// the request id in that superuser list.
+// Submit through the real form and find the request ID through the superuser’s
+// operator list.
 async function requestThroughTheForm(
   page: Page,
   world: World,
@@ -90,23 +88,24 @@ caseTest(
   },
 );
 
-// Covers "no organisation is created". The reason is not shown to the requester:
-// no Core route returns it to them (see above), so it is not asserted here.
 caseTest(
   "2.4",
-  "a rejected request creates no organisation",
+  "a rejected request shows the reason after signing in again and creates no organisation",
   requester,
   async ({ page, world }) => {
     const id = await requestThroughTheForm(page, world);
+    const reason = "Not a residential building";
     await asSuperuser(page, world, "PATCH", `/organization-requests/${id}`, {
       status: "REJECTED",
-      rejectionReason: "Not a residential building",
+      rejectionReason: reason,
     });
     await page.context().clearCookies();
     await signIn(page, world.users.requester.email);
     await open(page, "/dashboard");
     await expect(page).toHaveURL(/\/welcome/);
     await expect(page.getByText("Waiting for a building")).toBeVisible();
+    await expect(page.getByText("Rejected", { exact: true })).toBeVisible();
+    await expect(page.getByText(`Reason: ${reason}`, { exact: true })).toBeVisible();
     await expect(
       page.getByRole("link", { name: "Organization settings" }),
     ).toHaveCount(0);
