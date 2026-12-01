@@ -45,7 +45,7 @@ const RESET_HINT = "Run 'make seed-reset' to start over.";
 // Restarting anvil alone also erases the contract, and only anvil-deployer,
 // which runs when the stack starts, deploys it again.
 const ANVIL_HINT =
-  "If anvil was restarted on its own, its contract is gone too: run 'make stop && make dev-detach' to deploy it again, then 'make seed-reset'.";
+  "If anvil was restarted on its own, its contract is gone too: run 'make stop-dev && make dev-detach' to deploy it again, then 'make seed-reset'.";
 // Core takes a ballot only once the motion's open confirmation is not later
 // than its clock. A clock stepped back refuses ballots for that long right
 // after OPEN (on a WSL2 laptop: about 0.65 s back every 30 s, measured
@@ -344,15 +344,15 @@ async function checkResult(options: ClosedMotionOptions, target: Target): Promis
   const no = target.motion.ballots.length - yes;
   await signedIn(options, voter.email, async (token) => {
     const result = await request(options, "GET", `/motions/${target.id}/result`, { token });
-    if (result.status !== 200) throw new Error(`${target.label}: result answered ${result.status} ${await result.text()}`);
+    if (result.status !== 200) throw new Error(`${target.label}: result answered ${result.status} ${await result.text()}. ${RESET_HINT}`);
     const body = (await result.json()) as { status: string; tallyYes: string; tallyNo: string; ballotUnitCount: number };
     if (body.status !== target.motion.expected || Number(body.tallyYes) !== yes || Number(body.tallyNo) !== no
       || body.ballotUnitCount !== target.motion.ballots.length) {
       throw new Error(
-        `${target.label}: result is ${body.status} ${body.tallyYes} yes / ${body.tallyNo} no over ${body.ballotUnitCount} units, expected ${target.motion.expected} ${yes} / ${no} over ${target.motion.ballots.length}`,
+        `${target.label}: result is ${body.status} ${body.tallyYes} yes / ${body.tallyNo} no over ${body.ballotUnitCount} units, expected ${target.motion.expected} ${yes} / ${no} over ${target.motion.ballots.length}. ${RESET_HINT}`,
       );
     }
     const receipt = await request(options, "GET", `/motions/${target.id}/receipt/${unit}`, { token });
-    if (receipt.status !== 200) throw new Error(`${target.label}: receipt for ${voter.unit} answered ${receipt.status}`);
+    if (receipt.status !== 200) throw new Error(`${target.label}: receipt for ${voter.unit} answered ${receipt.status}. ${RESET_HINT}`);
   });
 }

@@ -270,7 +270,7 @@ superuser:
 	@sh infra/superuser/superuser.sh $(SUPERUSER_URL)
 
 # Declared here, not in the list at the end: other branches add to that list.
-.PHONY: seed seed-reset seed-evaluation test-seed-rerun
+.PHONY: seed seed-reset seed-evaluation test-seed-rerun test-seed-guard
 
 # Demo buildings, units and an account per role (password 12345678); safe to
 # run again. seed-reset empties dev's Core database first.
@@ -287,6 +287,11 @@ seed-reset:
 test-seed-rerun:
 	$(call check_env,$(ENV_DEV))
 	@sh infra/seed/rerun-check.sh
+
+# No stack, a few seconds: the dev-only and stop-on-failure guards of
+# test-seed-rerun, against stand-in docker and make commands.
+test-seed-guard:
+	@sh infra/seed/tests/rerun-guard.sh
 
 # Prod, for the evaluation, after `make prod` and `make superuser-create`
 seed-evaluation:
@@ -399,6 +404,14 @@ stop:
 	@$(DC_DEV) stop 2>/dev/null || true
 	@$(DC_PROD) stop 2>/dev/null || true
 	@echo "\033[32m\n ----- Containers stopped! -----\033[0m"
+
+# Dev only: `stop` stops prod as well. The seed's way back after an anvil
+# restart uses this one (docs/OPERATIONS.md, Seed).
+.PHONY: stop-dev
+stop-dev:
+	@echo "\033[33m\n-- STOPPING THE DEV CONTAINERS --\033[0m"
+	@$(DC_DEV) stop
+	@echo "\033[32m\n ----- Dev containers stopped! -----\033[0m"
 
 clean:
 	@echo "\033[33m\n-- STOPPING AND REMOVING CONTAINERS --\033[0m"
@@ -938,6 +951,7 @@ help:
 	@echo ""
 	@echo "\033[33mStop / Clean:\033[0m"
 	@echo "  \033[32mstop\033[0m              Stop containers without removing them"
+	@echo "  \033[32mstop-dev\033[0m          Stop the dev containers only, without removing them"
 	@echo "  \033[32mclean\033[0m             Stop and remove containers"
 	@echo "  \033[32mclean-volumes\033[0m     Stop and remove dev containers and volumes, then the dev Vault key (dev data lost)"
 	@echo "  \033[32mfclean\033[0m            Full dev reset: dev volumes, Agora images, cache"

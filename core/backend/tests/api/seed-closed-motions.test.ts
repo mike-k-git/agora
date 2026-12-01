@@ -53,6 +53,7 @@ interface World {
   sealed: { chainId: number; contractAddress: string } | null;
   chain: DecisionChainResult;
   result: { status: string; tallyYes: string; tallyNo: string; ballotUnitCount: number };
+  receiptStatus: number;
   // Answers of the ballot route, in order; the last one repeats.
   ballots: { status: number; body: string }[];
   // Statuses the seed's waits read, in order; the last one repeats.
@@ -65,6 +66,7 @@ function world(overrides: Partial<World> = {}): World {
     sealed: { chainId: 31337, contractAddress: CONTRACT.toLowerCase() },
     chain: matched,
     result: { status: "CLOSED_YES", tallyYes: "2", tallyNo: "0", ballotUnitCount: 2 },
+    receiptStatus: 200,
     ballots: [{ status: 201, body: "{}" }],
     statuses: ["OPEN", "CLOSED_YES"],
     ...overrides,
@@ -106,7 +108,7 @@ function run(w: World) {
       return new Response(answer.body, { status: answer.status });
     }
     if (path.endsWith("/result")) return json(200, w.result);
-    if (path.includes("/receipt/")) return json(200, {});
+    if (path.includes("/receipt/")) return json(w.receiptStatus, {});
     return json(404, {});
   };
   const options: ClosedMotionOptions = {
@@ -124,7 +126,7 @@ function run(w: World) {
 }
 
 const RESET = /make seed-reset/;
-const ANVIL = /make stop && make dev-detach/;
+const ANVIL = /make stop-dev && make dev-detach/;
 
 test("a kept closed motion is checked on the chain and by its result and receipt", async () => {
   const r = run(world());
@@ -137,7 +139,15 @@ test("a kept closed motion is checked on the chain and by its result and receipt
 
 test("a kept closed motion whose result differs stops the seed", async () => {
   const r = run(world({ result: { status: "CLOSED_YES", tallyYes: "1", tallyNo: "1", ballotUnitCount: 2 } }));
-  await assert.rejects(r.promise, /Testhof 1: Install bike racks: result is CLOSED_YES 1 yes \/ 1 no over 2 units, expected CLOSED_YES 2 \/ 0/);
+  await assert.rejects(r.promise, (error: Error) =>
+    /Testhof 1: Install bike racks: result is CLOSED_YES 1 yes \/ 1 no over 2 units, expected CLOSED_YES 2 \/ 0/.test(error.message)
+    && RESET.test(error.message));
+});
+
+test("a kept closed motion whose receipt is refused stops the seed and asks for a reset", async () => {
+  const r = run(world({ receiptStatus: 404 }));
+  await assert.rejects(r.promise, (error: Error) =>
+    /Testhof 1: Install bike racks: receipt for .* answered 404/.test(error.message) && RESET.test(error.message));
 });
 
 test("a kept motion in another closed state stops the seed and asks for a reset", async () => {

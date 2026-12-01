@@ -299,7 +299,7 @@ test("closed motions: a rerun keeps one only while its outcome, sealed decision 
   chain = { kind: "operator", errorCode: "invalid_decision_chain_evidence" };
   await assert.rejects(applyClosedMotions(scenario, options), (error: Error) =>
     /Seeded closed: its decision is not on the chain/.test(error.message)
-    && /make seed-reset/.test(error.message) && /make stop && make dev-detach/.test(error.message));
+    && /make seed-reset/.test(error.message) && /make stop-dev && make dev-detach/.test(error.message));
 
   // Sealed on another contract than this core-backend uses
   await database.prisma.$transaction([
