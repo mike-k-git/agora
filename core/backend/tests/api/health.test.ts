@@ -20,6 +20,9 @@ const unusedOrganizationRequests: OrganizationRequestsService = {
   async listOwnRequests() {
     throw new Error("Requester history should not be used by this test");
   },
+  async withdrawOwnRequest() {
+    throw new Error("Requester history should not be used by this test");
+  },
   async listRequests() {
     throw new Error("OrganizationRequests should not be used by health tests");
   },

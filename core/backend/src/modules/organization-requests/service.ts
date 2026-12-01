@@ -30,6 +30,7 @@ export interface OrganizationRequestsService {
     items: OrganizationRequestRecord[];
     canRequestMore: boolean;
   }>;
+  withdrawOwnRequest(userId: string, requestId: string): Promise<void>;
   listRequests(
     actorUserId: string,
     status: OrganizationRequestStatusValue,
@@ -128,6 +129,17 @@ export function createOrganizationRequestsService({
     async listOwnRequests(userId) {
       const items = await repository.listForRequester(userId);
       return { items, canRequestMore: !items.some((item) => item.status === "PENDING") };
+    },
+    async withdrawOwnRequest(userId, requestId) {
+      const result = await repository.withdrawRequest(userId, requestId);
+
+      if (result === "not-found") {
+        throw requestNotFound();
+      }
+
+      if (result === "already-reviewed") {
+        throw alreadyReviewed();
+      }
     },
     async listRequests(actorUserId, status) {
       requireSuperUser(actorUserId);

@@ -148,6 +148,18 @@ class MemoryOrganizationRequestsRepository
     return [...this.requests.values()].filter((request) => request.requesterUserId === requesterUserId);
   }
 
+  async withdrawRequest(requesterUserId: string, requestId: string) {
+    const request = this.requests.get(requestId);
+    if (request?.requesterUserId !== requesterUserId) {
+      return "not-found" as const;
+    }
+    if (request.status !== "PENDING") {
+      return "already-reviewed" as const;
+    }
+    this.requests.delete(requestId);
+    return "withdrawn" as const;
+  }
+
   async findRequestById(requestId: string): Promise<OrganizationRequestRecord | null> {
     return this.requests.get(requestId) ?? null;
   }
@@ -293,6 +305,59 @@ test("2.1-A: an authenticated user can request an organization", async () => {
     assert.equal(created.rejectionReason, null);
     assert.equal(typeof created.createdAt, "string");
     assert.equal(typeof created.updatedAt, "string");
+  });
+});
+
+test("only the requester can withdraw a pending request and submit again", async () => {
+  await withTestApp(async ({ app, requesterId, strangerId, superUserId }) => {
+    const submit = (name: string) => app.inject({
+      method: "POST",
+      url: "/organizations/requests",
+      headers: bearer(requesterId),
+      payload: { name },
+    });
+    const first = await submit("Atlas Tower");
+    assert.equal(first.statusCode, 201);
+    const url = `/organizations/requests/${first.json().id}`;
+
+    assert.equal((await app.inject({ method: "DELETE", url })).statusCode, 401);
+    for (const actor of [strangerId, superUserId]) {
+      const other = await app.inject({ method: "DELETE", url, headers: bearer(actor) });
+      assert.equal(other.statusCode, 404);
+    }
+    assert.equal((await submit("Second Tower")).statusCode, 409);
+
+    const withdrawn = await app.inject({ method: "DELETE", url, headers: bearer(requesterId) });
+    assert.equal(withdrawn.statusCode, 204);
+    assert.equal(withdrawn.body, "");
+    assert.equal(
+      (await app.inject({ method: "DELETE", url, headers: bearer(requesterId) })).statusCode,
+      404,
+    );
+    const own = await app.inject({
+      method: "GET",
+      url: "/organizations/requests/mine",
+      headers: bearer(requesterId),
+    });
+    assert.equal(own.statusCode, 200);
+    assert.deepEqual(own.json(), { items: [], canRequestMore: true });
+
+    const replacement = await submit("Second Tower");
+    assert.equal(replacement.statusCode, 201);
+    const replacementId = replacement.json().id;
+    const rejected = await app.inject({
+      method: "PATCH",
+      url: `/organization-requests/${replacementId}`,
+      headers: bearer(superUserId),
+      payload: { status: "REJECTED", rejectionReason: "Address is incomplete." },
+    });
+    assert.equal(rejected.statusCode, 200);
+    const withdrawReviewed = await app.inject({
+      method: "DELETE",
+      url: `/organizations/requests/${replacementId}`,
+      headers: bearer(requesterId),
+    });
+    assert.equal(withdrawReviewed.statusCode, 409);
   });
 });
 

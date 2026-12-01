@@ -172,3 +172,46 @@ test("reviewRequest approves one request and rejects another against Postgres", 
     await database.disconnect();
   }
 });
+
+test("withdrawal and approval cannot both claim a pending request in Postgres", async () => {
+  const database = createDatabaseClient(databaseUrl);
+  const repository = createOrganizationRequestsRepository(database.prisma);
+  const requesterUserId = randomUUID();
+  const reviewerUserId = randomUUID();
+  const requestId = randomUUID();
+  const organizationId = randomUUID();
+  const adminId = randomUUID();
+  const now = new Date();
+
+  try {
+    await seedRequestingUser(database, requesterUserId);
+    await seedRequestingUser(database, reviewerUserId);
+    await seedPendingRequest(database, requesterUserId, requestId);
+    assert.equal(await repository.withdrawRequest(reviewerUserId, requestId), "not-found");
+
+    const [withdrawal, approval] = await Promise.all([
+      repository.withdrawRequest(requesterUserId, requestId),
+      repository.reviewRequest(requestId, {
+        status: "APPROVED",
+        reviewedByUserId: reviewerUserId,
+        reviewedAt: now,
+        rejectionReason: null,
+        organizationId,
+        adminId,
+        createdAt: now,
+        updatedAt: now,
+      }),
+    ]);
+    const withdrawn = withdrawal === "withdrawn";
+
+    assert.equal(withdrawal, withdrawn ? "withdrawn" : "already-reviewed");
+    assert.equal(approval.kind, withdrawn ? "not-found" : "reviewed");
+    const own = await repository.listForRequester(requesterUserId);
+    assert.deepEqual(own.map(({ status }) => status), withdrawn ? [] : ["APPROVED"]);
+    assert.equal(await database.prisma.organization.count({ where: { id: organizationId } }), withdrawn ? 0 : 1);
+    assert.equal(await database.prisma.organizationAdmin.count({ where: { id: adminId } }), withdrawn ? 0 : 1);
+  } finally {
+    await cleanupRows(database, [requestId], [requesterUserId], [organizationId], [adminId], [reviewerUserId]);
+    await database.disconnect();
+  }
+});

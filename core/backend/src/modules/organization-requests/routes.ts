@@ -169,6 +169,41 @@ export const organizationRequestsRoutes: FastifyPluginAsyncZod<
     },
   );
 
+  app.delete(
+    "/organizations/requests/:requestId",
+    {
+      preHandler: authenticate,
+      schema: {
+        operationId: "withdrawOwnCoreOrganizationRequest",
+        summary: "Withdraw your pending organization request",
+        tags: ["Organizations"],
+        security: [{ CoreAccessToken: [] }],
+        params: z.object({ requestId: requestIdSchema }).strict(),
+        response: {
+          204: z.null(),
+          400: detailErrorSchema,
+          401: detailErrorSchema,
+          404: detailErrorSchema,
+          409: detailErrorSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      if (request.authentication === null) {
+        throw new Error(
+          "Authentication pre-handler did not set request identity",
+        );
+      }
+
+      await organizationRequests.withdrawOwnRequest(
+        request.authentication.userId,
+        request.params.requestId,
+      );
+
+      return reply.code(204).send(null);
+    },
+  );
+
   app.get(
     "/organization-requests",
     {

@@ -48,6 +48,9 @@ export type ReviewOrganizationRequestResult =
   | { kind: "not-found" }
   | { kind: "already-reviewed" };
 
+export type WithdrawOrganizationRequestResult =
+  "withdrawn" | "not-found" | "already-reviewed";
+
 export class PendingOrganizationRequestExistsError extends Error {
   constructor(options?: ErrorOptions) {
     super(
@@ -70,6 +73,10 @@ export interface OrganizationRequestsRepository {
     input: CreateOrganizationRequestInput,
   ): Promise<OrganizationRequestRecord>;
   listForRequester(requesterUserId: string): Promise<OrganizationRequestRecord[]>;
+  withdrawRequest(
+    requesterUserId: string,
+    requestId: string,
+  ): Promise<WithdrawOrganizationRequestResult>;
   findRequestById(requestId: string): Promise<OrganizationRequestRecord | null>;
   listRequests(
     status: OrganizationRequestStatusValue,
@@ -166,6 +173,29 @@ export function createOrganizationRequestsRepository(
             select: requestSelect,
             orderBy: [{ createdAt: { sort: "desc", nulls: "last" } }, { id: "desc" }],
           }),
+        lifecycleTimeouts,
+      );
+    },
+    withdrawRequest(requesterUserId, requestId) {
+      return withActiveUserLifecycle(
+        prisma,
+        requesterUserId,
+        async (transaction) => {
+          const where = { id: requestId, requesterUserId };
+          const deleted = await transaction.organizationRequest.deleteMany({
+            where: { ...where, status: "PENDING" },
+          });
+
+          if (deleted.count === 1) {
+            return "withdrawn";
+          }
+
+          const request = await transaction.organizationRequest.findFirst({
+            where,
+            select: { id: true },
+          });
+          return request === null ? "not-found" : "already-reviewed";
+        },
         lifecycleTimeouts,
       );
     },
