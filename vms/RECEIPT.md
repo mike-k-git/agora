@@ -220,24 +220,27 @@ of the receipt.
 
 ### A larger tree
 
-This picture does not hold real values. It shows eight leaves, with the receipt at index 5.
+This picture does not hold real values. It shows six leaves, with the receipt at index 4.
 
 ```
-level 3                        sealed_root
-                          /                     \
-level 2          C = node(0..3)                  h2
-                  /          \               /         \
-level 1     node(0,1)     node(2,3)        h1        B = node(6,7)
-             /    \        /    \        /    \        /    \
-level 0     0      1      2      3    A = 4    5      6      7
-                                               ^ the receipt
+level 3                  sealed_root = node(B, h1)
+                        /                        \
+level 2         B = node(0..3)                    h1
+                /           \                      |
+level 1    node(0,1)     node(2,3)          h1 = node(4, A)
+            /    \        /    \               /       \
+level 0    0      1      2      3             4       A = 5
+                                              ^ the receipt
 ```
 
-`merkle_path` is `[A, B, C]`. The verifier computes `h1`, `h2` and the root.
+`merkle_path` is `[A, B]`. The verifier computes `h1` and the root. On level 1, `h1` does not have
+a sibling. It moves up to level 2 unchanged, and the path does not hold an element for level 1.
 
-- Level 0: `i` is 5, which is odd. `h1` is the node of `A` and the leaf. Then `i` is 2 and `n` is 4.
-- Level 1: `i` is 2, which is even. `h2` is the node of `h1` and `B`. Then `i` is 1 and `n` is 2.
-- Level 2: `i` is 1, which is odd. The root is the node of `C` and `h2`. Then `n` is 1.
+- Level 0: `i` is 4, which is even, and `n` is 6. `h1` is the node of the leaf and `A`. Then `i`
+  is 2 and `n` is 3.
+- Level 1: `i` is 2, which is even, and `i + 1` equals `n`. Rule 1 moves `h1` up unchanged. Then
+  `i` is 1 and `n` is 2.
+- Level 2: `i` is 1, which is odd. The root is the node of `B` and `h1`. Then `n` is 1.
 
 ## Step 5 – the digest
 
