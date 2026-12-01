@@ -307,8 +307,8 @@ Input:
 Get the three values from the operator. Do not take them from the file. The README gives the
 contract address and the chain id of the Fuji deployment. For the example, the contract is
 `0x44B93c194EEa884bf963f19298f5E7F939DCc1B9` and the chain id is 43113. The writer is
-`0xd5b953d7b4Dc5EEf1085C087D1Ca5A0282A57626`, in its EIP-55 form (`docs/RUNBOOK.md`). The envelope
-of the example names the same three values.
+`0xd5b953d7b4Dc5EEf1085C087D1Ca5A0282A57626`, the EIP-55 form of the address in
+`docs/RUNBOOK.md`. The envelope of the example names the same three values.
 
 - **The signature.** `signed_decision.signature` is a secp256k1 signature over the EIP-191
   envelope of the digest of step 5. With `--signer`, `vms/verifier.py` verifies the signature

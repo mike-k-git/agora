@@ -514,7 +514,7 @@ def test_commitment_vector(row: VectorsCommitment):
 
 
 EXAMPLE = Path(__file__).parent / "receipt-example.json"
-# The trusted writer comes from docs/RUNBOOK.md, never from the envelope.
+# The EIP-55 form of the writer in docs/RUNBOOK.md, never the envelope's writer.
 WRITER = "0xd5b953d7b4Dc5EEf1085C087D1Ca5A0282A57626"
 
 
