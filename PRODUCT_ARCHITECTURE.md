@@ -71,12 +71,14 @@ everything else is behind authentication (`core/frontend/src/app/(marketing)/`).
 
 - Email + password login form
 - No second factor: 2FA was dropped (#199, closed as not planned)
-- Email confirmation before the first login
-- Forgot password (reset by email)
+- Email confirmation before the first login — not built (#219)
+- Forgot password (reset by email) — not built (#219)
 - Register link — self-registration creates an account; unit assignment
   is completed by the admin afterward. An invite link pre-fills the
   invited email, locked; registering from it confirms the email and joins
-  the unit
+  the unit. Not built: registration takes no invite; the new account claims
+  the invite on `/welcome` or `/join`, and Core accepts it only when the
+  account's email is the invited address
 - Google OAuth sign-in is deferred
 
 ---
@@ -95,6 +97,10 @@ Personal overview and entry point to everything relevant today.
 - Open proposals with the highest net reaction score (top 3, with link
   to Proposals page) — postponed with proposals
 - Quick links to all main sections
+
+Against Core, the dashboard shows the identity card and the buildings the
+account belongs to. The motion, notification and proposal summaries come only
+from the demo store: Core serves no dashboard route.
 
 ---
 
@@ -169,7 +175,7 @@ Form fields:
 - Motion type (`TENANT_VOTING` / `OWNER_VOTING`)
 - Quorum threshold (percentage)
 - Passing threshold (percentage)
-- Scheduled publish date/time
+- Scheduled publish date/time — not built: publishing is the admin's action
 - Scheduled open date/time
 - Scheduled close date/time — at least 30 minutes after opening
 - Clause reference (optional): select an existing clause, paste
@@ -339,7 +345,8 @@ this page.
 
 ### Search Results
 
-Unified results for the global header search.
+Unified results for the global header search. Not built: Core has no search
+route, and the frontend hides search against Core.
 
 **Contents:**
 
@@ -394,7 +401,7 @@ Personal account management.
 **Contents:**
 
 - Display name and email
-- Change password
+- Change password — not built: Core has no route, and the control is hidden
 - Export my data (GDPR)
 - **GDPR — Delete Core account:** confirms the current password and immediately
   erases Core credentials and pseudonymizes the retained account. Password
@@ -447,6 +454,10 @@ Admins see all resident pages with additional controls surfaced inline
 - Recent admin action log (unit added, motion published, proposal
   archived)
 - `SEAL_FAILED` alert banner if any motion is in that state
+
+Against Core, the admin home shows each building's unit counts
+(`GET /api/estate`). The motion count, the action log and the banner come only
+from the demo store.
 
 ### Seal failure recovery
 
